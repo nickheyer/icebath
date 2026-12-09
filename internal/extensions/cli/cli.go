@@ -1,6 +1,6 @@
-// The extensions from the command line: those the profile installed with how each stands, one in full, the catalog, installing one after
-// its review, looking for and putting in updates, turning one on or off, checking its files, starting it again, removing it, the widgets
-// and styles they bring, one widget drawn once, and how they stand as it changes
+// The extensions commands: the installed extensions in the profile and their states, the details for one extension, the catalog, install
+// after review, update checks and reviewed updates, turning an extension on or off, file checks, restarts, removal, the widgets and styles
+// that extensions add, a single widget drawing, and a live watch on extension states
 package cli
 
 import (
@@ -19,7 +19,6 @@ import (
 	extensionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/v1/extensionsv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 )
 
 type commands struct{}
@@ -47,7 +46,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	return []*cobra.Command{root}
 }
 
-// Word of how an extension stands in the color of its tone
+// painted returns the extension state word in the color for its tone
 func painted(c *cli.Console, e *extensionsv1.Extension, safe bool) string {
 	word, tone := extensions.Stands(e, safe)
 	switch tone {
@@ -61,7 +60,7 @@ func painted(c *cli.Console, e *extensionsv1.Extension, safe bool) string {
 	return c.Paint(word, cli.Green)
 }
 
-// Where an extension came from, as a column says it
+// origin returns the extension source for a table column
 func origin(e *extensionsv1.Extension) string {
 	switch e.GetSource() {
 	case extensions.FromCatalog:
@@ -77,7 +76,8 @@ func origin(e *extensionsv1.Extension) string {
 	return "By hand"
 }
 
-// Text an extension gave, such as a widget's lines, on one line with no escape sequence or control character of the terminal left in it
+// plain puts text that an extension gave, such as widget lines, on one line and removes every terminal escape sequence and control
+// character
 func plain(text string) string {
 	return strs.Line(strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
@@ -87,7 +87,8 @@ func plain(text string) string {
 	}, ansi.Strip(text)))
 }
 
-// The extensions of the profile, the one with the name among them, nil when it has none such
+// find returns the profile extensions and the extension with the given name, or a nil extension when the profile has no extension with
+// that name
 func find(cmd *cobra.Command, service extensionsv1connect.ExtensionServiceClient, name string) (*extensionsv1.ListResponse,
 	*extensionsv1.Extension, error) {
 	response, err := service.List(cmd.Context(), &extensionsv1.ListRequest{})
@@ -102,7 +103,7 @@ func find(cmd *cobra.Command, service extensionsv1connect.ExtensionServiceClient
 	return response, nil, nil
 }
 
-// Prints the extensions of the profile with how each stands
+// list prints the profile extensions and the state for each extension
 func list(cmd *cobra.Command, service extensionsv1connect.ExtensionServiceClient) error {
 	response, err := service.List(cmd.Context(), &extensionsv1.ListRequest{})
 	if err != nil {
@@ -124,7 +125,7 @@ func list(cmd *cobra.Command, service extensionsv1connect.ExtensionServiceClient
 	return nil
 }
 
-// Label of what an extension adds of one kind, as many as there are
+// kindLabel returns the label for one kind that an extension adds, singular for a single item and plural otherwise
 func kindLabel(noun string, n int) string {
 	if n == 1 {
 		return strs.Capital(noun)
@@ -176,10 +177,10 @@ func show(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 			}
 			add("From", from)
 			if at := e.GetInstalled(); at != nil {
-				add("Installed", render.When(at.AsTime()))
+				add("Installed", strs.When(at.AsTime()))
 			}
 			if at := e.GetUpdated(); at != nil {
-				add("Updated", render.When(at.AsTime()))
+				add("Updated", strs.When(at.AsTime()))
 			}
 			if available := e.GetUpdate(); available != nil {
 				add("Update", "Ready, to "+available.GetTo())
@@ -277,7 +278,7 @@ func install(service extensionsv1connect.ExtensionServiceClient) *cobra.Command 
 		Example: "  icebath extensions install clock\n  icebath extensions install owner/repo#extensions/clock --ref v1.0",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			// The server answers on the profile of the window the command comes from
+			// An empty profile makes the server answer with the profile for the window that sent the command
 			const profile = ""
 			r, err := service.Inspect(cmd.Context(), &extensionsv1.InspectRequest{Profile: profile, Source: args[0], Ref: ref})
 			if err != nil {
@@ -349,8 +350,8 @@ func review(c *cli.Console, r *extensionsv1.Review) {
 	}
 }
 
-// Shows a review, then installs what it fetched once the user agrees, the values it needs asked first. The review is let go of when
-// they don't
+// put shows a review and, once the user agrees, asks for the values the extension needs and installs the fetched extension. A dangerous
+// scan result without anyway, or a declined review, cancels the review.
 func put(c *cli.Console, service extensionsv1connect.ExtensionServiceClient, profile string, r *extensionsv1.Review, yes, anyway bool) error {
 	ctx := c.Context()
 	review(c, r)
@@ -430,7 +431,7 @@ func updates(service extensionsv1connect.ExtensionServiceClient) *cobra.Command 
 			for _, found := range response.GetUpdates() {
 				available, checked := found.GetAvailable(), ""
 				if at := available.GetChecked(); at != nil {
-					checked = render.When(at.AsTime())
+					checked = strs.When(at.AsTime())
 				}
 				rows = append(rows, []string{found.GetName(), available.GetFrom(), available.GetTo(), checked})
 			}
@@ -451,7 +452,7 @@ func update(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 			"those installed once you agree. Something dangerous the scan finds stops it unless --anyway is given.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			// The server answers on the profile of the window the command comes from
+			// An empty profile makes the server answer with the profile for the window that sent the command
 			const profile = ""
 			r, err := service.Update(cmd.Context(), &extensionsv1.UpdateRequest{Profile: profile, Name: args[0]})
 			if err != nil {
@@ -559,7 +560,7 @@ func restart(service extensionsv1connect.ExtensionServiceClient) *cobra.Command 
 	return &cobra.Command{
 		Use:   "restart <extension>",
 		Short: "Restart an extension",
-		Long:  "Stops the extension's code and starts it again at once, its failures of late forgotten.",
+		Long:  "Stops the extension's code, clears its recent failures and starts it again at once.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := cli.NewConsole(cmd)
@@ -572,7 +573,7 @@ func restart(service extensionsv1connect.ExtensionServiceClient) *cobra.Command 
 	}
 }
 
-// Words of where a widget shows
+// shows returns the words for where a widget shows
 func shows(spec *protocolv1.Widget) string {
 	if spec.GetMode() == protocolv1.Mode_MODE_MODAL {
 		return "Over the windows"
@@ -585,7 +586,7 @@ func widgets(service extensionsv1connect.ExtensionServiceClient) *cobra.Command 
 		Use:   "widgets",
 		Short: "List built-in and extension widgets",
 		Long: "Lists icebath's built-in widgets, under the extension name icebath, and widgets from enabled extensions, each " +
-			"with the slash command that opens it in the app, the key icebath extensions widget draws it by, and where it shows.",
+			"with the slash command that opens it in the app, the key that icebath extensions widget takes, and where it shows.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli.NewConsole(cmd)
@@ -620,7 +621,7 @@ func widget(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 		Args:    cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := cli.NewConsole(cmd)
-			// The server answers on the profile of the window the command comes from
+			// An empty profile makes the server answer with the profile for the window that sent the command
 			const profile = ""
 			ctx, extension, key := cmd.Context(), args[0], args[1]
 			listed, err := service.Widgets(ctx, &extensionsv1.WidgetsRequest{Profile: profile})
@@ -732,7 +733,7 @@ func watch(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 				return err
 			}
 			defer stream.Close()
-			// How each extension stood as last said, by name
+			// The last printed state for each extension, by name
 			said := map[string]string{}
 			first := true
 			for {

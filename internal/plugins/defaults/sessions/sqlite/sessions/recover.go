@@ -1,7 +1,6 @@
 package sessions
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"database/sql"
@@ -9,31 +8,42 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/rs/zerolog/log"
+
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
-	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// canonical lists the tables that recovery copies, parents first. Admissions and the store's changes are runtime state, which a new
-// database starts without.
-var canonical = []string{"system_prompts", "sessions", "messages", "session_model_usage", "session_notes", "session_delegations", "gateway_routing",
-	"gateway_hygiene_state", "state_meta"}
+// runtimeTables lists the tables that a rescue leaves out of the new database and reports with what the inspection found in them: the
+// change feed, which only the processes that used the damaged file read
+var runtimeTables = []string{"changes"}
 
-// Tables inspection reports on, the runtime ones too
-var inventory = append(slices.Clone(canonical), "session_admissions", "changes")
+// inventory lists every table that the inspection reports, including the runtime tables.
+var inventory = slices.Concat(canonical, runtimeTables)
 
-// Range queries a partial salvage of one table may make
-const salvageQueries = 10000
+// rescueSidecars are the suffixes of the files that make up one database: the main file, then its journals
+var rescueSidecars = []string{"", "-wal", "-shm", "-journal"}
 
+// rescuePolicy says in the report what the new database keeps of the runtime state of the damaged one
+const rescuePolicy = "Transcripts and ledgers are copied. Every epoch of the damaged database is retired, so a turn it was running is " +
+	"unknown until it is continued or discarded, and a process that uses the new database begins a new epoch. The tables in " +
+	"excluded_tables are left out."
+
+// rescueReserve caps how long a rescue into the database file that the settings name waits for the first-open lock of that file
+const rescueReserve = 30 * time.Second
+
+// tableReport is the inspection result for one table: whether its columns could be read, its columns, the row count, nil when the rows
+// could not be counted, and any error.
 type tableReport struct {
 	Available bool     `json:"available"`
 	Columns   []string `json:"columns"`
@@ -41,33 +51,19 @@ type tableReport struct {
 	Error     string   `json:"error,omitempty"`
 }
 
-type skipped struct {
-	Low   int64  `json:"low"`
-	High  int64  `json:"high"`
-	Error string `json:"error"`
-}
-
-type copyReport struct {
-	SourceRows int64     `json:"source_rows"`
-	CopiedRows int64     `json:"copied_rows"`
-	Status     string    `json:"status"`
-	Error      string    `json:"error,omitempty"`
-	Skipped    []skipped `json:"skipped_rowid_ranges,omitempty"`
-	Rejected   int64     `json:"destination_rejected_rows,omitempty"`
-}
-
+// part is the size, modification time and fsx.Settled version for one database file.
 type part struct {
 	Size    int64  `json:"size"`
 	MTime   int64  `json:"mtime_ns"`
 	Version string `json:"version"`
 }
 
-// The files of the database at the path as they stand, by their part, each with its version (fsx.Settled), and whether every one was
-// settled: one changed a moment ago may change again without its version moving
+// bundleFingerprint returns a part for each file in the database at path, keyed main, main-wal, main-shm and main-journal. It also
+// reports whether every file was settled: a file changed a moment ago may change again without a new version.
 func bundleFingerprint(path string) (map[string]part, bool) {
 	out := map[string]part{}
 	settled := true
-	for _, sidecar := range []string{"", "-wal", "-shm", "-journal"} {
+	for _, sidecar := range rescueSidecars {
 		version, still := fsx.Settled(path + sidecar)
 		if info, err := os.Stat(path + sidecar); err == nil && version != "" {
 			out["main"+sidecar] = part{Size: info.Size(), MTime: info.ModTime().UnixNano(), Version: version}
@@ -77,182 +73,585 @@ func bundleFingerprint(path string) (map[string]part, bool) {
 	return out, settled
 }
 
-// Longest a rescue waits for the files of the damaged database to settle before it copies them
+// unchangedSince reports whether the database files at path still have the fingerprint they had
+func unchangedSince(path string, before map[string]part) bool {
+	after, _ := bundleFingerprint(path)
+	return maps.Equal(before, after)
+}
+
+// settleWait caps how long a rescue waits for the damaged database files to settle before it copies them.
 const settleWait = 10 * time.Second
 
+// recover reads a damaged session database from a settled private copy and never changes it. With CheckOnly it reports how readable
+// each table is. Otherwise it rescues the rows into a new database at Output and writes a JSON report, by default next to Output.
 func (s *store) recover(ctx context.Context, r *sessionsv1.MaintainRequest, progress sessions.Progress) error {
-	source, output := r.GetPath(), r.GetOutput()
-	if !fsx.IsFile(source) {
-		return fmt.Errorf("There is no file at %s to recover from.", source)
+	inspect, output, report := r.GetCheckOnly(), r.GetOutput(), r.GetReport()
+	if report == "" && !inspect && output != "" {
+		report = fsx.Resolved(fsx.ExpandHome(output)) + ".recovery.json"
 	}
-	source, err := filepath.EvalSymlinks(source)
+	if report != "" {
+		report = fsx.Resolved(fsx.ExpandHome(report))
+		if fsx.Lexists(report) {
+			return sessions.ErrRecoverySafety.With(fmt.Sprintf("The report %s already exists, and a rescue never overwrites a file. Enter another "+
+				"file in Report.", report), nil)
+		}
+		for _, sidecar := range rescueSidecars {
+			for _, database := range []string{r.GetPath(), output} {
+				if database != "" && report == fsx.Resolved(fsx.ExpandHome(database))+sidecar {
+					return sessions.ErrRecoverySafety.With("The report must be a file of its own, not the damaged database, the new database or "+
+						"one of their journal files. Enter another file in Report.", nil)
+				}
+			}
+		}
+	}
+	doc, outcome, err := s.rescueTranscripts(ctx, r.GetPath(), output, sessions.Recovery{Inspect: inspect, Work: r.GetWorkDir(),
+		Chunk: int(r.GetChunkSize()), Partial: r.GetAllowPartial(), Progress: progress})
 	if err != nil {
 		return err
 	}
-	inspect := r.GetCheckOnly()
+	if inspect {
+		details, verdict, good := inspected(doc)
+		return finishReport(doc, report, progress, details, []toned{verdict}, good)
+	}
+	verdict, tone := rescueVerdict(outcome)
+	return finishReport(doc, report, progress, nil, told(verdict, tone), tone != sessions.ToneBad)
+}
+
+// rescued is what a rescue made, as its verdict reads it: where the new database is, the file the request named when the database could
+// not go there and why, whether the rescue kept every row it could read, whether the new database checks out and lost nothing, whether a
+// rebuild from the raw pages made it, whether the damaged files stayed as they were copied, how many sessions and messages it holds, and
+// how many rows it read and could not place, with the file beside it that keeps them, empty when they could not be kept
+type rescued struct {
+	Output, Requested, Kept, UnplacedFile                   string
+	AllowPartial, Verified, Complete, BestEffort, Unchanged bool
+	Sessions, Messages, Unplaced                            int64
+}
+
+// rescueVerdict returns the verdict of a rescue and its tone
+func rescueVerdict(out rescued) (string, sessions.Tone) {
+	notes := ""
+	if out.Requested != "" {
+		notes += "\n  The new database is at " + out.Output + " and not at " + out.Requested + ", because " + out.Kept + "."
+	}
+	if !out.Unchanged {
+		notes += "\n  The damaged database changed while the rescue ran, so the new database may lack what was written to it meanwhile."
+	}
 	switch {
-	case inspect && output != "":
-		return errors.New("Reading what can be rescued does not write a new database, so leave Output empty.")
-	case inspect && r.GetAllowPartial():
-		return errors.New("Reading what can be rescued rescues nothing, so leave Partial off.")
-	case !inspect && output == "":
-		return errors.New("Enter a file for the new database in Output.")
+	case out.Unplaced > 0 && out.UnplacedFile != "":
+		notes += fmt.Sprintf("\n  %s that the new database could not take %s kept in %s.", strs.Count(int(out.Unplaced), "row"),
+			were(out.Unplaced), out.UnplacedFile)
+	case out.Unplaced > 0:
+		notes += fmt.Sprintf("\n  %s that the new database could not take could not be kept beside it. The report says why.",
+			strs.Count(int(out.Unplaced), "row"))
 	}
-	report := r.GetReport()
-	if !inspect {
-		if output, err = filepath.Abs(output); err != nil {
-			return err
+	switch {
+	case out.Complete:
+		return "Rescued the sessions into " + out.Output + ", and the new database checks out.\n  The session database in use was not changed.\n" +
+			"  Read the report before you use the new database." + notes, sessions.ToneGood
+	case out.AllowPartial && out.Verified && out.BestEffort:
+		return fmt.Sprintf("Rescued what could be read into %s, and the new database checks out.\n  The table layout could not be read, so "+
+			"the rows were rebuilt from the raw pages with sqlite3 .recover.\n  It has %s and %s.\n  The session database in use was not changed.\n"+
+			"  The new database is incomplete. Read every skipped range and lost row in the report before you use it.", out.Output,
+			strs.Count(int(out.Sessions), "session"), strs.Count(int(out.Messages), "message")) + notes, sessions.ToneGood
+	case out.AllowPartial && out.Verified:
+		return fmt.Sprintf("Rescued part of the sessions into %s, and the new database checks out.\n  It has %s and %s.\n  The session "+
+			"database in use was not changed.\n  The new database is incomplete. Read every skipped range and lost row in the report before you use it.",
+			out.Output, strs.Count(int(out.Sessions), "session"), strs.Count(int(out.Messages), "message")) + notes, sessions.ToneGood
+	}
+	return "The new database at " + out.Output + " did not pass every check.\n  Do not use it. Read the report for the missing data or errors." +
+		notes, sessions.ToneBad
+}
+
+// rescueTranscripts reads the damaged database at source from a settled private copy and never opens or changes source itself. With
+// recovery.Inspect it reports how readable each table is. Otherwise it rescues the rows into a new database at output, which it never
+// lets replace a file, and returns the report and what the rescue made. A guard on a path, a file or the disk refuses with
+// ErrRecoverySafety, a source without readable sessions and messages refuses with ErrRecoverySource unless recovery.Partial is set, and
+// every other failure is an ErrRecovery
+func (s *store) rescueTranscripts(ctx context.Context, source, output string, recovery sessions.Recovery) (map[string]any, rescued, error) {
+	progress := recovery.Progress
+	if progress == nil {
+		progress = func(string, sessions.Tone) {}
+	}
+	safety := sessions.ErrRecoverySafety
+	switch {
+	case recovery.Inspect && output != "":
+		return nil, rescued{}, safety.With("Reading what can be rescued does not write a new database, so leave Output empty.", nil)
+	case recovery.Inspect && recovery.Partial:
+		return nil, rescued{}, safety.With("Reading what can be rescued rescues nothing, so leave Partial off.", nil)
+	case !recovery.Inspect && output == "":
+		return nil, rescued{}, safety.With("Enter a file for the new database in Output.", nil)
+	case recovery.Chunk < 0:
+		return nil, rescued{}, safety.With("Batch must be more than 0.", nil)
+	}
+	chunk := cmp.Or(recovery.Chunk, sessions.RecoveryChunk)
+	source, output, root, err := rescuePaths(source, output, recovery.Work)
+	if err != nil {
+		return nil, rescued{}, err
+	}
+	outputDir := ""
+	if output != "" {
+		outputDir = filepath.Dir(output)
+	}
+	space, err := rescueSpace(source, root, outputDir)
+	if err != nil {
+		return nil, rescued{}, err
+	}
+	work, err := os.MkdirTemp(root, "icebath-session-recovery-")
+	if err != nil {
+		return nil, rescued{}, safety.With(fmt.Sprintf("A private folder for the copy of the damaged files can't be made in %s: %s", root,
+			strs.Sentence(err.Error())), err)
+	}
+	defer os.RemoveAll(work)
+	snapshot := filepath.Join(work, "source.db")
+	before, err := s.rescueSnapshot(ctx, source, snapshot)
+	if err != nil {
+		return nil, rescued{}, err
+	}
+	copied := []string{}
+	for _, sidecar := range rescueSidecars {
+		if _, ok := before["main"+sidecar]; ok {
+			copied = append(copied, filepath.Base(snapshot)+sidecar)
 		}
-		if filepath.Base(output) == "" || filepath.Base(output) == string(filepath.Separator) {
-			return fmt.Errorf("%s is a folder. Enter a file for the new database in Output.", output)
+	}
+	inspection := inspectCopy(ctx, snapshot)
+	doc := map[string]any{"source": source, "source_bundle": copied, "source_fingerprint": before, "disk_space": space}
+	if recovery.Inspect {
+		maps.Copy(doc, inspection)
+		doc["operation"], doc["source_unchanged"] = "inspect", unchangedSince(source, before)
+		return doc, rescued{}, nil
+	}
+	tables, _ := inspection["tables"].(map[string]tableReport)
+	problems, _ := inspection["errors"].([]string)
+	if inspection["recoverable"] != true && !recovery.Partial {
+		return nil, rescued{}, sessions.ErrRecoverySource.With(fmt.Sprintf("The tables of sessions and messages can't be read: %s. Rescue again "+
+			"with Partial on to keep every row that can be read. The damaged database is never changed.", strings.Join(problems, ", ")), nil)
+	}
+	progress("Rescuing the sessions and messages into a new database...", sessions.ToneSaid)
+	doc["operation"], doc["output"], doc["allow_partial"] = "recover", output, recovery.Partial
+	doc["inspection"] = map[string]any{"journal_mode": inspection["journal_mode"], "tables": tables, "errors": problems,
+		"warnings": inspection["warnings"]}
+	// A partial rescue rebuilds the rows of the tables whose layout can't be read from the raw pages, and names those tables
+	var unreadable []string
+	for _, table := range []string{"sessions", "messages"} {
+		if len(tables[table].Columns) == 0 {
+			unreadable = append(unreadable, table)
 		}
-		for _, sidecar := range []string{"", "-wal", "-shm", "-journal"} {
-			if output == source+sidecar {
-				return errors.New("Output must be a new file, not the damaged database or one of its journal files.")
+	}
+	from, bestEffort, notes := snapshot, false, map[string]any{}
+	if recovery.Partial && len(unreadable) > 0 {
+		progress("Rebuilding the rows from the raw pages with sqlite3 .recover...", sessions.ToneSaid)
+		salvaged, shell, found, err := lostAndFound(ctx, snapshot, work)
+		if err != nil {
+			return nil, rescued{}, sessions.ErrRecoverySource.With(fmt.Sprintf("The layout of %s can't be read, so a partial rescue rebuilds "+
+				"their rows from the raw pages, and that failed: %s", strings.Join(unreadable, " and "), strs.Sentence(err.Error())), err)
+		}
+		from, bestEffort, notes = salvaged, true, found
+		doc["lost_and_found"], doc["sqlite3_cli"], doc["mode"], doc["best_effort"], doc["unreadable_schemas"] = notes, shell, lostAndFoundMode,
+			true, unreadable
+	}
+	// The new database is made under a name of its own beside output and put in place only once it is whole, so a rescue that fails
+	// leaves no file at output, and no store opens the file at output while the rescue writes it
+	made, err := os.CreateTemp(outputDir, filepath.Base(output)+".rescue-*")
+	if err != nil {
+		return nil, rescued{}, safety.With(fmt.Sprintf("The new database can't be made in %s: %s", outputDir, strs.Sentence(err.Error())), err)
+	}
+	staged := made.Name()
+	made.Close()
+	kept := false
+	defer func() {
+		if kept {
+			return
+		}
+		for _, sidecar := range rescueSidecars {
+			os.Remove(staged + sidecar)
+		}
+	}()
+	failed := func(err error) error {
+		return sessions.ErrRecovery.With(fmt.Sprintf("The rescue failed: %s\nThe damaged database was not replaced or deleted.",
+			strs.Sentence(err.Error())), err)
+	}
+	// Every row the rescue reads and can't place in the new database is kept in a file beside it, which a rescue that fails removes
+	unplaced := newKeeper(outputDir, filepath.Base(output))
+	published := false
+	defer func() {
+		if !published {
+			unplaced.discard()
+		}
+	}()
+	copies, ledger, err := s.copyCanonical(ctx, from, staged, chunk, recovery.Partial, progress)
+	if err != nil {
+		return nil, rescued{}, failed(err)
+	}
+	var parents map[string]int64
+	if bestEffort {
+		direct := map[string]int64{}
+		for table, c := range copies {
+			if c != nil && c.Status != "missing" {
+				direct[table] = c.CopiedRows
 			}
-			if fsx.Exists(output + sidecar) {
-				return fmt.Errorf("%s already exists, and a rescue never overwrites a file. Enter another file in Output.", output+sidecar)
+		}
+		notes["direct_table_rows"] = direct
+		progress("Placing the rows that the raw pages hold outside any table...", sessions.ToneSaid)
+		placed, err := mapLostAndFound(ctx, from, staged, chunk, notes, unplaced, progress)
+		if err != nil {
+			return nil, rescued{}, failed(err)
+		}
+		ledger.Retired = mergedEpochs(ledger.Retired, placed.Ledger.Retired)
+		ledger.Settled = mergedEpochs(ledger.Settled, placed.Ledger.Settled)
+		for name, seq := range placed.Ledger.Sequences {
+			ledger.Sequences[name] = max(ledger.Sequences[name], seq)
+		}
+		// Rows rebuilt from the raw pages can't be counted against the damaged tables, so the tables of a transcript and every table that
+		// took a row from the lost_and_found tables are partial and no count holds them
+		for table, c := range copies {
+			if c == nil || placed.Placed[table] == 0 && table != "sessions" && table != "messages" && table != "session_model_usage" {
+				continue
+			}
+			c.CopiedRows += placed.Placed[table]
+			c.Mode, c.Status, c.Uncounted = lostAndFoundMode, "partial", true
+			c.Error = "rebuilt from the raw pages, so whether every row is there can't be checked against the damaged database"
+		}
+		standing, usage, err := standInUsage(ctx, staged, placed.Unprofiled)
+		if err != nil {
+			return nil, rescued{}, failed(err)
+		}
+		parents = map[string]int64{"sessions_made": standing, "usage_rows_retained": usage}
+	}
+	if err := unplaced.keepSkipped(ctx, from, copies); err != nil {
+		return nil, rescued{}, failed(err)
+	}
+	cleanup, err := finalize(ctx, staged, recovery.Partial, unplaced)
+	if err != nil {
+		return nil, rescued{}, failed(err)
+	}
+	if bestEffort {
+		// The stand-ins of the usage rows join those that finalize made for the messages, so the checks count every stand-in session
+		cleanup["sessions_reconstructed"] += parents["sessions_made"]
+		parents["sessions_made"], parents["messages_retained"] = cleanup["sessions_reconstructed"], cleanup["messages_retained"]
+		rebuilt := map[string]string{}
+		for _, i := range []index{wordIndex, trigramIndex, bigramIndex} {
+			rebuilt[i.table] = "rebuilt"
+		}
+		doc["stand_ins"], doc["fts_rebuild"] = parents, rebuilt
+	}
+	verified, checks, sessionCount, messageCount := verify(ctx, staged, copies, cleanup, recovery.Partial, s.indexedKeys()...)
+	if bestEffort {
+		verified = verifyBestEffort(ctx, staged, notes, checks)
+	}
+	unchanged := unchangedSince(source, before)
+	if !unchanged {
+		// A source that changed while the rescue read it fails a check, which takes back what the change can undo: that a copy is
+		// complete, and that a rebuild from the raw pages is healthy
+		errs, _ := checks["errors"].([]string)
+		checks["errors"] = append(errs, "The damaged database changed while the rescue read it, so the new database may lack what was "+
+			"written to it meanwhile.")
+		if bestEffort {
+			checks["healthy"] = false
+		} else {
+			checks["complete"] = false
+		}
+	}
+	loss := bestEffort || checks["loss_detected"] == true
+	for _, c := range copies {
+		loss = loss || c.Status == "partial" || c.Status == "failed"
+	}
+	out := rescued{Output: output, AllowPartial: recovery.Partial, Verified: verified && unchanged, BestEffort: bestEffort, Unchanged: unchanged,
+		Sessions: sessionCount, Messages: messageCount}
+	out.Complete = out.Verified && !loss
+	why, err := s.rescuePublish(staged, output)
+	if err != nil {
+		return nil, rescued{}, failed(err)
+	}
+	// A database put in place at output leaves only the name it was made under to remove, and one that could not go there stays where it is
+	kept = why != ""
+	if why != "" {
+		out.Output, out.Requested, out.Kept = staged, output, why
+		doc["output"], doc["requested_output"], doc["output_kept_because"] = staged, output, why
+	}
+	// The new database is in place, so a failure to keep the rows it could not take is reported and fails nothing
+	out.Unplaced = unplaced.total()
+	file, keepErr := unplaced.publish(out.Output)
+	published = keepErr == nil
+	report := map[string]any{"file": file, "rows": unplaced.counts, "total": out.Unplaced}
+	switch {
+	case keepErr != nil:
+		report["file"], report["error"] = "", strs.Sentence(keepErr.Error())
+		progress(fmt.Sprintf("  %s that the new database could not take could not be kept: %s", strs.Count(int(out.Unplaced), "row"),
+			strs.Sentence(keepErr.Error())), sessions.ToneWarn)
+	case file != "":
+		out.UnplacedFile = file
+		progress(fmt.Sprintf("  %s that the new database could not take %s kept in %s.", strs.Count(int(out.Unplaced), "row"), were(out.Unplaced),
+			file), sessions.ToneWarn)
+	}
+	doc["unplaced"] = report
+	excluded := map[string]tableReport{}
+	for _, table := range runtimeTables {
+		excluded[table] = tables[table]
+	}
+	doc["copy"], doc["orphan_cleanup"], doc["verification"] = copies, cleanup, checks
+	doc["source_unchanged"], doc["verified"], doc["complete"], doc["partial"], doc["installed"] = unchanged, out.Verified, out.Complete, loss, false
+	doc["recovered"] = map[string]int64{"sessions": sessionCount, "messages": messageCount}
+	doc["runtime_state"] = map[string]any{"policy": rescuePolicy, "excluded_tables": excluded, "ledger": ledger}
+	return doc, out, nil
+}
+
+// mergedEpochs returns the epochs of both lists in order, each once
+func mergedEpochs(a, b []int64) []int64 {
+	out := append(append([]int64{}, a...), b...)
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// rescuePaths checks the paths of a rescue before it reads or writes anything, and returns the source with its links followed, the
+// output with the links of its folder followed, and the folder the rescue works in: the given work folder, else the folder of the output,
+// else the folder of the source. The source must be a file. The output must be in a folder that is there, must not be the source or one
+// of its journal files, and must not be there yet, nor any journal file of it. Each refusal is an ErrRecoverySafety
+func rescuePaths(source, output, work string) (string, string, string, error) {
+	safety := sessions.ErrRecoverySafety
+	resolved, err := filepath.EvalSymlinks(fsx.ExpandHome(source))
+	if err == nil {
+		resolved, err = filepath.Abs(resolved)
+	}
+	if err != nil || !fsx.IsFile(resolved) {
+		return "", "", "", safety.With(fmt.Sprintf("There is no file at %s to recover from.", source), err)
+	}
+	if output != "" {
+		written := fsx.ExpandHome(output)
+		name := filepath.Base(written)
+		if strings.HasSuffix(written, string(filepath.Separator)) || strings.HasSuffix(written, "/") || name == "." || name == ".." ||
+			name == string(filepath.Separator) {
+			return "", "", "", safety.With(fmt.Sprintf("%s is a folder. Enter a file for the new database in Output.", output), nil)
+		}
+		abs, err := filepath.Abs(written)
+		if err != nil {
+			return "", "", "", safety.With(fmt.Sprintf("%s can't be made a full path: %s", output, strs.Sentence(err.Error())), err)
+		}
+		folder, err := filepath.EvalSymlinks(filepath.Dir(abs))
+		if err != nil || !fsx.IsDir(folder) {
+			return "", "", "", safety.With(fmt.Sprintf("The folder %s for the new database is not there. Make it, or enter a file in another "+
+				"folder in Output.", filepath.Dir(abs)), err)
+		}
+		output = filepath.Join(folder, name)
+		for _, sidecar := range rescueSidecars {
+			if output == resolved+sidecar || output == fsx.Resolved(resolved+sidecar) {
+				return "", "", "", safety.With("Output must be a new file, not the damaged database or one of its journal files.", nil)
 			}
 		}
-		if report == "" {
-			report = filepath.Join(filepath.Dir(output), filepath.Base(output)+".recovery.json")
+		for _, sidecar := range rescueSidecars {
+			if fsx.Lexists(output + sidecar) {
+				return "", "", "", safety.With(fmt.Sprintf("%s already exists, and a rescue never overwrites a file. Enter another file in Output.",
+					output+sidecar), nil)
+			}
 		}
 	}
-	if report != "" {
-		if fsx.Exists(report) {
-			return fmt.Errorf("The report %s already exists, and a rescue never overwrites a file. Enter another file in Report.", report)
+	root := filepath.Dir(resolved)
+	switch {
+	case work != "":
+		root, err = filepath.EvalSymlinks(fsx.ExpandHome(work))
+		if err == nil {
+			root, err = filepath.Abs(root)
 		}
+		if err != nil {
+			root = work
+		}
+	case output != "":
+		root = filepath.Dir(output)
 	}
-	chunk := int(r.GetChunkSize())
-	if chunk == 0 {
-		chunk = 1000
-	}
-	if chunk < 0 {
-		return errors.New("Batch must be more than 0.")
-	}
-	root := cmp.Or(r.GetWorkDir(), filepath.Dir(cmp.Or(output, source)))
 	if !fsx.IsDir(root) {
-		return fmt.Errorf("%s is not a folder, so a rescue can't work in it. Enter another folder in Scratch.", root)
+		return "", "", "", safety.With(fmt.Sprintf("%s is not a folder, so a rescue can't work in it. Enter another folder in Scratch.", root), nil)
 	}
-	var bundle int64
+	return resolved, output, root, nil
+}
+
+// rescueSameDisk reports whether two folders are on one file system: the same device by the identity of each folder, or, where the
+// system gives no identity, the same volume name with case ignored
+func rescueSameDisk(a, b string) bool {
+	if x, ok := sqlitex.IdentityAt(a); ok {
+		if y, ok := sqlitex.IdentityAt(b); ok {
+			return x.Dev == y.Dev
+		}
+	}
+	return strings.EqualFold(filepath.VolumeName(a), filepath.VolumeName(b))
+}
+
+// rescueSpace checks that the disks of a rescue have room for the private copy of the damaged files, for the new database when outputDir
+// is set, and to spare: the larger of 256 MiB and a twentieth of the two. When the work folder and the output folder are on one file
+// system the sum must fit there, otherwise each folder must have room for its own part and the spare. A disk whose free space can't be
+// read is reported as unknown and not refused. It returns the figures for the report, and an ErrRecoverySafety when a disk is short
+func rescueSpace(source, root, outputDir string) (map[string]any, error) {
 	parts, _ := bundleFingerprint(source)
+	var bundle int64
 	for _, p := range parts {
 		bundle += p.Size
 	}
 	allowance := int64(0)
-	if !inspect {
+	if outputDir != "" {
 		allowance = bundle
 	}
 	headroom := max(256<<20, (bundle+allowance)/20)
-	if free, ok := freeSpace(root); ok && free < bundle+allowance+headroom {
-		return fmt.Errorf("The disk at %s has %s free, and a safe rescue needs %s: %s for the copy of the damaged files, %s for the new database and %s "+
-			"to spare. Pick a Scratch folder or an Output file on a disk with more space.", root, bytesOf(free), bytesOf(bundle+allowance+headroom),
-			bytesOf(bundle), bytesOf(allowance), bytesOf(headroom))
+	report := map[string]any{"source_bundle_bytes": bundle, "estimated_output_bytes": allowance, "headroom_bytes": headroom, "work_dir": root}
+	freeOf := func(folder, key string) (int64, bool) {
+		free, ok := freeSpace(folder)
+		report[key] = nil
+		if ok {
+			report[key] = free
+		}
+		return free, ok
 	}
-	if s.inUse(source) {
-		s.Close()
+	workFree, workKnown := freeOf(root, "work_dir_free_bytes")
+	if outputDir == "" || rescueSameDisk(root, outputDir) {
+		required := bundle + allowance + headroom
+		report["shared_filesystem"], report["work_dir_required_bytes"] = true, required
+		if workKnown && workFree < required {
+			return report, sessions.ErrRecoverySafety.With(fmt.Sprintf("The disk at %s has %s free, and a safe rescue needs %s: %s for the copy of "+
+				"the damaged files, %s for the new database and %s to spare. Pick a Scratch folder or an Output file on a disk with more space.", root,
+				bytesOf(workFree), bytesOf(required), bytesOf(bundle), bytesOf(allowance), bytesOf(headroom)), nil)
+		}
+		return report, nil
 	}
-	work, err := os.MkdirTemp(root, "icebath-session-recovery-")
-	if err != nil {
-		return err
+	outputFree, outputKnown := freeOf(outputDir, "output_dir_free_bytes")
+	workRequired, outputRequired := bundle+headroom, allowance+headroom
+	report["shared_filesystem"], report["work_dir_required_bytes"] = false, workRequired
+	report["output_dir"], report["output_dir_required_bytes"] = outputDir, outputRequired
+	var short []string
+	if workKnown && workFree < workRequired {
+		short = append(short, fmt.Sprintf("the disk at %s has %s free and needs %s for the copy of the damaged files and the spare", root,
+			bytesOf(workFree), bytesOf(workRequired)))
 	}
-	defer os.RemoveAll(work)
-	// The copy starts from files settled a while, as a change during it within the tick of a change just before would keep their versions
+	if outputKnown && outputFree < outputRequired {
+		short = append(short, fmt.Sprintf("the disk at %s has %s free and needs %s for the new database and the spare", outputDir,
+			bytesOf(outputFree), bytesOf(outputRequired)))
+	}
+	if len(short) > 0 {
+		return report, sessions.ErrRecoverySafety.With("A safe rescue needs more free space: "+strings.Join(short, ", and ")+". Pick a Scratch "+
+			"folder and an Output file on disks with more space.", nil)
+	}
+	return report, nil
+}
+
+// servedFile reports whether path is the database file the store has open or the file its settings name, compared by file identity where
+// the system gives one and by the path with its links followed otherwise
+func (s *store) servedFile(path string) bool {
+	s.mu.Lock()
+	open := s.path
+	s.mu.Unlock()
+	file, _ := s.file()
+	id, known := sqlitex.IdentityAt(path)
+	for _, candidate := range []string{open, file} {
+		if candidate == "" {
+			continue
+		}
+		if other, ok := sqlitex.IdentityAt(candidate); known && ok && other == id {
+			return true
+		}
+		if fsx.Resolved(candidate) == path {
+			return true
+		}
+	}
+	return false
+}
+
+// rescueSnapshot copies the damaged database and its journals to snapshot once they settle, and returns the fingerprint the copy must not
+// change. When the store has source open, its connections close first and none opens until the copy is done, so no connection of this
+// process changes the files during the copy or loses its locks when the copy closes them
+func (s *store) rescueSnapshot(ctx context.Context, source, snapshot string) (map[string]part, error) {
+	if s.servedFile(source) {
+		s.gate.Lock()
+		defer s.gate.Unlock()
+		if err := s.shut(); err != nil {
+			log.Warn().Err(err).Str("path", source).Msg("The session database did not close cleanly before its rescue copy")
+		}
+	}
+	// The copy waits for the files to settle, because a change during the copy in the same clock tick as an earlier change would keep
+	// the old file versions.
 	before, settled := bundleFingerprint(source)
 	for deadline := time.Now().Add(settleWait); !settled && time.Now().Before(deadline); before, settled = bundleFingerprint(source) {
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return nil, ctx.Err()
 		case <-time.After(250 * time.Millisecond):
 		}
 	}
 	if !settled {
-		return errors.New("The damaged database keeps changing, so icebath can't copy it whole. Quit every icebath that uses it and try again, " +
-			"or rescue from a copy of the database that nothing changes.")
+		return nil, sessions.ErrRecoverySafety.With("The damaged database keeps changing, so icebath can't copy it whole. Quit every icebath that "+
+			"uses it and try again, or rescue from a copy of the database that nothing changes.", nil)
 	}
-	snapshot := filepath.Join(work, "source.db")
 	if _, err := copyBundle(source, snapshot); err != nil {
-		return err
+		return nil, sessions.ErrRecovery.With(fmt.Sprintf("The damaged database could not be copied aside: %s The damaged database was not "+
+			"changed.", strs.Sentence(err.Error())), err)
 	}
-	after, _ := bundleFingerprint(source)
-	unchanged := fmt.Sprint(before) == fmt.Sprint(after)
-	if !unchanged {
-		return errors.New("The damaged database changed while icebath copied it. Quit every icebath that uses it and try again, or rescue from a " +
-			"copy of the database that nothing changes.")
+	if !unchangedSince(source, before) {
+		return nil, sessions.ErrRecoverySafety.With("The damaged database changed while icebath copied it. Quit every icebath that uses it and "+
+			"try again, or rescue from a copy of the database that nothing changes.", nil)
 	}
-	doc := map[string]any{"source": source, "source_bundle": bundle, "source_fingerprint": before, "source_unchanged": unchanged,
-		"disk_space": map[string]any{"bundle": bundle, "allowance": allowance, "headroom": headroom}}
-	inspection := inspectCopy(ctx, snapshot)
-	if inspect {
-		for key, value := range inspection {
-			doc[key] = value
-		}
-		doc["operation"] = "inspect"
-		details, verdict, good := inspected(inspection)
-		return finishReport(doc, report, progress, details, []toned{verdict}, good)
-	}
-	progress("Rescuing the sessions and messages into a new database...", sessions.ToneSaid)
-	recoverable := inspection["recoverable"] == true
-	if !recoverable && !r.GetAllowPartial() {
-		return fmt.Errorf("The tables of sessions and messages can't be read: %s. Rescue again with Partial on to keep every row that can be "+
-			"read. The damaged database is never changed.", strings.Join(inspection["errors"].([]string), ", "))
-	}
-	doc["operation"], doc["output"], doc["inspection"], doc["allow_partial"] = "recover", output, inspection, r.GetAllowPartial()
-	doc["runtime_state"] = map[string]any{"policy": "Transcripts only. Turn leases, compression locks, beats and admissions are left out, and a process using the new database starts them again."}
-	tables := inspection["tables"].(map[string]tableReport)
-	from := snapshot
-	bestEffort := false
-	if r.GetAllowPartial() && (len(tables["sessions"].Columns) == 0 || len(tables["messages"].Columns) == 0) {
-		salvaged, notes, err := lostAndFound(ctx, snapshot, work)
-		if err != nil {
-			return err
-		}
-		from, bestEffort = salvaged, true
-		doc["lost_and_found"] = notes
-	}
-	copies, err := s.copyCanonical(ctx, from, output, chunk, r.GetAllowPartial(), progress)
-	if err != nil {
-		return fmt.Errorf("The rescue failed: %w.\nThe damaged database was not replaced or deleted.", err)
-	}
-	doc["copy"] = copies
-	cleanup, err := finalize(ctx, output, r.GetAllowPartial())
-	if err != nil {
-		return fmt.Errorf("The rescue failed: %w.\nThe damaged database was not replaced or deleted.", err)
-	}
-	doc["orphan_cleanup"] = cleanup
-	verified, checks, sessionCount, messageCount := verify(ctx, output, copies, r.GetAllowPartial())
-	complete := verified && !r.GetAllowPartial() && !bestEffort
-	for _, c := range copies {
-		complete = complete && c.Status == "complete" || complete && c.Status == "empty"
-	}
-	doc["verification"], doc["verified"], doc["complete"], doc["partial"], doc["installed"] = checks, verified, complete, !complete, false
-	verdict, tone := "", sessions.ToneGood
-	switch {
-	case complete:
-		verdict = "Rescued the sessions into " + output + ", and the new database checks out.\n  The session database in use was not changed.\n" +
-			"  Read the report before you use the new database."
-	case r.GetAllowPartial() && verified && bestEffort:
-		verdict = fmt.Sprintf("Rescued what could be read into %s, and the new database checks out.\n  The table layout could not be read, so "+
-			"the rows were rebuilt from the raw pages with sqlite3 .recover.\n  It has %s and %s.\n  The session database in use was not changed.\n"+
-			"  The new database is incomplete. Read every skipped range and lost row in the report before you use it.", output,
-			strs.Count(int(sessionCount), "session"), strs.Count(int(messageCount), "message"))
-	case r.GetAllowPartial() && verified:
-		verdict = fmt.Sprintf("Rescued part of the sessions into %s, and the new database checks out.\n  It has %s and %s.\n  The session "+
-			"database in use was not changed.\n  The new database is incomplete. Read every skipped range and lost row in the report before you use it.",
-			output, strs.Count(int(sessionCount), "session"), strs.Count(int(messageCount), "message"))
-	default:
-		verdict, tone = "The new database did not pass every check.\n  Do not use it. Read the report for the missing data or errors.", sessions.ToneBad
-	}
-	return finishReport(doc, report, progress, nil, told(verdict, tone), tone != sessions.ToneBad)
+	return before, nil
 }
 
-// One line of what a task found, in its tone
+// canonicalOutput reports whether output is the database file that the settings name, which every icebath of the settings folder opens:
+// the same folder, by identity where the system gives one, and the same name with case ignored
+func (s *store) canonicalOutput(output string) bool {
+	file, err := s.file()
+	if err != nil || !strings.EqualFold(filepath.Base(file), filepath.Base(output)) {
+		return false
+	}
+	a, b := filepath.Dir(output), fsx.Resolved(filepath.Dir(file))
+	if x, ok := sqlitex.IdentityAt(a); ok {
+		if y, ok := sqlitex.IdentityAt(b); ok {
+			return x == y
+		}
+	}
+	return a == b
+}
+
+// rescuePublish puts the finished database at staged in place at output. It never replaces a file: when output or a journal file of it
+// appeared while the rescue ran, the database stays at staged and the returned reason says why. The database file that the settings name
+// is put in place holding the first-open lock that every store takes before it first opens or makes the file. The error is a failure to
+// move the file
+func (s *store) rescuePublish(staged, output string) (string, error) {
+	for _, sidecar := range rescueSidecars[1:] {
+		if fsx.Lexists(staged + sidecar) {
+			return "", fmt.Errorf("SQLite left the journal file %s beside the new database, so it was not put in place", staged+sidecar)
+		}
+	}
+	place := func() (string, error) {
+		for _, sidecar := range rescueSidecars {
+			if fsx.Lexists(output + sidecar) {
+				return output + sidecar + " appeared while the rescue ran, and a rescue never overwrites a file", nil
+			}
+		}
+		// A link never replaces a file, and the caller removes the name the database was made under
+		err := os.Link(staged, output)
+		switch {
+		case err == nil:
+			return "", nil
+		case errors.Is(err, fs.ErrExist):
+			return output + " appeared while the rescue ran, and a rescue never overwrites a file", nil
+		}
+		// A file system without hard links takes a rename, after the check above
+		return "", os.Rename(staged, output)
+	}
+	if !s.canonicalOutput(output) {
+		return place()
+	}
+	why := "another icebath held the first open of " + output
+	err := sqlitex.FirstOpen(output, rescueReserve, func(locked bool) error {
+		if !locked {
+			return nil
+		}
+		var err error
+		why, err = place()
+		return err
+	})
+	return why, err
+}
+
+// toned is one line that a task reports, with its tone.
 type toned struct {
 	text string
 	tone sessions.Tone
 }
 
-// Lines of a verdict, the first in its tone and the ones under it as they are
+// told splits a verdict into lines. The first line takes the given tone and the lines under it take ToneSaid.
 func told(verdict string, tone sessions.Tone) []toned {
 	var out []toned
 	for i, line := range strings.Split(verdict, "\n") {
@@ -265,8 +664,8 @@ func told(verdict string, tone sessions.Tone) []toned {
 	return out
 }
 
-// What a look at the copy found: a line for each table and each warning, the verdict, and whether the sessions and messages can be rescued
-// whole
+// inspected returns the lines for an inspection, one per table and one per warning, then the verdict and whether every session and
+// message can be rescued in full.
 func inspected(inspection map[string]any) ([]toned, toned, bool) {
 	tables, _ := inspection["tables"].(map[string]tableReport)
 	var lines []toned
@@ -291,8 +690,8 @@ func inspected(inspection map[string]any) ([]toned, toned, bool) {
 		sessions.ToneBad}, false
 }
 
-// Tells what the task found, writes the report when it has a path, then tells the verdict. Fails with the verdict when the outcome is not
-// good
+// finishReport sends the detail lines to progress, writes doc as JSON to a new file at path when path is set, and then sends the verdict
+// lines. When good is false it returns the verdict lines as the error in place of sending them.
 func finishReport(doc map[string]any, path string, progress sessions.Progress, details, verdict []toned, good bool) error {
 	for _, line := range details {
 		progress(line.text, line.tone)
@@ -328,20 +727,26 @@ func finishReport(doc map[string]any, path string, progress sessions.Progress, d
 	return nil
 }
 
-// How readable each table of the copy is, and whether the canonical ones are whole
+// inspectCopy reports how readable each inventory table is in the copy at path, its journal mode, and whether the sessions and messages
+// tables can be read in full. A table is available when its columns can be read, and its rows are nil when they can't be counted
 func inspectCopy(ctx context.Context, path string) map[string]any {
 	tables := map[string]tableReport{}
 	var errs, warnings []string
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(1000)&_pragma=writable_schema(1)")
 	journal := ""
+	uri, err := sqlitex.URI(path, "_pragma=busy_timeout(1000)&_pragma=writable_schema(1)")
+	var db *sql.DB
+	if err == nil {
+		db, err = sql.Open("sqlite", uri)
+	}
 	if err == nil {
 		defer db.Close()
 		if err := db.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&journal); err != nil {
 			warnings = append(warnings, "journal mode: "+err.Error())
 		}
+		journal = strings.ToLower(journal)
 	}
 	for _, table := range inventory {
-		report := tableReport{}
+		report := tableReport{Columns: []string{}}
 		if err != nil {
 			report.Error = err.Error()
 			tables[table] = report
@@ -349,393 +754,29 @@ func inspectCopy(ctx context.Context, path string) map[string]any {
 		}
 		rows, columnsErr := db.QueryContext(ctx, `SELECT name FROM pragma_table_info(?)`, table)
 		if columnsErr == nil {
-			report.Columns, columnsErr = collect(rows)
+			var columns []string
+			if columns, columnsErr = collect(rows); columns != nil {
+				report.Columns = columns
+			}
 		}
-		if columnsErr != nil {
+		switch {
+		case columnsErr != nil:
 			report.Error = columnsErr.Error()
-		} else if len(report.Columns) > 0 {
+		case len(report.Columns) > 0:
+			report.Available = true
 			var count int64
-			if countErr := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM "`+table+`"`).Scan(&count); countErr != nil {
+			if countErr := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+sqlitex.Quote(table)).Scan(&count); countErr != nil {
 				report.Error = countErr.Error()
 			} else {
-				report.Rows, report.Available = &count, true
+				report.Rows = &count
 			}
 		}
 		tables[table] = report
 	}
 	for _, table := range []string{"sessions", "messages"} {
-		if !tables[table].Available {
+		if !tables[table].Available || tables[table].Rows == nil {
 			errs = append(errs, "required table "+table+" is not completely readable")
 		}
 	}
 	return map[string]any{"tables": tables, "errors": errs, "warnings": warnings, "journal_mode": journal, "recoverable": len(errs) == 0}
-}
-
-// Copies the rows of every canonical table of the source into a new database of the current schema, each chunk committed by itself; a
-// partial salvage copies around ranges of rows that can't be read
-func (s *store) copyCanonical(ctx context.Context, source, output string, chunk int, partial bool, progress sessions.Progress) (map[string]*copyReport, error) {
-	if err := secure(output, true); err != nil {
-		return nil, err
-	}
-	if err := registerFunctions(); err != nil {
-		return nil, err
-	}
-	out, err := sql.Open("sqlite", "file:"+output+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(0)")
-	if err != nil {
-		return nil, err
-	}
-	defer out.Close()
-	for _, ddl := range []string{schema, ftsSchema, trigramSchema, bigramSchema} {
-		if _, err := out.ExecContext(ctx, ddl); err != nil {
-			return nil, err
-		}
-	}
-	in, err := sql.Open("sqlite", "file:"+source+"?_pragma=busy_timeout(1000)&_pragma=writable_schema(1)")
-	if err != nil {
-		return nil, err
-	}
-	defer in.Close()
-	reports := map[string]*copyReport{}
-	for _, table := range canonical {
-		report := &copyReport{Status: "missing"}
-		reports[table] = report
-		rows, err := in.QueryContext(ctx, `SELECT name FROM pragma_table_info(?)`, table)
-		if err != nil {
-			report.Error = err.Error()
-			continue
-		}
-		have, err := collect(rows)
-		if err != nil || len(have) == 0 {
-			continue
-		}
-		rows, err = out.QueryContext(ctx, `SELECT name FROM pragma_table_info(?)`, table)
-		if err != nil {
-			return nil, err
-		}
-		want, err := collect(rows)
-		if err != nil {
-			return nil, err
-		}
-		var columns []string
-		for _, column := range want {
-			if slices.Contains(have, column) {
-				columns = append(columns, `"`+column+`"`)
-			}
-		}
-		in.QueryRowContext(ctx, `SELECT COUNT(*) FROM "`+table+`"`).Scan(&report.SourceRows)
-		list := strings.Join(columns, ", ")
-		where := ""
-		if table == "state_meta" {
-			where = " WHERE key NOT LIKE 'fts_%' AND key <> 'db_file_generation'"
-		}
-		insert := `INSERT OR IGNORE INTO "` + table + `" (` + list + `) VALUES (` + marks(len(columns)) + `)`
-		copyRange := func(query string, args ...any) (int64, error) {
-			rows, err := in.QueryContext(ctx, query, args...)
-			if err != nil {
-				return 0, err
-			}
-			defer rows.Close()
-			var copied int64
-			tx, err := out.BeginTx(ctx, nil)
-			if err != nil {
-				return 0, err
-			}
-			defer tx.Rollback()
-			for rows.Next() {
-				values := make([]any, len(columns))
-				pointers := make([]any, len(columns))
-				for i := range values {
-					pointers[i] = &values[i]
-				}
-				if err := rows.Scan(pointers...); err != nil {
-					return 0, err
-				}
-				result, err := tx.ExecContext(ctx, insert, values...)
-				if err != nil {
-					return 0, err
-				}
-				if n, _ := result.RowsAffected(); n == 0 {
-					report.Rejected++
-				}
-				copied++
-				if copied%int64(chunk) == 0 {
-					if err := tx.Commit(); err != nil {
-						return 0, err
-					}
-					if tx, err = out.BeginTx(ctx, nil); err != nil {
-						return 0, err
-					}
-				}
-			}
-			if err := rows.Err(); err != nil {
-				return copied, err
-			}
-			return copied, tx.Commit()
-		}
-		select_ := `SELECT ` + list + ` FROM "` + table + `"` + where
-		if !partial {
-			copied, err := copyRange(select_)
-			report.CopiedRows = copied
-			if err != nil {
-				report.Status, report.Error = "failed", err.Error()
-				return reports, fmt.Errorf("the table %s could not be copied: %w", table, err)
-			}
-		} else {
-			s.salvage(ctx, in, table, select_, where, copyRange, report)
-		}
-		switch {
-		case report.SourceRows == 0 && report.CopiedRows == 0:
-			report.Status = "empty"
-		case report.CopiedRows >= report.SourceRows && len(report.Skipped) == 0:
-			report.Status = "complete"
-		case report.CopiedRows > 0:
-			report.Status = "partial"
-		default:
-			report.Status = "failed"
-		}
-		progress(fmt.Sprintf("  %s: %s of %s rows", table, strs.Number(float64(report.CopiedRows)), strs.Number(float64(report.SourceRows))), sessions.ToneSaid)
-	}
-	return reports, nil
-}
-
-// Copies the table range by range of row ids, halving a range that fails until single rows are read or skipped
-func (s *store) salvage(ctx context.Context, in *sql.DB, table, query, where string, copyRange func(string, ...any) (int64, error), report *copyReport) {
-	var low, high sql.NullInt64
-	if err := in.QueryRowContext(ctx, `SELECT MIN(rowid), MAX(rowid) FROM "`+table+`"`).Scan(&low, &high); err != nil || !low.Valid {
-		if err != nil {
-			report.Error = err.Error()
-		}
-		return
-	}
-	connector := " WHERE "
-	if where != "" {
-		connector = " AND "
-	}
-	ranged := query + connector + "rowid BETWEEN ? AND ?"
-	queries := 0
-	var walk func(a, b int64)
-	walk = func(a, b int64) {
-		if a > b || queries >= salvageQueries {
-			return
-		}
-		queries++
-		copied, err := copyRange(ranged, a, b)
-		report.CopiedRows += copied
-		if err == nil {
-			return
-		}
-		if a == b {
-			report.Skipped = append(report.Skipped, skipped{Low: a, High: b, Error: err.Error()})
-			return
-		}
-		middle := a + (b-a)/2
-		walk(a, middle)
-		walk(middle+1, b)
-	}
-	walk(low.Int64, high.Int64)
-	if queries >= salvageQueries {
-		report.Skipped = append(report.Skipped, skipped{Low: low.Int64, High: high.Int64, Error: "range query budget exhausted"})
-	}
-}
-
-// Puts the recovered rows in order: rows of sessions that are gone given a stand-in session or dropped, links to missing rows cut, bad
-// times and settings mended, the search indexes rebuilt
-func finalize(ctx context.Context, output string, partial bool) (map[string]int64, error) {
-	if err := registerFunctions(); err != nil {
-		return nil, err
-	}
-	db, err := sql.Open("sqlite", "file:"+output+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(0)")
-	if err != nil {
-		return nil, err
-	}
-	defer db.Close()
-	counts := map[string]int64{}
-	run := func(key, query string, args ...any) error {
-		result, err := db.ExecContext(ctx, query, args...)
-		if err != nil {
-			return err
-		}
-		n, _ := result.RowsAffected()
-		counts[key] += n
-		return nil
-	}
-	if partial {
-		rows, err := db.QueryContext(ctx, `SELECT session_id, MIN(timestamp), COUNT(*) FROM messages WHERE session_id NOT IN (SELECT id FROM sessions) GROUP BY session_id`)
-		if err != nil {
-			return nil, err
-		}
-		type orphan struct {
-			id    string
-			start float64
-			count int64
-		}
-		var orphans []orphan
-		for rows.Next() {
-			var o orphan
-			var start sql.NullFloat64
-			if err := rows.Scan(&o.id, &start, &o.count); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			o.start = start.Float64
-			orphans = append(orphans, o)
-		}
-		rows.Close()
-		for i, o := range orphans {
-			if err := run("placeholder_sessions", `INSERT INTO sessions (id, profile, source, started_at, title, title_source) VALUES (?, 'default', 'recovered', ?, ?, 'user')`,
-				o.id, o.start, fmt.Sprintf("[recovered %d] session metadata was unreadable", i+1)); err != nil {
-				return nil, err
-			}
-		}
-		for key, query := range map[string]string{
-			"dangling_parents": `UPDATE sessions SET parent_session_id = NULL WHERE parent_session_id IS NOT NULL AND parent_session_id NOT IN (SELECT id FROM sessions)`,
-			"dangling_prompts": `UPDATE sessions SET system_prompt_hash = NULL WHERE system_prompt_hash IS NOT NULL AND system_prompt_hash NOT IN (SELECT hash FROM system_prompts)`,
-			"orphan_usage":     `DELETE FROM session_model_usage WHERE session_id NOT IN (SELECT id FROM sessions)`,
-		} {
-			if err := run(key, query); err != nil {
-				return nil, err
-			}
-		}
-	}
-	for key, query := range map[string]string{
-		"unreferenced_prompts": `DELETE FROM system_prompts WHERE hash NOT IN (SELECT system_prompt_hash FROM sessions WHERE system_prompt_hash IS NOT NULL)`,
-		"invalid_model_config": `UPDATE sessions SET model_config = '{}' WHERE model_config IS NOT NULL AND json_valid(model_config) = 0`,
-		"started_out_of_range": `UPDATE sessions SET started_at = COALESCE((SELECT MIN(timestamp) FROM messages m WHERE m.session_id = sessions.id
-			AND m.timestamp BETWEEN 0 AND 4200000000), strftime('%s', 'now')) WHERE started_at NOT BETWEEN 0 AND 4200000000`,
-		"ended_out_of_range":    `UPDATE sessions SET ended_at = NULL WHERE ended_at IS NOT NULL AND ended_at NOT BETWEEN 0 AND 4200000000`,
-		"activity_out_of_range": `UPDATE sessions SET last_activity_at = NULL WHERE last_activity_at IS NOT NULL AND last_activity_at NOT BETWEEN 0 AND 4200000000`,
-		"owners":                `UPDATE sessions SET owner = '', owner_since = NULL WHERE owner <> ''`,
-		"conversations":         `UPDATE sessions SET conversation_id = id WHERE conversation_id = '' OR conversation_id NOT IN (SELECT id FROM sessions)`,
-	} {
-		if err := run(key, query); err != nil {
-			return nil, err
-		}
-	}
-	// Messages whose times are mended change their sessions, so those move their last activity as a change of their messages does. After
-	// the last activity out of range is cleared, which the move would otherwise keep
-	if _, err := db.ExecContext(ctx, `UPDATE sessions SET last_activity_at = MAX(COALESCE(last_activity_at, 0), ?) WHERE id IN
-		(SELECT session_id FROM messages WHERE timestamp NOT BETWEEN 0 AND 4200000000)`, now()); err != nil {
-		return nil, err
-	}
-	if err := run("messages_out_of_range", `UPDATE messages SET timestamp = (SELECT started_at FROM sessions s WHERE s.id = messages.session_id)
-		WHERE timestamp NOT BETWEEN 0 AND 4200000000`); err != nil {
-		return nil, err
-	}
-	for _, statement := range []string{`INSERT INTO messages_fts(messages_fts) VALUES ('rebuild')`, `INSERT INTO messages_fts_trigram(messages_fts_trigram) VALUES ('rebuild')`,
-		`INSERT INTO messages_fts_cjk(messages_fts_cjk) VALUES ('rebuild')`,
-		`UPDATE sessions SET message_count = (SELECT COUNT(*) FROM messages m WHERE m.session_id = sessions.id AND m.active = 1)`, recountStored} {
-		if _, err := db.ExecContext(ctx, statement); err != nil {
-			return nil, err
-		}
-	}
-	return counts, nil
-}
-
-// Checks the recovered database: it opens and works, its integrity and keys hold, its indexes answer, and it holds every row copied
-func verify(ctx context.Context, output string, copies map[string]*copyReport, partial bool) (bool, map[string]any, int64, int64) {
-	checks := map[string]any{}
-	healthy, why := probe(ctx, output)
-	checks["health"] = map[string]any{"healthy": healthy, "reason": why}
-	ok := healthy
-	db, err := sql.Open("sqlite", "file:"+output+"?mode=ro")
-	if err != nil {
-		checks["open"] = err.Error()
-		return false, checks, 0, 0
-	}
-	defer db.Close()
-	rows, err := db.QueryContext(ctx, "PRAGMA foreign_key_check")
-	if err == nil {
-		var problems int
-		for rows.Next() {
-			problems++
-		}
-		rows.Close()
-		checks["foreign_key_violations"] = problems
-		ok = ok && problems == 0
-	}
-	var one int
-	ftsErr := db.QueryRowContext(ctx, `SELECT 1 FROM messages_fts WHERE messages_fts MATCH 'icebath' LIMIT 1`).Scan(&one)
-	checks["fts_probe"] = ftsErr == nil || errors.Is(ftsErr, sql.ErrNoRows)
-	ok = ok && checks["fts_probe"] == true
-	var sessionCount, messageCount int64
-	db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions`).Scan(&sessionCount)
-	db.QueryRowContext(ctx, `SELECT COUNT(*) FROM messages`).Scan(&messageCount)
-	losses := []string{}
-	for table, c := range copies {
-		if c.Status == "partial" || c.Status == "failed" {
-			losses = append(losses, table)
-		}
-	}
-	slices.Sort(losses)
-	checks["loss_detected"] = len(losses) > 0
-	checks["tables_with_loss"] = losses
-	if !partial {
-		ok = ok && len(losses) == 0
-	}
-	return ok, checks, sessionCount, messageCount
-}
-
-// Rebuilds the rows of a copy whose schema can't be read from its raw pages with the sqlite3 command line's .recover, into a database whose
-// tables keep their names
-func lostAndFound(ctx context.Context, snapshot, work string) (string, map[string]any, error) {
-	cli, err := exec.LookPath("sqlite3")
-	if err != nil {
-		return "", nil, errors.New("The session and message table layout can't be read, so a rescue from the raw pages needs the sqlite3 " +
-			"command, version 3.29 or later, on PATH. Install it, then rescue again.")
-	}
-	salvaged := filepath.Join(work, "lost_and_found.db")
-	notes := map[string]any{"best_effort": true}
-	run := func(args ...string) error {
-		dump := proc.Helper(ctx, nil, append([]string{cli, "-readonly", snapshot}, args...)...)
-		var script, stderr bytes.Buffer
-		dump.Stdout, dump.Stderr = &script, &stderr
-		if err := dump.Run(); err != nil {
-			return fmt.Errorf("%v: %s", err, strings.TrimSpace(stderr.String()))
-		}
-		load := proc.Helper(ctx, nil, cli, salvaged)
-		stderr.Reset()
-		load.Stdin, load.Stderr = &script, &stderr
-		if err := load.Run(); err != nil {
-			return fmt.Errorf("%v: %s", err, strings.TrimSpace(stderr.String()))
-		}
-		return nil
-	}
-	if err := run(".recover --ignore-freelist"); err != nil {
-		os.Remove(salvaged)
-		if err := run(".recover"); err != nil {
-			if !strings.Contains(err.Error(), "not a database") {
-				return "", nil, fmt.Errorf("the rescue from the raw pages failed: %w", err)
-			}
-			if err := zeroHeader(snapshot); err != nil {
-				return "", nil, err
-			}
-			notes["header_zeroed"] = true
-			os.Remove(salvaged)
-			if err := run(".recover"); err != nil {
-				return "", nil, fmt.Errorf("the rescue from the raw pages failed: %w", err)
-			}
-		}
-	}
-	db, err := sql.Open("sqlite", "file:"+salvaged+"?mode=ro")
-	if err == nil {
-		var unmapped int64
-		db.QueryRowContext(ctx, `SELECT COUNT(*) FROM lost_and_found`).Scan(&unmapped)
-		db.Close()
-		notes["unmapped_rows"] = unmapped
-	}
-	return salvaged, notes, nil
-}
-
-// Clears the first hundred bytes of a copy, so .recover reads its pages past a header it can't parse
-func zeroHeader(path string) error {
-	f, err := os.OpenFile(path, os.O_WRONLY, 0)
-	if errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	_, err = f.WriteAt(make([]byte, 100), 0)
-	return err
 }

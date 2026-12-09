@@ -20,6 +20,11 @@ const (
 	StopUnattended = "unattended"
 	// It was cancelled by what started it, for no cause it named
 	StopCancelled = "cancelled"
+	// Another icebath took the conversation over, or the lease that keeps the conversation to this icebath could not be kept, so the reply
+	// stopped to keep the conversation whole, as upstream's session turn lease loss stops a turn
+	StopLeaseLost = "session_turn_lease_lost"
+	// It made no progress for as long as the session's settings allow, so the liveness watchdog stopped it and let its lease go
+	StopStalled = "turn_liveness_watchdog"
 )
 
 // Words of each cause, as a user reads why the reply stopped
@@ -33,6 +38,8 @@ var stopReasons = map[string]string{
 	StopRunCancelled: "The run that asked for the reply was cancelled",
 	StopUnattended:   "The agent asked something nobody was there to answer",
 	StopCancelled:    "The reply was cancelled",
+	StopLeaseLost:    "The reply lost the lease that keeps its conversation to this icebath",
+	StopStalled:      "The reply made no progress for too long",
 }
 
 // Why a reply stopped, in words, for the cause it stopped for. The cause itself for one icebath does not know

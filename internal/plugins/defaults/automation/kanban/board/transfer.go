@@ -158,7 +158,11 @@ func writeJSON(path string, value any) error {
 // Takes out of the copy of a board at the path what belongs to this computer and counts its rows, leaving the copy one file. What is
 // taken out is overwritten as it goes and the file is written again whole after, so none of it is left in the pages of the copy
 func scrubCopy(ctx context.Context, path string) (map[string]int, error) {
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=secure_delete(1)")
+	uri, err := sqlitex.URI(path, "_pragma=secure_delete(1)")
+	if err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", uri)
 	if err != nil {
 		return nil, err
 	}
@@ -556,7 +560,11 @@ func vetCopy(ctx context.Context, path string) error {
 	if kind, _, err := sqlitex.Damaged(path); err != nil || kind != "" {
 		return errors.New("The kanban.db the archive holds is damaged, so the board was not imported.")
 	}
-	db, err := sql.Open("sqlite", "file:"+path)
+	uri, err := sqlitex.URI(path, "")
+	if err != nil {
+		return err
+	}
+	db, err := sql.Open("sqlite", uri)
 	if err != nil {
 		return err
 	}

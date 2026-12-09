@@ -18,7 +18,7 @@ func (s *Scope) quarantined(skillMD string) bool {
 		return false
 	}
 	dir := filepath.Dir(skillMD)
-	verdict, err := scanner.Scan(context.Background(), s.Config, dir, projectSource)
+	verdict, err := scanner.Scan(context.Background(), s.Config, ScanRequest{Dir: dir, Source: projectSource, Skill: true})
 	switch {
 	case err != nil:
 		if s.registry.first("scan failed\x00" + dir) {

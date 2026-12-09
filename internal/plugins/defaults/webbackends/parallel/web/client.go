@@ -22,6 +22,7 @@ import (
 	"golang.org/x/net/http/httpguts"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/mcp"
 	parallelconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/parallel/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/web"
@@ -43,8 +44,10 @@ const (
 // errStalled is the error for an answer with a body that stopped arriving for longer than the idle limit.
 var errStalled = errors.New("the answer stopped arriving")
 
-// client returns a client with Parallel's SDK limits on the settings' profile proxy and authorities. A redirect to another host drops the
-// key. Its transport is shared by every profile with the same transport, so connections are reused.
+// client returns a client with Parallel's SDK limits on the settings' profile proxy and authorities. It is web.Configured on that
+// transport, so it follows up to 10 redirects, web.Redirected keeps the key, the extra headers and the body on the first URL's origin,
+// and a redirect to another origin passes the web checks for private addresses. Its transport is shared by every profile with the same
+// transport, so connections are reused.
 func (b backends) client(cfg *config.Config) *http.Client {
 	base := httpx.Transport(cfg.Getenv)
 	transport, ok := b.transports.Load(base)
@@ -58,18 +61,7 @@ func (b backends) client(cfg *config.Config) *http.Client {
 		tuned.ForceAttemptHTTP2 = true
 		transport, _ = b.transports.LoadOrStore(base, tuned)
 	}
-	return &http.Client{
-		Transport: transport.(*http.Transport),
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 10 {
-				return errors.New("stopped after 10 redirects")
-			}
-			if req.URL.Host != via[0].URL.Host {
-				req.Header.Del("x-api-key")
-			}
-			return nil
-		},
-	}
+	return web.Configured(cfg, transport.(*http.Transport))
 }
 
 // post returns the API's JSON answer to a call, with the SDK's retries: a connection failure or a retryable status is tried twice more,
@@ -174,7 +166,8 @@ func endpoint(base, path string) string {
 	return u.JoinPath(path).String()
 }
 
-// headers returns an attempt's headers: the SDK headers, the key, the extra headers, then the beta, the earlier try count and the read limit.
+// headers returns an attempt's headers: the SDK headers, the key, the extra headers, then the beta, the earlier try count and the read
+// limit.
 func headers(token string, custom http.Header, async bool, retry int) http.Header {
 	h := http.Header{}
 	h.Set("Accept", "application/json")
@@ -276,8 +269,9 @@ func retryable(response *web.Response) bool {
 	return httpx.Retried(response.Status, response.Header)
 }
 
-// refused returns the failure for a status that is not retried: the status, then a JSON body unchanged, or a JSON string's text. Any
-// other body is returned without the status. An empty body returns only the status.
+// refused returns the failure for a status that is not retried: the status, then a JSON body, or a JSON string's text. Any other body is
+// returned without the status. An empty body returns only the status. What Parallel sent reaches the model and the user, so it goes on
+// one line, cut to 300 characters and with every credential and hidden character masked (mcp.BodyHead)
 func refused(response *web.Response) error {
 	text := strings.TrimSpace(response.Text())
 	var value any
@@ -285,10 +279,10 @@ func refused(response *web.Response) error {
 		if s, ok := value.(string); ok {
 			text = s
 		}
-		return fmt.Errorf("Error code: %d - %s", response.Status, text)
+		return fmt.Errorf("Error code: %d - %s", response.Status, mcp.BodyHead(text))
 	}
 	if text != "" {
-		return errors.New(text)
+		return errors.New(mcp.BodyHead(text))
 	}
 	return fmt.Errorf("Error code: %d", response.Status)
 }

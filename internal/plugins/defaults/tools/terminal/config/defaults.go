@@ -7,7 +7,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
-	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 func Register(cfg *config.Config) {
@@ -37,7 +37,7 @@ func Register(cfg *config.Config) {
 		Settings: []config.Setting{
 			{Key: Shell, Title: "Shell", About: "Shell for terminal windows.", Help: "Enter the shell command and arguments.",
 				Default: "", Empty: true, Picks: PickShell},
-			{Key: Scrollback, Title: "Scrollback", About: "Lines of terminal history to retain.", Default: cards.DefaultScrollback,
+			{Key: Scrollback, Title: "Scrollback", About: "Lines of terminal history to retain.", Default: term.DefaultScrollback,
 				Counts: "lines", Least: config.Num(0)},
 		},
 	}})

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,7 +22,7 @@ import (
 	verifytools "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/verify/tools"
 	verifyv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/verify/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/verify/v1/verifyv1connect"
-	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/rpcerr"
 )
 
 type commands struct{}
@@ -59,8 +60,8 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 				return err
 			}
 			request.Folder, request.Port = folder, int32(port)
-			// A run in a session's command is evidence for that session, on the profile it runs on unless the window of this command is on
-			// another
+			// A run inside a session's command is evidence for that session and runs on its profile, unless this command's window is on
+			// another profile
 			request.Profile = client.WindowOf(cmd.Context()).Profile()
 			if id, of := os.Getenv("ICEBATH_SESSION_ID"), os.Getenv("ICEBATH_SESSION_PROFILE"); id != "" && (request.Profile == "" || request.Profile == of) {
 				request.SessionId, request.Profile = id, cmp.Or(request.Profile, of)
@@ -80,17 +81,18 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	return []*cobra.Command{cmd}
 }
 
-// Runs verify through the service, saying what it does on standard error as it goes and the report at the end. The exit status 1 when a
-// step failed, 2 when the folder is none
+// Runs verify through the service. Unless the output is JSON, each status goes to standard error while verify works, and the report goes
+// to standard output at the end. The exit status is 1 when a step failed
 func run(cmd *cobra.Command, service verifyv1connect.VerifyServiceClient, request *verifyv1.RunRequest, asJSON bool) error {
+	ctx := cmd.Context()
 	out, errs := cmd.OutOrStdout(), cmd.ErrOrStderr()
-	stream, err := service.Run(cmd.Context(), request)
+	stream, err := service.Run(ctx, request)
 	if err != nil {
-		return failed(errs, out, request, err, asJSON)
+		return failed(ctx, errs, out, request, err, asJSON)
 	}
 	defer stream.Close()
 	var report *verifyv1.Report
-	outcome := tui.Stream(stream.Receive, func(event *verifyv1.RunEvent, _ *tui.Outcome) {
+	err = cli.Each(stream.Receive, func(event *verifyv1.RunEvent) error {
 		switch kind := event.GetKind().(type) {
 		case *verifyv1.RunEvent_Status:
 			if !asJSON {
@@ -99,10 +101,11 @@ func run(cmd *cobra.Command, service verifyv1connect.VerifyServiceClient, reques
 		case *verifyv1.RunEvent_Report:
 			report = kind.Report
 		}
+		return nil
 	})
 	switch {
-	case outcome.Err != nil:
-		return failed(errs, out, request, outcome.Err, asJSON)
+	case err != nil:
+		return failed(ctx, errs, out, request, err, asJSON)
 	case report == nil:
 		return errors.New("The server ended verify without saying how it went.")
 	case asJSON:
@@ -118,33 +121,34 @@ func run(cmd *cobra.Command, service verifyv1connect.VerifyServiceClient, reques
 	return nil
 }
 
-// Says why verify could not run: a folder that is none ends with the exit status 2, one holding no project as JSON when asked
-func failed(errs, out io.Writer, request *verifyv1.RunRequest, err error, asJSON bool) error {
+// Says on standard error why verify could not run. A path that is not a folder or an unknown step ends with exit status 2, and any other
+// failure with 1. With --json, a folder without a project is reported as JSON on standard output instead
+func failed(ctx context.Context, errs, out io.Writer, request *verifyv1.RunRequest, err error, asJSON bool) error {
 	switch connect.CodeOf(err) {
 	case connect.CodeInvalidArgument:
-		fmt.Fprintln(errs, "✗ "+tui.Reason(err))
+		fmt.Fprintln(errs, "✗ "+rpcerr.Reason(ctx, err))
 		return cli.Exit(2)
 	case connect.CodeFailedPrecondition:
 		if asJSON {
 			emit(out, map[string]any{"ok": false, "error": "no-recipe", "root": request.GetFolder()})
 		} else {
-			fmt.Fprintln(errs, "✗ "+tui.Reason(err))
+			fmt.Fprintln(errs, "✗ "+rpcerr.Reason(ctx, err))
 		}
 		return cli.Exit(1)
 	}
-	fmt.Fprintln(errs, "✗ "+tui.Reason(err))
+	fmt.Fprintln(errs, "✗ "+rpcerr.Reason(ctx, err))
 	return cli.Exit(1)
 }
 
-// Writes the value as JSON on one line, its text left unescaped
+// Writes the value as JSON on one line, without escaping HTML characters
 func emit(w io.Writer, value any) {
 	encoder := json.NewEncoder(w)
 	encoder.SetEscapeHTML(false)
 	encoder.Encode(value)
 }
 
-// The report as JSON, with the folder of the project as the tool and a folder holding none say it: the recipe and where it came from for
-// a run that only worked it out, otherwise how every step went
+// The report as JSON. The project folder is under root, the same key that the verify tool and the JSON for a folder without a project use.
+// A run that only worked out the recipe gives the recipe and where it came from, and any other run gives how every step went
 func document(report *verifyv1.Report, detectOnly bool) any {
 	r := report.GetRecipe()
 	source := "detected"
@@ -152,7 +156,7 @@ func document(report *verifyv1.Report, detectOnly bool) any {
 		source = "manifest"
 	}
 	if detectOnly {
-		// The recipe as its manifest keeps it
+		// The recipe in the same form as the manifest file
 		shown := &recipes.Recipe{Name: r.GetName(), Kind: r.GetKind(), Bootstrap: r.GetBootstrap(), Build: r.GetBuild(), Test: r.GetTest(),
 			Start: r.GetStart(), Port: int(r.GetPort()), ReadinessPath: r.GetReadinessPath(), Evidence: r.GetEvidence()}
 		return struct {
@@ -162,7 +166,7 @@ func document(report *verifyv1.Report, detectOnly bool) any {
 			Recipe *recipes.Recipe `json:"recipe"`
 		}{report.GetRoot(), source, r.GetSaved(), shown}
 	}
-	// The phases and the readiness as the pass itself writes them, so both ways of running one say it alike
+	// The phases and the readiness in the recipes types, so a run from this command gives the same JSON as a run from the agent
 	phases := []*recipes.PhaseResult{}
 	for _, p := range report.GetPhases() {
 		phase := &recipes.PhaseResult{Phase: p.GetPhase(), Command: p.GetCommand(), Duration: p.GetSeconds(), Tail: p.GetTail(), TimedOut: p.GetTimedOut()}
@@ -191,7 +195,7 @@ func document(report *verifyv1.Report, detectOnly bool) any {
 	}{report.GetRoot(), r.GetName(), report.GetOk(), phases, ready, source, r.GetSaved()}
 }
 
-// The recipe step by step, the folder of its project, the file it was saved to and what the detection found
+// Prints the recipe: its name and project folder, where it was saved, each step, the port and readiness path, and what the detection found
 func recipe(w io.Writer, report *verifyv1.Report) {
 	r := report.GetRecipe()
 	fmt.Fprintf(w, "%s.\n", verifytools.Described(r.GetName(), report.GetRoot(), r.GetManifest()))
@@ -228,7 +232,8 @@ func recipe(w io.Writer, report *verifyv1.Report) {
 	}
 }
 
-// The table of steps, the readiness line, the verdict and the end of the output of what failed
+// Prints the project and where its recipe was saved, a row for each step, whether the app answered, the verdict, and the last lines that
+// each failed step or the app printed
 func text(w io.Writer, report *verifyv1.Report) {
 	r := report.GetRecipe()
 	fmt.Fprintf(w, "%s.\n", verifytools.Described(r.GetName(), report.GetRoot(), r.GetManifest()))

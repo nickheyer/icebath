@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -22,29 +23,30 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
+	"github.com/nickheyer/icebath/v2/pkg/stylefile"
 )
 
-// How long an inspected source waits for the user's answer before it is let go, and how long what a review staged or an install moved
-// aside may stay in the profile's cache before it is let go of whatever left it there, such as an icebath that ended as it installed
+// How long an inspected source waits for the user's answer before icebath drops it, and how long files that a review staged or an install
+// moved aside may stay in the profile's cache before icebath deletes them, in case the icebath that left them there ended during an install
 const (
 	reviewLife = 30 * time.Minute
 	leftLife   = 24 * time.Hour
 )
 
-// Owner and repository of a GitHub shorthand, such as nickheyer/clock-widget
+// A GitHub shorthand, owner/repository, such as nickheyer/clock-widget
 var shorthand = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 
-// What an inspected source holds, shown before it is installed
+// Review describes an inspected source, shown to the user before it is installed
 type Review struct {
 	Token    string
 	Manifest *Manifest
 	Record   Record
-	// Entry of the catalog it is, nil for an address
+	// The catalog entry the source comes from. Nil when the source is an address
 	Entry *Entry
-	// Extension of the profile it replaces, nil for a new one
+	// The extension in the profile that it replaces. Nil when it is a new extension
 	Replaces *Extension
-	// What the scan found, empty when the scan was off or found nothing. Whether it found something dangerous, and something to look at
+	// The scan report, empty when the scan was off or found nothing. Dangerous and Caution say whether the scan found something dangerous
+	// or something to look at
 	Report    string
 	Dangerous bool
 	Caution   bool
@@ -53,7 +55,7 @@ type Review struct {
 	Widened bool
 	// Variables it needs that the profile has not set
 	Missing []EnvSpec
-	// What the user is told, such as the known issues of a catalog entry
+	// Notes for the user, such as known issues with a catalog entry
 	Notes []string
 	// Built from its Go source as it installs, its entry missing from the source
 	Builds bool
@@ -67,9 +69,9 @@ type review struct {
 	expires time.Time
 }
 
-// Inspects a source without installing it: a catalog entry by name, a GitHub owner/repo, a git address, or a folder of this computer, a
-// repository's folder after # and a ref after @. What it holds stays staged in the profile's cache until it is installed or the review
-// runs out
+// Inspect looks at a source without installing it: a catalog entry by name, a GitHub owner/repo, a git address, or a folder on this
+// computer, with a folder in the repository after # and a ref after @. The files stay staged in the profile's cache until they are
+// installed or the review runs out
 func (h *Extensions) Inspect(ctx context.Context, cfg *config.Config, source, ref string) (*Review, error) {
 	defer h.working(cfg.Profile())()
 	h.expire(cfg)
@@ -95,7 +97,7 @@ func (h *Extensions) Inspect(ctx context.Context, cfg *config.Config, source, re
 	return &r.Review, nil
 }
 
-// Puts the files of the source in the staging folder and says where they came from
+// stage copies the source files into the staging folder and records where they came from
 func (h *Extensions) stage(ctx context.Context, cfg *config.Config, r *review, source, ref string, entries []Entry) error {
 	if at := slices.IndexFunc(entries, func(e Entry) bool { return e.Name == source }); at >= 0 {
 		entry := entries[at]
@@ -120,7 +122,7 @@ func (h *Extensions) stage(ctx context.Context, cfg *config.Config, r *review, s
 		return copyFolder(folder, r.staged)
 	}
 	address, subdir, _ := strings.Cut(source, "#")
-	// A ref after the last @, that of an ssh user such as git@ left alone
+	// A ref follows the last @, except the @ that ends an ssh user such as git@
 	if at := strings.LastIndex(address, "@"); at > 0 && !strings.Contains(address[at:], "/") &&
 		(at != strings.Index(address, "@") || !strings.HasPrefix(address, "git@") && !strings.HasPrefix(address, "ssh://")) {
 		address, ref = address[:at], cmp.Or(ref, address[at+1:])
@@ -142,7 +144,8 @@ func (h *Extensions) stage(ctx context.Context, cfg *config.Config, r *review, s
 	return h.clone(ctx, cfg, r, address, ref, "", subdir)
 }
 
-// Folder of this computer a source names whole, absolute or under ~, false for one that names none
+// localFolder gives the folder a source points to when the source is an absolute path or a path under ~ on this computer. False for any
+// other source
 func localFolder(source string) (string, bool) {
 	expanded := fsx.ExpandHome(source)
 	if expanded == source && !filepath.IsAbs(source) {
@@ -199,14 +202,15 @@ func (h *Extensions) clone(ctx context.Context, cfg *config.Config, r *review, a
 	return copyFolder(root, r.staged)
 }
 
-// Registrant that reads what the folder of an extension brings for it as the extension is inspected to be installed or updated, such as
-// its language packs: a folder whose part for it can't be used is refused with the error, in words a user reads. The lines it answers say
-// what the extension brings for it, shown before it is installed
+// Examiner is a registrant that reads what an extension folder brings for it, such as language packs, when the extension is inspected
+// before an install or an update. An error refuses the folder and is worded for the user. The lines Examine returns say what the
+// extension brings for the registrant, and the review shows them before the install
 type Examiner interface {
 	Examine(cfg *config.Config, manifest *Manifest, dir string) ([]string, error)
 }
 
-// What every registrant that examines extensions says of the folder, in the order they were registered. The first error refuses it
+// Examine collects the lines every examining registrant gives for the folder, in the order they were registered. The first error refuses
+// the folder
 func (r *Registry) Examine(cfg *config.Config, manifest *Manifest, dir string) ([]string, error) {
 	var out []string
 	for _, registrant := range r.registrants {
@@ -223,8 +227,8 @@ func (r *Registry) Examine(cfg *config.Config, manifest *Manifest, dir string) (
 	return out, nil
 }
 
-// Reads what was staged: its manifest, the extension it replaces, its styles, what the registrants that examine extensions say of it, its
-// scan, what it may do and the variables it lacks
+// examine reads what was staged: the manifest, the extension it replaces, the styles, the lines from registrants that examine extensions,
+// the scan, what it may do and the variables it lacks
 func (h *Extensions) examine(ctx context.Context, cfg *config.Config, r *review, removed []Removed) error {
 	manifest, err := ReadManifest(r.staged)
 	if err != nil {
@@ -232,7 +236,7 @@ func (h *Extensions) examine(ctx context.Context, cfg *config.Config, r *review,
 	}
 	r.Manifest = manifest
 	if r.Entry != nil && manifest.Name != r.Entry.Name {
-		// Else an entry of the catalog could install in place of another extension of the profile, a default one without asking
+		// Without this check, a catalog entry could replace another extension in the profile, even a default extension, without asking
 		return fmt.Errorf("The catalog lists %s, but its manifest says %s, so it was not installed.", r.Entry.Name, manifest.Name)
 	}
 	if gone, ok := pulled(removed, manifest.Name, r.Record.URL); ok {
@@ -248,12 +252,8 @@ func (h *Extensions) examine(ctx context.Context, cfg *config.Config, r *review,
 		return fmt.Errorf("%s says it adds tools or hooks but has no code to run them.", manifest.Name)
 	}
 	for _, file := range manifest.Styles {
-		data, err := os.ReadFile(filepath.Join(r.staged, filepath.FromSlash(file)))
-		if err == nil {
-			_, err = theme.Parse(styleName(file), data)
-		}
-		if err != nil {
-			return fmt.Errorf("The style %s in %s can't be used: %w", file, manifest.Name, err)
+		if _, err := readStyle(r.staged, file); err != nil {
+			return fmt.Errorf("The style %s in %s can't be used. %w", file, manifest.Name, err)
 		}
 	}
 	notes, err := h.Examine(cfg, manifest, r.staged)
@@ -304,9 +304,22 @@ func (h *Extensions) examine(ctx context.Context, cfg *config.Config, r *review,
 	return nil
 }
 
-// Installs what a review staged: built when it is Go source, moved into the extensions folder over the extension it replaces, its record
-// written, the variables given kept in the profile's keys file and the extension turned on. Something dangerous the scan found stops it
-// unless the user installs it anyway
+// readStyle reads a style file that an extension ships, by its path inside the extension folder, and checks it. When the file breaks the
+// format, the error is a *stylefile.Error
+func readStyle(dir, file string) (stylefile.File, error) {
+	data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(file)))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return stylefile.File{}, errors.New("The file is not in the extension folder.")
+	case err != nil:
+		return stylefile.File{}, fmt.Errorf("Couldn't read the file: %w", err)
+	}
+	return stylefile.Parse(styleName(file), data)
+}
+
+// Install moves what a review staged into the extensions folder, over the extension it replaces. It builds Go source first, writes the
+// record, saves the given variables in the profile's keys file and turns the extension on. Something dangerous that the scan found stops
+// the install unless the user installs it anyway
 func (h *Extensions) Install(ctx context.Context, cfg *config.Config, token string, values map[string]string, anyway bool) (*Extension, error) {
 	defer h.working(cfg.Profile())()
 	// The update loop counts what is installed, so it looks again
@@ -419,7 +432,8 @@ func (h *Extensions) build(ctx context.Context, cfg *config.Config, dir string, 
 	return nil
 }
 
-// Takes the review of the token out of those waiting, nil when it is not there for the profile
+// take removes the review with the token from the waiting reviews and returns it. Nil when no review with that token waits for the
+// profile
 func (h *Extensions) take(cfg *config.Config, token string) *review {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -431,14 +445,15 @@ func (h *Extensions) take(cfg *config.Config, token string) *review {
 	return r
 }
 
-// Lets go of a review of the profile the user turned down
+// Cancel drops a review the user turned down and deletes the files it staged
 func (h *Extensions) Cancel(cfg *config.Config, token string) {
 	if r := h.take(cfg, token); r != nil {
 		os.RemoveAll(r.staged)
 	}
 }
 
-// Lets go of the reviews that ran out, and of what the profile's cache kept of reviews and replaced extensions long past any install
+// expire drops the reviews that ran out, and deletes staged reviews and replaced extensions that stayed in the profile's cache long past
+// any install
 func (h *Extensions) expire(cfg *config.Config) {
 	h.mu.Lock()
 	var gone []*review
@@ -463,7 +478,8 @@ func (h *Extensions) expire(cfg *config.Config) {
 	}
 }
 
-// Lets go of the reviews of a profile, before its folder moves or once it is deleted
+// drop forgets every review in a profile and deletes the files they staged, before the profile folder moves or once the profile is
+// deleted
 func (h *Extensions) drop(profile string) {
 	h.mu.Lock()
 	var gone []*review
@@ -479,8 +495,8 @@ func (h *Extensions) drop(profile string) {
 	}
 }
 
-// Whether the files of an installed extension are those it was installed with, a program it built from source aside. Why not when they are
-// not
+// Check says whether an installed extension still has the same files as at its install, not counting a program it built from source.
+// When the files differ, the text says why
 func (h *Extensions) Check(cfg *config.Config, name string) (bool, string, error) {
 	e, ok := h.Extension(cfg, name)
 	if !ok {
@@ -499,7 +515,8 @@ func (h *Extensions) Check(cfg *config.Config, name string) (bool, string, error
 	return true, "", nil
 }
 
-// Whether the entry of an extension's program was built as it installed, so the digest taken of its source no longer holds
+// builtHere says whether the install built the program entry from Go source. The digest in the record then matches the folder with the
+// entry left out
 func builtHere(e *Extension) bool {
 	if e.Manifest == nil || !e.Manifest.Code() || !fsx.IsFile(filepath.Join(e.Dir, "go.mod")) {
 		return false
@@ -508,8 +525,8 @@ func builtHere(e *Extension) bool {
 	return err == nil && without == e.Record.Digest
 }
 
-// Removes an extension of the profile: its code stopped, whether it loads forgotten and its folder deleted. Its data folder and settings
-// too when purge is set
+// Remove takes an extension out of the profile: it stops the code, forgets whether the extension loads and deletes the folder. With purge
+// set, it deletes the data folder and the settings too
 func (h *Extensions) Remove(cfg *config.Config, name string, purge bool) error {
 	defer h.rouse()
 	if _, ok := h.Extension(cfg, name); !ok {

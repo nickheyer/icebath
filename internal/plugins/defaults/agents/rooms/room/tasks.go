@@ -101,10 +101,13 @@ type Work struct {
 	Seen int64 `json:"seen"`
 	// Files of the messages it is handed
 	Files []Bound `json:"files,omitempty"`
+	// The task is the routing task of the lead of the room, which picks who takes a message that names nobody: its reply at the first place
+	// of the first round, read through the event before the message and handed nothing but the message
+	Routing bool `json:"routing,omitempty"`
 }
 
 // Refusal of work that is not what a task may carry: who answers what, a prompt within its size, the messages handed in the order of the
-// log, and files as a task hands them
+// log, files as a task hands them, and a routing task the way the plan makes it
 func (w Work) check() error {
 	if err := exact(w.Member, "member id"); err != nil {
 		return err
@@ -119,7 +122,11 @@ func (w Work) check() error {
 		return refuse(causeInvalid, "A task needs its target message and its member's last read event.")
 	case w.Index < 0 || w.Index >= MaxMembers || w.Round < 0:
 		return refuse(causeInvalid, "A reply has a place in its round and a round, both counted from 0.")
-	case len(w.Input.Seqs) < 1 || len(w.Input.Seqs) > MaxInputEvents:
+	case w.Routing && (w.Index != 0 || w.Round != 0 || w.Seen < 1 || w.Seen != w.Source-1 || w.Input.Watermark != w.Seen ||
+		len(w.Input.Seqs) > 0 || len(w.Files) > 0):
+		return refuse(causeInvalid, "A routing task is the lead's first reply to a message, read through the event before it and handed "+
+			"nothing.")
+	case !w.Routing && (len(w.Input.Seqs) < 1 || len(w.Input.Seqs) > MaxInputEvents):
 		return refuse(causeInvalid, "A member gets between 1 and %d messages for a reply.", MaxInputEvents)
 	}
 	last := w.Input.Watermark
@@ -129,7 +136,8 @@ func (w Work) check() error {
 		}
 		last = seq
 	}
-	if w.Seen < last || w.Seen < w.Source {
+	// A routing task reads through the event before its message, so its outcome never moves its lead past the message it still answers
+	if w.Seen < last || w.Seen < w.Source && !w.Routing {
 		return refuse(causeInvalid, "After answering, a member's read position must cover its target message and its input messages.")
 	}
 	return checkBound(w.Files)
@@ -747,6 +755,29 @@ func (s *Store) DeferRunning(ctx context.Context, attempt Attempt, reason string
 		sets:  func(now int64) []any { return []any{kept, now, now} },
 		fence: "status = 'running' AND " + runFence, fenced: []any{attempt.Generation, attempt.Cancels, lease.Authority, lease.Process,
 			lease.Generation}, lease: &lease, done: done, guard: attempt.guard})
+}
+
+// DeferStopping puts off a try that is being stopped while where it runs can't confirm the stop, for the word of why, so the replies
+// after it go on. It is never cancelled, as its run may still go on there. The task as it stands when it was put off so before
+func (s *Store) DeferStopping(ctx context.Context, identity Identity, lease Lease, generation, cancels int64, reason string) (Task,
+	error) {
+	if err := exact(reason, "wait reason"); err != nil {
+		return Task{}, err
+	}
+	if err := counted(generation, cancels); err != nil {
+		return Task{}, err
+	}
+	if lease.Room != identity.Room {
+		return Task{}, refuse(causeInvalid, "A try can only be deferred under its room's lease.")
+	}
+	kept, done, err := deferring(reason, generation, cancels)
+	if err != nil {
+		return Task{}, err
+	}
+	return s.move(ctx, identity, move{set: "status = 'deferred', result = ?, ended_at = ?, updated_at = ?",
+		sets:  func(now int64) []any { return []any{kept, now, now} },
+		fence: "status = 'stopping' AND " + tries, fenced: []any{generation, cancels}, lease: &lease, done: done,
+		guard: standing(Stopping, generation, cancels)})
 }
 
 // Cancels a task that waits in the queue or was put off, under the id of the stop. The task as it stands when that stop cancelled it

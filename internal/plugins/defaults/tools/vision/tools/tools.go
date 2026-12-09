@@ -193,6 +193,8 @@ func (r *registrant) Tools() []tools.Def {
 				return "It needs a model that sees images, for the agent or for image analysis."
 			},
 			Search: tools.Listed,
+			// The results draw a card of the image looked at and what was seen in it, so they are never cut
+			Preview: tools.Preview{Whole: true},
 		},
 		{
 			Name:    Video,
@@ -219,6 +221,8 @@ func (r *registrant) Tools() []tools.Def {
 				}
 				return "It needs a model that watches videos."
 			},
+			// The results draw a card of the video watched and what was seen in it, so they are never cut
+			Preview: tools.Preview{Whole: true},
 		},
 	}
 }

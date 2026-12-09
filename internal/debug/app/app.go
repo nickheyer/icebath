@@ -17,14 +17,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/clip"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen of the debug report
+// Screen is the screen ID for the debug report
 const Screen = "debug"
 
-// Keymap contexts of the report and of the list of pastes kept
+// reportContext and pastesContext are the keymap contexts for the report and for the list of kept pastes
 const (
 	reportContext = "debug"
 	pastesContext = "debug.pastes"
@@ -73,17 +74,18 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// The debug report of one profile as it will leave: what the user is told first, every part as it is uploaded, and the links once
-// it was shared
+// report is the debug report for one profile in its uploaded form: the notice that the user sees first, every part that sharing uploads,
+// and the links once the report is shared
 type report struct {
 	kit     *tui.Kit
 	service debugv1connect.DebugServiceClient
-	// Profile reported, the one in use when empty, and the lines of each log asked for, the settings' count for zero
+	// profile is the reported profile, or the profile in use when empty. lines is the line count for each log, and zero uses the settings
+	// count
 	profile string
 	lines   int
 	hub     *cards.Hub
 	page    *cards.Page
-	// The report as collected, and what sharing it came to
+	// collected is the collected report, and shared is the result of sharing it
 	collected *debugv1.CollectResponse
 	shared    *debugv1.ShareResponse
 	reading   bool
@@ -126,7 +128,7 @@ func (r *report) open() tea.Cmd {
 	return tea.Batch(cmd, r.collect())
 }
 
-// Collects the report again as it will leave, what was shared of the last one forgotten
+// collect collects the report again in its uploaded form and forgets the share result for the previous report
 func (r *report) collect() tea.Cmd {
 	r.reading, r.shared = true, nil
 	r.hub.Busy("Collecting the report and masking its secrets...")
@@ -137,7 +139,7 @@ func (r *report) collect() tea.Cmd {
 			if err != nil {
 				// A report from before can't be shared any more, so the page shows nothing and the toast says why
 				r.collected = nil
-				return r.hub.Fail(tui.Reason(err))
+				return r.hub.Fail(lang.Reason(err))
 			}
 			r.collected = collected
 			r.hub.Quiet()
@@ -146,7 +148,7 @@ func (r *report) collect() tea.Cmd {
 	})
 }
 
-// Uploads exactly the report collected
+// share uploads exactly the collected report
 func (r *report) share() tea.Cmd {
 	r.hub.Busy("Uploading the report...")
 	token := r.collected.GetToken()
@@ -184,7 +186,7 @@ func (r *report) text(w int) []string {
 	return render.Blocks(blocks...)
 }
 
-// What becomes of a paste and when, in words
+// until returns the service that keeps a paste and how long the paste stays there, in words
 func until(link *debugv1.Link) string {
 	switch {
 	case link.GetUntil() == nil:

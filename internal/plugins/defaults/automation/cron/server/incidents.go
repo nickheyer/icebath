@@ -79,7 +79,8 @@ func (s *Store) changeIncidents(ctx context.Context, change func(book *incidents
 func (s *Scheduler) failedRun(ctx context.Context, cfg *config.Config, job *Job, failure, output string) (*incidents.Incident, bool) {
 	now := time.Now()
 	gap := cfg.GetDuration(cronconfig.RepeatAlert)
-	mask := func(text string) string { return redact.Text(text, false, redact.Ends) }
+	// The incidents file outlives restarts, so its error has the values the profile holds and its secrets masked whatever the profile says
+	mask := func(text string) string { return scrubbed(cfg, text, redact.Mode{Force: true}) }
 	var held *incidents.Incident
 	opened, due := false, true
 	err := storeOf(cfg).changeIncidents(ctx, func(book *incidents.Book) error {

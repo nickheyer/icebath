@@ -11,15 +11,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// Rows of a list of jobs that show without being unfolded
+// A jobs list opens unfolded when it has this many jobs or fewer
 const jobsOpen = 10
 
-// What each action of the jobs tool does, as the line beside the call says it
+// acting maps each jobs tool action to the verb shown beside the call
 var acting = map[string]string{"create": "new", "list": "list", "update": "change", "pause": "pause", "resume": "resume", "remove": "remove",
 	"run": "run", "cancel": "stop", "note": "note", "suggest": "suggest"}
 
-// How the window shows the jobs tool: what it does to which job beside its title, the jobs listed with when each runs next, and what became
-// of a job in a few words, with no id of a job shown
+// results shows calls to the jobs tool: the action and the job it acts on beside the title, the listed jobs with when each runs next, and a
+// short result for a single job. Job IDs are never shown
 type results struct{}
 
 func (results) Views() []toolsapp.View {
@@ -35,7 +35,7 @@ type jobArguments struct {
 	Value  string `json:"value"`
 }
 
-// A job as the tool answers with it
+// scheduled is one job in the jobs tool answer
 type scheduled struct {
 	Name     string `json:"name"`
 	Schedule string `json:"schedule"`
@@ -53,11 +53,13 @@ type jobAnswer struct {
 	Stopped bool        `json:"stopped"`
 }
 
-// What the call does, and to which job: the one it makes or suggests by the name it gives, any other by the name the answer gives it
+// jobLine says what the call does and to which job. A job name in the answer comes first. If there is none, a job the call creates or
+// suggests goes by the name the call gives, and a new job with no name by its prompt. A note also shows its key. The model wrote the
+// arguments and the answer quotes the stored jobs, so every word of them reads safe to draw
 func jobLine(call toolsapp.Call) string {
 	var args jobArguments
 	call.Args(&args)
-	line := strs.Filled(acting[args.Action], args.Action)
+	line := strs.Filled(acting[args.Action], plain(args.Action))
 	if args.Action == "list" {
 		return line
 	}
@@ -78,16 +80,16 @@ func jobLine(call toolsapp.Call) string {
 		name = args.Prompt
 	}
 	parts := []string{line}
-	if name = strs.Line(name); name != "" {
+	if name = plain(name); name != "" {
 		parts = append(parts, name)
 	}
-	if key := strs.Line(args.Key); args.Action == "note" && key != "" {
+	if key := plain(args.Key); args.Action == "note" && key != "" {
 		parts = append(parts, key)
 	}
 	return strings.Join(parts, " · ")
 }
 
-// The jobs listed, or what became of the job the call acted on
+// jobResult shows the listed jobs, or the outcome for the job the call acted on
 func jobResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	var r jobAnswer
 	if !call.Decode(&r) {
@@ -126,15 +128,15 @@ func jobResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	return nil
 }
 
-// The job under a head saying what became of it: when it runs and when next, and what it does
+// jobShown shows the job under a head with the outcome, its schedule and next run beside it, and its prompt below, each safe to draw
 func jobShown(head string, job *scheduled, look theme.Theme) *toolsapp.Shown {
 	shown := &toolsapp.Shown{Head: head, Open: true}
 	if job == nil {
 		return shown
 	}
 	var about []string
-	if job.Schedule != "" {
-		about = append(about, job.Schedule)
+	if schedule := plain(job.Schedule); schedule != "" {
+		about = append(about, schedule)
 	}
 	if next := nextRun(job.Next); next != "" {
 		about = append(about, "next "+next)
@@ -142,22 +144,23 @@ func jobShown(head string, job *scheduled, look theme.Theme) *toolsapp.Shown {
 	if len(about) > 0 {
 		shown.Head += render.Dim(" · "+strings.Join(about, " · "), look)
 	}
-	if prompt := strs.Line(job.Prompt); prompt != "" {
+	if prompt := plain(job.Prompt); prompt != "" {
 		shown.Rows = append(shown.Rows, render.Dim(prompt, look))
 	}
 	return shown
 }
 
-// Each job with when it runs and how it stands, those that run first
+// jobsListed shows each job with its schedule and its current state, in the order the tool gives them, soonest run first. A name and a
+// schedule read safe to draw
 func jobsListed(listed []scheduled, look theme.Theme) *toolsapp.Shown {
 	if len(listed) == 0 {
 		return &toolsapp.Shown{Head: render.Dim("No jobs", look)}
 	}
 	shown := &toolsapp.Shown{Head: render.Dim(strs.Count(len(listed), "job"), look), Open: len(listed) <= jobsOpen}
 	for _, job := range listed {
-		parts := []string{job.Name}
-		if job.Schedule != "" {
-			parts = append(parts, render.Dim(job.Schedule, look))
+		parts := []string{plain(job.Name)}
+		if schedule := plain(job.Schedule); schedule != "" {
+			parts = append(parts, render.Dim(schedule, look))
 		}
 		next := nextRun(job.Next)
 		switch {
@@ -180,13 +183,14 @@ func jobsListed(listed []scheduled, look theme.Theme) *toolsapp.Shown {
 	return shown
 }
 
-// When a job runs next, as the window says a time: the time for today, otherwise the day and the time. Empty for none
+// nextRun says when a job runs next: just the time for a run today, otherwise the date and the time. A stamp that does not parse gives
+// empty text
 func nextRun(stamp string) string {
 	at, err := time.Parse(time.RFC3339, stamp)
 	if err != nil {
 		return ""
 	}
-	if when := render.When(at); strings.Contains(when, ":") {
+	if when := strs.When(at); strings.Contains(when, ":") {
 		return when
 	}
 	return at.Local().Format("Jan 2 15:04")

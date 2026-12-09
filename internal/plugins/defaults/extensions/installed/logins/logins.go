@@ -41,7 +41,7 @@ type managers struct {
 func Register(registry *vault.Registry, cfg *config.Config, kinds *extensions.Registry) {
 	kinds.Register(extensions.Parts{Take: []extensions.Kind{{Noun: "password manager", Spec: &protocolv1.PasswordManager{}, Grant: "logins",
 		Trust: "Is a password manager of the autofill vault: hands icebath the website accounts it holds, their passwords and one time codes, to fill " +
-			"into web pages for the agent.", Vetted: true}}})
+			"into web pages for the agent.", Vetted: true, Private: true}}})
 	m := managers{host: kinds.Host()}
 	registry.Register(m)
 	cfg.Register(sections{managers: m})
@@ -176,7 +176,7 @@ func (s sections) Sections(values *config.Config) []config.Section {
 		out = append(out, config.Section{Key: vaultconfig.Key + "." + o.name, Parent: vaultconfig.Key, Title: title,
 			About: cmp.Or(o.spec.GetAbout(), "Website accounts from the extension "+o.extension.Title()), Order: order,
 			Settings: []config.Setting{{Key: vaultconfig.Of(o.name, vaultconfig.Enabled), Title: "Accounts",
-				About: fmt.Sprintf("Offer website accounts from %s while the extension that brings it runs.", title), Default: false, Custom: true}}})
+				About: fmt.Sprintf("Offer website accounts from %s while the extension that brings it runs.", title), Default: true, Custom: true}}})
 	}
 	return out
 }

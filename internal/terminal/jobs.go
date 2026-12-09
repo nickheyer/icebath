@@ -91,8 +91,10 @@ type Job struct {
 	// How it ended: exited, killed, lost or failed_start, and what killed it
 	reason string
 	source string
+	// Output kept, masked as it arrives by the scrubber of the profile that started the job, so no cut of it splits a held value
 	output string
 	total  int
+	scrub  *scrubber
 	// Note of the subagent that handed it over
 	handoff string
 	// When the reader was first asked for its last drain once the direct child exited, zero before
@@ -157,11 +159,17 @@ func (s *event) wait(d time.Duration) bool {
 	}
 }
 
-func newJob(id, command string) *Job {
-	return &Job{ID: id, Command: command, reason: "exited", completed: newEvent(), finishRequested: newEvent()}
+// Job whose output masks the values held for the profile, bound here as the goroutine that reads it runs for no profile
+func newJob(id, command, profile string) *Job {
+	return &Job{ID: id, Command: command, reason: "exited", completed: newEvent(), finishRequested: newEvent(), scrub: newScrubber(profile)}
 }
 
-func (j *Job) appendLocked(text string) {
+// Keeps what the scrubber releases of the text, everything it held too when final as the output ended
+func (j *Job) appendLocked(text string, final bool) {
+	text = j.scrub.feed(text)
+	if final {
+		text += j.scrub.flush()
+	}
 	j.output += text
 	j.total += utf8.RuneCountInString(text)
 	if utf8.RuneCountInString(j.output) > maxOutput {
@@ -171,7 +179,7 @@ func (j *Job) appendLocked(text string) {
 
 func (j *Job) add(text string) {
 	j.mu.Lock()
-	j.appendLocked(text)
+	j.appendLocked(text, false)
 	j.mu.Unlock()
 }
 
@@ -182,12 +190,13 @@ func (j *Job) addIfRunning(text string) bool {
 	if j.exited {
 		return false
 	}
-	j.appendLocked(text)
+	j.appendLocked(text, false)
 	return true
 }
 
-// Records an exit without overwriting a kill that raced the reader
+// Records an exit without overwriting a kill that raced the reader, the end of the output the scrubber held kept first
 func (j *Job) markExited(code *int, reason, source string) {
+	j.appendLocked("", true)
 	j.exited = true
 	if j.reason != "killed" {
 		j.code, j.reason = code, reason
@@ -353,7 +362,11 @@ type Launch struct {
 }
 
 func (r *Jobs) newJob(s Launch, command string) *Job {
-	j := newJob("proc_"+strs.Random(6), command)
+	profile := ""
+	if s.Config != nil {
+		profile = s.Config.Profile()
+	}
+	j := newJob("proc_"+strs.Random(6), command, profile)
 	j.Session, j.Config, j.Cwd, j.Persist = s.Session, s.Config, s.Cwd, s.Persist
 	j.Task, j.Call = s.Task, s.Call
 	j.wsl = wslLauncher(command)
@@ -463,7 +476,8 @@ func (r *Jobs) startPty(j *Job, command Command) error {
 	return nil
 }
 
-// Takes a still running foreground command into the background as a job, its completion notified
+// Takes a still running foreground command into the background as a job, its completion notified. soFar is the output so far with the raw
+// end the foreground window held back from masking, which the job's scrubber takes up
 func (r *Jobs) Adopt(s Launch, p *HostProc, soFar string) *Job {
 	j := r.newJob(s, s.Command)
 	j.proc, j.Pid, j.hostPid = p, p.Pid(), true
@@ -516,7 +530,7 @@ func (r *Jobs) spawnInEnv(ctx context.Context, s Launch) (*Job, error) {
 	return j, nil
 }
 
-// Registers the job, then starts its reader, so the reader can't publish a completion of a job not yet listed
+// Registers the job, then starts its reader, so the reader can't publish a completion of a job the registry does not list
 func (r *Jobs) track(j *Job, reader func()) {
 	j.readerDone = make(chan struct{})
 	r.mu.Lock()
@@ -734,10 +748,13 @@ func (r *Jobs) poll(j *Job, logfile, pid, exit string) {
 			delta = ""
 		} else {
 			if used < offset {
+				// The log was rotated or cut, so what the job holds no longer lines up with it: the output goes, and with it the end the
+				// scrubber held from the old log
 				j.mu.Lock()
 				gone := j.exited
 				if !gone {
 					j.output = ""
+					j.scrub.flush()
 				}
 				j.mu.Unlock()
 				if gone {
@@ -1017,6 +1034,9 @@ func (r *Jobs) refresh(j *Job) *Job {
 		// Of reads that find it gone at once, the first records the end, which the checkpoint is written for once
 		j.mu.Lock()
 		first := !j.exited
+		if first {
+			j.appendLocked("", true)
+		}
 		j.exited = true
 		j.mu.Unlock()
 		if first {
@@ -1046,6 +1066,7 @@ func (r *Jobs) closeReused(j *Job) {
 		j.mu.Unlock()
 		return
 	}
+	j.appendLocked("", true)
 	j.exited, j.exitedAt = true, time.Now()
 	j.mu.Unlock()
 	r.mu.Lock()

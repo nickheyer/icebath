@@ -5,17 +5,14 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/tools"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -112,6 +109,8 @@ func (r registrant) Tools() []tools.Def {
 		Search:         tools.Rare,
 		// The agent's own task list
 		Housekeeping: true,
+		// Each result draws a card of the whole task list, so it is never cut
+		Preview: tools.Preview{Whole: true},
 	}}
 }
 
@@ -194,65 +193,51 @@ func kind(value any) string {
 	return "nothing"
 }
 
-// The list the session last had: the newest result of the tool among the messages the user sees, of the session and then of those it
-// went on from after a compression, paired with a call of the tool by the reply before it, at most the largest result long, and holding a
-// list. Results compaction folded away still count, the model being shown the list again after it
+// The list the session last had: the newest result of the tool that the user can be shown, of the session and then of those it went on
+// from after a compression, paired with a call of the tool by the reply before it, at most the largest result long, and holding a list,
+// which the store reads a page at a time. Results compaction folded away still count, the model being shown the list again after it, and
+// a result one of whose copies a later row of the lineage took back does not, so an undone plan never comes back from an older copy
 func (r registrant) current(session string) ([]Item, int, error) {
 	store, err := r.sessions.Of(r.config)
 	if err != nil {
 		return nil, 0, err
 	}
-	ctx := context.Background()
-	chain, err := store.Lineage(ctx, session)
-	if err != nil || !slices.Contains(chain, session) {
-		chain = []string{session}
+	text, found, err := store.LatestResult(context.Background(), session, Name, resultChars, func(text string) bool {
+		_, ok := listOf(text)
+		return ok
+	})
+	if err != nil || !found {
+		return nil, 0, err
 	}
-	chain = chain[:slices.Index(chain, session)+1]
-	for k := len(chain) - 1; k >= 0; k-- {
-		messages, err := store.Messages(ctx, chain[k], sessions.Display)
-		if err != nil && !errors.Is(err, sessions.ErrNotFound) {
-			return nil, 0, err
-		}
-		if items, revision, found := held(messages); found {
-			return items, revision, nil
-		}
+	list, _ := listOf(text)
+	todos, _ := list["todos"].([]any)
+	revision := 1
+	if value, ok := list["revision"]; ok {
+		revision = revisionOf(value)
 	}
-	return nil, 0, nil
+	if revision <= 0 {
+		return nil, 0, nil
+	}
+	items, err := fresh(todos)
+	if err != nil {
+		items = nil
+	}
+	return items, revision, nil
 }
 
-// The list the newest result of the tool among the messages holds, whether one does
-func held(messages []*sessionsv1.Message) ([]Item, int, bool) {
-	for i := len(messages) - 1; i >= 0; i-- {
-		message := messages[i]
-		text := message.GetText()
-		if message.GetRole() != sessionsv1.Role_ROLE_TOOL || !paired(messages[:i], message.GetToolCallId()) ||
-			utf8.RuneCountInString(text) > resultChars || !strings.Contains(text, `"todos"`) {
-			continue
-		}
-		var list map[string]any
-		decoder := json.NewDecoder(strings.NewReader(text))
-		decoder.UseNumber()
-		if decoder.Decode(&list) != nil {
-			continue
-		}
-		todos, ok := list["todos"].([]any)
-		if !ok {
-			continue
-		}
-		revision := 1
-		if value, ok := list["revision"]; ok {
-			revision = revisionOf(value)
-		}
-		if revision <= 0 {
-			return nil, 0, true
-		}
-		items, err := fresh(todos)
-		if err != nil {
-			items = nil
-		}
-		return items, revision, true
+// The JSON object a result of the tool holds, numbers kept as written, and whether it holds a list under todos
+func listOf(text string) (map[string]any, bool) {
+	if !strings.Contains(text, `"todos"`) {
+		return nil, false
 	}
-	return nil, 0, false
+	var list map[string]any
+	decoder := json.NewDecoder(strings.NewReader(text))
+	decoder.UseNumber()
+	if decoder.Decode(&list) != nil {
+		return nil, false
+	}
+	_, ok := list["todos"].([]any)
+	return list, ok
 }
 
 // Header of the list put back after a compaction, which tells it from what the user typed
@@ -324,24 +309,6 @@ func revisionOf(value any) int {
 	return 1
 }
 
-// Whether the reply nearest before a tool result called the tool with the result's call id
-func paired(before []*sessionsv1.Message, id string) bool {
-	if id == "" {
-		return false
-	}
-	for i := len(before) - 1; i >= 0; i-- {
-		switch before[i].GetRole() {
-		case sessionsv1.Role_ROLE_ASSISTANT:
-			return slices.ContainsFunc(before[i].GetToolCalls(), func(call *sessionsv1.ToolCall) bool {
-				return call.GetId() == id && call.GetName() == Name
-			})
-		case sessionsv1.Role_ROLE_USER, sessionsv1.Role_ROLE_SYSTEM:
-			return false
-		}
-	}
-	return false
-}
-
 // The list after a write: the todos in place of it, or merged into it by id. An item that is not valid leaves the list as it was
 func write(items []Item, todos []any, merge bool) ([]Item, error) {
 	var written []Item
@@ -409,7 +376,7 @@ func merged(items []Item, todos []any) ([]Item, error) {
 }
 
 // One item as given, made whole: an id of ? when it has none, pending for a missing or unknown status, no parent that is itself. An item
-// that is not an object is a placeholder, and one without content is an error the model is told
+// that is not an object becomes a pending item ? that reads (invalid item), and one without content is an error the model is told
 func check(todo any) (Item, error) {
 	fields, ok := todo.(map[string]any)
 	if !ok {

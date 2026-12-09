@@ -11,7 +11,7 @@ import (
 	"golang.org/x/text/width"
 )
 
-// Way a cluster is put on the terminal
+// enc selects how a cluster reaches the terminal: as plain text, as a DEC special graphics byte, or in a text sizing sequence.
 type enc uint8
 
 const (
@@ -20,13 +20,13 @@ const (
 	encSized
 )
 
-// Cluster in one encoding, the unit a width is measured for
+// probeKey identifies a cluster in one encoding, which is the unit that each width measurement covers.
 type probeKey struct {
 	text string
 	enc  enc
 }
 
-// Clusters sharing every property that decides a width in the tables terminals use
+// classKey identifies a class: the clusters that share every property that terminal width tables use to decide a width.
 type classKey struct {
 	page  rune
 	eaw   width.Kind
@@ -34,17 +34,20 @@ type classKey struct {
 	runes uint8
 }
 
-// Agreement of the probes taken within one class
+// classStat tracks the probes in one class: the first width they measured, how many probes measured that width, and whether a probe
+// measured a different width.
 type classStat struct {
 	width     int
 	agree     int
 	contested bool
 }
 
-// Probes a class needs, all agreeing, before its other members are trusted to match
+// classQuorum is the number of probes in a class that must all agree before the renderer trusts the other class members to have the
+// same width.
 const classQuorum = 3
 
-// Widths the terminal was measured to give clusters, and what can be inferred from them
+// widths records the cluster widths measured on the terminal, the probes that still wait for an answer, the class widths inferred from
+// the measurements, and whether the terminal supports text sizing.
 type widths struct {
 	known   map[probeKey]int
 	pending map[probeKey]time.Time
@@ -52,32 +55,33 @@ type widths struct {
 	sized   bool
 }
 
-// Empty measurements
+// newWidths returns an empty measurement set.
 func newWidths() *widths {
 	return &widths{known: map[probeKey]int{}, pending: map[probeKey]time.Time{}, classes: map[classKey]*classStat{}}
 }
 
-// Forgets every measurement, used when grapheme mode changes what the terminal measures
+// clear forgets every measurement. A grapheme mode change alters how the terminal measures clusters, so the old measurements no longer
+// apply.
 func (w *widths) clear() {
 	clear(w.known)
 	clear(w.pending)
 	clear(w.classes)
 }
 
-// placeholderText is kitty's image placeholder, the first rune in a kitty cell.
-const placeholderText = "\U0010EEEE"
+// imageCellText is the rune U+10EEEE, which starts every kitty image cell.
+const imageCellText = "\U0010EEEE"
 
-// placeholder reports whether a cluster is a kitty cell: the image placeholder and the marks for its row and column. A kitty cell is one
-// column wide by kitty's definition, and its colors identify its image.
-func placeholder(text string) bool { return strings.HasPrefix(text, placeholderText) }
+// imageCell reports whether text is a kitty image cell: a cluster made from the kitty image rune and the marks for its row and column.
+// Kitty defines such a cell as one column wide, and the cell colors identify the image.
+func imageCell(text string) bool { return strings.HasPrefix(text, imageCellText) }
 
-// of returns the width the terminal gives a cluster, false when it is neither measured nor inferable. A kitty cell is never measured: a
-// probe would draw a piece of its image on the probe's row.
+// of returns the width that the terminal gives a cluster, and false when the width is neither measured nor inferable. The renderer never
+// measures a kitty cell, because a probe would draw a piece of the cell image on the probe row.
 func (w *widths) of(text string, e enc) (int, bool) {
 	if e == encText && len(text) == 1 && text[0] >= 0x20 && text[0] < 0x7f {
 		return 1, true
 	}
-	if e == encText && placeholder(text) {
+	if e == encText && imageCell(text) {
 		return 1, true
 	}
 	if n, ok := w.known[probeKey{text, e}]; ok {
@@ -96,7 +100,8 @@ func (w *widths) of(text string, e enc) (int, bool) {
 	return 0, false
 }
 
-// Records a measured width and what it says about the cluster's class
+// learn records a measured width for a cluster in one encoding. For plain text in an inferable class, learn also counts the width toward
+// the class agreement and marks the class contested when the widths differ.
 func (w *widths) learn(text string, e enc, n int) {
 	key := probeKey{text, e}
 	delete(w.pending, key)
@@ -120,7 +125,7 @@ func (w *widths) learn(text string, e enc, n int) {
 	}
 }
 
-// Bits naming the kinds of rune that follow the first one in a cluster
+// The tail bits identify the kinds of rune that follow the first rune in a cluster.
 const (
 	tailVS15 uint16 = 1 << iota
 	tailVS16
@@ -134,10 +139,10 @@ const (
 	tailOther
 )
 
-// Tail bits that mark an emoji sequence, which terminals measure each in its own way
+// emojiTail combines the tail bits that mark an emoji sequence. Each terminal measures emoji sequences differently.
 const emojiTail = tailVS16 | tailZWJ | tailTone | tailRegional | tailTag | tailKeycap
 
-// Class of a cluster and whether its members may be inferred from each other
+// classOf returns the cluster class, and reports whether a width measured for one class member applies to the other class members.
 func classOf(text string) (classKey, bool) {
 	first, size := utf8.DecodeRuneInString(text)
 	k := classKey{page: first >> 7, eaw: width.LookupRune(first).Kind()}
@@ -171,16 +176,16 @@ func classOf(text string) (classKey, bool) {
 	return k, !pictographicRune(first) && !regionalRune(first) && k.tail&emojiTail == 0
 }
 
-// Reports whether the rune is a regional indicator letter
+// regionalRune reports whether r is a regional indicator letter.
 func regionalRune(r rune) bool { return r >= 0x1f1e6 && r <= 0x1f1ff }
 
-// Reports whether the rune is Extended_Pictographic
+// pictographicRune reports whether r is Extended_Pictographic.
 func pictographicRune(r rune) bool {
 	i := sort.Search(len(pictographic), func(i int) bool { return pictographic[i][1] >= r })
 	return i < len(pictographic) && pictographic[i][0] <= r
 }
 
-// Reports whether a cluster holds a rune after which some terminals drop text or join the next cluster
+// fragile reports whether a cluster has a rune after which some terminals drop text or join the next cluster.
 func fragile(text string) bool {
 	_, size := utf8.DecodeRuneInString(text)
 	for _, r := range text[size:] {
@@ -196,19 +201,19 @@ func fragile(text string) bool {
 	return false
 }
 
-// Most columns a cluster can advance the cursor under any width table
+// widthBound returns the maximum number of columns that a cluster can advance the cursor under any width table.
 func widthBound(text string) int {
 	return 2 * utf8.RuneCountInString(text)
 }
 
-// DEC special graphics byte for each character the VT100 line drawing set holds
+// decGraphics maps each character in the VT100 line drawing set to its DEC special graphics byte.
 var decGraphics = map[string]byte{
 	"◆": '`', "▒": 'a', "␉": 'b', "␌": 'c', "␍": 'd', "␊": 'e', "°": 'f', "±": 'g', "␤": 'h', "␋": 'i',
 	"┘": 'j', "┐": 'k', "┌": 'l', "└": 'm', "┼": 'n', "⎺": 'o', "⎻": 'p', "─": 'q', "⎼": 'r', "⎽": 's',
 	"├": 't', "┤": 'u', "┴": 'v', "┬": 'w', "│": 'x', "≤": 'y', "≥": 'z', "π": '{', "≠": '|', "£": '}', "·": '~',
 }
 
-// ASCII stand ins for symbols a terminal may draw wider than the toolkit laid them out
+// lookalikes maps each symbol that a terminal may draw wider than its laid-out width to an ASCII lookalike.
 var lookalikes = func() map[rune]byte {
 	m := map[rune]byte{}
 	put := func(b byte, rs string) {
@@ -234,7 +239,8 @@ var lookalikes = func() map[rune]byte {
 	return m
 }()
 
-// Forms to try in turn for a cluster drawn wider than its frame width, each showing less of it
+// fallbacks lists the forms to try in order for a cluster that the terminal draws wider than its frame width. Each later form shows less
+// of the cluster.
 func fallbacks(text string) []probeKey {
 	var out []probeKey
 	if _, ok := decGraphics[text]; ok {

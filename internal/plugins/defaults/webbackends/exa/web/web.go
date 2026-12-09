@@ -9,10 +9,10 @@ import (
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/mcp"
 	exaconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/exa/config"
 	"github.com/nickheyer/icebath/v2/internal/web"
 	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 const (
@@ -128,7 +128,7 @@ func extract(ctx context.Context, cfg *config.Config, urls []string, _ string) (
 	}
 	for _, status := range statuses {
 		if status.Status == "error" {
-			pages = append(pages, web.Refused(status.ID.String(), status.Error.origin(), status.Error.Tag.String(), ""))
+			pages = append(pages, status.page())
 		}
 	}
 	return pages, nil
@@ -146,14 +146,21 @@ func post(ctx context.Context, cfg *config.Config, token, path string, payload a
 	if err != nil {
 		return nil, err
 	}
+	return answered(response)
+}
+
+// answered returns the JSON body of an answer. A failed status, or a body that is not JSON, is reported directly with the head of what
+// Exa sent: on one line, cut to 300 characters and with every credential and hidden character masked (mcp.BodyHead), because the model
+// and the user read it
+func answered(response *web.Response) ([]byte, error) {
 	if response.Status >= 400 {
-		return nil, web.Verbatim(fmt.Sprintf("Request failed with status code %d: %s", response.Status, response.Text()))
+		return nil, web.Verbatim(fmt.Sprintf("Request failed with status code %d: %s", response.Status, mcp.BodyHead(response.Text())))
 	}
 	body := web.Decoded(response.Header.Get("Content-Type"), response.Body)
 	if json.Valid(body) {
 		return body, nil
 	}
-	text := strs.Line(response.Text())
+	text := mcp.BodyHead(response.Text())
 	if text == "" {
 		return nil, web.Verbatim(fmt.Sprintf("Expected a JSON response but received an empty body (status %d).", response.Status))
 	}

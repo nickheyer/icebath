@@ -68,6 +68,26 @@ func testStore(t *testing.T) *Store {
 	return s
 }
 
+// A store whose settings folder is named with the characters a URI gives a meaning of its own: ?, # and an escape, with ? left out on
+// Windows, which allows no ? in a name. The folder that holds the settings folder comes with it
+func testOddStore(t *testing.T) (*Store, string) {
+	t.Helper()
+	name := "a#b%20c"
+	if runtime.GOOS != "windows" {
+		name += "?d"
+	}
+	parent := t.TempDir()
+	dir := filepath.Join(parent, name)
+	testOK(t, "making a folder of such a name", os.Mkdir(dir, 0o700))
+	cfg := config.New(dir)
+	s := New(cfg, nil)
+	t.Cleanup(func() {
+		s.Close()
+		cfg.Close()
+	})
+	return s, parent
+}
+
 // Stops the test when the store gave an error where none was expected
 func testOK(t *testing.T, what string, err error) {
 	t.Helper()
@@ -302,6 +322,23 @@ func TestTheStoreOpensItsFile(t *testing.T) {
 		if !slices.ContainsFunc(told, func(text string) bool { return strings.Contains(text, "another version") }) {
 			t.Errorf("what the user was told: expected a notice that the file was of another version, got %q", told)
 		}
+	})
+	t.Run("a file in a folder whose name holds ?, # and an escape is made and read there", func(t *testing.T) {
+		s, parent := testOddStore(t)
+		ctx := t.Context()
+		_, err := s.Authority(ctx)
+		testOK(t, "opening a store in a folder of such a name", err)
+		testRoom(t, s, "kept")
+		uri, err := sqlitex.URI(s.path(), "mode=ro")
+		testOK(t, "making the address of the file of the rooms", err)
+		db, err := sql.Open("sqlite", uri)
+		testOK(t, "opening the file of the rooms on its own", err)
+		defer db.Close()
+		var rooms int
+		testOK(t, "counting the rooms the file itself holds", db.QueryRowContext(ctx, `SELECT COUNT(*) FROM rooms`).Scan(&rooms))
+		testSame(t, "the rooms the file itself holds", rooms, 1)
+		_, err = os.Lstat(filepath.Join(parent, "a"))
+		testTrue(t, "SQLite made no file named as the folder cut short at #", errors.Is(err, os.ErrNotExist))
 	})
 }
 
@@ -2648,4 +2685,123 @@ func TestFilesAreKeptHeldAndRemoved(t *testing.T) {
 		testSame(t, "the files removed of a room whose log was removed", removed, 1)
 		testSame(t, "the file of a room whose log was removed", rows(t, stayed), 0)
 	})
+}
+
+// A try being stopped where its run can't confirm the stop is put off under the lease, never cancelled, with its stop kept, and the
+// same put off again tells it as it stands. Only a stopping try at the try and stops given is put off
+func TestAStopNobodyConfirmsIsPutOff(t *testing.T) {
+	s := testStore(t)
+	ctx := t.Context()
+	made := testRoom(t, s, "room")
+	said := testSay(t, s, made, "m1", "Hello.")
+	lease, err := s.Acquire(ctx, made.Binding(), "proc", testHold)
+	testOK(t, "taking the room lease", err)
+	task := testAdmit(t, s, 1, "ann", said)
+	attempt, err := s.Start(ctx, task.Identity, lease, 0)
+	testOK(t, "starting the task", err)
+	_, err = s.DeferStopping(ctx, task.Identity, lease, attempt.Generation, 0, "member_unreachable")
+	testRefused(t, "putting off a running try as a stopping one", err, ErrStaleTask)
+	halted, err := s.BeginStop(ctx, task.Identity, "stop-1", 0)
+	testOK(t, "asking the try to stop", err)
+	for _, bad := range []struct {
+		what                string
+		generation, cancels int64
+		reason              string
+		lease               Lease
+	}{
+		{"a reason that is not a word", attempt.Generation, halted.Cancels, "not a word", lease},
+		{"try 0", 0, halted.Cancels, "member_unreachable", lease},
+		{"a lease of another room", attempt.Generation, halted.Cancels, "member_unreachable", Lease{Room: "other"}},
+	} {
+		_, err := s.DeferStopping(ctx, task.Identity, bad.lease, bad.generation, bad.cancels, bad.reason)
+		testRefused(t, "putting off the stopping try with "+bad.what, err, ErrInvalid)
+	}
+	_, err = s.DeferStopping(ctx, task.Identity, lease, attempt.Generation, 0, "member_unreachable")
+	testRefused(t, "putting off the stopping try at a stop count it moved past", err, ErrStaleTask)
+	deferred, err := s.DeferStopping(ctx, task.Identity, lease, attempt.Generation, halted.Cancels, "member_unreachable")
+	testOK(t, "putting off the stopping try", err)
+	testSame(t, "how the try stands once put off", deferred.Status, Deferred)
+	testSame(t, "the stop the try keeps", deferred.Cancel, "stop-1")
+	testSame(t, "the stops the try keeps", deferred.Cancels, halted.Cancels)
+	testTrue(t, "the try is put off for the word given, to be tried again", deferred.Result != nil &&
+		deferred.Result.Reason == "member_unreachable" && deferred.Result.Retryable)
+	again, err := s.DeferStopping(ctx, task.Identity, lease, attempt.Generation, halted.Cancels, "member_unreachable")
+	testOK(t, "putting off the try the same way again", err)
+	testSame(t, "how the try stands when put off again", again.Status, Deferred)
+	testSame(t, "the update time when put off again", again.Updated, deferred.Updated)
+	_, err = s.DeferStopping(ctx, task.Identity, lease, attempt.Generation, halted.Cancels, "member_unseated")
+	testRefused(t, "putting off the try again for another word", err, ErrStaleTask)
+	testOK(t, "releasing the room lease", s.Release(ctx, lease))
+	_, err = s.DeferStopping(ctx, task.Identity, lease, attempt.Generation, halted.Cancels, "member_unreachable")
+	testOK(t, "telling a try put off before once the lease went", err)
+	// The user lets the try go, or has it tried again
+	discarded, err := s.Cancel(ctx, task.Identity, "discard:1", halted.Cancels)
+	testOK(t, "letting the put off try go", err)
+	testSame(t, "how the try stands once let go", discarded.Status, Cancelled)
+}
+
+// An append checks the room host and epoch before the log position it is fenced on, and that position before the files of a message,
+// as upstream's append_event does. The reserve a draft asks for lets only an event of the host past a full room, as upstream's
+// control_reserve does for a gateway actor alone
+func TestAppendCheckOrder(t *testing.T) {
+	s := testStore(t)
+	ctx := t.Context()
+	found := testRoom(t, s, "order")
+	id, err := UserEventID("ordered")
+	testOK(t, "making the id of a message", err)
+	listed := File{ID: "att_" + strings.Repeat("c", 32), Kind: FileOther, Name: "notes.txt", Size: 5, Mime: "text/plain"}
+	draft := Draft{Binding: found.Binding(), ID: id, Payload: Message{Thread: "main", Text: "Hello", Files: []File{listed}}, Fenced: true,
+		After: found.Latest + 6}
+	later := draft
+	later.Epoch = 2
+	_, _, err = s.Append(ctx, later)
+	testRefused(t, "a message of another epoch fenced on a log position the log is not at", err, ErrAuthority)
+	foreign := draft
+	foreign.Authority = "install:other"
+	_, _, err = s.Append(ctx, foreign)
+	testRefused(t, "a message of another host fenced on a log position the log is not at", err, ErrAuthority)
+	_, _, err = s.Append(ctx, draft)
+	testRefused(t, "a message with files the room does not keep, fenced on a log position the log is not at", err, ErrChanged)
+	testTrue(t, "the log position is checked before the files", !errors.Is(err, ErrFiles))
+	draft.After = found.Latest
+	_, _, err = s.Append(ctx, draft)
+	testRefused(t, "a message with files the room does not keep, fenced on the log position the log is at", err, ErrFiles)
+	testSame(t, "the newest event after the refusals", testLatest(t, s, "order"), found.Latest)
+	full := testRoom(t, s, "reserve")
+	testExec(t, s, `UPDATE rooms SET next_seq = ? WHERE id = 'reserve'`, MaxEvents+1)
+	asked, err := UserEventID("reserved")
+	testOK(t, "making the id of a message that asks for the reserve", err)
+	_, _, err = s.Append(ctx, Draft{Binding: full.Binding(), ID: asked, Payload: Message{Thread: "main", Text: "One more."}, Reserve: true})
+	testRefused(t, "a message of the user that asks for the reserve of a full room", err, ErrFull)
+	told, _, err := s.Append(ctx, Draft{Binding: full.Binding(), ID: "notice", Payload: Outage{Error: "No model answers."}, Reserve: true})
+	testOK(t, "writing an event of the host from the reserve of a full room", err)
+	testSame(t, "the place of the event of the host written from the reserve", told.Seq, MaxEvents+1)
+}
+
+// A rename of a disbanded room refuses as a missing room, and as a room whose log is gone once its log was removed, as upstream's
+// rename_room does. A disbanding told again is a repeat whatever host and epoch it names, as upstream's disband_room replays before its
+// fence
+func TestRenameAndDisbandAfterTheRoomEnds(t *testing.T) {
+	s := testStore(t)
+	ctx := t.Context()
+	found := testRoom(t, s, "ended")
+	left, err := s.Disband(ctx, found.Binding())
+	testOK(t, "disbanding the room", err)
+	_, _, _, err = s.Rename(ctx, found.Binding(), "rename-1", "Elsewhere")
+	testRefused(t, "renaming a disbanded room", err, ErrNoRoom)
+	testTrue(t, "a disbanded room that keeps its log is not a room whose log is gone", !errors.Is(err, ErrExpired))
+	foreign := Binding{Room: "ended", Authority: "install:other", Epoch: 9}
+	again, err := s.Disband(ctx, foreign)
+	testOK(t, "disbanding the disbanded room again as another host at another epoch", err)
+	testTrue(t, "the disbanding told again is a repeat with the event written first", again.Replayed && !again.Expired &&
+		again.Event != nil && again.Event.ID == "system:room-disbanded" && again.Disbanded.Equal(left.Disbanded))
+	testExec(t, s, `UPDATE rooms SET disbanded_at = ? WHERE id = 'ended'`, time.Now().Add(-Retention-time.Hour).UnixMilli())
+	removed, err := s.Prune(ctx)
+	testOK(t, "removing the log of the room disbanded long ago", err)
+	testSame(t, "the logs removed", removed, 1)
+	_, _, _, err = s.Rename(ctx, found.Binding(), "rename-2", "Elsewhere")
+	testRefused(t, "renaming a room whose log is gone", err, ErrExpired)
+	gone, err := s.Disband(ctx, foreign)
+	testOK(t, "disbanding a room whose log is gone as another host", err)
+	testTrue(t, "a disbanding of a room whose log is gone is a repeat with no event", gone.Replayed && gone.Expired && gone.Event == nil)
 }

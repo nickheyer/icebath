@@ -1,6 +1,7 @@
 package auxiliary
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -128,7 +129,7 @@ func judged(response *provider.Response, text string, most int, shape map[string
 // Makes sure a request for structured output was answered as asked: the JSON read out of the answer, words and code fences around it
 // dropped, and checked against the schema. An answer that is no JSON or does not fit sent back once with why, one that still is not an
 // *Unshaped error. A refusal or an answer cut before its JSON ended an error in words. The answer's text is the JSON alone, and its usage
-// what both calls took
+// what both calls took. A mended reply with tool calls comes back with its calls and text unchecked, since the JSON comes after them
 func (c *Client) shaped(ctx context.Context, task Task, client provider.Client, call *provider.Request, request Request, response *provider.Response,
 	out Answer, window, stall time.Duration) (Answer, error) {
 	format := request.Format
@@ -143,6 +144,9 @@ func (c *Client) shaped(ctx context.Context, task Task, client provider.Client, 
 	again := *call
 	again.Messages = append(slices.Clone(call.Messages), &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: out.Text},
 		&sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: mending(why, format)})
+	// A transport that learns during the call that the model has no tool support sends the call again without the tools, so the call
+	// compares the lesson before and after the answer, as the first call does
+	refused := len(again.Tools) > 0 && c.refusesTools(out.Route)
 	watched := c.preCall(ctx, task, out.Route, &again)
 	mended, err := c.stream(helping(ctx, task), client, &again, window, stall, request.Progress)
 	c.postCall(ctx, watched, &again, mended, err)
@@ -156,9 +160,17 @@ func (c *Client) shaped(ctx context.Context, task Task, client provider.Client, 
 		out.Usage = out.Usage.Add(*mended.Usage)
 	}
 	c.Tasks.spend(ctx, c.Config, task.Name, request.For, out.Route, mended.Usage)
+	if len(again.Tools) > 0 && !refused && c.refusesTools(out.Route) {
+		return Answer{}, c.toolless(out.Route)
+	}
 	text, err := answer(task, mended)
 	if err != nil {
 		return Answer{}, err
+	}
+	// A mended reply with tool calls is a step toward the answer, so it comes back without the schema check
+	if calls := mended.Message.GetToolCalls(); len(calls) > 0 {
+		out.Text, out.Calls, out.Finish, out.Model = text, calls, mended.FinishReason, cmp.Or(mended.Model, out.Model)
+		return out, nil
 	}
 	raw, why, err = judged(mended, text, again.MaxTokens, format.Schema)
 	switch {
@@ -167,7 +179,7 @@ func (c *Client) shaped(ctx context.Context, task Task, client provider.Client, 
 	case why != "":
 		return Answer{}, &Unshaped{Text: "The model's answer is not the JSON asked for, even when it was asked again: " + why + "."}
 	}
-	out.Text, out.Finish = raw, mended.FinishReason
+	out.Text, out.Finish, out.Model = raw, mended.FinishReason, cmp.Or(mended.Model, out.Model)
 	return out, nil
 }
 

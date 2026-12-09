@@ -6,12 +6,14 @@ import (
 	"strings"
 )
 
-// Luma from which a background counts as light, alpha's: of the red, green and blue as they are sent, weighted as the eye takes them
+// lightLuma is the luma from which a background counts as light, the same threshold that alpha uses. The luma weights the encoded red,
+// green and blue values by how strongly the eye perceives each color.
 const lightLuma = 0.6
 
-// A color as an X server and the terminals write it in their answers: rgb: with 1 to 4 hex digits to each part, rgba: likewise with its
-// alpha, rgbi: with each part a number from 0 to 1, and # with 3, 6, 9 or 12 hex digits, the same count for each part. false for anything
-// else, a part of no hex digit, of more than four, or out of its range included
+// ParseColor parses a color in the forms that an X server and terminals use in their answers: rgb: with 1 to 4 hex digits for each part,
+// rgba: the same with an alpha part, rgbi: with each part a number from 0 to 1, and # with 3, 6, 9 or 12 hex digits and the same count
+// for each part. It returns false when the form is anything else, or when a part has no hex digits, more than four digits, or a value out
+// of range.
 func ParseColor(spec string) (color.Color, bool) {
 	spec = strings.TrimSpace(spec)
 	lower := strings.ToLower(spec)
@@ -45,8 +47,8 @@ func ParseColor(spec string) (color.Color, bool) {
 	return nil, false
 }
 
-// The parts of a color written as hex digits split by slashes, each scaled from its count of digits to 16 bits, the last the alpha where
-// there are four
+// parts parses count hex parts split by slashes and scales each part from its digit count to 16 bits. When count is 4, the last part is
+// the alpha.
 func parts(spec string, count int) (color.Color, bool) {
 	fields := strings.Split(spec, "/")
 	if len(fields) != count {
@@ -68,7 +70,7 @@ func parts(spec string, count int) (color.Color, bool) {
 	return color.RGBA64{R: out[0], G: out[1], B: out[2], A: out[3]}, true
 }
 
-// Whether a color of background is light, alpha's way: its luma at least 0.6; false for none
+// Lit reports whether a background color is light the way alpha judges it: its luma is at least lightLuma. ok is false when c is nil.
 func Lit(c color.Color) (light, ok bool) {
 	if c == nil {
 		return false, false
@@ -78,8 +80,8 @@ func Lit(c color.Color) (light, ok bool) {
 	return luma >= lightLuma, true
 }
 
-// Whether the color a terminal answered of its background or its foreground, OSC 11 or OSC 10, is light: the answer whole, as the
-// terminal sent it with its end, BEL or ST, or its body alone. false for an answer that names no color
+// Answered reports whether the background or foreground color in a terminal answer to OSC 11 or OSC 10 is light. reply is either the
+// full answer, unchanged from the terminal with its BEL or ST ending, or only the answer body. ok is false when the answer has no color.
 func Answered(reply string) (light, ok bool) {
 	c, ok := ColorAnswered(reply)
 	if !ok {
@@ -88,7 +90,8 @@ func Answered(reply string) (light, ok bool) {
 	return Lit(c)
 }
 
-// The color a terminal answered of its background or its foreground, the answer whole or its body. false for one that names no color
+// ColorAnswered returns the background or foreground color from a terminal answer to OSC 11 or OSC 10, given the full answer or only its
+// body. It returns false when the answer has no color.
 func ColorAnswered(reply string) (color.Color, bool) {
 	body := strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(reply, "\a"), "\x1b\\"), "\x9c")
 	body = strings.TrimPrefix(body, "\x1b]")
@@ -99,8 +102,9 @@ func ColorAnswered(reply string) (color.Color, bool) {
 	return ParseColor(body)
 }
 
-// Whether the background a terminal's COLORFGBG names is light, alpha's reading: its last field the number of a color of the 16, 7 and 15
-// light, any other dark. false for a value that names none
+// FromColorFGBG reports whether the background in a terminal COLORFGBG value is light, the same way alpha reads that value. The last field
+// is a color number from 0 to 15, and 7 and 15 are light while every other number is dark. ok is false when the last field is not a color
+// number from 0 to 15.
 func FromColorFGBG(value string) (light, ok bool) {
 	value = strings.TrimSpace(value)
 	if value == "" {
@@ -114,7 +118,7 @@ func FromColorFGBG(value string) (light, ok bool) {
 	return bg == 7 || bg == 15, true
 }
 
-// Whether the color is black whole, as a terminal with a see-through profile answers whatever shows behind it
+// Black reports whether the color is pure black, which a terminal with a see-through profile reports regardless of what shows behind it.
 func Black(c color.Color) bool {
 	if c == nil {
 		return false

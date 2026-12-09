@@ -91,7 +91,7 @@ func entries(step runner.Step) []string {
 		for _, call := range said.GetToolCalls() {
 			def := tools.Def{Name: call.GetName()}
 			line := "→ " + call.GetName()
-			if subject := def.SubjectOf(call.GetArguments()); subject != "" {
+			if subject := def.SubjectOf(cmp.Or(call.GetShown(), call.GetArguments())); subject != "" {
 				line += " " + subject
 			}
 			lines = append(lines, line)

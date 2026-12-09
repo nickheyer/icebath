@@ -11,8 +11,8 @@ func Register(host *backup.Backup) {
 	host.Register(kept{})
 }
 
-// The styles of the app the profile keeps. The background each terminal of this computer had last, what each draws, and the windows the
-// app had as it was last used are of this computer alone
+// Keeps lists the app styles that the profile keeps. The last background for each terminal on this computer, what each terminal draws,
+// and the windows that the app had open when it last ran stay on this computer only: no backup takes them and no restore replaces them
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{{Path: "styles", Title: "Styles"}, {Path: "terminal-backgrounds.json", Shared: true, Kind: backup.Never},
 		{Path: "terminal-graphics.json", Shared: true, Kind: backup.Never}, {Path: "layouts.json", Shared: true, Kind: backup.Never}}

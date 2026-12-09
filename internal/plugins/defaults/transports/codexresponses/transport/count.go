@@ -12,19 +12,22 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/transport"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Fields of a Responses request the input_tokens endpoint reads. The others shape a reply or how it is kept, which a count makes none of
+// countFields lists the Responses request fields that the input_tokens endpoint reads. The other fields shape the reply or how the reply
+// is stored, and a count request has no reply to shape or store
 var countFields = []string{"model", "input", "instructions", "tools", "tool_choice", "parallel_tool_calls", "reasoning", "text", "truncation",
 	"conversation", "previous_response_id"}
 
-// Longest a count is waited for
+// countTimeout limits how long icebath waits for a count
 const countTimeout = 20 * time.Second
 
-// The tokens of a request as OpenAI counts them: the body the request would be sent with, at the responses/input_tokens endpoint of
-// OpenAI's own API. ChatGPT's Codex backend and the other endpoints that speak the Responses API count none this way
+// Count returns the request token count from the responses/input_tokens endpoint on OpenAI's own API, for the body that icebath would send
+// for the request. ChatGPT's Codex backend and the other endpoints that speak the Responses API do not offer this count, so Count returns
+// provider.ErrNoCount for them.
 func (c *client) Count(ctx context.Context, request *provider.Request) (int, error) {
-	if provider.BaseHost(c.route.BaseURL) != "api.openai.com" {
+	if httpx.BaseHost(c.route.BaseURL) != "api.openai.com" {
 		return 0, provider.ErrNoCount
 	}
 	p, err := c.prepare(ctx, request, nil)

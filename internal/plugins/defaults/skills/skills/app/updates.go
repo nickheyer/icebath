@@ -9,43 +9,44 @@ import (
 	skillsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/skills/v1"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Words for how a skill from the hub stands against its source
+// Labels for a hub skill's update status against its source
 var checkWords = map[string]string{"up_to_date": "Up to date", "update_available": "Update available", "unavailable": "Can't be checked",
 	"orphaned": "Folder missing", "invalid_install": "Install is broken"}
 
-// What the page says of the record of an install whose skill is not among the skills, by how it stands
+// Detail text for an install record with no matching skill, keyed by the record's status
 var leftWords = map[string]string{
 	"orphaned":        "Its folder is missing, so only its install record is left.",
 	"invalid_install": "Its install record points outside your skills folder, so removing the record leaves its files untouched.",
 }
 
-// What removing the record of an install whose skill is not among the skills asks first, by how it stands. None for one that can't be
-// removed
+// Question text shown before removing an install record with no matching skill, keyed by the record's status. A status missing here
+// means the record can't be removed
 var forgetWords = map[string]string{
 	"orphaned":        "Its folder is gone already.",
 	"invalid_install": "Its files stay untouched.",
 }
 
-// Opens the skills you installed from the hub, each with how it stands against its source as soon as that is checked, enter opening its
-// page. Then the records of installs whose skill is gone, each removed with enter after the question. Then updating them all, over your
-// changes or not, and scanning them again
+// Opens the skills you installed from the hub, each with its update status once that is checked, enter opening its page. Then the install
+// records with no matching skill, each removed with enter after a question. Then updating them all, over your changes or not, and scanning
+// them again
 func (s *screen) updates() tea.Cmd {
 	t := s.kit.Env.Theme
 	var (
-		// Every record of an install from the hub as last checked, and each by the name of its skill
+		// Every hub install record as last checked, and each record keyed by its skill name
 		records  []*skillsv1.UpdateCheck
 		recordOf map[string]*skillsv1.UpdateCheck
 		loaded   bool
 		list     *cards.List
-		// Checks asked for, of which only the last is shown, and the checks shown
+		// Checks asked for and checks shown. Only the latest check asked for is shown
 		asked, answers int
 	)
-	// Records of installs whose skill is not among the skills shown, such as one whose folder is gone
+	// Install records with no matching skill among the skills shown, like a record left after its folder was deleted
 	left := func(shown []*skillsv1.Skill) []*skillsv1.UpdateCheck {
 		have := make(map[string]bool, len(shown))
 		for _, skill := range shown {
@@ -59,8 +60,8 @@ func (s *screen) updates() tea.Cmd {
 		}
 		return out
 	}
-	// How the skills stand against their sources, asked again each time the page comes back in view after an update ran, as one may have
-	// from the page of a skill opened here
+	// Update status of the skills, checked again each time the page gets focus after an update ran, since an update may have run from a
+	// skill page opened here
 	seen := s.updated
 	check := func() tea.Cmd {
 		seen = s.updated
@@ -73,7 +74,7 @@ func (s *screen) updates() tea.Cmd {
 				if mine != asked {
 					return nil
 				}
-				// A note said since, such as how an update went, is left as it is
+				// A note shown since, like an update result, stays on screen
 				if s.hub.Waiting() {
 					s.hub.Quiet()
 				}
@@ -86,7 +87,7 @@ func (s *screen) updates() tea.Cmd {
 				answers++
 				list.Refresh()
 				if err != nil {
-					return s.hub.Fail(tui.Reason(err))
+					return s.hub.Fail(lang.Reason(err))
 				}
 				return nil
 			}
@@ -107,8 +108,8 @@ func (s *screen) updates() tea.Cmd {
 	}
 	var shown []*skillsv1.Skill
 	var gone []*skillsv1.UpdateCheck
-	// Cells as last made and what they were made of: the reading of your skills, the checks shown, whether the last asked for was shown and
-	// the theme
+	// Cells as last made and the inputs they were made from: the skills reading, the checks shown, whether the latest check asked for was
+	// shown, and the theme
 	var made struct {
 		ok           bool
 		gen, answers int
@@ -129,10 +130,10 @@ func (s *screen) updates() tea.Cmd {
 			if loaded {
 				state = s.checkState(recordOf[skill.GetName()].GetStatus())
 			}
-			rows = append(rows, []string{skill.GetName(), "", state})
+			rows = append(rows, []string{plain(skill.GetName()), "", state})
 		}
 		for _, record := range gone {
-			rows = append(rows, []string{record.GetName(), "", s.checkState(record.GetStatus())})
+			rows = append(rows, []string{plain(record.GetName()), "", s.checkState(record.GetStatus())})
 		}
 		if len(shown) > 0 {
 			for _, a := range acts {
@@ -181,7 +182,7 @@ func (s *screen) updates() tea.Cmd {
 			if i < len(shown) {
 				source = registry(record.GetSource())
 			}
-			return []render.Fact{{Label: "From", Value: source}, {Label: "Identifier", Value: record.GetIdentifier()}}
+			return []render.Fact{{Label: "From", Value: source}, {Label: "Identifier", Value: plain(record.GetIdentifier())}}
 		},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			switch {
@@ -228,7 +229,7 @@ func (s *screen) updates() tea.Cmd {
 // Skills installed from the hub, as last read, which the caller only reads
 func (s *screen) hubSkills() []*skillsv1.Skill { return s.fromHub }
 
-// How a skill from the hub stands against its source, in its words and the colour of what it means
+// A hub skill's update status in words, coloured by what it means
 func (s *screen) checkState(status string) string {
 	t := s.kit.Env.Theme
 	said := cmp.Or(checkWords[status], "Can't be checked")
@@ -243,11 +244,15 @@ func (s *screen) checkState(status string) string {
 	return render.Bad(said, t)
 }
 
-// Removes the record of an install from the hub whose skill is not among the skills, after the question that says what becomes of its
-// files, then runs then
+// forgetting is the question asked before the install record of the skill with the name goes, saying what happens to its files
+func forgetting(name, files string) cards.Question {
+	return cards.Question{Text: "Remove the install record for " + plain(name) + "? " + files, Verb: "Remove"}
+}
+
+// Removes a hub install record with no matching skill, after a question that says what happens to its files, then runs then
 func (s *screen) forget(l *cards.List, name, files string, then func() tea.Cmd) tea.Cmd {
-	l.Confirm(cards.Question{Text: "Remove the install record for " + name + "? " + files, Verb: "Remove"}, func() tea.Cmd {
-		s.hub.Busy("Removing the install record for " + name + "...")
+	l.Confirm(forgetting(name, files), func() tea.Cmd {
+		s.hub.Busy("Removing the install record for " + plain(name) + "...")
 		request := &skillsv1.UninstallRequest{Scope: s.scope(), Name: name}
 		return tui.Call(s.hub, func() (*skillsv1.UninstallResponse, error) {
 			return s.service.Uninstall(s.kit.Env.Ctx, request)
@@ -255,7 +260,7 @@ func (s *screen) forget(l *cards.List, name, files string, then func() tea.Cmd) 
 			if !response.GetOk() {
 				return s.hub.Fail(response.GetMessage())
 			}
-			// What comes after says it is busy first, so the note of what was done stays once it is over
+			// The follow-up runs first and sets its busy note, so the done note set after it is the note left showing once the work ends
 			next := then()
 			return tea.Batch(next, s.hub.Done("Removed the install record for "+name+"."))
 		})

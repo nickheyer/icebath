@@ -10,6 +10,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // The loop variable of a for statement
@@ -1062,13 +1064,13 @@ func stripChars(c *call) (string, bool) {
 func pySplit(s string, sep any, limit int64) *List {
 	out := &List{}
 	if sep == nil {
-		fields := strings.FieldsFunc(s, pySpace)
+		fields := strings.FieldsFunc(s, strs.Space)
 		if limit >= 0 && int64(len(fields)) > limit+1 {
-			rest := strings.TrimLeftFunc(s, pySpace)
+			rest := strings.TrimLeftFunc(s, strs.Space)
 			for range limit {
-				f := strings.IndexFunc(rest, pySpace)
+				f := strings.IndexFunc(rest, strs.Space)
 				out.Items = append(out.Items, rest[:f])
-				rest = strings.TrimLeftFunc(rest[f:], pySpace)
+				rest = strings.TrimLeftFunc(rest[f:], strs.Space)
 			}
 			out.Items = append(out.Items, rest)
 			return out
@@ -1143,19 +1145,19 @@ func stringTable() map[string]func(s string, c *call) (any, error) {
 			if chars, ok := stripChars(c); ok {
 				return strings.Trim(s, chars), nil
 			}
-			return strings.TrimFunc(s, pySpace), nil
+			return strings.TrimFunc(s, strs.Space), nil
 		},
 		"lstrip": func(s string, c *call) (any, error) {
 			if chars, ok := stripChars(c); ok {
 				return strings.TrimLeft(s, chars), nil
 			}
-			return strings.TrimLeftFunc(s, pySpace), nil
+			return strings.TrimLeftFunc(s, strs.Space), nil
 		},
 		"rstrip": func(s string, c *call) (any, error) {
 			if chars, ok := stripChars(c); ok {
 				return strings.TrimRight(s, chars), nil
 			}
-			return strings.TrimRightFunc(s, pySpace), nil
+			return strings.TrimRightFunc(s, strs.Space), nil
 		},
 		"split": func(s string, c *call) (any, error) {
 			return pySplit(s, c.arg(0, "sep", nil), intOf(c.arg(1, "maxsplit", int64(-1)))), nil
@@ -1237,7 +1239,7 @@ func stringTable() map[string]func(s string, c *call) (any, error) {
 			return s != "" && strings.IndexFunc(s, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) < 0, nil
 		},
 		"isspace": func(s string, c *call) (any, error) {
-			return s != "" && strings.IndexFunc(s, func(r rune) bool { return !pySpace(r) }) < 0, nil
+			return s != "" && strings.IndexFunc(s, func(r rune) bool { return !strs.Space(r) }) < 0, nil
 		},
 		"isupper": func(s string, c *call) (any, error) { return pyIsUpper(s), nil },
 		"islower": func(s string, c *call) (any, error) { return pyIsLower(s), nil },

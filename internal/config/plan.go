@@ -1,6 +1,8 @@
 package config
 
 import (
+	"errors"
+	"fmt"
 	"maps"
 	"math"
 	"math/big"
@@ -906,20 +908,116 @@ func (p *Plan) Empty() bool {
 // unlocked, a write inside an entry renamed checked under the name the entry has until it is renamed, and only then made through the owner
 // of its key, entries renamed first, then what is kept, then what is taken out, so that a refusal leaves the settings as they were and an
 // entry renamed is never lost on the way. A rename only read into a whole table that its owner refuses gives way to the write as it was
-// sent: the entry kept whole under its new name, the old one taken out
+// sent: the entry kept whole under its new name, the old one taken out. The plan is one change: the writes of Remote Config that no owner
+// makes itself go to the plane as one change after every other write, so the plane takes all of them or none, and a write refused halfway,
+// by an owner, a file or the plane, puts back what the earlier writes replaced as the settings held it themselves
 func (p *Plan) Keep() error {
-	if len(p.changes) == 0 {
-		return nil
-	}
-	// Every write of the plan lands with no other write of the same files between them
-	c, end := p.config.together()
-	defer end()
 	if len(p.changes) == 1 && p.changes[0].to == "" && p.changes[0].key == p.key && equal(p.changes[0].value, p.kept) {
+		c, end := p.config.together()
+		defer end()
 		return c.Change(p.key, p.kept)
 	}
-	if err := p.unlocked(); err != nil {
-		return err
+	return kept(false, p)
+}
+
+// Makes the writes of the plan as the owner of the key makes its own, past the guard of the key, which checked the value whole already:
+// every write found unlocked first, then made as Keep makes them, as one change
+func (p *Plan) Own() error {
+	return kept(true, p)
+}
+
+// Makes the writes of every plan as one write, each as Keep makes it, such as the settings of a section sent as one table: every plan
+// checked first, every write found unlocked and taken by the owner of its key before anything is written, and every file they write held
+// from the first write to the last. The writes of Remote Config that no owner makes itself go to the plane as one change after every other
+// write, and a write refused halfway puts back what the earlier writes replaced as the settings held it themselves, without the
+// administrator's pins over it and without a session's layer, a failure to put one back said beside the refusal
+func KeepAll(plans ...*Plan) error {
+	return kept(false, plans...)
+}
+
+// Key of the entry a rename gives its new name
+func renamedTo(each change) string {
+	return each.key[:strings.LastIndex(each.key, ".")+1] + each.to
+}
+
+// Makes the writes of the plans as one change, as the owner of each key makes its own when own says so, otherwise as a user asks for them
+func kept(own bool, plans ...*Plan) error {
+	var live []*Plan
+	for _, p := range plans {
+		if p != nil && len(p.changes) > 0 {
+			live = append(live, p)
+		}
 	}
+	if len(live) == 0 {
+		return nil
+	}
+	// Every write lands with no other write of the same files between them, the plans of other settings joining the same group
+	first, end := live[0].config.together()
+	defer end()
+	configs := make([]*Config, len(live))
+	for i, p := range live {
+		configs[i] = first
+		if p.config != live[0].config {
+			joined := *p.config
+			joined.batch = first.batch
+			configs[i] = &joined
+		}
+	}
+	if first.Ignored() {
+		return &IgnoredError{}
+	}
+	for i, p := range live {
+		if err := p.unlocked(); err != nil {
+			return err
+		}
+		if !own {
+			if err := p.refused(configs[i]); err != nil {
+				return err
+			}
+		}
+	}
+	// Every file the plans write is held before the first write, in the order of the files' paths, so a file that can't be held leaves
+	// nothing half written and two groups that write the same files never hold one each while waiting for the other's
+	held := map[string]func() (func(), error){}
+	for i, p := range live {
+		c := configs[i]
+		for _, key := range p.written() {
+			store, err := c.store(key)
+			if err != nil {
+				continue
+			}
+			if f := fileOf(store); f != nil {
+				held[f.path] = func() (func(), error) { return c.holding(store) }
+			}
+		}
+	}
+	for _, path := range slices.Sorted(maps.Keys(held)) {
+		if _, err := held[path](); err != nil {
+			return err
+		}
+	}
+	m := &making{own: own, alone: map[*remoteLayer]bool{}}
+	for i, p := range live {
+		for _, each := range p.changes {
+			if r, alone := m.route(configs[i], each.key, each.to != ""); r != nil && alone {
+				m.alone[r] = true
+			}
+		}
+	}
+	for i, p := range live {
+		if err := m.plan(configs[i], p); err != nil {
+			return m.undo(err)
+		}
+	}
+	if err := m.send(); err != nil {
+		return m.undo(err)
+	}
+	return nil
+}
+
+// Why the owner of a key the plan writes refuses it, nil when every owner takes every write: the value whole under the plan's key, then
+// each write, a write inside an entry renamed checked under the name the entry has until it is renamed
+func (p *Plan) refused(c *Config) error {
 	if err := c.Refused(p.key, p.kept); err != nil {
 		return err
 	}
@@ -934,8 +1032,8 @@ func (p *Plan) Keep() error {
 			continue
 		}
 		key := each.key
-		for now, was := range renamed {
-			if rest, inside := strings.CutPrefix(key, now); inside && (rest == "" || rest[0] == '.') {
+		for named, was := range renamed {
+			if rest, inside := strings.CutPrefix(key, named); inside && (rest == "" || rest[0] == '.') {
 				key = was + rest
 			}
 		}
@@ -943,10 +1041,72 @@ func (p *Plan) Keep() error {
 			return err
 		}
 	}
-	// Every file the plan writes is held before its first write, in one order, so a file that can't be held leaves nothing half written
-	if err := c.holdAll(p.written()); err != nil {
-		return err
+	return nil
+}
+
+// Writes of plans as they are made: what each write made at once replaced, to put back when a later one is refused, and the writes of
+// Remote Config that go to the plane as one change once every other write is made
+type making struct {
+	own bool
+	// Layers of Remote Config whose writes are made one by one, as one of them is made by its owner or rebased through a session's layer
+	alone map[*remoteLayer]bool
+	done  []undone
+	plane []planeGroup
+	// Groups the plane took, with the writes that put back what each replaced
+	sent []planeGroup
+}
+
+// What one write made at once replaced: the value the settings held under the key themselves and whether they held anything there, or
+// for a rename the entry given the name to, which goes back under its own name
+type undone struct {
+	config *Config
+	key    string
+	held   any
+	there  bool
+	to     string
+}
+
+// Writes of one profile's level of Remote Config made as one change
+type planeGroup struct {
+	layer  *remoteLayer
+	writes []planeWrite
+}
+
+// Layer of Remote Config a write of the key goes to, nil for a file, and whether the write is made at once rather than in the change of
+// the plane: one an owner makes itself, a rename by an owner that renames for itself, and one a session's layer decides, which is
+// rebased as it is made
+func (m *making) route(c *Config, key string, rename bool) (*remoteLayer, bool) {
+	store, err := c.store(key)
+	if err != nil {
+		return nil, false
 	}
+	r, ok := store.(*remoteLayer)
+	if !ok {
+		return nil, false
+	}
+	if _, decided := c.layered(key); decided {
+		return r, true
+	}
+	if !m.own {
+		if guard, owned := c.guard(c.Key(key)); owned && (rename && guard.Rename != nil || !rename && (guard.Write != nil || guard.Noted != nil)) {
+			return r, true
+		}
+	}
+	return r, false
+}
+
+// Layer of Remote Config whose change of the plane a write of the key joins, nil for a write made at once
+func (m *making) joins(c *Config, key string, rename bool) *remoteLayer {
+	r, alone := m.route(c, key, rename)
+	if r == nil || alone || m.alone[r] {
+		return nil
+	}
+	return r
+}
+
+// Makes the writes of one plan, entries renamed first, then what is kept, then what is taken out. A rename only read into a whole table
+// that its owner refuses gives way to the write as it was sent: the entry kept whole under its new name, the old one taken out last
+func (m *making) plan(c *Config, p *Plan) error {
 	// Entries whose rename gave way to the write as it was sent, by their new keys, and the old entries to take out after everything else
 	whole := map[string]bool{}
 	var gone []string
@@ -957,15 +1117,15 @@ func (p *Plan) Keep() error {
 			}
 		}
 		if each.to == "" {
-			return c.Change(each.key, each.value)
+			return m.set(c, each.key, each.value)
 		}
-		err := c.Rename(each.key, each.to)
-		if err == nil || !each.inferred {
+		err := m.rename(c, each.key, each.to)
+		if err == nil || !each.inferred || m.own {
 			return err
 		}
 		target := renamedTo(each)
 		if each.keep {
-			if err := c.Change(target, each.kept); err != nil {
+			if err := m.set(c, target, each.kept); err != nil {
 				return err
 			}
 		}
@@ -976,38 +1136,160 @@ func (p *Plan) Keep() error {
 		return err
 	}
 	for _, key := range gone {
-		if err := c.Change(key, nil); err != nil {
+		if err := m.set(c, key, nil); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// Key of the entry a rename gives its new name
-func renamedTo(each change) string {
-	return each.key[:strings.LastIndex(each.key, ".")+1] + each.to
-}
-
-// Makes the writes of the plan as the owner of the key makes its own, past the guard of the key, which checked the value whole already:
-// every write found unlocked first, then made as Keep makes them
-func (p *Plan) Own() error {
-	if len(p.changes) == 0 {
+// Saves the value under the key, nil taking it out: at once through the owner of the key, or past it for a plan its owner makes, what the
+// settings held there kept to put back. Or into the change of the plane, checked first as Set checks a write
+func (m *making) set(c *Config, key string, value any) error {
+	if r := m.joins(c, key, false); r != nil {
+		if !m.own {
+			key = c.Key(key)
+		}
+		if err := c.refusal(key, value); err != nil {
+			return err
+		}
+		m.join(r, planeWrite{key: c.planner().path(key), value: value})
 		return nil
 	}
-	c, end := p.config.together()
-	defer end()
-	if err := p.unlocked(); err != nil {
+	held, there := c.heldAt(key)
+	var err error
+	if m.own {
+		err = c.Set(key, value)
+	} else {
+		err = c.Change(key, value)
+	}
+	if err != nil {
 		return err
 	}
-	if err := c.holdAll(p.written()); err != nil {
-		return err
-	}
-	return p.made(func(each change) error {
-		if each.to != "" {
-			return c.Move(each.key, each.to)
+	m.done = append(m.done, undone{config: c, key: key, held: held, there: there})
+	return nil
+}
+
+// Gives the entry under the key the name to: at once through the owner of the key, or past it for a plan its owner makes. Or into the
+// change of the plane, checked first as Rename and Move check it
+func (m *making) rename(c *Config, key, to string) error {
+	if r := m.joins(c, key, true); r != nil {
+		if !m.own {
+			key = c.Key(key)
+			if err := KeyName(to); err != nil {
+				return err
+			}
+			if guard, ok := c.guard(key); ok && guard.Check != nil {
+				if err := guard.Check(c, key[:strings.LastIndex(key, ".")+1]+to, c.Raw(key)); err != nil {
+					return err
+				}
+			}
 		}
-		return c.Set(each.key, each.value)
-	})
+		if err := c.movable(key, to); err != nil {
+			return err
+		}
+		m.join(r, planeWrite{key: c.planner().path(key), to: to})
+		return nil
+	}
+	_, there := c.heldAt(key)
+	var err error
+	if m.own {
+		err = c.Move(key, to)
+	} else {
+		err = c.Rename(key, to)
+	}
+	if err != nil {
+		return err
+	}
+	if there {
+		m.done = append(m.done, undone{config: c, key: key, to: to})
+	}
+	return nil
+}
+
+// Adds the write to the change of the plane of the layer
+func (m *making) join(r *remoteLayer, write planeWrite) {
+	for i := range m.plane {
+		if m.plane[i].layer == r {
+			m.plane[i].writes = append(m.plane[i].writes, write)
+			return
+		}
+	}
+	m.plane = append(m.plane, planeGroup{layer: r, writes: []planeWrite{write}})
+}
+
+// Sends the change of the plane of each layer, each taken whole or refused whole, keeping what puts back each one taken
+func (m *making) send() error {
+	for _, group := range m.plane {
+		back, err := group.layer.applied(group.writes)
+		if err != nil {
+			return err
+		}
+		m.sent = append(m.sent, planeGroup{layer: group.layer, writes: back})
+	}
+	return nil
+}
+
+// Puts back what the writes made so far replaced, the last first, as the settings held it themselves, and returns the refusal with every
+// failure to put one back said beside it
+func (m *making) undo(err error) error {
+	for i := len(m.done) - 1; i >= 0; i-- {
+		each := m.done[i]
+		var back error
+		switch {
+		case each.to != "":
+			back = each.config.Move(each.key[:strings.LastIndex(each.key, ".")+1]+each.to, each.key[strings.LastIndex(each.key, ".")+1:])
+		case each.there && each.held == nil:
+			back = each.config.putBack(each.key, Null)
+		default:
+			back = each.config.putBack(each.key, each.held)
+		}
+		err = errors.Join(err, back)
+	}
+	for i := len(m.sent) - 1; i >= 0; i-- {
+		err = errors.Join(err, m.sent[i].layer.apply(m.sent[i].writes))
+	}
+	return err
+}
+
+// What the settings of the key's scope hold under it themselves, without the administrator's pins over it and without a session's layer,
+// and whether they hold anything there, a key held with no value among them
+func (c *Config) heldAt(key string) (any, bool) {
+	store, err := c.store(key)
+	if err != nil {
+		return nil, false
+	}
+	value, ok := lookup(store.stand().tree, c.planner().path(key))
+	return copied(value), ok
+}
+
+// Why the entry under the key can't be given the name to, as Move refuses it, nil when it can: a key that can't be written, a name that
+// can't be one part of a key, a key that names no entry, and a lock or a pin of the administrator on either name
+func (c *Config) movable(key, to string) error {
+	look := c.planner()
+	path := look.path(key)
+	if err := writableKey(path); err != nil {
+		return err
+	}
+	if err := KeyName(to); err != nil {
+		return err
+	}
+	if len(path.parts) < 2 {
+		return fmt.Errorf("%s can't be renamed because it is not a table entry.", path.String())
+	}
+	target := keyPath{parts: slices.Clone(path.parts), match: slices.Clone(path.match)}
+	target.parts[len(target.parts)-1] = to
+	for _, each := range []keyPath{path, target} {
+		if locked := c.lock(look, each); locked != nil {
+			return locked
+		}
+	}
+	for _, each := range []keyPath{path, target} {
+		if _, pinned := c.pinnedAt(each); pinned {
+			return c.pinLock(each.String(), false)
+		}
+	}
+	return nil
 }
 
 // Keys the plan writes

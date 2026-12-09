@@ -20,16 +20,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Row of the page of a service: using it, its account at a provider, the extension that brings it while that extension needs values, an
-// option, or the row of its advanced options
+// serviceRow is a row on a service page: the use row, the provider account row, the setup row for the extension that brings the service
+// while that extension needs values, an option row, or the advanced options row.
 type serviceRow struct {
 	use, account, setup bool
 	setting             *configv1.Setting
 	advanced            bool
 }
 
-// Extension that brings the service, by the section of its settings, which is the extension's own or one under it. Empty for a service no
-// extension brings
+// extensionOf returns the extension that brings the service. It reads the extension name from the service settings section, which is the
+// extension section or a section under it, and returns an empty string when no extension brings the service.
 func extensionOf(s *generatev1.Service) string {
 	name, under := strings.CutPrefix(s.GetSection(), extensionsconfig.Section(""))
 	if !under {
@@ -39,8 +39,8 @@ func extensionOf(s *generatev1.Service) string {
 	return name
 }
 
-// Opens the page of a service over the first view: how it stands as a sentence, using it, its model, its key or account, and its other
-// options. The titles of its models are read as it opens, so its model is said by name
+// servicePage opens a service page over the first view: the service status in the trailer, the use row, the model, the key or account,
+// and the other options. It reads the model titles while the page opens, so the model row shows the model by name.
 func (p *page) servicePage(name string) tea.Cmd {
 	s := p.find(name)
 	if s == nil {
@@ -49,11 +49,12 @@ func (p *page) servicePage(name string) tea.Cmd {
 	t := p.kit.Env.Theme
 	var shown []serviceRow
 	var view *cards.List
-	// A view opened over the page, whose change the service is read again for once it closes
+	// opened reports whether a view is open over the page. When that view closes, the page reads the services again because the view may
+	// have changed them.
 	opened := false
 	view = cards.NewList(p.kit.Env, cards.ListSpec{
-		// Back on top once a view over it closed, it reads the services again, which what changed there may have changed. The options are
-		// kept as they were changed, so they are not read again
+		// When the page returns to the top after a view over it closes, the page reads the services again because a change in that view
+		// may have changed them. The options already have their changed values, so the page does not read them again.
 		OnFocus: func(*cards.List) tea.Cmd {
 			if !opened || p.hub.Top() != view {
 				return nil
@@ -138,7 +139,7 @@ func (p *page) servicePage(name string) tea.Cmd {
 	return tea.Batch(p.hub.Push(view), p.readTitles(name))
 }
 
-// Reads the models of the service, so the row of its model says the model by name, then draws the lists again
+// readTitles reads the service models so the model row shows the model by name, then draws the lists again.
 func (p *page) readTitles(name string) tea.Cmd {
 	return tui.Async(func() func() tea.Cmd {
 		response, err := p.service.Models(p.kit.Env.Ctx, &generatev1.ModelsRequest{Profile: p.profile, Kind: p.kind.proto, Service: name})
@@ -152,7 +153,8 @@ func (p *page) readTitles(name string) tea.Cmd {
 	})
 }
 
-// Opens the provider whose account the service uses in Providers, or adds one of its kind while the profile has none
+// openAccount opens the service provider in Providers, where the user manages the provider account. When the profile has no provider with
+// the needed kind, it opens the add page for that kind.
 func (p *page) openAccount(s *generatev1.Service) tea.Cmd {
 	if provider := s.GetProvider(); provider != "" {
 		return p.kit.Open(providerapp.Screen, profile.Join(p.profile, providerapp.LoginsOf+provider))
@@ -170,7 +172,7 @@ func (p *page) serviceStatus(name string) string {
 		return "In use"
 	case s.GetState() == generatev1.State_STATE_NEEDS_SETUP:
 		return "Needs setup"
-	// Chosen and ready, yet not making them: the user turned the making of them off, which only videos can be
+	// A chosen and ready service that is not in use means the user switched off making this kind. Only videos have that switch.
 	case s.GetChosen() && ready(s) && p.kind.id == Videos:
 		return "Chosen, makes " + p.kind.noun + " once Videos is on"
 	case s.GetChosen() && ready(s):
@@ -185,7 +187,7 @@ func (p *page) serviceStatus(name string) string {
 	return "Not set up"
 }
 
-// Rows of the page of a service, and the cells of the row of its advanced options when there is one
+// serviceRows returns the rows for a service page, and the cells for its advanced options row when the page has that row.
 func (p *page) serviceRows(name string) ([]serviceRow, []string) {
 	s := p.find(name)
 	if s == nil {
@@ -211,8 +213,9 @@ func (p *page) serviceRows(name string) ([]serviceRow, []string) {
 	return rows, advanced
 }
 
-// Options of a service: its model, its API key, then the other settings of its own section alone, and the cells of the row of the advanced
-// ones with what it opens. The advanced ones in place, no row, while they are few
+// serviceOptions returns the service options: the model, the API key, then the other settings in the service section only, plus the cells
+// for the advanced options row and the function that opens that row. When the advanced options are few, the page shows them in place
+// without a row.
 func (p *page) serviceOptions(name string) (shown []*configv1.Setting, advanced []string, open func() tea.Cmd) {
 	s := p.find(name)
 	if s == nil {
@@ -240,7 +243,7 @@ func (p *page) serviceOptions(name string) (shown []*configv1.Setting, advanced 
 	return append(shown, rare...), nil, nil
 }
 
-// Cells of a row of the page of a service, the row of its advanced options having the cells given
+// serviceCells returns the cells for a row on a service page. The advanced options row uses the given cells.
 func (p *page) serviceCells(name string, r serviceRow, advanced []string) []string {
 	s := p.find(name)
 	t := p.kit.Env.Theme
@@ -261,7 +264,7 @@ func (p *page) serviceCells(name string, r serviceRow, advanced []string) []stri
 	return advanced
 }
 
-// Lines under the rows of the page of a service about the row in hand
+// serviceDetail returns the lines under the service page rows that describe the current row.
 func (p *page) serviceDetail(name string, r serviceRow) []string {
 	s := p.find(name)
 	if s == nil {
@@ -269,18 +272,18 @@ func (p *page) serviceDetail(name string, r serviceRow) []string {
 	}
 	switch {
 	case r.use && s.GetState() == generatev1.State_STATE_IN_USE:
-		return []string{"Keep " + s.GetTitle() + " in use, whatever else is ready."}
+		return []string{"Keep " + s.GetTitle() + " in use even when another service is ready."}
 	case r.use:
-		line := "Have " + s.GetTitle() + " make " + p.kind.noun + " for the agent, with the model below."
+		line := "Use " + s.GetTitle() + " to make " + p.kind.noun + " for the agent, with the model below."
 		if !ready(s) && s.GetKey() != "" {
 			line += " It asks for the API key first."
 		}
 		return []string{line}
 	case r.account:
 		if s.GetProvider() == "" {
-			return []string{"Add " + s.GetProviderTitle() + " to your providers, whose account " + s.GetTitle() + " uses."}
+			return []string{"Add " + s.GetProviderTitle() + " to your providers. " + s.GetTitle() + " uses an account from that provider."}
 		}
-		return []string{"The " + s.GetProviderTitle() + " provider, whose account " + s.GetTitle() + " uses."}
+		return []string{s.GetTitle() + " uses the account from the " + s.GetProviderTitle() + " provider."}
 	case r.setup:
 		return []string{"The extension page for " + s.GetTitle() + ", with the values it needs."}
 	case r.setting != nil:
@@ -289,8 +292,8 @@ func (p *page) serviceDetail(name string, r serviceRow) []string {
 	return []string{"Advanced " + s.GetTitle() + " settings."}
 }
 
-// Uses the service. One that lacks its API key asks for it first, in a job of one step that keeps the key and the choice only once the key
-// is typed
+// use puts the service in use. A service that needs a provider account opens Providers first. A service without its API key asks for the
+// key first, in a one-step flow that saves the key and the choice only after the user types the key.
 func (p *page) use(name string, opened *bool) tea.Cmd {
 	s := p.find(name)
 	if s == nil {

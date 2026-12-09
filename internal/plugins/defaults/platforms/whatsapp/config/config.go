@@ -1,6 +1,13 @@
 package config
 
-import gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
+import (
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+
+	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
+)
 
 // Name of the app, which its sessions record as their source
 const Name = "whatsapp"
@@ -25,6 +32,9 @@ const (
 	SendTimeout = Key + ".send_timeout"
 	// Most characters one message holds, a longer reply going in parts
 	Longest = Key + ".max_message_length"
+	// Build of WhatsApp Web the device presents when it links and connects, three numbers separated by dots. Empty presents the newest
+	// build, looked up each time the device connects
+	WebVersion = Key + ".web_version"
 )
 
 // Whose messages are answered
@@ -37,3 +47,34 @@ const (
 
 // Heading of answers in the chat with oneself where the profile sets none of its own
 const DefaultHeading = `❆ *icebath*\n────────────`
+
+// The build of WhatsApp Web that the text of Web version pins, and whether it pins one. Text that is empty once trimmed pins none. Any
+// other text is three parts of ASCII digits separated by dots, each part at most the largest number WhatsApp's sign-in carries in one,
+// and anything else is refused: WhatsApp refuses a guessed build again on every try
+func Version(text string) (build [3]uint32, pinned bool, err error) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return build, false, nil
+	}
+	parts := strings.Split(text, ".")
+	if len(parts) != len(build) {
+		return [3]uint32{}, false, notBuild(text)
+	}
+	for i, part := range parts {
+		if part == "" || strings.Trim(part, "0123456789") != "" {
+			return [3]uint32{}, false, notBuild(text)
+		}
+		number, overflow := strconv.ParseUint(part, 10, 64)
+		if overflow != nil || number > math.MaxUint32 {
+			return [3]uint32{}, false, notBuild(text)
+		}
+		build[i] = uint32(number)
+	}
+	return build, true, nil
+}
+
+// Refusal of text in Web version that is no build of WhatsApp Web
+func notBuild(text string) error {
+	return fmt.Errorf("Web version takes three numbers separated by dots, such as 2.3000.1023456789, and %s is not that. Clear it to use "+
+		"the current build.", text)
+}

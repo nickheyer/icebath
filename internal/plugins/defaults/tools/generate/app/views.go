@@ -13,12 +13,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// Views of what the image and video tools made
+// views draws the results from the image and video tools.
 type views struct{}
 
-// The image that image_generate made or image_upscale enlarged is drawn in the window as its terminal draws images, under a line naming what
-// made it and above where it is kept. A video, from video_generate or any tool handing back a video's envelope, is that line and where the
-// video is
+// Views returns the image and video views. The window draws the image that image_generate made or image_upscale enlarged with the
+// terminal graphics protocol, under a line with the provider and the model and above the saved path. A video from video_generate, or from
+// any tool that returns a video envelope, shows that line and the saved path.
 func (v *views) Views() []toolsapp.View {
 	return []toolsapp.View{
 		{Tool: generatetools.Image, Result: v.picture},
@@ -27,7 +27,7 @@ func (v *views) Views() []toolsapp.View {
 	}
 }
 
-// What a result says, as far as the window shows it
+// result is the part of a tool result that the window shows.
 type result struct {
 	Success  bool    `json:"success"`
 	Image    string  `json:"image"`
@@ -43,7 +43,7 @@ type result struct {
 	Public   string  `json:"public_url"`
 }
 
-// Line naming what made the result
+// head returns the head line: the result kind, then the provider, the model, the source and the duration when the result has them.
 func head(kind string, r result, look theme.Theme) string {
 	var about []string
 	for _, part := range []string{r.Provider, r.Model} {
@@ -63,7 +63,7 @@ func head(kind string, r result, look theme.Theme) string {
 	return render.Heading(kind, look) + render.Dim(" · "+strings.Join(about, " · "), look)
 }
 
-// The image drawn with where it is kept under it. A result that is no image the tool made reads as its failure
+// picture draws the image with the saved path under it. A result that does not decode or did not succeed shows as a failure.
 func (v *views) picture(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	var r result
 	if !call.Decode(&r) || !r.Success {
@@ -97,7 +97,7 @@ func savedRows(r result, file string, width int, look theme.Theme, more ...rende
 	return render.Blocks(render.Facts(facts, width, look), notice)
 }
 
-// Line of the video and where it is. A result that is no video the tool made reads as its failure
+// film shows the video head line and the saved path. A result that does not decode or did not succeed shows as a failure.
 func film(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	var r result
 	if !call.Decode(&r) || !r.Success {

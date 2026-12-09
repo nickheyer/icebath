@@ -30,7 +30,7 @@ type stores struct {
 }
 
 func Register(registry *secrets.Registry, cfg *config.Config, kinds *extensions.Registry) {
-	kinds.Register(extensions.Parts{Take: []extensions.Kind{{Noun: "secret store", Spec: &protocolv1.SecretStore{}}}})
+	kinds.Register(extensions.Parts{Take: []extensions.Kind{{Noun: "secret store", Spec: &protocolv1.SecretStore{}, Private: true}}})
 	s := stores{host: kinds.Host()}
 	registry.Register(s)
 	cfg.Register(sections{stores: s, host: registry.Host()})

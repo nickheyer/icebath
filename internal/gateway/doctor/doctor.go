@@ -13,14 +13,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How long a connection may stand connecting before the doctor says it is stuck
+// How long a connection may stay in the connecting state before the doctor reports it as stuck
 const stuck = 2 * time.Minute
 
 type checks struct {
 	gateway *gateway.Gateway
 }
 
-// Registers the checks of the chat apps of the profile: how each connection stands, a bot the profile shares with another, and the long
+// Registers the chat app checks for the profile: the state of each connection, a bot account shared with another profile, and long
 // chats that could not be shortened
 func Register(host *doctor.Doctor, gw *gateway.Gateway) {
 	host.Register(checks{gateway: gw})
@@ -34,8 +34,8 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 	}
 }
 
-// The chats of the profile whose cleanup before a reply failed: how many times in a row, and why the last one did while the chat still
-// waits for the next
+// Profile chats where cleanup before a reply failed: the count of consecutive failures, and why the last attempt failed while the chat
+// waits for the next attempt
 func (c checks) cleanup(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	chats, err := c.gateway.Untidied(ctx, cfg)
 	if err != nil {
@@ -50,8 +50,9 @@ func (c checks) cleanup(ctx context.Context, cfg *config.Config) ([]doctor.Findi
 	return out, nil
 }
 
-// How the connection of each chat app the profile turned on stands: turned on without what it needs, failing, stuck connecting, or
-// waiting on the user, such as for a code to be scanned. A failing one is made again on repair
+// Connection state for each chat app in use: turned on by the user without the settings it needs, failing, stuck connecting, or waiting
+// for the user, for example to scan a code. Repair reconnects a failing app. An app that is only on by default and lacks settings is not
+// set up, and the doctor skips it
 func (c checks) apps(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
 	connected := 0
@@ -59,7 +60,7 @@ func (c checks) apps(_ context.Context, cfg *config.Config) ([]doctor.Finding, e
 		platform := app.Platform
 		title, name := platform.Title, platform.Name
 		if !app.Wanted {
-			if cfg.GetBool(gatewayconfig.Enabled(name)) {
+			if gateway.Chosen(cfg, platform) {
 				out = append(out, doctor.Finding{Status: doctor.Warn, Text: title + " is turned on but not set up", Key: "unset:" + name,
 					Fix: "Give " + title + " what it needs to connect in /chatapps, or turn it off there."})
 			}
@@ -92,8 +93,8 @@ func (c checks) apps(_ context.Context, cfg *config.Config) ([]doctor.Finding, e
 	return out, nil
 }
 
-// Chat apps the profile has turned on with the same secret, such as the token of a bot, as another profile: the two connections take
-// each other's messages
+// Chat apps connected with the same secret as in another profile, for example a bot token. Both connections then compete for the same
+// messages
 func (c checks) shared(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	names, err := profile.Names(cfg)
 	if err != nil {
@@ -119,7 +120,7 @@ func (c checks) shared(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 				continue
 			}
 			theirs := cfg.In(other)
-			if !theirs.GetBool(gatewayconfig.Enabled(app.Platform.Name)) {
+			if !gateway.Wanted(theirs, app.Platform) {
 				continue
 			}
 			for _, key := range secrets {

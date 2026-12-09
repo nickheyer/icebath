@@ -2,7 +2,6 @@ package diskcleanup
 
 import (
 	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/app"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/cleanup"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/doctor"
@@ -24,7 +23,6 @@ func Register(registries *plugins.Registries) {
 	runner.Register(registries.Runner, registries.Config, tidy)
 	verbs := server.Register(registries.Server, registries.Config, tidy)
 	registerSlash(registries.Slash, verbs)
-	app.Register(registries.App)
 	doctor.Register(registries.Doctor, tidy)
 	status.Register(registries.Status, tidy)
 	security.Register(registries.Security)

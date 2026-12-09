@@ -52,7 +52,8 @@ type services struct {
 }
 
 func Register(registry *browser.Registry, kinds *extensions.Registry, measures *monitoring.Registry, leftovers *uninstall.Registry) {
-	kinds.Register(extensions.Parts{Take: []extensions.Kind{{Noun: "browser", Spec: &protocolv1.BrowserService{}, Grant: grant, Trust: trust}}})
+	kinds.Register(extensions.Parts{Take: []extensions.Kind{{Noun: "browser", Spec: &protocolv1.BrowserService{}, Grant: grant, Trust: trust,
+		Private: true}}})
 	s := &services{host: kinds.Host(), open: map[string]map[string]bool{}}
 	registry.Register(s)
 	measures.Register(counts{services: s})

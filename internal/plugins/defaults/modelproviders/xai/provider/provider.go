@@ -19,6 +19,7 @@ func (specs) Specs() []provider.Spec {
 	base := xaiconfig.BaseURL
 	return []provider.Spec{{
 		Name:               xaiconfig.Name,
+		Rank:               6,
 		SignIn:             true,
 		ReservedTools:      []string{"tool_search"},
 		RejectionHint:      rejectionHint,

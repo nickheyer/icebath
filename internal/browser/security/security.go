@@ -1,10 +1,13 @@
 package security
 
 import (
+	"cmp"
 	"context"
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/spf13/cast"
 
 	browserconfig "github.com/nickheyer/icebath/v2/internal/browser/config"
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -35,8 +38,11 @@ func attach(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	if address == "" || !security.Cleartext(address) {
 		return nil, nil
 	}
+	// The finding names the address as the settings write it, as Status and Doctor do, so a ${NAME} reference shows in place of the key
+	// that its variable holds
+	written := cmp.Or(strings.TrimSpace(cast.ToString(cfg.Written(browserconfig.CDPURL))), address)
 	return []security.Finding{{Severity: security.High, Title: "The agent controls a remote browser over plain HTTP",
-		About: "The browser address is " + security.Shown(address) + ". Its debugging port has no password, so anyone who can reach it " +
+		About: "The browser address is " + security.Shown(written) + ". Its debugging port has no password, so anyone who can reach it " +
 			"controls that browser and its sign-ins, and pages cross the network unencrypted.",
 		Fix: "Use an SSH tunnel to the browser's 127.0.0.1 port, and set the tunnel address in /browser."}}, nil
 }

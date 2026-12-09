@@ -16,7 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Context of the keys of the plan /terminal-setup shows, and its action that makes the changes
+// setupContext is the key context for the plan page that /terminal-setup shows, and setupWrite is the action that applies the changes
 const (
 	setupContext = "terminalsetup"
 	setupWrite   = "terminalsetup.write"
@@ -27,8 +27,8 @@ var setupKeys = []keys.Action{
 		Default: []string{"enter"}},
 }
 
-// Screen of /terminal-setup: what the terminal the app runs in needs to send it every key, shown as a plan before anything is written, made
-// on the user's word. Undo takes out what it added
+// terminalSetupScreen is the /terminal-setup screen. It shows the changes that the terminal running the app needs to send every key to the
+// app, as a plan before anything is written, and applies them only when the user confirms. Undo removes the changes that the setup added
 func terminalSetupScreen() tui.Screen {
 	return tui.Screen{
 		ID:      "terminal-setup",
@@ -44,7 +44,7 @@ func terminalSetupScreen() tui.Screen {
 	}
 }
 
-// Ids of the terminals the setup knows, as /terminal-setup takes them
+// terminalIDs returns the IDs for the terminals that the setup knows, in the form that /terminal-setup accepts
 func terminalIDs() []string {
 	var ids []string
 	for _, t := range termsetup.Terminals {
@@ -53,7 +53,8 @@ func terminalIDs() []string {
 	return ids
 }
 
-// Reads what the setup, or its undo, of the terminal named or of the one the app runs in would change, off the UI loop, and shows it
+// openSetup works out, off the UI loop, the changes that the setup or its undo would make for the named terminal, or for each terminal that
+// termsetup.Detect finds when the argument has no terminal name, and shows them as a plan
 func openSetup(kit *tui.Kit, argument string) tea.Cmd {
 	words := strings.Fields(strings.ToLower(argument))
 	undo := len(words) > 0 && words[0] == "undo"
@@ -93,7 +94,7 @@ func openSetup(kit *tui.Kit, argument string) tea.Cmd {
 	})
 }
 
-// Whether any of the plans has something to change
+// changing reports whether any plan has something to change
 func changing(plans []termsetup.Plan) bool {
 	for _, plan := range plans {
 		if plan.Refused == "" && len(plan.Changes) > 0 {
@@ -103,8 +104,9 @@ func changing(plans []termsetup.Plan) bool {
 	return false
 }
 
-// The page of the plans: for each terminal what it misses, each file to be written with what goes into it and where its copy is kept, each
-// program to be run, what is said after. The key that makes the changes while there are some
+// showSetup shows the plans on a page: for each terminal, the keys it misses, each file to write with the lines that go into it and the
+// backup path, and each program to run. The apply key makes the changes while there are changes to make, and a toast then reports the
+// result and the plan notes
 func showSetup(kit *tui.Kit, plans []termsetup.Plan, undo bool) tea.Cmd {
 	var hub *cards.Hub
 	var page *cards.Page
@@ -134,8 +136,8 @@ func showSetup(kit *tui.Kit, plans []termsetup.Plan, undo bool) tea.Cmd {
 					done = append(done, plan.Terminal.Name)
 					notes = append(notes, plan.Notes...)
 				}
-				// Where something failed the page stays, its plans read again, so what was made shows as made and a second try makes only
-				// what is left
+				// When a change fails, the page stays open and reads its plans again, so the page shows the completed changes as done and a
+				// second try makes only the remaining changes
 				var fresh []termsetup.Plan
 				if len(failed) > 0 {
 					sys := termsetup.Here(kit.Env.Ctx)

@@ -61,15 +61,16 @@ type launched struct {
 	dir       string
 	owned     bool
 	ephemeral bool
-	// Folder of the profile it serves
+	// Profile folder that the browser serves
 	profile string
-	// Record file the holds are keyed by when this process did not name it
+	// Record file name that keys the holds once bindRecord finds the record. recordName builds the name while this is empty
 	recordName string
 	// Held from another PID namespace, so its pid is never signalled and its endpoint says whether it lives
 	foreign bool
 }
 
-// What a launch starts or attaches to, an empty program running the packaged Chromium
+// launchOptions configures a launch: the program to start or attach, the profile folder and the launch settings. An empty program means
+// the packaged Chromium.
 type launchOptions struct {
 	exe       string
 	dir       string
@@ -85,7 +86,7 @@ type launchOptions struct {
 	userProfile bool
 }
 
-// A Chromium started here whose exit a goroutine reaps
+// child is a Chromium started here. A goroutine reaps its exit.
 type child struct {
 	cmd  *exec.Cmd
 	done chan struct{}
@@ -144,7 +145,7 @@ func (t *table) values() []*launched {
 	return out
 }
 
-// Browsers this process launched or leased, those still starting by pid, and the profiles it served
+// launcher tracks the browsers that this process launched or leased by key, the starting browsers by pid, and the profiles that it served
 type launcher struct {
 	mu          sync.Mutex
 	browsers    table
@@ -159,7 +160,8 @@ func newLauncher() launcher {
 	return launcher{procs: map[string]*child{}, locks: map[string]*sync.Mutex{}, served: map[string]*config.Config{}}
 }
 
-// Throwaway profile folder of the key: under the profile, named by key, owner pid, its start time and the namespace
+// throwawayDir returns the throwaway profile folder for the key, under the profile and named by the key digest, the owner pid, its start
+// time and the namespace tag
 func throwawayDir(cfg *config.Config, key string) string {
 	sum := sha256.Sum256([]byte(cfg.Profile() + "\x00" + key))
 	pid := os.Getpid()
@@ -194,7 +196,7 @@ func showWindow(cfg *config.Config, given *bool, env map[string]string) bool {
 	return env["DISPLAY"] != "" || env["WAYLAND_DISPLAY"] != "" || (runtime.GOOS != "linux" && runtime.GOOS != "android")
 }
 
-// Launch argv from its inputs, the sandbox facts of the host and browser.chromium_args
+// chromiumArgv builds the launch argv from its inputs, the host sandbox facts and browser.chromium_args
 func chromiumArgv(cfg *config.Config, exe, dir string, packaged, windowed, bypass bool, extra []string) []string {
 	argv := append([]string{exe, "--remote-debugging-port=0", "--user-data-dir=" + dir}, browser.QuietArgs()...)
 	if packaged {
@@ -224,7 +226,8 @@ func newLaunched(key string, port int, path string, pid int, start *int64, dir s
 		dir: dir, owned: owned, ephemeral: ephemeral, profile: profile}
 }
 
-// A real folder of this user closed to group and other writes, Windows checking only that it is a folder
+// isPrivateDir reports whether the path is a real folder that this user owns and that group and other users cannot write. Windows checks
+// only that the path is a folder.
 func isPrivateDir(path string) bool {
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsDir() {
@@ -248,7 +251,7 @@ func privateDir(path string) string {
 	return ""
 }
 
-// Root of the launcher state of shared profiles of this user, across every icebath of the machine
+// sharedRoot returns the root folder for the launcher state that every icebath on this machine keeps for this user's shared profiles
 func sharedRoot() string {
 	state := os.Getenv("XDG_STATE_HOME")
 	if !filepath.IsAbs(state) {
@@ -325,16 +328,22 @@ func recordNames(records, dir string, pid int) []string {
 	return names
 }
 
-// Client asking the DevTools endpoint of a browser of this machine, never through a proxy
-var devtoolsProbe = &http.Client{Timeout: 2 * time.Second, Transport: browser.LocalDevTools}
+// devtoolsProbe asks the DevTools endpoint on this machine, never through a proxy. It never follows a redirect, because the transport has
+// no proxy and a redirect off this machine would skip the profile proxy and could count another server's answer as a live browser.
+var devtoolsProbe = &http.Client{Timeout: 2 * time.Second, Transport: browser.LocalDevTools,
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
-// Whether the port answers /json/version with the browser the DevToolsActivePort file names
+// devtoolsLive reports whether the port answers /json/version with a 2xx status and the browser id from the DevToolsActivePort file. The
+// probe never follows a redirect, so a redirect never counts as that answer.
 func devtoolsLive(port int, path string) bool {
 	resp, err := devtoolsProbe.Get(fmt.Sprintf("http://127.0.0.1:%d/json/version", port))
 	if err != nil {
 		return false
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return false
+	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return false
@@ -366,8 +375,8 @@ func (r *registrant) chromiumReady(ctx context.Context, cfg *config.Config) (boo
 	return false, r.browser.MissingHint(cfg)
 }
 
-// DevTools endpoint once written, or why Chromium exited, never showed one before the deadline, or was no longer waited for as the call
-// that launched it ended
+// waitForDevtools returns the DevTools port and browser path once Chromium writes them. Otherwise it returns a failure that says why:
+// Chromium exited, the deadline passed without an endpoint, or the call that launched Chromium ended.
 func waitForDevtools(ctx context.Context, p *child, dir string, deadline time.Time) (int, string, string) {
 	for {
 		if port, path, found := readDevtools(dir); found {
@@ -396,7 +405,8 @@ func waitForDevtools(ctx context.Context, p *child, dir string, deadline time.Ti
 	}
 }
 
-// Pid of the Chromium holding the folder: its SingletonLock, or on Windows the browser whose command line names it
+// singletonPid returns the pid for the Chromium that holds the folder: the SingletonLock owner, or on Windows the browser with a command
+// line that refers to the folder.
 func singletonPid(dir string) (int, bool) {
 	if _, pid, ok := singletonOwner(dir); ok {
 		return pid, true
@@ -407,7 +417,8 @@ func singletonPid(dir string) (int, bool) {
 	return 0, false
 }
 
-// SingletonLock pid of a Chromium on the folder that runs where this process can't verify it, another machine or PID namespace
+// foreignHolder returns the SingletonLock pid for a Chromium on the folder that runs where this process cannot verify it: on another
+// machine or in another PID namespace.
 func foreignHolder(dir string) (int, bool) {
 	host, pid, ok := singletonOwner(dir)
 	if !ok {
@@ -423,7 +434,7 @@ func foreignHolder(dir string) (int, bool) {
 	return 0, false
 }
 
-// Whether a launch record of another PID namespace names the pid as the folder's current or still starting browser
+// foreignRecorded reports whether a launch record from another PID namespace has the pid for the folder's current or starting browser
 func foreignRecorded(dir string, pid int) bool {
 	state := sharedStateDir(dir)
 	if state == "" {
@@ -442,7 +453,7 @@ func foreignRecorded(dir string, pid int) bool {
 	return false
 }
 
-// Port, browser path and pid of a live Chromium that serves DevTools on the folder
+// runningInstance returns the port, browser path and pid for a live Chromium that serves DevTools on the folder
 func runningInstance(dir string) (int, string, int, bool) {
 	pid, held := singletonPid(dir)
 	port, path, found := readDevtools(dir)
@@ -475,8 +486,8 @@ func prepareDir(dir string, ephemeral bool) error {
 	return nil
 }
 
-// Starts argv detached, its output in the profile's launch log, the output of the launch before turned over first as every log of a
-// program that outlives icebath is
+// spawn starts argv detached and writes its output to the profile launch log. logs.Capture first rotates the output from the previous
+// launch, like every log for a program that outlives icebath.
 func spawn(cfg *config.Config, argv []string, env map[string]string, dir string) (*child, error) {
 	out, err := logs.Capture(cfg, filepath.Join(dir, launchLog))
 	if err != nil {
@@ -519,7 +530,7 @@ func attachRunning(key, dir, profile string) (*launched, error) {
 	return b, nil
 }
 
-// Binds the browser to the record of this launch of it in any namespace, this namespace's first
+// bindRecord binds the browser to the launch record for this launch in any namespace, and tries the record from this namespace first
 func bindRecord(records string, b *launched) {
 	own := recordName(b)
 	names := recordNames(records, b.dir, b.pid)
@@ -562,7 +573,8 @@ func attachForeign(key, dir, profile string, pid int) (*launched, error) {
 	return b, nil
 }
 
-// Pid of this environment's live Chromium on the folder, false for none or a stale lock
+// liveLocalHolder returns the pid for the live Chromium that this environment runs on the folder. It returns false when no Chromium holds
+// the folder or the lock is stale.
 func liveLocalHolder(dir string) (int, bool) {
 	pid, ok := singletonPid(dir)
 	if ok && terminal.Running(pid) && browser.NamesProfile(pid, dir) {
@@ -656,7 +668,7 @@ func (r *registrant) keyLock(key string) *sync.Mutex {
 	return l
 }
 
-// Starts or reuses the key's Chromium. A shared profile's live browser is attached to and never killed by this process
+// launch starts or reuses the Chromium for the key. This process attaches to the live browser on a shared profile and never kills it.
 func (r *registrant) launch(ctx context.Context, cfg *config.Config, key string, opts launchOptions) (*launched, string) {
 	l := r.keyLock(key)
 	l.Lock()
@@ -750,7 +762,7 @@ func (r *registrant) alive(b *launched) bool {
 	return b.start == nil || sameStart(startOf(b.pid), b.start)
 }
 
-// The key's live browser, a dead one dropped with what it left
+// lookup returns the live browser for the key. It drops a dead browser together with the files and holds it left.
 func (r *registrant) lookup(cfg *config.Config, key string) *launched {
 	r.launcher.mu.Lock()
 	b := r.launcher.browsers.get(key)
@@ -780,7 +792,8 @@ func (r *registrant) lookup(cfg *config.Config, key string) *launched {
 	return nil
 }
 
-// Another key of this process on the same shared Chromium that inherits its hold. The launcher lock held
+// heir returns another key in this process on the same shared Chromium, which takes over the hold for that browser. The caller has the
+// launcher lock.
 func (r *registrant) heir(b *launched) (string, bool) {
 	if b.ephemeral {
 		return "", false
@@ -827,7 +840,7 @@ func (r *registrant) forget(key string, b *launched, dropRecord bool) {
 	}
 }
 
-// Stops a browser parent first, then what of its tree survived, its exit waited on
+// terminateBrowser stops the browser parent first and then the rest of its process tree, and waits for the browser to exit
 func (r *registrant) terminateBrowser(cfg *config.Config, pid int, start *int64, p *child) {
 	if pid <= 0 {
 		return
@@ -842,7 +855,7 @@ func (r *registrant) terminateBrowser(cfg *config.Config, pid int, start *int64,
 	}
 }
 
-// Lets go of the key's browser, a shared one stopped only by its last holder across processes
+// stopBrowser releases the browser for the key. Only the last holder across processes stops a shared browser.
 func (r *registrant) stopBrowser(cfg *config.Config, key string) {
 	l := r.keyLock(key)
 	l.Lock()
@@ -885,7 +898,8 @@ func (r *registrant) stopBrowser(cfg *config.Config, key string) {
 	r.launcher.mu.Unlock()
 }
 
-// Drops this process's hold, whether no other live process holds the browser and a launch record names it
+// lastHolderOut drops the hold for this process and reports whether this process should stop the browser: no other live process has a
+// hold on it, no live owner elsewhere has its launch record, and this process owns the browser or has its launch record.
 func lastHolderOut(path string, b *launched) bool {
 	dropHold(path)
 	if b.foreign {
@@ -916,7 +930,7 @@ func (r *registrant) stopAll() {
 	}
 }
 
-// DevTools browser path of the endpoint, new each launch and none before it is up
+// devtoolsID returns the DevTools browser path in the endpoint, which is new for each launch, or nil before the browser is up
 func devtoolsID(b *launched) *string {
 	at := strings.Index(b.cdp, "/devtools/browser/")
 	if at < 0 {
@@ -926,7 +940,8 @@ func devtoolsID(b *launched) *string {
 	return &id
 }
 
-// Whether the record is of this launch: by start time here, by another namespace's DevTools id for a foreign one
+// recordIs reports whether the record describes this launch: by start time here, or by the DevTools id from another namespace for a foreign
+// browser.
 func recordIs(rec record, b *launched) bool {
 	if rec.PID != b.pid || !browser.SameProfile(rec.Dir, b.dir) {
 		return false
@@ -962,7 +977,7 @@ func recordPath(b *launched) string {
 	return filepath.Join(records, recordName(b))
 }
 
-// Record the holds are keyed by: the bound one, otherwise this namespace's name
+// recordName returns the record file name that keys the holds for the browser: the bound name, otherwise the name for this namespace
 func recordName(b *launched) string {
 	if b.recordName != "" {
 		return b.recordName
@@ -1005,7 +1020,8 @@ func insideThrowaway(dir, profile string) bool {
 	return fsx.Below(fsx.Resolved(dir), fsx.Resolved(ephemeralRoot(profile)))
 }
 
-// Whether a live pid is proven the recorded browser by its start time and command line, never by the command line alone
+// recordedBrowser reports whether a live pid is the recorded browser, proven by its start time together with its command line and never
+// by the command line only.
 func recordedBrowser(rec record, profile string) bool {
 	if rec.PID <= 0 || !terminal.Running(rec.PID) {
 		return false
@@ -1024,7 +1040,7 @@ func recordedBrowser(rec record, profile string) bool {
 	return true
 }
 
-// A browser of this namespace in use here, launched or starting, that the record describes
+// tracked returns the launched or starting browser in this namespace that the record describes
 func (r *registrant) tracked(rec record) *launched {
 	r.launcher.mu.Lock()
 	defer r.launcher.mu.Unlock()
@@ -1036,7 +1052,7 @@ func (r *registrant) tracked(rec record) *launched {
 	return nil
 }
 
-// Takes over the record of a crashed owner of a browser this process now uses, only the owner changing
+// adoptRecord takes over the launch record from a crashed owner for a browser that this process uses. Only the owner in the record changes.
 func adoptRecord(b *launched) error {
 	path := recordPath(b)
 	if path == "" || !fsx.Lexists(path) {
@@ -1051,7 +1067,7 @@ func adoptRecord(b *launched) error {
 	return writeState(path, rec)
 }
 
-// Reaps one record, the records lock held: a browser whose owner and every holder are gone is stopped
+// reapRecord reaps one record while the caller has the records lock. It stops a browser when its owner and every holder are gone.
 func (r *registrant) reapRecord(path, profile string) bool {
 	var rec record
 	if !loadState(path, &rec) || !sameNamespace(rec.NS) {
@@ -1086,7 +1102,7 @@ func (r *registrant) reapRecord(path, profile string) bool {
 	return reaped
 }
 
-// Reaps one launcher state folder, a shared profile whose lock is taken left for the next pass
+// reapState reaps one launcher state folder. A shared profile with a taken lock waits for the next pass.
 func (r *registrant) reapState(records, profile string) int {
 	if !fsx.Lexists(records) {
 		return 0
@@ -1116,7 +1132,8 @@ func (r *registrant) reapState(records, profile string) int {
 	return reaped
 }
 
-// Removes the profile's throwaway folders whose owner is gone, never one of a live owner or of another namespace
+// reclaimThrowaway removes the throwaway folders in the profile with an owner that is gone. It keeps the folders for a live owner and the
+// folders from another namespace.
 func reclaimThrowaway(profile string) {
 	root := ephemeralRoot(profile)
 	if !fsx.Lexists(root) || !isPrivateDir(root) {
@@ -1154,18 +1171,20 @@ func reclaimThrowaway(profile string) {
 	}
 }
 
-// Folder of the launcher state of the shared profiles of this user, which every icebath of the computer shares and which outlives them
+// SharedState returns the folder for the launcher state of this user's shared profiles. Every icebath on this computer shares the folder,
+// and the folder outlives them.
 func SharedState() string {
 	return sharedRoot()
 }
 
-// Stops the Chromium of owners that are gone, of the profiles this icebath serves and of every shared profile, reclaiming their throwaway
-// folders: how many it stopped
+// Reap stops each Chromium with an owner that is gone, in the profiles this icebath serves and in every shared profile, and reclaims their
+// throwaway folders. It returns how many browsers it stopped.
 func (b *Browser) Reap() int {
 	return b.r.reapBrowsers(nil)
 }
 
-// Stops the Chromium of owners that are gone in every profile served and of every shared profile, reclaiming their throwaway folders
+// reapBrowsers stops each Chromium with an owner that is gone in every profile served and in every shared profile, and reclaims their
+// throwaway folders. extra adds profiles to the profiles served. It returns how many browsers it stopped.
 func (r *registrant) reapBrowsers(extra []*config.Config) int {
 	reaped := 0
 	if root := sharedRoot(); fsx.Lexists(root) && isPrivateDir(root) {

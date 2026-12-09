@@ -1,4 +1,4 @@
-// The screen of loops: every loop and heartbeat of the profile's sessions with how each stands, adding one to the session in front,
+// Loops screen: every loop and heartbeat in the profile's sessions with its state, adding a loop or heartbeat to the front session,
 // pausing, resuming and stopping each, and opening its session
 package app
 
@@ -25,12 +25,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen of the loops
+// Screen ID for the loops
 const Screen = "loops"
 
 const loopsContext = "loops"
@@ -73,11 +74,11 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// The list of loops of one profile, read again while it is shown
+// Loops list for one profile, read again while it is shown
 type page struct {
 	kit     *tui.Kit
 	service loopsv1connect.LoopsServiceClient
-	// Profile the list was opened on, the one in use when empty
+	// Profile chosen when the list opened. Empty means the profile in use
 	profile string
 	hub     *cards.Hub
 	list    *cards.List
@@ -88,7 +89,7 @@ type page struct {
 	err    error
 	// Count of the reads asked, and the newest one shown, so a read that answers after a later one is dropped
 	asked, heard int
-	// Count of the times the loops read changed, and the rows of the list as last made from them
+	// How many times the loops read changed, and the list rows as last made from them
 	gen      int
 	table    table
 	watching bool
@@ -96,9 +97,9 @@ type page struct {
 	reading bool
 }
 
-// Rows of a list as last made and what they were made from: the generation of what they show and the look. Rows that tell how long ago
-// something was are made again once a second. Rows made again that read as before are handed back as the rows made before, so the list
-// finds nothing changed, until the minute turns, when they go again so the lines under the list that tell the time are asked for again
+// Last rows made for a list and their sources: the generation they show and the look. Rows that tell how long ago something was are made
+// again once a second. Rows made again that read the same as before are returned as the earlier slice, so the list finds nothing changed,
+// until the minute turns, when the new rows go out so the lines under the list that tell the time are asked for again
 type table struct {
 	ok   bool
 	gen  int
@@ -135,8 +136,8 @@ func (p *page) open(argument string) tea.Cmd {
 		Shared:  []string{loopsContext},
 		Primary: "hub.use",
 		Columns: []render.Column{{}, {Flex: 1}, {}, {}},
-		// The rows are made again only once the loops or the look changed, and once a second for when each comes back next, the very rows
-		// handed back while they read the same
+		// The rows are made again only once the loops or the look changed, and once a second for when each comes back next. Rows that read
+		// the same as before come back as the very same slice
 		Rows: func() [][]string {
 			return p.table.of(p.gen, p.kit.Env.Theme.ID(), true, func() [][]string {
 				rows := make([][]string, len(p.loops))
@@ -223,12 +224,12 @@ func (p *page) open(argument string) tea.Cmd {
 	return tea.Batch(cmd, p.load(then), p.watch())
 }
 
-// What a user calls the session of a loop
+// A loop's session in a user's words
 func named(loop *loopsv1.Loop) string {
 	return cmp.Or(loop.GetTitle(), "the session "+loop.GetSession())
 }
 
-// Time of a stamp, zero for none
+// Time of a stamp, zero when the stamp is nil
 func timeOf(stamp *timestamppb.Timestamp) time.Time {
 	if stamp == nil {
 		return time.Time{}
@@ -236,7 +237,7 @@ func timeOf(stamp *timestamppb.Timestamp) time.Time {
 	return stamp.AsTime()
 }
 
-// Cells of a row: what comes back and how it stands
+// Cells for a row: the kind, the prompt, the cadence and the state
 func (p *page) cells(loop *loopsv1.Loop) []string {
 	t := p.kit.Env.Theme
 	kind := "Loop"
@@ -252,7 +253,7 @@ func (p *page) cells(loop *loopsv1.Loop) []string {
 	case loop.GetState() == "done":
 		state = render.Dim(t.Glyphs.Done+" Ended", t)
 	case loop.GetNext() != nil:
-		state = render.Good(t.Glyphs.Active+" Next "+render.Relative(timeOf(loop.GetNext())), t)
+		state = render.Good(t.Glyphs.Active+" Next "+strs.Relative(timeOf(loop.GetNext())), t)
 	default:
 		state = render.Good(t.Glyphs.Active+" On", t)
 	}
@@ -276,7 +277,7 @@ func loopFacts(loop *loopsv1.Loop) []render.Fact {
 	}
 	last := ""
 	if at := timeOf(loop.GetLast()); !at.IsZero() {
-		last = render.Relative(at)
+		last = strs.Relative(at)
 	}
 	return []render.Fact{{Label: "Wakeups", Value: runs}, {Label: "Last", Value: last}, {Label: "Ends when", Value: loop.GetUntil()}}
 }
@@ -290,7 +291,7 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 	before := p.listed
 	return tui.AsyncTo(p.hub, func() func() tea.Cmd {
 		listed, err := p.service.List(p.kit.Env.Ctx, &loopsv1.ListRequest{Profile: p.profile})
-		// Whether the loops read are those the list held as the read was asked, told here, off the UI loop
+		// Whether the loops read equal the loops shown when the read was asked, compared here, off the UI loop
 		same := err == nil && before != nil && proto.Equal(listed, before)
 		return func() tea.Cmd {
 			var cmds []tea.Cmd
@@ -302,7 +303,7 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 					p.hub.Quiet()
 				}
 				if err != nil && (asked || p.err == nil) {
-					cmds = append(cmds, p.hub.Fail(tui.Reason(err)))
+					cmds = append(cmds, p.hub.Fail(lang.Reason(err)))
 				}
 				changed := err != nil || p.err != nil || !same || p.listed != before
 				p.loaded, p.err = true, err
@@ -322,9 +323,9 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 	})
 }
 
-// Reads the loops again every little while, while the list is in view. It stops once the list left the screen, and the list coming back
-// into view starts it again. Only the tick ends the chain and lets the flag go, so a list that leaves and comes back before the tick wakes
-// keeps the one chain
+// Reads the loops again every little while, while the screen is shown. It stops once the list left the screen, and the list coming back
+// into view starts it again. Only the tick ends the chain and clears the flag, so a list that leaves and comes back before the tick wakes
+// keeps a single chain
 func (p *page) watch() tea.Cmd {
 	if p.watching {
 		return nil
@@ -349,7 +350,7 @@ func (p *page) tick() tea.Cmd {
 	})
 }
 
-// Pauses, resumes or stops a loop through the call given, saying what goes on meanwhile and what came of it
+// Pauses, resumes or stops a loop through the given call, showing busy meanwhile and then the outcome
 func (p *page) change(loop *loopsv1.Loop, busy string,
 	call func(context.Context, *loopsv1.LoopRequest) (*loopsv1.ChangeResponse, error)) tea.Cmd {
 	p.hub.Busy(busy)
@@ -360,7 +361,7 @@ func (p *page) change(loop *loopsv1.Loop, busy string,
 	})
 }
 
-// Adds a loop or a heartbeat to the session in front
+// Adds a loop or a heartbeat to the front session
 func (p *page) add() tea.Cmd {
 	sessions := p.kit.Sessions()
 	if len(sessions) == 0 {
@@ -392,14 +393,14 @@ func (p *page) add() tea.Cmd {
 			times, _ := strconv.Atoi(strings.TrimSpace(values["times"]))
 			every, prompt := strings.TrimSpace(values["every"]), strings.TrimSpace(values["prompt"])
 			p.hub.Busy("Scheduling task...")
-			// The form takes no second send until the answer comes, and stays as it was typed when the loop is refused
+			// The form refuses a second send until the answer comes, and keeps the typed values when the loop is refused
 			f.SetBusy(true)
 			return tui.Async(func() func() tea.Cmd {
 				set, err := p.setLoop(session, values, every, prompt, times)
 				return func() tea.Cmd {
 					f.SetBusy(false)
 					if err != nil {
-						return p.hub.Fail(tui.Reason(err))
+						return p.hub.Fail(lang.Reason(err))
 					}
 					return tea.Batch(p.hub.PopTo(p.list), p.hub.Done(set.GetMessage()), p.load(nil))
 				}

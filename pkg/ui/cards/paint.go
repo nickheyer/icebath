@@ -53,15 +53,19 @@ func (p *Painter) Tint(x, y, w, h int, bg color.Color, share float64) {
 }
 
 // Text writes plain text at a cell in a color over whatever background is there, and returns the number of cells it took. A wide character
-// takes its two cells, so the text after it never overlaps it. The caller lays the text out to fit, and the buffer's right edge only guards
-// against a character drawn past it.
+// takes its two cells, so the text after it never overlaps it, and a character that takes no cell on its own, such as a control or a
+// joiner standing alone, is not drawn, so it never holds a column. The caller lays the text out to fit, and the buffer's right edge only
+// guards against a character drawn past it.
 func (p *Painter) Text(x, y int, s string, fg color.Color, bold bool) int {
 	if y < 0 || y >= p.h {
 		return 0
 	}
 	n := 0
 	for _, g := range Graphemes(s) {
-		gw := max(ansi.StringWidth(g), 1)
+		gw := ansi.StringWidth(g)
+		if gw == 0 {
+			continue
+		}
 		if x+n+gw > p.w {
 			break
 		}
@@ -88,7 +92,16 @@ func (p *Painter) Styled(x, y, w, h int, s string) {
 	if w <= 0 || h <= 0 {
 		return
 	}
-	uv.NewStyledString(s).Draw(p.buf, uv.Rect(x, y, w, h))
+	uv.NewStyledString(unreturned(s)).Draw(p.buf, uv.Rect(x, y, w, h))
+}
+
+// unreturned drops every carriage return that stands alone in text a card draws into its own buffer, where one would send the words
+// after it back over the start of their row, and keeps the line break of a carriage return before a line feed
+func unreturned(s string) string {
+	if !strings.ContainsRune(s, '\r') {
+		return s
+	}
+	return strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "")
 }
 
 // panelLead is the number of cells that a panel's top edge keeps before its title and after it: the corner and one line cell, like a

@@ -125,8 +125,8 @@ func Branch(slug, task, title string) string {
 	return branch
 }
 
-// New id of a project: p_ and eight hex digits drawn at random
-func newID() string {
+// projectID mints a new project id: p_ and eight random hex digits
+func projectID() string {
 	var drawn [4]byte
 	rand.Read(drawn[:])
 	return "p_" + hex.EncodeToString(drawn[:])

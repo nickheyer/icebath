@@ -22,8 +22,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
+	"github.com/nickheyer/icebath/v2/pkg/rpcerr"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
 // Formats an export writes, by name
@@ -39,19 +39,20 @@ const (
 // Formats in the order they are offered
 var Formats = []string{FormatMD, FormatJSONL, FormatHTML, FormatQMD, FormatTrace, FormatTrajectory}
 
-// File every Markdown or QMD export adds a line to in its folder, and how long one waits for another writing it
+// manifest is the file in an export folder where every Markdown or QMD export adds a line, and manifestWait is how long an export waits
+// for another export that is writing it.
 const (
 	manifest     = "manifest.jsonl"
 	manifestWait = 30 * time.Second
 )
 
-// What an export writes: which sessions of which profile, in what format, where, and what it does around that
+// Request describes an export: which sessions from which profile, in what format, where it writes them, and what it does around that.
 type Request struct {
 	Format string
-	// One session by id, otherwise the sessions the filter matches, otherwise every session of the profile
+	// ID picks one session, otherwise Filter picks the sessions it matches, otherwise the export takes every session in the profile
 	ID     string
 	Filter *sessionsv1.Filter
-	// Profile whose sessions are written, which every filter takes
+	// Profile is the profile to export from, and Run sets it on the filter
 	Profile string
 	// Only the messages you wrote, for jsonl and md
 	Prompts bool
@@ -64,32 +65,33 @@ type Request struct {
 	// with the token given
 	Upload, Public bool
 	Token          string
-	// Values of the profile's secrets, masked wherever they stand in what is uploaded
+	// Known lists the values of the profile's secrets, masked wherever they appear in an upload
 	Known []string
-	// Tools whose definitions head a trajectory, as each session was offered them, and the settings they are defined under
+	// Tools defines the tools at the head of a trajectory, in the form each session was offered them, and Config has the settings used to
+	// build those definitions
 	Tools  *tools.Registry
 	Config *config.Config
-	// Address of the Hugging Face it goes to, huggingface.co for none, and the client that reaches it
+	// Endpoint is the Hugging Face address to upload to, huggingface.co when empty, and Client is the HTTP client that reaches it
 	Endpoint string
 	Client   *http.Client
-	// With md and qmd of one session, the session deleted once its file checks out, and a file there replaced
+	// DeleteAfter deletes a single exported session once its md or qmd file checks out, and Force replaces existing files
 	DeleteAfter, Force bool
-	// File or folder to write, the bytes printed for -, Folder for none
+	// Output is the file or folder to write, - to print the bytes, or empty to write into Folder
 	Output string
-	// Folder of the exports of the profile, where an export goes when it names no output
+	// Folder is the profile's exports folder, where an export goes when Output is empty
 	Folder string
 	// Only says what would be written
 	DryRun bool
 }
 
-// Where an export reports: its lines, the bytes it prints for an output of -, and the sessions a dry run would write
+// Out receives what an export reports: its lines, the bytes it prints when Output is -, and the dry run preview.
 type Out interface {
 	Line(text string, tone sessions.Tone)
 	Print(data []byte) error
 	Preview(filter *sessionsv1.Filter, matches []*sessionsv1.Session)
 }
 
-// Calls of the session service an export makes
+// Service has the session service calls that an export makes.
 type Service interface {
 	Export(context.Context, *sessionsv1.ExportRequest) (*sessionsv1.ExportResponse, error)
 	Prune(context.Context, *sessionsv1.PruneRequest) (*sessionsv1.PruneResponse, error)
@@ -97,12 +99,13 @@ type Service interface {
 	Delete(context.Context, *sessionsv1.DeleteRequest) (*sessionsv1.DeleteResponse, error)
 }
 
-// Folder the exports of a profile go to when none is named, inside the folder of the profile
+// Exports returns the exports folder inside a profile folder, where exports go when no output is given.
 func Exports(profileDir string) string {
 	return filepath.Join(profileDir, "exports")
 }
 
-// Writes the sessions the request names in its format, saying what it wrote
+// Run writes the sessions the request asks for in its format and reports what it wrote to out. A failed service call gives an error worded
+// in the language that ctx carries.
 func Run(ctx context.Context, service Service, r Request, out Out) error {
 	if r.Filter != nil {
 		r.Filter = proto.Clone(r.Filter).(*sessionsv1.Filter)
@@ -135,18 +138,38 @@ type run struct {
 	out     Out
 }
 
-// Reason of a failed call, as a sentence
-func reason(err error) error {
-	return errors.New(strs.Sentence(tui.Reason(err)))
+// reason turns a failed service call into an error with one sentence, worded in the language that the export context carries.
+func (e *run) reason(err error) error {
+	return errors.New(strs.Sentence(rpcerr.Reason(e.ctx, err)))
 }
 
-// Path of an output: the file named, or the default name inside a folder named, the folder made as needed
+// Names that an export writes around a session id
+var (
+	// traceFile is the trace file name for each session
+	traceFile = sessions.Filename{After: ".trace.jsonl"}
+	// uploadFile is the file name for each session in the sessions folder in a Hugging Face dataset
+	uploadFile = sessions.Filename{After: ".jsonl"}
+)
+
+// inside reports whether name, a file name built from a session id, is one file inside its folder. A stored id can carry a separator or a
+// parent step, because an import keeps ids unchanged, and such a name would put the file in another folder
+func inside(name string) bool {
+	_, ok := sessions.Filename{}.For(name)
+	return ok
+}
+
+// inFolder returns the path to write: the output file itself, or the default name inside an output folder, which it creates when needed. A
+// folder is an output ending in a path separator or an existing folder. A name that would put the file outside that folder is refused
+// before anything is made. An output of - is returned unchanged.
 func inFolder(output, name string) (string, error) {
 	if output == "-" {
 		return output, nil
 	}
 	output = fsx.ExpandHome(output)
 	if strings.HasSuffix(output, string(filepath.Separator)) || fsx.IsDir(output) {
+		if !inside(name) {
+			return "", fmt.Errorf("The file name %s would put the file outside %s, so nothing was written.", name, filepath.Clean(output))
+		}
 		if err := os.MkdirAll(output, 0o755); err != nil {
 			return "", err
 		}
@@ -155,7 +178,7 @@ func inFolder(output, name string) (string, error) {
 	return output, nil
 }
 
-// Folder an output names, the exports folder of the profile for none
+// folder returns the folder the output gives, or the profile's exports folder when Output is empty.
 func (e *run) folder() string {
 	if e.r.Output == "" {
 		return e.r.Folder
@@ -163,7 +186,7 @@ func (e *run) folder() string {
 	return filepath.Clean(fsx.ExpandHome(e.r.Output))
 }
 
-// Output to write, the exports folder of the profile when none is named
+// output returns the output to write, or the profile's exports folder with a trailing separator when Output is empty.
 func (e *run) output() string {
 	if e.r.Output == "" {
 		return e.r.Folder + string(filepath.Separator)
@@ -171,27 +194,27 @@ func (e *run) output() string {
 	return e.r.Output
 }
 
-// Sessions of a filter, ended ones only, as an export finds them
+// matching returns the ended sessions the filter matches, from a dry run prune.
 func (e *run) matching(filter *sessionsv1.Filter) ([]*sessionsv1.Session, error) {
 	response, err := e.service.Prune(e.ctx, &sessionsv1.PruneRequest{Filter: filter, DryRun: true})
 	if err != nil {
-		return nil, reason(err)
+		return nil, e.reason(err)
 	}
 	return response.GetSessions(), nil
 }
 
-// Every session of the profile as an export takes it
+// every returns a filter that takes every session in the profile, including archived, pinned and hidden sessions.
 func (e *run) every() *sessionsv1.Filter {
 	return &sessionsv1.Filter{Profile: e.r.Profile, IncludeArchived: true, IncludePinned: true, IncludeHidden: true}
 }
 
-// The sessions of the profile of the ids
+// ids returns a filter for the sessions with the given ids in the profile.
 func (e *run) ids(ids ...string) *sessionsv1.Filter {
 	return &sessionsv1.Filter{Profile: e.r.Profile, Ids: ids}
 }
 
-// Transcripts to write: the session named, the sessions a filter matches, or every session of the profile. true when a dry run only
-// previewed
+// collect returns the transcripts to write: the named session, the sessions the filter matches, or every session in the profile. It
+// returns true when a dry run only showed a preview.
 func (e *run) collect(capped, lineage bool) ([]*sessionsv1.Transcript, bool, error) {
 	request := &sessionsv1.ExportRequest{Capped: capped, Lineage: lineage}
 	switch {
@@ -219,7 +242,7 @@ func (e *run) collect(capped, lineage bool) ([]*sessionsv1.Transcript, bool, err
 	case e.r.DryRun:
 		listed, err := e.service.List(e.ctx, &sessionsv1.ListRequest{Filter: e.every()})
 		if err != nil {
-			return nil, false, reason(err)
+			return nil, false, e.reason(err)
 		}
 		e.out.Preview(nil, listed.GetSessions())
 		return nil, true, nil
@@ -228,18 +251,18 @@ func (e *run) collect(capped, lineage bool) ([]*sessionsv1.Transcript, bool, err
 	}
 	response, err := e.service.Export(e.ctx, request)
 	if err != nil {
-		return nil, false, reason(err)
+		return nil, false, e.reason(err)
 	}
 	return response.GetTranscripts(), false, nil
 }
 
-// Shows the session a dry run of one would write
+// preview shows the one session a dry run would write, and fails with not found when there is no such session.
 func (e *run) preview(id string) error {
 	filter := e.ids(id)
 	filter.IncludeArchived, filter.IncludeHidden, filter.IncludeEmpty, filter.IncludeChildren = true, true, true, true
 	listed, err := e.service.List(e.ctx, &sessionsv1.ListRequest{Filter: filter})
 	if err != nil {
-		return reason(err)
+		return e.reason(err)
 	}
 	if len(listed.GetSessions()) == 0 {
 		return e.gone()
@@ -248,7 +271,7 @@ func (e *run) preview(id string) error {
 	return nil
 }
 
-// Writes the bytes where the output says, printing them for -, and whether they went to a file
+// write writes the bytes to the path, or prints them when the path is -, and reports whether they went to a file.
 func (e *run) write(path string, data []byte) (bool, error) {
 	if path == "-" {
 		return false, e.out.Print(data)
@@ -256,12 +279,12 @@ func (e *run) write(path string, data []byte) (bool, error) {
 	return true, fsx.Write(path, data, 0o644)
 }
 
-// The session named was not found
+// gone is the not found error for the named session.
 func (e *run) gone() error {
 	return connect.NewError(connect.CodeNotFound, "There is no session "+e.r.ID+". Your sessions are in /sessions.")
 }
 
-// JSONL backup, HTML page or the messages you wrote, in one file
+// flat writes a JSONL backup, an HTML page or the messages you wrote, all in one file.
 func (e *run) flat() error {
 	format := e.r.Format
 	if format == FormatHTML && e.r.Output == "-" {
@@ -326,7 +349,7 @@ func (e *run) flat() error {
 	return nil
 }
 
-// Newest of the sessions, nil for none
+// newest returns the most recently updated session in the list, or nil when the list is empty.
 func newest(list []*sessionsv1.Session) *sessionsv1.Session {
 	if len(list) == 0 {
 		return nil
@@ -334,8 +357,8 @@ func newest(list []*sessionsv1.Session) *sessionsv1.Session {
 	return slices.MaxFunc(list, func(a, b *sessionsv1.Session) int { return a.GetUpdated().AsTime().Compare(b.GetUpdated().AsTime()) })
 }
 
-// The session a trace of one is of: the one named, otherwise the newest the filter matches, otherwise the newest of the profile. Empty when
-// there is none
+// one returns the single session id to export: the named session, otherwise the newest session the filter matches, otherwise the newest
+// session in the profile. It returns an empty id when there is no session.
 func (e *run) one() (string, error) {
 	switch {
 	case e.r.ID != "":
@@ -349,13 +372,13 @@ func (e *run) one() (string, error) {
 	}
 	response, err := e.service.List(e.ctx, &sessionsv1.ListRequest{Filter: &sessionsv1.Filter{Profile: e.r.Profile, Limit: 1}})
 	if err != nil {
-		return "", reason(err)
+		return "", e.reason(err)
 	}
 	return newest(response.GetSessions()).GetId(), nil
 }
 
-// Masks what leaves this computer: every secret the profile keeps wherever it stands and everything the patterns know, unless the user
-// asked for the session raw
+// shared returns the mask for what leaves this computer: it hides every secret the profile keeps, wherever it appears, and everything the
+// redaction patterns know. It returns nil when the user asked for the raw session.
 func (e *run) shared() func(text string) string {
 	if e.r.Raw {
 		return nil
@@ -363,7 +386,7 @@ func (e *run) shared() func(text string) string {
 	return func(text string) string { return redact.Shared(text, e.r.Known...) }
 }
 
-// The trace or the trajectory of the session asked for sent to the user's Hugging Face dataset of its kind
+// upload sends the trace or trajectory for the requested session to the user's Hugging Face dataset for that format.
 func (e *run) upload() error {
 	id, err := e.one()
 	if err != nil {
@@ -373,9 +396,13 @@ func (e *run) upload() error {
 		e.out.Line("No session matches, so nothing was uploaded.", sessions.ToneSaid)
 		return nil
 	}
+	name, ok := uploadFile.For(id)
+	if !ok {
+		return fmt.Errorf("The session id %s would put its file outside the sessions folder in the dataset, so nothing was uploaded.", id)
+	}
 	response, err := e.service.Export(e.ctx, &sessionsv1.ExportRequest{Filter: e.ids(id), Lineage: e.r.Lineage && e.r.Format == FormatTrajectory})
 	if err != nil {
-		return fmt.Errorf("The session %s could not be loaded: %w", id, reason(err))
+		return fmt.Errorf("The session %s could not be loaded: %w", id, e.reason(err))
 	}
 	transcripts := response.GetTranscripts()
 	if len(transcripts) == 0 {
@@ -404,7 +431,7 @@ func (e *run) upload() error {
 	}
 	ctx, cancel := context.WithTimeout(e.ctx, 10*time.Minute)
 	defer cancel()
-	said, tone, err := Upload(ctx, Sending{Dataset: dataset, Path: "sessions/" + id + ".jsonl", Summary: summary, Data: data, Public: e.r.Public,
+	said, tone, err := Upload(ctx, Sending{Dataset: dataset, Path: "sessions/" + name, Summary: summary, Data: data, Public: e.r.Public,
 		Token: e.r.Token, Endpoint: e.r.Endpoint, Client: e.r.Client, Folder: e.r.Folder})
 	if err != nil {
 		return err
@@ -413,8 +440,8 @@ func (e *run) upload() error {
 	return nil
 }
 
-// One transcript of a compression chain, oldest first: the newest session with the messages of every one in order, and the tools it was
-// offered last
+// Merge joins the transcripts of a compression chain, given oldest first, into one transcript: the newest session with its stored row,
+// system prompt and tools, and every message in the chain in order. An empty chain gives an empty transcript.
 func Merge(segments []*sessionsv1.Transcript) *sessionsv1.Transcript {
 	if len(segments) == 0 {
 		return &sessionsv1.Transcript{}
@@ -423,14 +450,14 @@ func Merge(segments []*sessionsv1.Transcript) *sessionsv1.Transcript {
 	if len(segments) == 1 {
 		return head
 	}
-	merged := &sessionsv1.Transcript{Session: head.GetSession(), SystemPrompt: head.GetSystemPrompt(), Tools: head.GetTools()}
+	merged := &sessionsv1.Transcript{Session: head.GetSession(), SystemPrompt: head.GetSystemPrompt(), Tools: head.GetTools(), Row: head.GetRow()}
 	for _, segment := range segments {
 		merged.Messages = append(merged.Messages, segment.GetMessages()...)
 	}
 	return merged
 }
 
-// One line of a file of trajectories of the session, stamped now, its texts masked by mask, kept for nil
+// trajectoryLine returns one trajectory file line for the transcript, stamped with the current time. A non-nil mask masks its texts.
 func (e *run) trajectoryLine(t *sessionsv1.Transcript, mask func(text string) string) ([]byte, error) {
 	turns, err := Trajectory(t, Tools(e.r.Tools, e.r.Config, t))
 	if err != nil {
@@ -447,8 +474,8 @@ func (e *run) trajectoryLine(t *sessionsv1.Transcript, mask func(text string) st
 	return append(line, '\n'), nil
 }
 
-// Trajectories written in one file, a line each: of the session named, of the newest of the profile when nothing is named, or of every
-// session a filter matches, each with the sessions it continues when Lineage is set
+// trajectories writes trajectories into one file, one line per session: the named session, the newest session in the profile when nothing
+// is named, or every session the filter matches, each with the sessions it continues when Lineage is set.
 func (e *run) trajectories() error {
 	var mask func(text string) string
 	if !e.r.Raw {
@@ -492,7 +519,7 @@ func (e *run) trajectories() error {
 		}
 		response, err := e.service.Export(e.ctx, &sessionsv1.ExportRequest{Filter: e.ids(head), Lineage: e.r.Lineage})
 		if err != nil {
-			return reason(err)
+			return e.reason(err)
 		}
 		if len(response.GetTranscripts()) == 0 {
 			if e.r.ID != "" {
@@ -538,8 +565,8 @@ func (e *run) trajectories() error {
 	return nil
 }
 
-// Claude Code JSONL traces written here: of the session named, of the newest of the profile when nothing is named, or of every session a
-// filter matches
+// trace writes JSONL agent traces, the format that the Hugging Face Agent Trace Viewer reads, for the named session, for the newest session
+// in the profile when nothing is named, or for every session the filter matches, one file per session.
 func (e *run) trace() error {
 	var mask func(text string) string
 	if !e.r.Raw {
@@ -571,7 +598,8 @@ func (e *run) trace() error {
 		if err != nil {
 			return err
 		}
-		path, err := inFolder(e.output(), e.r.ID+".trace.jsonl")
+		name, _ := traceFile.For(e.r.ID)
+		path, err := inFolder(e.output(), name)
 		if err != nil {
 			return err
 		}
@@ -592,8 +620,15 @@ func (e *run) trace() error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	written := 0
+	written, skipped := 0, 0
 	for _, t := range transcripts {
+		id := t.GetSession().GetId()
+		name, ok := traceFile.For(id)
+		if !ok {
+			e.out.Line("Skipped the session "+id+", because its id would put its trace file outside the folder.", sessions.ToneSaid)
+			skipped++
+			continue
+		}
 		trace, err := Trace(t, mask)
 		if err != nil {
 			return err
@@ -601,12 +636,16 @@ func (e *run) trace() error {
 		if len(trace) == 0 {
 			continue
 		}
-		if err := fsx.Write(filepath.Join(dir, t.GetSession().GetId()+".trace.jsonl"), trace, 0o644); err != nil {
+		if err := fsx.Write(filepath.Join(dir, name), trace, 0o644); err != nil {
 			return err
 		}
 		written++
 	}
-	if written == 0 {
+	switch {
+	case written == 0 && skipped > 0:
+		e.out.Line("No trace was written.", sessions.ToneSaid)
+		return nil
+	case written == 0:
 		e.out.Line("No session that matches has messages to save yet, so nothing was written.", sessions.ToneSaid)
 		return nil
 	}
@@ -614,7 +653,7 @@ func (e *run) trace() error {
 	return nil
 }
 
-// Adds the line to the manifest of the folder, holding its lock so no other export writes it at once
+// note adds the line to the manifest file in the folder while holding its lock, so no other export writes the manifest at the same time.
 func (e *run) note(dir string, line []byte) error {
 	path := filepath.Join(dir, manifest)
 	release, err := fsx.Lock(e.ctx, path+".lock", manifestWait)
@@ -633,9 +672,9 @@ func (e *run) note(dir string, line []byte) error {
 	return err
 }
 
-// Markdown or QMD transcripts that carry their own digest, one file each with a manifest in its folder, and with DeleteAfter the session
-// removed once its file checks out. The one session named goes to the file the output names, or into the folder it names. Several go into
-// the folder
+// memory writes Markdown or QMD transcripts that carry their own digest, one file per session with a manifest line in its folder, and with
+// DeleteAfter it deletes the session once its file checks out. A single named session goes to the file the output gives, or into the
+// folder it gives. Several sessions go into the folder.
 func (e *run) memory() error {
 	if e.r.Output == "-" {
 		return errors.New("Markdown and QMD exports write files, so only JSONL can be printed.")
@@ -684,7 +723,7 @@ func (e *run) memory() error {
 		}
 		response, err := e.service.Export(e.ctx, &sessionsv1.ExportRequest{Filter: e.ids(head), Lineage: e.r.Lineage})
 		if err != nil {
-			return reason(err)
+			return e.reason(err)
 		}
 		segments := response.GetTranscripts()
 		if len(segments) == 0 {
@@ -700,11 +739,15 @@ func (e *run) memory() error {
 			segments = Redact(segments)
 		}
 		last := segments[len(segments)-1].GetSession()
-		path := filepath.Join(dir, FileName(last, e.r.Format))
+		name := FileName(last, e.r.Format)
+		path := filepath.Join(dir, name)
 		if e.r.ID != "" {
-			if path, err = inFolder(e.output(), FileName(last, e.r.Format)); err != nil {
+			if path, err = inFolder(e.output(), name); err != nil {
 				return err
 			}
+		} else if !inside(name) {
+			e.out.Line("Skipped the session "+last.GetId()+", because its id would put its file outside the folder.", sessions.ToneSaid)
+			continue
 		}
 		if fsx.Exists(path) && !e.r.Force {
 			if e.r.ID != "" {
@@ -760,7 +803,7 @@ func (e *run) memory() error {
 	}
 	deleted, err := e.service.Delete(e.ctx, &sessionsv1.DeleteRequest{Id: e.r.ID, Profile: e.r.Profile})
 	if err != nil {
-		return fmt.Errorf("The session %s was saved but not deleted. %s", e.r.ID, strs.Sentence(tui.Reason(err)))
+		return fmt.Errorf("The session %s was saved but not deleted. %w", e.r.ID, e.reason(err))
 	}
 	line := "Deleted the saved session " + e.r.ID
 	if others := len(deleted.GetIds()) - 1; others > 0 {

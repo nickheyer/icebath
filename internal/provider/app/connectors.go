@@ -14,28 +14,29 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Account a way to connect signs in to, of one provider of the profile
+// Target is the account that a connection method signs in, for one provider in the profile
 type Target struct {
-	// Profile the provider is of, the one in use when empty
+	// Profile is the profile that has the provider. Empty selects the profile in use
 	Profile  string
 	Provider *providerv1.Provider
-	// Account signed in to again, nil for a new one
+	// Account is the account to sign in again. It is nil when the method connects a new account
 	Account *providerv1.Account
-	// Name the user gave a new account, empty for the one the server gives it after who signed in or the way it signs in
+	// Title is the name that the user gave a new account. When it is empty, the server picks the account name from the signed-in identity or
+	// the connection method
 	Title string
-	// Dialog of the page that started the way, and how the way shows its page there: as the next step of the job it is part of, so the
-	// trail goes on and esc goes back a step
+	// Hub is the dialog for the page that started the connection method. Next shows the method page there as the next step in its job, so
+	// the trail continues and esc goes back a step
 	Hub  *cards.Hub
 	Next func(step wm.Card) tea.Cmd
 	// Keeps what the way gave in the account, adding the provider first when the job adds it: the account as kept
 	Keep func(ctx context.Context, fields map[string]any, identity string) (*providerv1.Account, error)
-	// What the page does once the account is kept, such as ending its job and saying so
+	// Done runs on the page after the account is saved, for example to end its job and report the result
 	Done func(account *providerv1.Account) tea.Cmd
-	// Variables the profile has on this computer, which a sign-in the way runs here reads, such as for its proxy
+	// Getenv reads the profile variables on this computer. A sign-in that the method runs here reads them, for example for its proxy
 	Getenv httpx.Env
 }
 
-// Name the account is shown by, the one the user gave a new one while it is not made yet
+// Label returns the account display name, or the name that the user gave a new account until that account exists
 func (t Target) Label() string {
 	if t.Account != nil {
 		return t.Account.GetTitle()
@@ -47,12 +48,12 @@ func (t Target) Label() string {
 type Way struct {
 	// Shown as a choice when there is more than one way, such as "Subscription"
 	Title string
-	// How it signs in, as the sign-in names it: oauth for a browser sign-in
+	// Kind is the sign-in type that the sign-in declares, for example oauth for a browser sign-in
 	Kind string
 	Open func(kit *tui.Kit, target Target) tea.Cmd
 }
 
-// Page a plugin adds to its provider's page in /providers, such as a local engine and model manager.
+// Page is a screen that a plugin adds to its provider page in /providers, such as a local engine and model manager.
 type Page struct {
 	Title string
 	About string
@@ -60,7 +61,7 @@ type Page struct {
 	Open  func(kit *tui.Kit, hub *cards.Hub, profile string, provider *providerv1.Provider) tea.Cmd
 }
 
-// Connector defines the ways a plugin adds to connect the accounts or open subpages of one kind of provider.
+// Connector defines the connection methods and subpages that a plugin adds for one provider kind.
 type Connector struct {
 	// Kind of provider, by the name of its spec
 	Spec  string

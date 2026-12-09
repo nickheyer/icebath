@@ -93,7 +93,7 @@ func setting(extension string, spec SettingSpec) config.Setting {
 		var text string
 		decode(spec.Default, &text)
 		s.Default = text
-		s.Secret = spec.Type == "secret" || spec.Type == "password"
+		s.Secret = spec.secret()
 	}
 	if len(spec.Options) > 0 && s.Kind() == config.Text {
 		options := make([]config.Option, 0, len(spec.Options))

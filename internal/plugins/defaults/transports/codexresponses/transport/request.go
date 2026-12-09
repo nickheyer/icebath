@@ -18,9 +18,11 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools/schema"
 	"github.com/nickheyer/icebath/v2/internal/transport"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Name the web_search tool goes by on xAI when the user's own search backend runs it, since xAI keeps web_search for its own
+// xaiWebSearch is the web_search tool name on xAI when the user's own search backend runs the search, because xAI reserves the name
+// web_search for its built-in search
 const xaiWebSearch = "icebath_web_search"
 
 // One request shaped for the Responses API
@@ -35,7 +37,7 @@ type prepared struct {
 	cfg      *config.Config
 	// ChatGPT's Codex backend, xAI's Responses API
 	codex, xai bool
-	// Model the body names, and the endpoint its blobs are sealed to
+	// The model ID that the body sends, and the issuer key that ties encrypted reasoning blobs to this endpoint
 	model, issuer string
 	body          map[string]any
 	header        http.Header
@@ -44,17 +46,18 @@ type prepared struct {
 	tokens        int
 	limits        transport.Limits
 	refused       transport.Refused
-	// What is known of the model, and where the request's replies and refusals teach about it
+	// The facts known about the model, which the replies and refusals to this request extend
 	knowledge *transport.Model
 	// The body asks for every turn's reasoning, which a model may refuse
 	allTurns bool
-	// The body is compressed, as the official Codex backend takes it
+	// The body is compressed, because the official Codex backend expects a compressed body
 	compress bool
 	// The body asks for the flex tier, which answers later than the usual one
 	flex bool
 }
 
-// Kind of the route as its provider has it, its settings resolved, otherwise as its plugin registers it
+// kind returns the route kind that the provider instance resolved with its settings, otherwise the kind that the provider plugin
+// registers for the route
 func (c *client) kind(cfg *config.Config) provider.Spec {
 	if c.route.Resolved != nil {
 		return *c.route.Resolved
@@ -67,14 +70,14 @@ func (c *client) kind(cfg *config.Config) provider.Spec {
 }
 
 func azure(base string) bool {
-	return provider.BaseHostMatches(base, "openai.azure.com") || provider.BaseHostMatches(base, "services.ai.azure.com")
+	return httpx.BaseHostMatches(base, "openai.azure.com") || httpx.BaseHostMatches(base, "services.ai.azure.com")
 }
 
-// fieldTurns is the field that asks for every turn's reasoning, which a refusal of it takes out of the requests for the model.
+// fieldTurns is the field that asks for every turn's reasoning. When the provider refuses it, later requests for the model leave it out.
 const fieldTurns = "reasoning.context"
 
-// prepare builds the request from what is known of its model: known when it is built again after a refusal taught something, otherwise
-// what the models host knows now.
+// prepare builds the request from the facts known about its model. After a refusal teaches icebath something, the rebuild passes the
+// updated facts in known. Otherwise prepare reads the current facts from the models host.
 func (c *client) prepare(ctx context.Context, request *provider.Request, known *transport.Model) (*prepared, error) {
 	cfg := cmp.Or(request.Config, c.r.config)
 	spec := c.kind(cfg)
@@ -89,8 +92,8 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 	base := strings.ToLower(c.route.BaseURL)
 	p := &prepared{request: request, route: c.route, spec: spec, hosted: hosted, settings: settings, cfg: cfg}
 	p.codex = hosted.ResponsesIssuer == "codex_backend" || spec.ResponsesIssuer == "codex_backend" ||
-		provider.BaseHostMatches(base, "chatgpt.com") && strings.Contains(base, "/backend-api/codex")
-	p.xai = hosted.ResponsesIssuer == "xai_responses" || spec.ResponsesIssuer == "xai_responses" || provider.BaseHost(base) == "api.x.ai"
+		httpx.BaseHostMatches(base, "chatgpt.com") && strings.Contains(base, "/backend-api/codex")
+	p.xai = hosted.ResponsesIssuer == "xai_responses" || spec.ResponsesIssuer == "xai_responses" || httpx.BaseHost(base) == "api.x.ai"
 	p.issuer = issuerOf(p)
 	model := cmp.Or(request.Model, c.route.Model)
 	if known == nil {
@@ -116,7 +119,7 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 	}
 	_, compaction := request.Extra["context_management"]
 	compaction = compaction && !hosted.ResponsesNoNativeCompaction
-	encrypted := !c.r.off(request.SessionID, p.model) && !(provider.BaseHostMatches(base, "services.ai.azure.com") && afterTools(payload))
+	encrypted := !c.r.off(request.SessionID, p.model) && !(httpx.BaseHostMatches(base, "services.ai.azure.com") && afterTools(payload))
 	rules := replayRules{issuer: p.issuer, model: p.model, encrypted: encrypted, ids: !hosted.ResponsesDropReplayItemIDs, compaction: compaction,
 		typed: p.issuer == "codex_backend", sanitize: sanitize, newestOnly: encrypted && azure(base)}
 	items := input(payload, rules)
@@ -141,9 +144,9 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 		body["prompt_cache_retention"] = retention
 	}
 	effort, enabled := c.reasoning(p, model)
-	p.allTurns = enabled && !p.codex && provider.BaseHost(base) == "api.openai.com" && known.Facts.Sends(fieldTurns)
+	p.allTurns = enabled && !p.codex && httpx.BaseHost(base) == "api.openai.com" && known.Facts.Sends(fieldTurns)
 	maps.Copy(body, c.reasoningFields(p, effort, enabled, encrypted))
-	// A listing that states the model takes no text verbosity leaves the field out
+	// A listing that states the model does not support text verbosity leaves the field out
 	takes, stated := known.Facts.Extra["support_verbosity"].(bool)
 	if verbosity := cfg.GetString(codexconfig.TextVerbosity); verbosity != "" && !p.xai && (takes || !stated) {
 		body["text"] = map[string]any{"verbosity": verbosity}
@@ -242,9 +245,10 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 	return p, nil
 }
 
-// Headers of the request: icebath's user agent, the route's own, those the kind and the kind claiming its address set for the request, the
-// request's own, those every request to the provider carries and the credential. On the official Codex backend the kinds' again, its
-// identity kept over anything that replaced it. An error in words for a header the provider adds that can't be sent
+// headers builds the request headers in this order: the icebath user agent, the route headers, the headers that the kind and the kind
+// claiming the route address set for the request, the extra request headers, the headers that every request to the provider carries, and
+// the credential. On the official Codex backend, headers sets the kind headers again so the kind identity wins over any header that
+// replaced it. It returns a user-facing error for an added provider header that cannot be sent.
 func (c *client) headers(p *prepared, extra map[string]string) (http.Header, error) {
 	h := http.Header{}
 	agent := "IcebathAgent"
@@ -277,7 +281,7 @@ func (c *client) headers(p *prepared, extra map[string]string) (http.Header, err
 	}
 	if key := strings.TrimSpace(c.route.APIKey); key != "" && c.route.Sign == nil {
 		h.Set("Authorization", "Bearer "+key)
-		if azure(c.route.BaseURL) || provider.BaseHostMatches(c.route.BaseURL, "cognitiveservices.azure.com") {
+		if azure(c.route.BaseURL) || httpx.BaseHostMatches(c.route.BaseURL, "cognitiveservices.azure.com") {
 			h.Set("api-key", key)
 		}
 	}
@@ -289,9 +293,10 @@ func (c *client) headers(p *prepared, extra map[string]string) (http.Header, err
 	return h, nil
 }
 
-// Tools of the request as the Responses API takes them: web_search swapped for the provider's own server side search when the user's
-// search backend is the provider's, or sent under another name on xAI where its own search keeps the name. The names the kind keeps for its
-// own tools sent under other names
+// tools converts the request tools to the Responses API tool format. It swaps web_search for the provider's built-in server side search
+// when the user's search backend is that provider's search, or on xAI when the search backend setting is empty. On xAI with another
+// search backend, it sends web_search under another name, because xAI reserves the name for its built-in search. It also renames tools
+// with names that the kind reserves for its own tools, and returns a map from each sent name to the original tool name.
 func (c *client) tools(p *prepared, defs []map[string]any) ([]map[string]any, map[string]string) {
 	var tools []map[string]any
 	for _, def := range defs {
@@ -305,7 +310,8 @@ func (c *client) tools(p *prepared, defs []map[string]any) ([]map[string]any, ma
 		if !has {
 			parameters = map[string]any{"type": "object", "properties": map[string]any{}}
 		}
-		// xAI's Responses API fails to compile a grammar of patterns, formats or enums whose values hold a slash, so they never reach it
+		// xAI's Responses API fails to compile a grammar from patterns, formats or enums with a slash in a value, so icebath drops those
+		// keywords from the schema before it reaches xAI
 		if object, ok := parameters.(map[string]any); ok && p.xai {
 			object, _ = schema.Plain(object)
 			parameters, _ = schema.Slashless(object)
@@ -330,10 +336,11 @@ func (c *client) tools(p *prepared, defs []map[string]any) ([]map[string]any, ma
 	return renamed, aliases
 }
 
-// Effort a request reasons at and whether it reasons, from what is known of the model: the provider's default, otherwise medium, unless
-// asked otherwise, moved onto the efforts the model takes when a source or a refusal names them, sent as asked otherwise. No reasoning field
-// for a model a source says reasons not, or once the provider refused it. On xAI the effort goes only when a source names the efforts the
-// model takes. Off when asked none and the model can turn its reasoning off
+// reasoning returns the reasoning effort for a request and whether the request reasons, from the facts known about the model. The effort
+// is the requested effort, otherwise the provider default, otherwise medium. When a source or a refusal lists the efforts that the model
+// accepts, the effort moves onto one of those efforts, and otherwise it is sent unchanged. The request has no reasoning field when a
+// source says the model does not reason, or after the provider refused the field. On xAI the effort is sent only when a source lists the
+// efforts that the model accepts. Reasoning is off when the user turns it off and the model can turn its reasoning off.
 func (c *client) reasoning(p *prepared, model string) (string, bool) {
 	facts, ask := p.call.Facts, p.call.Ask
 	if !ask.Set {
@@ -404,10 +411,11 @@ func (c *client) reasoningFields(p *prepared, effort string, enabled, encrypted 
 	return fields
 }
 
-// Prompt cache retention of a request: a day on Meta's API, and a day wherever the cache duration setting asks the longer cache, which a
-// refusal of the field takes out for the model; the endpoint's own otherwise
+// cacheRetention returns the prompt cache retention for a request: a day on Meta's API, and a day when the cache duration setting asks
+// for the longer cache. When the provider refuses the field, later requests for the model leave it out. Otherwise cacheRetention returns
+// an empty string, so the endpoint default applies.
 func cacheRetention(cfg *config.Config, request *provider.Request, base string) string {
-	if provider.BaseHost(base) == "api.meta.ai" || transport.LongCache(cfg, request) {
+	if httpx.BaseHost(base) == "api.meta.ai" || transport.LongCache(cfg, request) {
 		return "24h"
 	}
 	return ""

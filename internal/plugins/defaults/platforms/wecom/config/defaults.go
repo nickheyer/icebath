@@ -76,7 +76,7 @@ func Register(cfg *config.Config) {
 			Title:    "WeCom",
 			About:    "Your WeCom bot",
 			Order:    150,
-			Settings: slices.Concat(bot, access.Settings(Key, Shape)),
+			Settings: gatewayconfig.Private(slices.Concat(bot, access.Settings(Key, Shape))),
 		},
 		{
 			Key:      CallbackKey,
@@ -84,7 +84,7 @@ func Register(cfg *config.Config) {
 			Title:    "WeCom app",
 			About:    "Your organization's WeCom apps",
 			Order:    151,
-			Settings: slices.Concat(app, access.Settings(CallbackKey, CallbackShape)),
+			Settings: gatewayconfig.Private(slices.Concat(app, access.Settings(CallbackKey, CallbackShape))),
 		},
 	})
 }

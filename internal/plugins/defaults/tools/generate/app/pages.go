@@ -8,8 +8,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
-// Pages inside Images or Videos that a search of Settings finds: the page of each service, which shows the settings of its section and its
-// API key, read bare so no account is asked how it stands
+// servicePages returns the pages inside Images or Videos that a Settings search finds. Each service gets a page with the settings in its
+// section and its API key. The request is bare, so icebath does not check any account status.
 func servicePages(kit *tui.Kit, service generatev1connect.GenerateServiceClient, k kind, name string) []tui.Page {
 	response, err := service.List(kit.Env.Ctx, &generatev1.ListRequest{Profile: name, Kind: k.proto, Bare: true})
 	if err != nil {
@@ -19,7 +19,8 @@ func servicePages(kit *tui.Kit, service generatev1connect.GenerateServiceClient,
 	for _, s := range response.GetServices() {
 		page := tui.Page{Title: s.GetTitle(), About: "A service that makes " + k.noun, Words: s.GetName() + " " + s.GetDescription(), Argument: s.GetName(),
 			Keys: []string{s.GetSection() + "."}}
-		// A key kept under another area, as FAL's under Images, is found on the page of that area
+		// The page lists the API key only when the key sits in this area. A key in another area, such as the FAL key under Images,
+		// shows on the page for that area.
 		if key := s.GetKey(); strings.HasPrefix(key, k.area+".") {
 			page.Keys = append(page.Keys, key)
 		}

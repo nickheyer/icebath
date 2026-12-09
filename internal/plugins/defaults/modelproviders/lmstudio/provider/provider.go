@@ -19,6 +19,7 @@ func (s specs) Specs() []provider.Spec {
 	return []provider.Spec{{
 		Prepare:            s.loader.Prepare,
 		Name:               lmstudioconfig.Name,
+		Rank:               9,
 		Shape:              shape,
 		Carriers:           []string{"reasoning_content", "reasoning"},
 		DisplayName:        lmstudioconfig.Title,

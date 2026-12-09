@@ -20,23 +20,26 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// The services of one part of Voice: speech to text or text to speech
+// kind describes one Voice part, speech to text or text to speech, and the services that do its work.
 type kind struct {
 	part, title, about string
-	// Setting that chooses the service in use, and the switch of the part, empty for none
+	// choice is the setting key that chooses the service in use. enabled is the setting key for the part switch, or empty when the part has
+	// no switch.
 	choice, enabled string
-	// What a service in use does, after its name
+	// does is the verb phrase for the service in use, in words that follow its name
 	does string
-	// Table of the programs of yours, and what a program does, after "A command of your own that"
+	// table is the setting key for the user-defined program table. program is the verb phrase for a program, in words that follow
+	// "Your own command that".
 	table, program string
 	kind           speechv1.Kind
 	// Lists Automatic first
 	auto bool
-	// Settings of the part shown elsewhere than its options
+	// leave lists the part settings that the options skip because another row or page shows them
 	leave []string
 }
 
@@ -50,14 +53,14 @@ var (
 		leave: []string{speechconfig.PluginVoice, speechconfig.PluginModel, speechconfig.OutputFormat}}
 )
 
-// Settings of the part a service's page shows besides those of its own section, by service
+// ownSettings maps a service name to the part settings that its page shows in addition to the settings in its own section.
 var ownSettings = map[string][]string{"local_command": {speechconfig.LocalCommand, speechconfig.STT + ".whispercpp." + speechconfig.ModelKey,
 	speechconfig.STT + ".whispercpp.vad_model"}}
 
-// Settings of every program of yours that reads text aloud, shown on the page of each
+// everyProgram lists the settings shared by every user-defined program that reads text aloud. Each program page shows these settings.
 var everyProgram = []string{speechconfig.PluginVoice, speechconfig.PluginModel, speechconfig.OutputFormat}
 
-// Row of the page of a part: its switch, Automatic, a service, the row that adds a program, an option, or the row of the advanced options
+// serviceRow is one row on a part page: the part switch, Automatic, a service, the add row, an option, or the advanced options row.
 type serviceRow struct {
 	setting  *configv1.Setting
 	service  *speechv1.Service
@@ -66,7 +69,7 @@ type serviceRow struct {
 	advanced bool
 }
 
-// Services of the part as last read
+// offered returns the part services from the last read.
 func (p *page) offered(k kind) []*speechv1.Service {
 	if k.auto {
 		return p.services.GetRecognizers()
@@ -74,7 +77,7 @@ func (p *page) offered(k kind) []*speechv1.Service {
 	return p.services.GetVoices()
 }
 
-// Service of the part with the name as last read, nil when it is gone
+// find returns the part service with the given name from the last read, or nil when that service is gone.
 func (p *page) find(k kind, name string) *speechv1.Service {
 	for _, s := range p.offered(k) {
 		if s.GetName() == name {
@@ -84,7 +87,7 @@ func (p *page) find(k kind, name string) *speechv1.Service {
 	return nil
 }
 
-// Service the setting of the part chooses, empty for Automatic
+// chosen returns the service name that the part setting chooses, or an empty string when the setting chooses Automatic.
 func (p *page) chosen(k kind) string {
 	if k.auto {
 		return p.services.GetRecognizer()
@@ -92,15 +95,16 @@ func (p *page) chosen(k kind) string {
 	return p.services.GetVoice()
 }
 
-// Options of the part: those of its section but its switch and what its services' pages show, the advanced ones in place while they are few
+// partOptions returns the part options from the part section, without the part switch and the settings that service pages show. shown
+// includes the advanced options while they are few, and behind contains them when they are many.
 func (p *page) partOptions(k kind) (shown, behind []*configv1.Setting) {
 	return p.section(k.part, k.leave...)
 }
 
-// Place of each heading among the services of a part, which the services are put in the order of as they are read
+// headings gives each heading its position on a part page. load sorts the services into this heading order after each read.
 var headings = map[string]int{"On this computer": 0, "Online": 1, "Your commands": 2}
 
-// Heading a service is listed under: on this computer, online, or among your commands
+// heading returns the heading for a service: On this computer, Online, or Your commands.
 func heading(s *speechv1.Service) string {
 	switch {
 	case s.GetProgram():
@@ -111,8 +115,8 @@ func heading(s *speechv1.Service) string {
 	return "Online"
 }
 
-// Rows of the page of a part: its switch, Automatic, the services under their headings, the row that adds a program, its options and the
-// row of its advanced ones
+// partRows lists the rows on a part page: the part switch, Automatic, the services under their headings, the add row, the part options
+// and the advanced options row.
 func (p *page) partRows(k kind) []serviceRow {
 	if !p.loaded || p.err != nil {
 		return nil
@@ -124,7 +128,7 @@ func (p *page) partRows(k kind) []serviceRow {
 	if k.auto {
 		rows = append(rows, serviceRow{auto: true})
 	}
-	// In the order of their headings since they were read
+	// load sorted the services into heading order when it read them
 	for _, s := range p.offered(k) {
 		rows = append(rows, serviceRow{service: s})
 	}
@@ -139,7 +143,7 @@ func (p *page) partRows(k kind) []serviceRow {
 	return rows
 }
 
-// Opens the page of a part over the first view
+// servicesPage opens a part page over the first view.
 func (p *page) servicesPage(k kind) tea.Cmd {
 	t := p.kit.Env.Theme
 	var shown []serviceRow
@@ -229,12 +233,12 @@ func (p *page) servicesPage(k kind) tea.Cmd {
 	return p.hub.Push(list)
 }
 
-// Whether enter on a service uses it: it is ready and not the one the setting chooses
+// usable reports whether Enter on a service uses it: the service is ready and the setting does not already choose it.
 func (p *page) usable(k kind, s *speechv1.Service) bool {
 	return s.GetReady() && s.GetName() != p.chosen(k)
 }
 
-// Chooses the service, which does the work of the part from now on
+// use chooses the service, which then does the work for the part.
 func (p *page) use(k kind, s *speechv1.Service) tea.Cmd {
 	return p.write(s.GetTitle()+" now "+k.does+".", map[string]any{k.choice: s.GetName()})
 }
@@ -265,7 +269,8 @@ func (p *page) serviceCells(k kind, row serviceRow) []string {
 	return p.advancedRow(k.part, k.leave...)
 }
 
-// Lines under the rows about the row in hand: what a service is and, where its state does not say all, what it lacks in its own words
+// serviceDetail returns the detail lines for the current row. For a service, they give what the service is and, for a missing build or
+// setup that the state column cannot explain, the service description of what is missing.
 func (p *page) serviceDetail(k kind, row serviceRow) []string {
 	switch {
 	case row.setting != nil:
@@ -313,20 +318,22 @@ func (p *page) serviceHints(k kind, row serviceRow) []wm.Hint {
 	return []wm.Hint{{Action: "hub.use", Label: "open"}}
 }
 
-// Something to do on the page of a service
+// step is one action row on a service page.
 type step struct {
 	title, value string
 	verb         string
 	setting      *configv1.Setting
-	// Opens a page: the advanced options of the service, or the provider it signs in at
+	// opens marks a row that opens a page: the advanced service options, or the provider for the sign-in. advanced marks the advanced
+	// options row.
 	opens, advanced bool
-	// Does what keeps a listener from listening, which the Listener row of the page of the wake word does in its place
+	// fixes marks a step that clears what stops a listener from listening. The Listener row on the wake word page runs that step instead
+	// of the usual row action.
 	fixes bool
 	run   func() tea.Cmd
 }
 
-// Rows of the page of a service as it stands now: using it, installing it, the values picked from its own lists, its API key, its sign-in,
-// then its options
+// serviceSteps lists the current rows on a service page: use, install, the values picked from the service lists, its API key, its sign-in,
+// then its options.
 func (p *page) serviceSteps(k kind, name string) []step {
 	t := p.kit.Env.Theme
 	s := p.find(k, name)
@@ -361,7 +368,8 @@ func (p *page) serviceSteps(k kind, name string) []step {
 	if setup.GetSignIn() != "" {
 		steps = append(steps, step{title: "Sign in", opens: true, verb: "open", run: func() tea.Cmd { return p.signIn(setup) }})
 	}
-	// Its options: those of its own section alone and its keys outside it, but those picked from its lists above, read again each time
+	// The service options come from its own section only, plus its own keys outside that section, minus the settings picked from its
+	// lists above. options reads them again on each call.
 	leave := slices.Sorted(maps.Keys(picked))
 	options := func() (everyday, advanced []*configv1.Setting) {
 		if section := s.GetSection(); section != "" {
@@ -375,7 +383,7 @@ func (p *page) serviceSteps(k kind, name string) []step {
 		_, advanced := options()
 		return advanced
 	}
-	// The advanced ones behind a row while they are many, otherwise in place, last
+	// Many advanced options sit behind an Advanced row. Otherwise they come last among the options.
 	cells, open, apart := p.options.AdvancedOf("voice:"+k.part+":"+name+":advanced", s.GetTitle(), everyday, rare)
 	if !apart {
 		everyday = append(everyday, advanced...)
@@ -389,7 +397,7 @@ func (p *page) serviceSteps(k kind, name string) []step {
 	return steps
 }
 
-// Opens the page of a service over the page of its part: a program of yours has its own
+// servicePage opens a service page over its part page. A user-defined program opens its own program page instead.
 func (p *page) servicePage(k kind, name string) tea.Cmd {
 	s := p.find(k, name)
 	if s == nil {
@@ -469,8 +477,8 @@ func (p *page) servicePage(k kind, name string) tea.Cmd {
 	return p.hub.Push(view)
 }
 
-// Cells of a row of the page of a service or a listener: an option as Settings draws it, otherwise what it does, the mark of a row that
-// opens a page and what it holds
+// stepCells returns the cells for a row on a service or listener page: an option drawn the way Settings draws it, otherwise the step
+// title, a forward mark for a row that opens a page, and the step value.
 func (p *page) stepCells(st step) []string {
 	t := p.kit.Env.Theme
 	if st.setting != nil {
@@ -483,7 +491,7 @@ func (p *page) stepCells(st step) []string {
 	return []string{st.title, mark, st.value}
 }
 
-// First line of the page of a service: how it stands, as a sentence
+// serviceState returns the first line on a service page: the service state, written as a sentence.
 func (p *page) serviceState(k kind, name string) []string {
 	s := p.find(k, name)
 	t := p.kit.Env.Theme
@@ -500,13 +508,13 @@ func (p *page) serviceState(k kind, name string) []string {
 	return []string{"Ready to use."}
 }
 
-// What a row of the page of a service does, said under the rows
+// stepDetail returns the detail line that explains what a row on a service page does.
 func (p *page) stepDetail(k kind, s *speechv1.Service, st step) []string {
 	switch st.title {
 	case "Use":
 		return []string{"Use " + s.GetTitle() + " for " + strings.ToLower(k.title) + "."}
 	case "Install":
-		return []string{"Download " + s.GetTitle() + " onto this computer, and show how it goes."}
+		return []string{"Download " + s.GetTitle() + " onto the computer that runs the server, and show how it goes."}
 	case "API key":
 		return []string{"Stored in your keys file."}
 	case "Sign in":
@@ -515,10 +523,11 @@ func (p *page) stepDetail(k kind, s *speechv1.Service, st step) []string {
 	return []string{"Which " + strings.ToLower(st.title) + " " + s.GetTitle() + " uses."}
 }
 
-// Mark of the choice that types a value in place of picking one
+// typeOwn is the choice ID for the row that types a value instead of picking a listed value.
 const typeOwn = "\x00"
 
-// Opens the provider whose sign-in serves the service in Providers, or Providers itself to add one while the profile has none
+// signIn opens the Providers screen at the provider with the sign-in that serves the service. When the profile has no such provider, it
+// opens Providers so the user can add a provider.
 func (p *page) signIn(setup *speechv1.Setup) tea.Cmd {
 	if name := setup.GetSignInProvider(); name != "" {
 		return p.kit.Open(providerapp.Screen, profile.Join(p.profile, providerapp.LoginsOf+name))
@@ -555,7 +564,7 @@ func (p *page) pickValue(k kind, s *speechv1.Service, c *speechv1.Choice) tea.Cm
 			var failed tea.Cmd
 			switch {
 			case err != nil:
-				failed = p.hub.Fail("The list could not be read. " + strs.Full(tui.Reason(err)))
+				failed = p.hub.Fail("The list could not be read. " + strs.Full(lang.Reason(err)))
 			case reply.GetError() != "":
 				failed = p.hub.Fail("The list could not be read. " + strs.Full(reply.GetError()))
 			}
@@ -593,8 +602,8 @@ func (p *page) putKey(title, variable, text string) tea.Cmd {
 	})
 }
 
-// Installs a Python set of icebath on the computer the server runs on, where the voices and recognizers run, as Programs does, on a job page
-// carried on to its end when the page is closed. The page of Voice is read again once it ends
+// install installs an icebath Python set on the server computer, where the voices and recognizers run, the same way Programs does. The
+// install runs on a job page and continues to its end when the user closes the page. The Voice page reloads when the install ends.
 func (p *page) install(title, extra string) tea.Cmd {
 	terminal := packagesapp.Terminal(p.kit)
 	return p.installJob("Installing "+title, nil, func(out tui.Output) tui.Outcome {
@@ -606,8 +615,8 @@ func (p *page) install(title, extra string) tea.Cmd {
 	})
 }
 
-// Runs an install on a job page over the hub, carried on to its end when the page is closed. The page of Voice is read again once it ends,
-// and then runs once it worked
+// installJob runs an install on a job page over the hub and continues to its end when the user closes the page. The Voice page reloads
+// when the install ends, and then runs after a successful install.
 func (p *page) installJob(title string, then func() tea.Cmd, run func(out tui.Output) tui.Outcome) tea.Cmd {
 	worked := false
 	return p.kit.Job(p.hub, title, func(out tui.Output) tui.Outcome {

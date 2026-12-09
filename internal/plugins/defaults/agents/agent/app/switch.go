@@ -21,7 +21,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
@@ -220,7 +219,7 @@ func (r *registry) follow() tea.Cmd {
 				pause = ongoingPause
 				continue
 			}
-			// A computer that wakes from sleep opens the stream again at once, from the first pause on
+			// When the computer wakes from sleep, the stream opens again at once and the pause resets to ongoingPause
 			if waitAwake(ctx, pause, time.Second) {
 				pause = ongoingPause
 				continue
@@ -325,7 +324,7 @@ func (r *registry) take(listed []*agentv1.LiveSession) tea.Cmd {
 			d.kept[id] = s
 		}
 	}
-	// Collect ids/conversations currently open in writable windows of this terminal.
+	// openIDs has the session, conversation and lineage IDs open in writable windows on this terminal.
 	openIDs := map[string]bool{}
 	for _, c := range d.chats {
 		if c.readOnly() {
@@ -446,8 +445,9 @@ func (r *registry) preview(before map[string]*agentv1.LiveSession) tea.Cmd {
 			for _, id := range ids {
 				read[id] = ""
 			}
+			// A preview is a stored message, kept as the one line a name takes from it
 			for _, session := range response.GetSessions() {
-				read[session.GetId()] = session.GetPreview()
+				read[session.GetId()] = safeLine(session.GetPreview())
 			}
 		}
 		return func() tea.Cmd {
@@ -497,7 +497,7 @@ func barChanged(before, now map[string]*agentv1.LiveSession) bool {
 	return false
 }
 
-// Has tell run each time the sessions change, until the returned function is called
+// watch runs tell each time the sessions change, until the caller calls the returned function
 func (r *registry) watch(tell func() tea.Cmd) func() {
 	r.watched++
 	at := r.watched
@@ -685,12 +685,13 @@ const nameWidth = 40
 // sessionTitle returns what this terminal calls a session everywhere: on the bar, in this terminal's session list, on its
 // window, in a toast and on the terminal's tab. It is the title that the model or the user gave the session, otherwise its first
 // message's first words, whole words only, otherwise its plain name "Session N", where N numbers it among this terminal's windows and
-// stays the same while its window is open. No place shows a session id instead.
+// stays the same while its window is open. No place shows a session id instead. The title and the first message are stored text, so
+// both go through safe first, and a title with nothing left after that gives way to the first words.
 func sessionTitle(title, first string, number int) string {
-	if title = strs.Line(title); title != "" {
+	if title = safeLine(title); title != "" {
 		return title
 	}
-	if words := firstWords(first, nameWidth); words != "" {
+	if words := firstWords(safe(first), nameWidth); words != "" {
 		return words
 	}
 	return "Session " + strconv.Itoa(number)
@@ -741,7 +742,7 @@ func (d *desk) nameOf(s *agentv1.LiveSession) string {
 	}
 	first := d.registry.previews[id]
 	if s.GetRelation() == relationSubagent {
-		first = cmp.Or(strs.Line(s.GetGoal()), first)
+		first = cmp.Or(safeLine(s.GetGoal()), first)
 	}
 	return sessionTitle(s.GetTitle(), first, d.numberOf(id))
 }
@@ -1089,8 +1090,9 @@ func runBy(owner *sessionsv1.Owner, holder, host string) string {
 	if owner.GetPid() > 0 {
 		pid = " (pid " + strconv.Itoa(int(owner.GetPid())) + ")"
 	}
+	// The computer's name is stored with the session's owner, so it is drawn through safeLine
 	where := ""
-	if h := owner.GetHost(); h != "" && h != host {
+	if h := safeLine(owner.GetHost()); h != "" && h != host {
 		where = " on " + h
 	}
 	switch {
@@ -1125,7 +1127,7 @@ func runner(owner *sessionsv1.Owner, holder string) string {
 	return "run by the server"
 }
 
-// Name of this computer, which tells a process here from one on another computer
+// hostName returns the name of this computer, which separates a process here from a process on another computer
 func hostName() string {
 	host, _ := os.Hostname()
 	return host

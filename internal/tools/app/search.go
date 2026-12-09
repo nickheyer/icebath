@@ -15,16 +15,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 )
 
-// Title of the row of tool search and of the list of what it finds
+// searchTitle is the title for the tool search row, and foundTitle is the title for the list of tools that the search finds
 const (
 	searchTitle = "Tool search"
 	foundTitle  = "Found by search"
 )
 
-// Cells of the row of tool search: its title and how it stands for a new session of the profile
+// searchCells returns the cells for the tool search row: its title and the tool search state for a new session in the profile
 func (c *catalog) searchCells() []string {
 	s := c.searching
-	// On Automatic and off, the tools fit under the size that turns it on
+	// When the setting is Automatic and tool search is off, the tools fit under the size that turns tool search on
 	state := "Off: the tools fit"
 	switch {
 	case s.GetFound() == 0 && s.GetWhen() != toolsconfig.SearchOff:
@@ -53,12 +53,12 @@ func (c *catalog) reached(tool *toolsv1.Tool) string {
 	return "Loaded on demand via tool search."
 }
 
-// Opens the settings of tool search
+// searchSettings opens the tool search settings
 func (c *catalog) searchSettings() tea.Cmd {
 	return c.kit.Open(configapp.Settings, profile.Join(c.profile, toolsconfig.Search))
 }
 
-// Shows over the page what tool search finds for the words, as the agent's tool_search answers them
+// search runs tool search for words and shows the found tools over the page, with the same answers that the agent gets from tool_search
 func (c *catalog) search(words string) tea.Cmd {
 	note := c.hub.Busy("Searching the tools...")
 	return tui.Call(c.hub, func() (*toolsv1.SearchResponse, error) {

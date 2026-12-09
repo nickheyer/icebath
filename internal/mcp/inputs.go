@@ -28,8 +28,10 @@ type URLElicitationError struct {
 	Wait    time.Duration
 }
 
+// Error returns a sentence with the server, the request and each browser step link in the form shownLinks gives, because the server sent
+// the links
 func (e *URLElicitationError) Error() string {
-	links := strings.Join(e.URLs, ", ")
+	links := shownLinks(e.URLs)
 	switch e.Outcome {
 	case "pending":
 		return fmt.Sprintf("MCP server '%s' needs the browser step at %s finished before it can answer %s. The user accepted it, but the server has not reported it finished within %ds. Call it again once the user says the page is done.",
@@ -38,6 +40,21 @@ func (e *URLElicitationError) Error() string {
 		return fmt.Sprintf("MCP server '%s' needs the browser step at %s before it can answer %s, and the user dismissed the request to open it.", e.Server, links, e.Method)
 	}
 	return fmt.Sprintf("MCP server '%s' needs the browser step at %s before it can answer %s, and the user declined to open it.", e.Server, links, e.Method)
+}
+
+// shownLinks returns the links a server sent, joined for an error that a person or a model reads. A web link takes the form ShownLink
+// gives, which keeps it whole and percent-encodes every character that does not show, and then goes through Redact, which masks the
+// credentials in it. Any other text goes through excerpt
+func shownLinks(links []string) string {
+	shown := make([]string, len(links))
+	for i, raw := range links {
+		if link, ok := webLink(raw); ok {
+			shown[i] = Redact(link)
+		} else {
+			shown[i] = excerpt(raw)
+		}
+	}
+	return strings.Join(shown, ", ")
 }
 
 // Revision of a session on per request revisions, false on a handshake revision or before negotiation
@@ -145,7 +162,7 @@ func (s *Session) callWithInputs(ctx context.Context, method string, params map[
 			return nil
 		case "input_required":
 		default:
-			return fmt.Errorf("The MCP server %s answered %s with the unknown result type “%s”.", s.opts.Name, method, head.ResultType)
+			return fmt.Errorf("The MCP server %s answered %s with the unknown result type “%s”.", s.opts.Name, method, excerpt(head.ResultType))
 		}
 		if round+1 >= inputRounds {
 			return fmt.Errorf("The MCP server %s still asked for more input after %d input rounds for %s.", s.opts.Name, inputRounds, method)
@@ -156,7 +173,8 @@ func (s *Session) callWithInputs(ctx context.Context, method string, params map[
 	}
 }
 
-// Answers every input request of an input required answer, the params of the next round carrying the answers and the echoed state
+// fulfill answers every input request in an input required answer, and returns the params for the next round, with the answers and the
+// echoed state in them. An error shows the key for the input through excerpt, because the server chose the key
 func (s *Session) fulfill(ctx context.Context, method string, raw json.RawMessage, params map[string]any) (map[string]any, error) {
 	var asked struct {
 		Requests map[string]struct {
@@ -176,7 +194,7 @@ func (s *Session) fulfill(ctx context.Context, method string, raw json.RawMessag
 		request := asked.Requests[key]
 		answer, err := s.input(ctx, request.Method, request.Params)
 		if err != nil {
-			return nil, fmt.Errorf("The MCP server %s asked for the input %s to %s in a form icebath cannot read: %w", s.opts.Name, key, method, err)
+			return nil, fmt.Errorf("The MCP server %s asked for the input %s to %s in a form icebath cannot read: %w", s.opts.Name, excerpt(key), method, err)
 		}
 		responses[key] = answer
 	}
@@ -195,7 +213,8 @@ func (s *Session) fulfill(ctx context.Context, method string, raw json.RawMessag
 	return next, nil
 }
 
-// Answer of one input request through the elicitor or the sampler this client declared
+// input answers one input request through the elicitor or the sampler that this client declared. A method this client never declared is
+// refused with the method name through excerpt, because the server chose the name
 func (s *Session) input(ctx context.Context, method string, raw json.RawMessage) (any, error) {
 	switch method {
 	case MethodElicit:
@@ -225,11 +244,11 @@ func (s *Session) input(ctx context.Context, method string, raw json.RawMessage)
 		}
 		return result, nil
 	}
-	return nil, fmt.Errorf("%s was asked, which this client does not declare", method)
+	return nil, fmt.Errorf("%s was asked, which this client does not declare", excerpt(method))
 }
 
-// Puts each new browser step of a URL elicitation required error to the user, then waits for the server to report them finished, or for
-// the retry interval
+// awaitURLs puts each new browser step in a URL elicitation required error to the user, then waits until the server reports them finished
+// or the retry interval passes
 func (s *Session) awaitURLs(ctx context.Context, method string, rpc *RPCError, accepted map[string]bool, deadline *time.Time) error {
 	var data struct {
 		Elicitations []ElicitParams `json:"elicitations"`

@@ -60,6 +60,10 @@ type Kind struct {
 	Vetted bool
 	// Each serves one session at a time, so an extension a project keeps may bring it to the sessions working in that project alone
 	Project bool
+	// Its variables are icebath's alone, as those of icebath's own of the kind are, such as a chat app's or a provider's: no command the
+	// agent runs gets a variable an extension that brings it declares as its own, and no passthrough list gives one. An extension brings a
+	// kind of trust its manifest grants, and any other kind its code offered to register
+	Private bool
 	// What is wrong with one registration of the kind that its spec reading does not say, a whole sentence each that a validation and
 	// Doctor tell whoever wrote the extension, such as a voice that streams at no rate. nil for a kind with nothing more to check
 	Faults func(spec proto.Message) []string
@@ -233,6 +237,8 @@ func New(cfg *config.Config, toolset *tools.Registry, sk *skills.Registry, tm *t
 	h.Registry.host = h
 	h.Registry.Register(Parts{Take: own})
 	cfg.Register(sections{host: h})
+	// The commands of a profile go without the variables its extensions of a private kind declare as their own
+	tm.Register(&keeper{host: h, last: map[string]map[string][]string{}})
 	// Looks after the profile in use as the sessions start, then checks the extensions of every profile looked after for updates
 	stores.OnStart(h.Start)
 	// The extensions of a project end once the last session working there is closed or deleted

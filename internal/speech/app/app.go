@@ -1,5 +1,5 @@
-// Page of Voice in the settings menu: voice input and spoken replies, the pages of speech to text, text to speech and the wake word with
-// their services and listeners, each set up there, and the options of each
+// Package app draws the Voice page in the settings menu: voice input and spoken replies, and the Speech to text, Text to speech and
+// wake word pages with their services, listeners, setup and options.
 package app
 
 import (
@@ -22,36 +22,38 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/speech/v1/speechv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 )
 
 const (
-	// Page of Voice, the area of the settings menu
+	// Voice is the Voice page and its settings menu area
 	Voice = "voice"
-	// Action of the key that starts and stops a recording, which the page of Voice shows and Keyboard shortcuts changes
+	// RecordAction is the key action that starts and stops a recording. The Voice page shows the key, and Keyboard shortcuts changes it
 	RecordAction = "tui.voice"
 )
 
-// Where the page of Voice opens, as the word after the profile in its argument
+// The word after the profile in the Voice argument picks where the Voice page opens
 const (
 	// On Voice input, saying how to talk once it is on
 	AtInput = "input"
 	// On Text to speech, under the line that says what keeps replies from being read aloud
 	AtSpeaking = "speaking"
-	// The page of Speech to text
+	// The Speech to text page
 	AtRecognition = "recognition"
-	// The page of Text to speech
+	// The Text to speech page
 	AtSpeech = "speech"
-	// The page of the wake word
+	// The wake word page
 	AtWake = "wake"
-	// The page of the wake word as turning it on lands there with a step missing: on the row that does the step, saying what to do first
+	// The wake word page after the user turns the wake word on with a step missing: the cursor sits on the row for that step, with a
+	// note on what to do first
 	AtWakeOn = "wake-on"
 )
 
-// Screen of the keyboard shortcuts, where the record key is changed
+// keysScreen is the keyboard shortcuts screen, where the user changes the record key.
 const keysScreen = "keys"
 
-// The page of Voice as the screen of its area, over the speech service of the connection, the speech of this machine and the voice input
-// of this app, whose wake word listens for the profile it follows
+// Screen returns the Voice page as the screen for its settings area. It uses the speech service on conn, the speech on this machine in
+// sp, and this app's voice input in mode, with a wake word that listens for the profile that mode follows.
 func Screen(conn *connect.Client, sp *speech.Speech, mode *voice.Mode) tui.Screen {
 	service := speechv1connect.NewSpeechServiceClient(conn)
 	settings := configv1connect.NewConfigServiceClient(conn)
@@ -75,7 +77,7 @@ func Screen(conn *connect.Client, sp *speech.Speech, mode *voice.Mode) tui.Scree
 	}
 }
 
-// The page of Voice for one profile, and what every page inside it reads
+// page is the Voice page for one profile, with the state that every page inside it reads.
 type page struct {
 	kit      *tui.Kit
 	sp       *speech.Speech
@@ -83,30 +85,30 @@ type page struct {
 	service  speechv1connect.SpeechServiceClient
 	settings configv1connect.ConfigServiceClient
 	packages packagesv1connect.PackageServiceClient
-	// Profile the page is of, the one in use when empty
+	// profile is the page profile. Empty selects the profile in use.
 	profile string
 	hub     *cards.Hub
 	root    *cards.List
-	// Option rows, as Settings draws and changes them
+	// options draws and changes the option rows the same way Settings does
 	options *configapp.Rows
-	// Lists over the hub, read again whenever the page is, and the page of the wake word while it is open
+	// views lists the lists over the hub that every page read refreshes. wakeList is the wake word page while it is open.
 	views    cards.Watched
 	wakeList *cards.List
-	// What the server answered of voice and of its services, and what this machine adds: whether voice can hear you and the wake word
-	// listen here
+	// voice and services are the server answers for voice and its services. hearing and wake add what this machine knows: whether voice
+	// can hear the user and whether the wake word can listen here.
 	voice    *speechv1.VoiceReply
 	services *speechv1.ServicesReply
 	hearing  voice.Hearing
 	wake     voice.WakeCheck
-	// How the listeners of the wake word stand on this machine, found with voice from the settings of the profile here
+	// listen is the wake word listener state on this machine, found with the voice answer and the local profile settings
 	listen listening
-	// The wake word of this app as it listens now, nil while it follows another profile
+	// live is the current wake word state for this app, or nil while this app follows another profile
 	live   *voice.WakeState
 	loaded bool
 	err    error
-	// Count of the reads of voice asked for, so the answer of one asked before the last leaves what the last one read in place
+	// reads counts the requested voice reads, so an answer for an older read does not replace the result from the last read
 	reads uint64
-	// The phrase the profile set of its own as last read from the value of its setting, and that value
+	// phrase caches the wake phrase setting value from the last read, and own, the phrase that the profile set in that value
 	phrase struct {
 		value, own string
 	}
@@ -127,7 +129,7 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 		}
 		switch {
 		case p.err != nil && (fresh || noted) && p.options.Err() == nil:
-			return p.hub.Fail(tui.Reason(p.err))
+			return p.hub.Fail(lang.Reason(p.err))
 		case p.err != nil, then == nil:
 			return nil
 		}
@@ -159,7 +161,7 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 			if asked != p.reads {
 				return done()
 			}
-			fresh = err != nil && (p.err == nil || tui.Reason(err) != tui.Reason(p.err))
+			fresh = err != nil && (p.err == nil || lang.Reason(err) != lang.Reason(p.err))
 			p.loaded, p.err = true, err
 			if err == nil {
 				p.voice, p.services, p.hearing, p.wake, p.live, p.listen = reply, services, hearing, wake, live, heard
@@ -208,7 +210,7 @@ func (p *page) write(note string, values map[string]any) tea.Cmd {
 	})
 }
 
-// Tells the screens that follow the settings what the keys hold now, when the voice input of this app follows the profile of the page
+// follow sends the new key values to the screens that follow the settings, when this app's voice input follows the page profile.
 func (p *page) follow(values map[string]any) tea.Cmd {
 	if p.mode == nil || p.voice == nil || p.mode.Settings().GetProfile() != p.voice.GetProfile() {
 		return nil

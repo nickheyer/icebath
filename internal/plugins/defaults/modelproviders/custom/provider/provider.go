@@ -7,6 +7,7 @@ import (
 	customconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/custom/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 type specs struct{}
@@ -15,10 +16,11 @@ func Register(registry *provider.Registry) {
 	registry.Register(specs{})
 }
 
-// Endpoint of your own: a server that speaks one of the APIs icebath does, at the base URL it is given, its API key optional
+// A server you run or rent that speaks one of the APIs icebath speaks, at the base URL you give, with an optional API key
 func (specs) Specs() []provider.Spec {
 	return []provider.Spec{{
 		Name:        customconfig.Name,
+		Rank:        10,
 		DisplayName: customconfig.Title,
 		Description: "A self-hosted or rented model server",
 		Mode:        provider.ModeChatCompletions,
@@ -43,14 +45,14 @@ func (specs) Specs() []provider.Spec {
 			if !provider.KnownMode(settings.GetString(providerconfig.APIMode)) {
 				spec.Mode = cmp.Or(provider.ModeForURL(spec.BaseURL), provider.ModeChatCompletions)
 			}
-			if provider.BaseHostMatches(spec.BaseURL, "api.perplexity.ai") {
+			if httpx.BaseHostMatches(spec.BaseURL, "api.perplexity.ai") {
 				spec.ReservedTools = perplexityReserved
 			}
 			if variable := settings.GetString(customconfig.KeyEnv); variable != "" {
 				spec.KeyEnv = []string{variable}
 			}
 			spec.Carriers = carriers(spec.BaseURL)
-			spec.ShortToolIDs = provider.BaseHostMatches(spec.BaseURL, "mistral.ai")
+			spec.ShortToolIDs = httpx.BaseHostMatches(spec.BaseURL, "mistral.ai")
 			return spec
 		},
 		DefaultReasoning: defaultReasoning,

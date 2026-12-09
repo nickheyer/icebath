@@ -10,7 +10,7 @@ func (s Setting) EntryField(path string) (Setting, bool) {
 	if s.Entry == nil {
 		return Setting{}, false
 	}
-	name, rest, ok := strings.Cut(path, ".")
+	name, rest, ok := cutKey(path)
 	if !ok || name == "" {
 		return Setting{}, false
 	}
@@ -18,14 +18,14 @@ func (s Setting) EntryField(path string) (Setting, bool) {
 	if !ok {
 		return Setting{}, false
 	}
-	declared.Key = s.Key + "." + name + "." + key
+	declared.Key = s.Key + "." + escaped(name) + "." + key
 	return declared, true
 }
 
 // The declared field a dotted path inside one entry names, through the groups of the entry's fields, with its key as declared, the names of
 // its groups before it. false for a path that names no field
 func (e *Entry) fieldAt(path string) (Setting, string, bool) {
-	parts := strings.Split(path, ".")
+	parts := splitKey(path)
 	var key []string
 	for _, part := range parts[:len(parts)-1] {
 		head, group, ok := e.group(part)
@@ -45,13 +45,13 @@ func (e *Entry) fieldAt(path string) (Setting, string, bool) {
 // entries as the path spells them and the keys of fields as declared: the value of an entry that is one value, a declared field of an entry
 // of named fields, a field of a group of them, or such a part of a table one of those is. false for a path the table declares nothing for
 func (s Setting) Part(path string) (Setting, bool) {
-	name, rest, more := strings.Cut(path, ".")
+	name, rest, more := cutKey(path)
 	if s.Entry == nil || name == "" {
 		return Setting{}, false
 	}
 	part, single := s.Entry.single()
 	if single {
-		part.Key = s.Key + "." + name
+		part.Key = s.Key + "." + escaped(name)
 	} else {
 		if !more {
 			return Setting{}, false
@@ -61,7 +61,7 @@ func (s Setting) Part(path string) (Setting, bool) {
 		found := false
 		for more {
 			var head string
-			head, rest, more = strings.Cut(rest, ".")
+			head, rest, more = cutKey(rest)
 			if field, ok := entry.field(head); ok {
 				part, key, found = field, append(key, field.Key), true
 				break
@@ -75,7 +75,7 @@ func (s Setting) Part(path string) (Setting, bool) {
 		if !found {
 			return Setting{}, false
 		}
-		part.Key = s.Key + "." + name + "." + strings.Join(key, ".")
+		part.Key = s.Key + "." + escaped(name) + "." + strings.Join(key, ".")
 	}
 	switch {
 	case !more:

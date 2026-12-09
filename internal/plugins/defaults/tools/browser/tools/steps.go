@@ -165,15 +165,18 @@ func (s *execSession) onEvent(ev browser.Event) {
 	}
 }
 
-// Connects to the endpoint in the environment, such as the profile's, unless the session holds a live connection to it
-func (s *execSession) connect(ctx context.Context, env httpx.Env, endpoint string) error {
+// Connects to the endpoint in the environment, such as the profile's, unless the session holds a live connection to it. A failure gives
+// the endpoint and the dial failure through mask, which masks an endpoint text for the profile (the registrant's sayer)
+func (s *execSession) connect(ctx context.Context, env httpx.Env, endpoint string, mask func(string) string) error {
 	if s.conn != nil && s.conn.Alive() && s.endpoint == endpoint {
 		return nil
 	}
 	s.disconnect()
 	conn, err := browser.Dial(ctx, env, endpoint, execMaxMessage)
 	if err != nil {
-		return fmt.Errorf("the browser at %s could not be reached: %w", redactEndpoint(endpoint), err)
+		// The websocket library repeats the whole endpoint in a parse failure, key and all, so the failure text goes through mask too.
+		// The only caller reads the text and never unwraps the failure
+		return fmt.Errorf("the browser at %s could not be reached: %s", mask(endpoint), mask(err.Error()))
 	}
 	s.conn, s.endpoint = conn, endpoint
 	s.eventMu.Lock()

@@ -50,6 +50,6 @@ func Register(cfg *config.Config) {
 		Title:    "Weixin",
 		About:    "Your linked WeChat account",
 		Order:    160,
-		Settings: slices.Concat(settings, access.Settings(Key, Shape)),
+		Settings: gatewayconfig.Private(slices.Concat(settings, access.Settings(Key, Shape))),
 	}})
 }

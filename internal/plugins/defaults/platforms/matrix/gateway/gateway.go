@@ -29,6 +29,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/gateway"
 	"github.com/nickheyer/icebath/v2/internal/gateway/wire"
 	matrixconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/matrix/config"
+	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -145,6 +146,17 @@ type account struct {
 	typing map[id.RoomID]<-chan struct{}
 }
 
+// The database of the account's keys and of where its sync stands, matrix.db in the folder. The path is escaped, so a folder of any name
+// opens the file in it
+func keyFile(folder string) (*sql.DB, error) {
+	uri, err := sqlitex.URI(filepath.Join(folder, "matrix.db"), "_pragma=foreign_keys(1)&_pragma=busy_timeout(10000)&"+
+		"_pragma=journal_mode(WAL)")
+	if err != nil {
+		return nil, err
+	}
+	return sql.Open("sqlite", uri)
+}
+
 // Signs the account in with a device of its own, sets up the keys of encrypted rooms and starts syncing
 func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error) {
 	cfg := link.Config
@@ -170,9 +182,7 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 		a.stop()
 		return nil, err
 	}
-	path := filepath.Join(link.Folder(), "matrix.db")
-	pragmas := "?_pragma=foreign_keys(1)&_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)"
-	if a.db, err = sql.Open("sqlite", "file:"+path+pragmas); err != nil {
+	if a.db, err = keyFile(link.Folder()); err != nil {
 		a.stop()
 		return nil, err
 	}

@@ -2,10 +2,14 @@ package gateway
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -14,6 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/gateway"
 	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
 	matrixconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/matrix/config"
+	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
 // A homeserver of the test's own: it takes the device's keys, tells one sync of an invite and a message, and keeps what is sent
@@ -198,5 +203,45 @@ func TestMatrixAddresses(t *testing.T) {
 		if got := platform.Address(address); got != want {
 			t.Errorf("the address %q names %+v, want %+v", address, got, want)
 		}
+	}
+}
+
+// The keys of an account whose folder has a name holding ?, # or an escape are kept in matrix.db in that folder, and SQLite makes no file
+// cut short at the first of those characters
+func TestTheKeysAreKeptInAFolderOfAnyName(t *testing.T) {
+	name := "a#b%20c"
+	if runtime.GOOS != "windows" {
+		name += "?d"
+	}
+	parent := t.TempDir()
+	folder := filepath.Join(parent, name)
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := keyFile(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE marker (id INTEGER PRIMARY KEY)`); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(folder, "matrix.db")
+	uri, err := sqlitex.URI(path, "mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, err := sql.Open("sqlite", uri)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer own.Close()
+	var tables int
+	if err := own.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'marker'`).Scan(&tables); err != nil ||
+		tables != 1 {
+		t.Fatalf("the keys at %s hold %d tables named marker, %v; want the one written through the account's database", path, tables, err)
+	}
+	if _, err := os.Lstat(filepath.Join(parent, "a")); err == nil {
+		t.Fatal("SQLite made a file named as the folder cut short at #")
 	}
 }

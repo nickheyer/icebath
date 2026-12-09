@@ -18,186 +18,214 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	runnerconfig "github.com/nickheyer/icebath/v2/internal/runner/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
+	"github.com/nickheyer/icebath/v2/internal/sessions/workers"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What a feature asks of a run
+// Request describes the run that a feature requests.
 type Request struct {
-	// Profile the session runs on, the one in use when empty
+	// Profile is the profile the session runs on. An empty Profile means the profile in use
 	Profile string
-	// What started it, one of the sources a registrant names, recorded as the session's source. And what of that source, such as the job's
-	// id
+	// Source identifies the feature source that started the run, one of the sources that a registrant registers, and the session records
+	// it as its source. Origin identifies the item within that source, for example the job ID
 	Source, Origin string
-	// What a user calls the run, such as the name of the job, and the title of a session made for it
+	// Title is the run title that the user sees, for example the job name. A session made for the run gets it as its title
 	Title string
-	// Session of the profile to run in, one made for the run when empty, in the folder given, otherwise the folder of the session it starts
-	// from, otherwise the folder sessions of its profile start in when nothing names one
+	// Session is the profile session to run in. When it is empty, the driver makes a session for the run in Directory, then in the From
+	// session's folder, then in the folder where new sessions for the profile start
 	Session   string
 	Directory string
-	// Session of the profile whose messages a session made for the run starts with, as a fork of it. None when empty
+	// From is the profile session that a session made for the run forks. The new session starts with a copy from its messages. With an
+	// empty From, the new session is not a fork
 	From string
-	// Most characters of those messages carried over, the newest kept. All of it when zero
+	// FromLimit caps the characters carried over from those messages and keeps the newest. Zero carries every message
 	FromLimit int
-	// Session of the profile that started the run, such as one /bg was typed in: a session made for the run is spawned by it, held by the
-	// window that holds it. None when empty
+	// Parent is the profile session that started the run, for example the session where the user typed /bg. A session made for the run
+	// becomes its spawned child and joins the window that shows the parent. With an empty Parent, the new session has no parent session
 	Parent string
-	// What the agent is sent, and what the transcript and the session's title show in its place when not empty
+	// Text is the message sent to the agent. Display, when set, replaces it in the transcript and in the session title
 	Text, Display string
-	// Images the message hands the model, such as those a program sent with its request
+	// Media lists the images that the message passes to the model, for example images that a program sent with its request
 	Media []*sessionsv1.Media
-	// What the agent is told for the run on top of what every session is told, such as how a program wants its answers: kept by a
-	// session made for the run, for the run's turn alone in one it names
+	// Instructions adds run instructions on top of the instructions every session gets, for example the answer format a program wants. A
+	// session made for the run keeps them, and a session that the run picks uses them for the run's turn only
 	Instructions string
-	// File of messages every model call of the session sends ahead of its own messages, a JSON list of role and content, such as examples
-	// of the answers wanted: kept by a session made for the run, for the run's turn alone in one it names. None when empty
+	// Prefill is a JSON file with a list of role and content messages that every model call in the session sends ahead of the session
+	// messages, for example sample answers. A session made for the run keeps it, and a session that the run picks uses it for the run's
+	// turn only. An empty Prefill adds nothing
 	Prefill string
-	// Told each thing the session does while the run's message is answered, in order and as it happens, such as the text the reply
-	// grows by. nil for a run nobody follows. It is called from what drives the run, so it returns at once
+	// Watch receives each thing the session does while it answers the run's message, in order and right away, for example new reply text.
+	// Watch is nil when nobody follows the run. The goroutine that drives the run calls it, so it must return at once
 	Watch func(step Step)
-	// Model and provider the session is held to, and its reasoning effort. The session's own when empty. A session made for the run keeps
-	// them, one it names has the run's turn alone take them
+	// Model, Provider and Effort pin the session to a model, a provider and a reasoning effort. Empty values keep the session settings. A
+	// session made for the run keeps them, and a session that the run picks uses them for the run's turn only
 	Model, Provider, Effort string
-	// How fast the model answers where its provider sells another tier: normal, slow, fast or ultrafast. The session's own when empty.
-	// Kept and taken as the model is
+	// Speed is the answer speed where the provider sells another tier: normal, slow, fast or ultrafast. An empty Speed keeps the session
+	// setting. It applies the same way Model does
 	Speed string
-	// Toolsets the run may use when Restricted: an empty list gives it none
+	// Toolsets lists the toolsets that the run may use when Restricted is set. With an empty list, the run has no toolsets
 	Toolsets   []string
 	Restricted bool
-	// Skills the session's prompt loads: a session made for the run keeps them, one it names loads them for the run's turn alone
+	// Skills lists the skills that the session prompt loads. A session made for the run keeps them, and a session that the run picks loads
+	// them for the run's turn only
 	Skills []string
-	// Settings the session runs with over its profile's, by key: a session made for the run keeps them, one it names has the run's turn
-	// alone take them over its own
+	// Settings overrides the profile settings for the session, by key. A session made for the run keeps them, and a session that the run
+	// picks applies them over its own settings for the run's turn only
 	Settings map[string]any
-	// Most model calls of the reply of the run, the session's own limit when zero: kept by a session made for the run, for the run's turn
-	// alone in one it names
+	// Steps caps the model calls in the run's reply. Zero uses the session limit. A session made for the run keeps it, and a session that
+	// the run picks uses it for the run's turn only
 	Steps int
-	// Wraps the context the run's reply runs in, such as one that tells the tools of a review it is one. nil for none
+	// Scope wraps the run's reply context, for example to mark the context as a review for the review tools. A nil Scope wraps nothing
 	Scope func(ctx context.Context) context.Context
-	// Nobody answers the session's prompts: a reply that stops to ask is stopped and fails, and the session made for it is let go once it
-	// ended. Risky commands go as the approval settings of its source say, such as those of scheduled jobs
+	// Unattended means nobody answers the session prompts. A reply that stops to ask is stopped and fails, and the session made for the run
+	// is released once the run ends. Risky commands follow the approval settings for the run's source, for example the settings for
+	// scheduled jobs
 	Unattended bool
-	// Nothing hears of work the reply leaves going after it ends, such as a background process that tells of its end: the reply waits for
-	// such work itself, as the reply of a query its client waits for alone does
+	// Finite means nobody hears about work that the reply leaves running after it ends, for example a background process that reports its
+	// end. The reply then waits for that work itself, like a query reply that its client awaits
 	Finite bool
-	// The session made for the run is kept out of the lists a user picks a session from, from the moment it is made, such as a board
-	// worker's, which is opened from where its work is shown. A session the run names is left as it is
+	// Hidden keeps a session made for the run out of the session pickers from the moment the session exists, for example a board worker
+	// session, which the board opens from its own view. A session that the run picks stays unchanged
 	Hidden bool
-	// The run goes only while the session has no reply running, refused with ErrBusy otherwise, such as a heartbeat that comes back to an
-	// idle session
+	// Worker is the kind of execution that runs the run's turn, a workers.Kind value as text: cron for a scheduled job and kanban for a
+	// task board worker. An empty Worker is compute, the kind of every other run. A child execution never comes from a run, because its
+	// parent reserves it on the parent's own receipt stream
+	Worker string
+	// Principal is who the run's message is admitted for, for example the scheduler for a scheduled job, or the owner of a room for a
+	// reply of one of its members. With an empty Principal the agent admits the message for the run's source
+	Principal authority.Principal
+	// RequestID is the id the run's message is admitted under, so the same message sent twice is one input. With an empty RequestID the
+	// agent makes one
+	RequestID string
+	// Hosted is the member check of a room for a reply of one of its members. The admission of the run's message runs it inside its
+	// write, and a member the check refuses is not admitted. Hosted is nil for a run outside a room
+	Hosted authority.MemberGuard
+	// WhenIdle runs the request only while the session has no reply running and refuses it with ErrBusy otherwise, for example a heartbeat
+	// that returns to an idle session
 	WhenIdle bool
-	// Addresses the reply is delivered to, a comma list, none for a feature that delivers on its own. And those a failure is told to
+	// Deliver is a comma list with the addresses that receive the reply. It is empty when the feature delivers results itself. Failure
+	// lists the addresses that receive a failure report
 	Deliver, Failure string
-	// Addresses a feature that delivers on its own will deliver the reply to, a comma list, so what the agent does in the run need not
-	// send its answer to one of them itself
+	// Promised is a comma list with the addresses where a feature that delivers results itself will send the reply, so the agent does not
+	// need to send its answer there itself
 	Promised string
-	// Longest the run may take, the run's own limit over the idle limit. None when zero
+	// Limit caps the run's duration over the idle limit. A zero Limit leaves the run without a cap
 	Limit time.Duration
-	// Longest the run may go without progress: the idle limit of its profile when zero, none when below zero, such as a board worker,
-	// whose board judges its progress itself
+	// Idle caps how long the run may go without progress. Zero uses the profile idle limit, and a negative value turns the idle limit off,
+	// for example for a board worker because its board judges the worker's progress
 	Idle time.Duration
-	// The feature runs the work again later itself when the provider can't be reached before the model answered once, such as a scheduled
-	// job's retry, so the agent does not wait inside the run for the provider to come back: the run fails at once, and the outage is
-	// waited out in one place
+	// Rerun means the feature runs the work again later itself when the provider can't be reached before the model answered once, for
+	// example a scheduled job retry. The agent then does not wait for the provider inside the run: the run fails at once, and the feature
+	// waits out the outage in one place
 	Rerun bool
-	// The run is held to the model and provider it names: when they fail, the profile's fallback models are not tried, as a job pinned to
-	// its model asks
+	// Pinned keeps the run on its requested model and provider. When they fail, the run skips the profile fallback models, for example for
+	// a job pinned to its model
 	Pinned bool
-	// Its number among the attempts of the run, 1 for the first: a run an icebath that ended left cut off and another took up again is its
-	// next attempt
+	// Attempt is the run's attempt number, 1 for the first. A run that an icebath left cut off when it ended, and that another icebath took
+	// up again, continues as its next attempt
 	Attempt int
-	// Occurrence of a schedule the run is of, such as the time a job was due at. Zero for a run of none
+	// Occurrence is the schedule occurrence that the run serves, for example the time a job was due. It is zero when no schedule started
+	// the run
 	Occurrence time.Time
-	// Work done inside the run's place before the agent is sent anything, such as a job's script: the text the agent is sent then, the
-	// request's own when empty. Or the reply the run ends with, the agent sent nothing, such as a script whose output is the result
+	// Prepare does work in the run's place before the agent gets anything, for example a job script. It returns the text for the agent, or
+	// an empty text to keep the request text. It can instead return the reply that ends the run without the agent, for example for a
+	// script with output that is the result
 	Prepare func(ctx context.Context, run *Run) (text string, done *Reply, err error)
 }
 
-// What came of a run's message in its session
+// Reply describes how a run's message ended in its session.
 type Reply struct {
-	// Session the reply ended in, which compression may have moved on from the one it started in
+	// Session is the session where the reply ended. A compression may move the reply on to a continuation session. When the driver leaves
+	// it empty, finish fills in the run's current session, so it is empty only when the run never had a session
 	Session string `json:"session,omitempty"`
-	// Final text of the reply, empty when there was none
+	// Text is the final reply text. It is empty when the reply has no text
 	Text string `json:"text,omitempty"`
-	// Why the reply failed, empty when it did not
+	// Failure says why the reply failed. It is empty when the reply did not fail
 	Failure string `json:"failure,omitempty"`
-	// The reply was stopped before it ended
+	// Stopped reports that the reply was stopped before it ended
 	Stopped bool `json:"stopped,omitempty"`
-	// It waited for an answer nobody gives, and was left there
+	// Waiting reports that the reply waited for an answer that nobody gives, and stopped there
 	Waiting bool `json:"waiting,omitempty"`
-	// Nothing came of the run worth delivering, such as a script that saw no change: the run is done and delivers nothing
+	// Quiet reports that the run produced nothing worth delivering, for example a script that saw no change. The run is done and delivers
+	// nothing
 	Quiet bool `json:"quiet,omitempty"`
-	// Kind of the provider's failure that ended the reply, as provider.ErrorKind names it, such as rate_limit or auth. Empty for a reply
-	// that did not fail on its provider
+	// Cause is the provider failure kind that ended the reply, in the provider.ErrorKind words, for example rate_limit or auth. It is empty
+	// when the reply did not fail on its provider
 	Cause string `json:"cause,omitempty"`
-	// Provider whose failure that was, and when it said it takes requests again, zero when it named no time
+	// Provider identifies the provider that failed, and Resets is when that provider takes requests again. Resets is zero when the provider
+	// gave no time
 	Provider string    `json:"provider,omitempty"`
 	Resets   time.Time `json:"resets,omitzero"`
-	// Model calls of the reply that the model answered
+	// Answered counts the model calls in the reply that the model answered
 	Answered int `json:"answered,omitempty"`
-	// The reply used every model call it may make and was asked to sum up its work
+	// Exhausted reports that the reply used every model call it may make and the model was asked to sum up its work
 	Exhausted bool `json:"exhausted,omitempty"`
-	// Why the host stopped the run, one of the Halt kinds. Empty for a reply nothing stopped, or one stopped in its session
+	// Halt is the Halt kind for the host's stop. It is empty when nothing stopped the reply or when it stopped inside its session
 	Halt string `json:"halt,omitempty"`
 }
 
-// One thing the session of a run does while the run's message is answered. Each step holds one of these
+// Step is one thing that a run's session does while it answers the run's message. Each step sets one group of its fields.
 type Step struct {
-	// Text and reasoning the reply being written grew by, and whether what was written of it so far was dropped first
+	// Delta and Reasoning add text and reasoning to the reply, and Restart reports that the reply text so far was dropped first
 	Delta, Reasoning string
 	Restart          bool
-	// A message the session stored: what the agent wrote, with the tools it calls, or what a tool gave back
+	// Message is a message that the session stored: the agent's reply with its tool calls, or a tool result
 	Message *sessionsv1.Message
-	// How far a tool the agent runs got
+	// Progress reports a running tool's progress
 	Progress *Progress
-	// Approval prompts waiting for a person, oldest first, when they changed: none once nothing waits
+	// Approvals lists the approval prompts that wait for the user, oldest first. The list is empty once no prompt waits, and Prompted marks
+	// the step as an approvals change
 	Approvals []Approval
 	Prompted  bool
-	// Questions the agent waits on a person for, nil once none wait, when they changed
+	// Questions lists the questions that wait for the user's answer. It is nil once no questions wait, and Asked marks the step as a
+	// questions change
 	Questions *Questions
 	Asked     bool
-	// Session the run goes on in from now on, a compression having continued it there
+	// Continued is the session where the run continues from now on, after a compression moved it there
 	Continued string
-	// Something told beside the reply, such as why it failed
+	// Notice is a message beside the reply, for example why the reply failed
 	Notice string
 }
 
-// How far a tool got
+// Progress reports how far a tool got.
 type Progress struct {
-	// Call of the tool, the tool by its name, and what it does now
+	// Call identifies the tool call, Tool is the tool name, and Message says what the tool does now
 	Call, Tool, Message string
-	// How much of its work is done, and of how much when the tool knows
+	// Done is how much of the work is done, and Total is the full amount when the tool knows it
 	Done  float64
 	Total *float64
 }
 
-// A risky command or action waiting for a user's answer
+// Approval is a risky command or action that waits for the user's answer.
 type Approval struct {
 	ID string
-	// What would run or change, what it was flagged as, and the heading of a prompt that is no approval of a command
+	// Command is what would run or change, Reason is why it was flagged, and Title is the heading for a prompt that is not a command
+	// approval
 	Command, Reason, Title string
-	// Answers it takes, each with the words shown for it, deny last
+	// Choices lists the answers that the prompt takes, each with its label, and deny comes last
 	Choices []Choice
-	// When it stops waiting and counts as denied
+	// Deadline is when the prompt stops waiting and counts as denied
 	Deadline time.Time
 }
 
-// One answer of an approval prompt
+// Choice is one answer for an approval prompt.
 type Choice struct {
 	Value, Label string
 }
 
-// Questions the agent asks a person at once
+// Questions lists the questions that the agent asks the user at once.
 type Questions struct {
 	ID        string
 	Questions []Question
-	// Who asks, as a user reads it, such as the extension Foo. Empty for the agent
+	// From says who asks, in words for the user, for example the extension Foo. It is empty when the agent asks
 	From string
 }
 
-// One question, with the choices to pick from when it has any
+// Question is one question, with its choices when it has choices.
 type Question struct {
 	ID, Text string
 	Choices  []string
@@ -205,17 +233,17 @@ type Question struct {
 	Secret   bool
 }
 
-// Answer of a run with nothing new, which delivers nothing
+// Silent is the answer for a run with nothing new, and the run delivers nothing.
 const Silent = "[SILENT]"
 
-// Whether the answer says there is nothing new, the word alone or marked up as bold or code
+// IsSilent reports whether the answer says there is nothing new: the bare word, or the word marked up as bold or code.
 func IsSilent(answer string) bool {
 	return strings.EqualFold(strings.Trim(strings.TrimSpace(answer), "*`_ "), Silent)
 }
 
-// States of a run: a left one was left going by an icebath that ended, and waits for the keeper to take it up again or tell it as cut
-// off. An interrupted one was cut off as the icebath running it ended before it did, and was not taken up again, its halt HaltAsked when a
-// stop was asked of it that nobody saw it end on
+// The run states. A Left run was left running by an icebath that ended, and waits for the keeper to take it up again or report it as cut
+// off. An Interrupted run was cut off when the icebath running it ended first, and nobody took it up again. Its halt is HaltAsked when a
+// stop was asked for it and nobody saw the run end
 const (
 	Waiting     = "waiting"
 	Running     = "running"
@@ -226,26 +254,26 @@ const (
 	Interrupted = "interrupted"
 )
 
-// Why the host stopped a run
+// The Halt kinds say why the host stopped a run.
 const (
-	// A person or a feature stopped it, through Cancel or CancelOf, here or from another icebath. On an interrupted run, asked it to stop
-	// before its icebath ended with it not ended
+	// HaltAsked means the user or a feature stopped the run through Cancel or CancelOf, here or from another icebath. On an interrupted
+	// run, it means a stop was asked for the run before its icebath ended, and the run had not ended
 	HaltAsked = "asked"
-	// It went past its own limit
+	// HaltLimit means the run went past its own limit
 	HaltLimit = "limit"
-	// It made no progress for the idle limit
+	// HaltIdle means the run made no progress for the idle limit
 	HaltIdle = "idle"
-	// icebath stopped
+	// HaltShutdown means icebath stopped
 	HaltShutdown = "shutdown"
-	// The profile's folder moved or went
+	// HaltProfile means the profile folder moved or was deleted
 	HaltProfile = "profile"
-	// Its session was deleted
+	// HaltSession means the run's session was deleted
 	HaltSession = "session"
-	// The icebath running it ended without a stop, which the next icebath of the folder found
+	// HaltCut means the icebath running the run ended without a stop, and the next icebath for the folder found the run
 	HaltCut = "cut"
 )
 
-// One run, as the host follows it
+// Run is one run that the host follows.
 type Run struct {
 	Request
 	ID      string
@@ -253,7 +281,7 @@ type Run struct {
 	Ended   time.Time
 	State   string
 	Reply   Reply
-	// How the result went to each place it was delivered to, in the order they were tried
+	// Sent lists how the result went to each delivery address, in try order
 	Sent []*Sending
 
 	ctx     context.Context
@@ -261,55 +289,61 @@ type Run struct {
 	mu      sync.Mutex
 	touched time.Time
 	why     string
-	// Kind of the host's stop of the run, one of the Halt kinds, empty while nothing stopped it
+	// halt is the Halt kind for the host's stop. It is empty while nothing stopped the run
 	halt string
-	// Session the run is in now, once one is made for it
+	// current is the run's session after the driver made a session or a compression moved the run
 	current string
-	// Lock that tells every icebath the run goes on in this process, and the place of the profile's limit it holds
+	// held releases the lock that tells every icebath the run continues in this process, and place releases the run's slot under the
+	// profile limit
 	held, place func()
-	// Host that follows it, which keeps it in the profile's folder as it changes
+	// host is the runner that follows the run and keeps the run's record in the profile folder while the run changes
 	host *Runner
-	// Held while the run is kept in the profile's folder, so a state read earlier never lands over one read later, and whether it was kept
-	// with the runs that ended yet
+	// saving is locked while the run's record is written to the profile folder, so a state read earlier never lands over a state read
+	// later. kept reports whether the record was written with the ended runs yet
 	saving sync.Mutex
 	kept   bool
-	// Lets go of the stop of the run as icebath stops, once it ended
+	// unhook releases the run's stop hook on icebath shutdown once the run ended
 	unhook func() bool
-	// Closed once the run was driven to its end and kept with the runs that ended
+	// over is closed once the run was driven to its end and kept with the ended runs
 	over chan struct{}
-	// What was asked of it before the host restricted it, which its live record keeps for an icebath that takes it up after a stop
+	// asked is the request before the host restricted it. The live record keeps it for an icebath that takes the run up after a stop
 	asked Request
-	// Its attempt in the ledger, and when its heartbeat was last written there
+	// try is the run's attempt ID in the ledger, and beat is when its heartbeat was last written there
 	try  string
 	beat time.Time
-	// Code the last program it ran exited with, and whether it ran one
+	// exit is the exit code from the last program that the run ran, and exited reports whether it ran a program
 	exit   int
 	exited bool
-	// Tokens and cost of the session it names as they stood before it, so the ledger keeps what it took alone
+	// used keeps the tokens and cost for each named session from before the run, so the ledger records only what the run took
 	used map[string]spent
-	// icebath stopped while it went on and left it cut off for the next icebath to take up, so it did not end here
+	// left reports that icebath stopped while the run continued and left the run cut off for the next icebath to take up, so the run did
+	// not end here
 	left bool
 }
 
-// Says the run is in the session, one made for it or one a compression moved it on to
+// In records that the run is in the session: a session made for the run, or a continuation after a compression. When the run's session
+// changes, In saves the live record and writes the session into the run's ledger attempt, so RunOf and Runs find an active run, a run left
+// at shutdown and a run cut off when its icebath died.
 func (run *Run) In(session string) {
 	run.mu.Lock()
-	changed := run.current != session
+	was := cmp.Or(run.current, run.Session)
 	run.current = session
+	now := cmp.Or(run.current, run.Session)
 	run.mu.Unlock()
-	if changed && run.host != nil {
+	if now != was && run.host != nil {
 		run.host.save(run)
+		run.host.placed(run)
 	}
 }
 
-// Session the run is in now, the one it asked for until another is named
+// Current returns the run's current session: the requested session until the run moves to another session.
 func (run *Run) Current() string {
 	run.mu.Lock()
 	defer run.mu.Unlock()
 	return cmp.Or(run.current, run.Session)
 }
 
-// Says the run moved, which holds its idle limit off
+// Touch records that the run moved, which resets its idle limit.
 func (run *Run) Touch() {
 	run.mu.Lock()
 	run.touched = time.Now()
@@ -322,7 +356,7 @@ func (run *Run) idle() time.Duration {
 	return time.Since(run.touched)
 }
 
-// Stops the run, saying why and of which of the Halt kinds the stop is. The first stop's words and kind are kept
+// stop stops the run with the reason and the Halt kind. The first stop keeps its words and kind.
 func (run *Run) stop(halt, why string) {
 	run.mu.Lock()
 	run.why = cmp.Or(run.why, why)
@@ -331,14 +365,14 @@ func (run *Run) stop(halt, why string) {
 	run.cancel()
 }
 
-// Why the run was stopped, empty when nothing stopped it
+// Why returns why the run was stopped. It is empty when nothing stopped the run.
 func (run *Run) Why() string {
 	run.mu.Lock()
 	defer run.mu.Unlock()
 	return run.why
 }
 
-// Why the run was stopped and the kind of the stop, both empty when nothing stopped it
+// halted returns why the run was stopped and the stop kind. Both are empty when nothing stopped the run.
 func (run *Run) halted() (why, halt string) {
 	run.mu.Lock()
 	defer run.mu.Unlock()
@@ -351,17 +385,21 @@ var (
 	ErrStopping = errors.New("icebath is stopping, so the run did not start.")
 )
 
-// Why a run going on as icebath stops was stopped
+// shutdown is the reason that an active run stops when icebath stops.
 const shutdown = "icebath stopped, so the run was stopped."
 
-// How often a run going on looks at whether it went past its limits or was stopped from another icebath
+// watchEvery is how often an active run checks whether it went past its limits or another icebath stopped it.
 const watchEvery = 5 * time.Second
 
-// How often a run waiting for a place of its profile's limit looks again, for a place another icebath let go of
+// placeWait is how often a run that waits for a slot under its profile limit checks again for a slot that another icebath released.
 const placeWait = 2 * time.Second
 
-// Runs the request through to its reply and delivers the reply where it asks: waits for a place under the profile's limit, makes its
-// session when it names none, follows it while it runs and records it with the runs that ended
+// runKinds are the execution kinds that a run's turn can have. workers.KindChild is not one of them, because a child execution is
+// reserved by its parent and never comes from a run.
+var runKinds = []workers.Kind{workers.KindCompute, workers.KindCron, workers.KindKanban}
+
+// Run runs the request through to its reply and delivers the reply where the request asks. It waits for a slot under the profile limit,
+// makes a session when the request has no session, follows the run while it runs and records it with the ended runs.
 func (r *Runner) Run(ctx context.Context, request Request) (*Run, error) {
 	run, err := r.begin(ctx, request)
 	if err != nil {
@@ -374,10 +412,12 @@ func (r *Runner) Run(ctx context.Context, request Request) (*Run, error) {
 	return run, nil
 }
 
-// Why a run waited for did not end: icebath stopped while it went on and left it for the next icebath to take up
+// ErrLeft reports that Run returned before the run ended: icebath stopped while the run continued and left it for the next icebath to take
+// up.
 var ErrLeft = errors.New("icebath stopped during the run, so the next icebath on this computer resumes it.")
 
-// Starts the run and returns at once, the reply delivered where the request asks once it ends. Ended is told the run when given
+// Dispatch starts the run and returns at once. The reply goes where the request asks once the run ends, and ended, when given, gets the
+// run.
 func (r *Runner) Dispatch(ctx context.Context, request Request, ended func(run *Run)) (*Run, error) {
 	run, err := r.begin(ctx, request)
 	if err != nil {
@@ -385,8 +425,7 @@ func (r *Runner) Dispatch(ctx context.Context, request Request, ended func(run *
 	}
 	r.background(func() {
 		r.drive(run)
-		// A run icebath stopped in the middle of and left for the next start to take up did not end: the feature that takes it up hears of
-		// its end there
+		// A run that icebath stopped midway and left for the next start did not end, and the feature that takes the run up reports its end
 		if ended != nil && !run.leftCut() {
 			ended(run)
 		}
@@ -394,14 +433,14 @@ func (r *Runner) Dispatch(ctx context.Context, request Request, ended func(run *
 	return run, nil
 }
 
-// Checks the request and records the run as waiting for its place
+// begin checks the request and records the run as waiting for its slot.
 func (r *Runner) begin(ctx context.Context, request Request) (*Run, error) {
 	return r.open(ctx, request, "", nil)
 }
 
-// Checks the request and records the run of the id as waiting for its place, a new id and its lock taken for none. Held is the lock of a
-// run of that id another icebath left cut off, which this one took to take the run up as its next attempt. Its attempt is written into
-// the ledger before anything of it runs
+// open checks the request and records the run as waiting for its slot, under the id, or under a new id with a new lock when id is empty.
+// held is the lock on a run with that id that another icebath left cut off, which this icebath took to continue the run as its next
+// attempt. open writes the attempt into the ledger before any part of the run executes.
 func (r *Runner) open(ctx context.Context, request Request, id string, held func()) (*Run, error) {
 	if r.ctx.Err() != nil {
 		return nil, ErrStopping
@@ -416,18 +455,26 @@ func (r *Runner) open(ctx context.Context, request Request, id string, held func
 	if request.Source == "" {
 		return nil, errors.New("A run must say what started it.")
 	}
+	if request.Worker != "" && !slices.Contains(runKinds, workers.Kind(request.Worker)) {
+		return nil, fmt.Errorf("A run can't be a %s execution, so it did not start. A run is a cron, kanban or compute execution.",
+			request.Worker)
+	}
 	if request.Profile == "" {
 		return nil, errors.New("A run needs a profile.")
 	}
 	if !r.config.Exists(request.Profile) {
 		return nil, fmt.Errorf("There is no profile named %s, so the run did not start.", request.Profile)
 	}
+	// A run can't stop to repair its settings, so one whose config.yaml does not parse does not start. The broken copy is kept
+	if err := r.config.In(request.Profile).Parseable(); err != nil {
+		return nil, err
+	}
 	for _, session := range []string{request.Session, request.From} {
 		if err := r.owns(ctx, request.Profile, session); err != nil {
 			return nil, err
 		}
 	}
-	// A run that drives nothing itself, such as a script whose output is the result, goes whether the session replies or not
+	// A run that drives nothing itself, for example a script with output that is the result, runs whether or not the session replies
 	if driven && request.WhenIdle && request.Session != "" && !driver.Idle(request.Session) {
 		return nil, ErrBusy
 	}
@@ -459,8 +506,8 @@ func (r *Runner) open(ctx context.Context, request Request, id string, held func
 	return run, nil
 }
 
-// Refusal of a session a run of the profile names that is not there or is of another profile, so no run ever goes on in, or starts from,
-// a session of another profile. nil for none named
+// owns refuses a session named for a run on the profile when the session does not exist or belongs to another profile, so a run never
+// continues in or starts from another profile's session. It returns nil when the session is empty.
 func (r *Runner) owns(ctx context.Context, profile, session string) error {
 	if session == "" {
 		return nil
@@ -481,8 +528,8 @@ func (r *Runner) owns(ctx context.Context, profile, session string) error {
 	return nil
 }
 
-// Settings of the run, a run that names toolsets holding its session to them in place of those of its place: the tools host resolves them,
-// composites and single tools among them, as it does every place's
+// restrict returns the run's settings. A run that lists toolsets limits its session to those toolsets instead of the toolsets for its
+// place, and the tools host resolves the composites and single tools among them the same way it does for every place.
 func (r *Runner) restrict(run *Run) map[string]any {
 	values := map[string]any{}
 	for key, value := range run.Settings {
@@ -499,7 +546,7 @@ func (r *Runner) restrict(run *Run) map[string]any {
 	return values
 }
 
-// Waits for the run's place, drives it to its end, records it and delivers its reply
+// drive waits for the run's slot, drives the run to its end, records it and delivers its reply.
 func (r *Runner) drive(run *Run) {
 	defer close(run.over)
 	defer run.unhook()
@@ -528,15 +575,19 @@ func (r *Runner) drive(run *Run) {
 	if why, halt := run.halted(); why != "" {
 		reply.Stopped, reply.Failure, reply.Halt = true, why, halt
 	}
-	// A run icebath stops in the middle of is left for the next start to take up where the feature that started it would
+	// When icebath stops a run midway, the run stays for the next start to take up if the feature that started it takes runs up
 	if reply.Halt == HaltShutdown && r.leave(run, cfg) {
 		return
 	}
 	r.finish(run, cfg, reply)
 }
 
-// Prepares the run, then has the driver send its text and follow the reply
+// work prepares the run, then has the driver send its text and follow the reply.
 func (r *Runner) work(run *Run) Reply {
+	// Remote settings that can't be read now fail this run alone. The next run asks again
+	if err := r.config.In(run.Profile).Available(); err != nil {
+		return Reply{Session: run.Session, Failure: err.Error()}
+	}
 	if run.Prepare != nil {
 		text, done, err := run.Prepare(run.ctx, run)
 		run.Touch()
@@ -563,7 +614,7 @@ func (r *Runner) work(run *Run) Reply {
 	return reply
 }
 
-// Stops the run once it goes past its limit or its idle limit, or another icebath asked it to stop
+// watch stops the run once it goes past its limit or its idle limit, or once another icebath asks it to stop.
 func (r *Runner) watch(run *Run, cfg *config.Config) {
 	idle := cfg.GetDuration(runnerconfig.Idle)
 	if run.Idle != 0 {
@@ -591,18 +642,18 @@ func (r *Runner) watch(run *Run, cfg *config.Config) {
 		case idle > 0 && run.idle() > idle:
 			run.stop(HaltIdle, fmt.Sprintf("The run made no progress for %s and was stopped.", strs.Span(idle)))
 		}
-		// The heartbeat of a run that moved goes into the ledger, at most once a look
+		// A moved run's heartbeat goes into the ledger at most once per check
 		if running {
 			r.beatRun(run)
 		}
 	}
 }
 
-// Takes a place of the profile's limit, kept as a lock in the profile's folder so every icebath counts the same places, waiting while each
-// is taken and while a stop of icebath holds the profile. false when the run was stopped first
+// admit takes a slot under the profile limit. Each slot is a lock file in the profile folder, so every icebath counts the same slots.
+// admit waits while every slot is taken and while an icebath stop pauses the profile. It returns false when the run was stopped first.
 func (r *Runner) admit(run *Run, cfg *config.Config) bool {
 	for {
-		// A stop of icebath holds the run at its turn until it is lifted
+		// An icebath stop keeps the run waiting at its turn until the stop is lifted
 		if !r.unheld(run.ctx, run.Profile) {
 			return false
 		}
@@ -634,7 +685,7 @@ func (r *Runner) admit(run *Run, cfg *config.Config) bool {
 	}
 }
 
-// Lets go of the run's place, waking the runs of this process that wait for one
+// free releases the run's slot and wakes the runs in this process that wait for a slot.
 func (r *Runner) free(run *Run) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -646,7 +697,7 @@ func (r *Runner) free(run *Run) {
 	r.freed = make(chan struct{})
 }
 
-// Records how the run ended and delivers its reply where it asks, failed deliveries tried again in the background
+// finish records how the run ended and delivers its reply where the request asks. Failed deliveries are tried again in the background.
 func (r *Runner) finish(run *Run, cfg *config.Config, reply Reply) {
 	state := Done
 	switch {
@@ -658,10 +709,13 @@ func (r *Runner) finish(run *Run, cfg *config.Config, reply Reply) {
 	if state == Done && IsSilent(reply.Text) {
 		reply.Quiet = true
 	}
-	// A reply stopped in its session, such as by the user, says nothing of why, so the list of runs and a failure delivered say this
+	// A reply that was stopped in its session, for example by the user, has no reason, so the run list and a delivered failure use this
+	// text
 	if state == Stopped && strings.TrimSpace(reply.Failure) == "" {
 		reply.Failure = "The run was stopped before it ended."
 	}
+	// A reply without a session ended in the run's session, so the record, the ledger attempt and the deliveries all show the same session
+	reply.Session = cmp.Or(reply.Session, run.Current())
 	r.mu.Lock()
 	run.Reply, run.State, run.Ended = reply, state, time.Now()
 	delete(r.live, run.ID)
@@ -682,7 +736,7 @@ func (r *Runner) finish(run *Run, cfg *config.Config, reply Reply) {
 	}
 }
 
-// Stops a run of the profile going on in this process or another
+// Cancel stops the profile's active run with the id, in this process or another.
 func (r *Runner) Cancel(profile, id string) error {
 	if profile == "" {
 		return ErrUnknown
@@ -702,7 +756,8 @@ func (r *Runner) Cancel(profile, id string) error {
 	return ErrUnknown
 }
 
-// Stops the runs of the profile of the source and origin going on in this icebath or another, such as a job's, how many there were
+// CancelOf stops the profile's active runs for the source and origin, for example a job's runs, in this icebath or another, and returns
+// how many it stopped.
 func (r *Runner) CancelOf(profile, source, origin, why string) int {
 	if profile == "" {
 		return 0
@@ -727,8 +782,8 @@ func (r *Runner) CancelOf(profile, source, origin, why string) int {
 	return stopped
 }
 
-// Addresses the reply of the run going on in the session will be delivered to once it ends, a comma list: empty when no run of this
-// icebath goes on there, or its reply is delivered nowhere
+// Promised returns a comma list with the addresses that will receive the reply from the active run in the session once it ends. It returns
+// an empty string when no run in this icebath is active there, or when the run delivers its reply nowhere.
 func (r *Runner) Promised(session string) string {
 	if session == "" {
 		return ""
@@ -740,17 +795,14 @@ func (r *Runner) Promised(session string) string {
 	}
 	r.mu.Unlock()
 	for _, run := range runs {
-		run.mu.Lock()
-		in := cmp.Or(run.current, run.Session)
-		run.mu.Unlock()
-		if in == session {
+		if run.Current() == session {
 			return strings.Join(append(Split(run.Deliver), Split(run.Promised)...), ",")
 		}
 	}
 	return ""
 }
 
-// Runs of the profile going on now in this process and every other, oldest first
+// Live returns the profile's active runs in this process and every other process, oldest first.
 func (r *Runner) Live(profile string) []Record {
 	if profile == "" {
 		return nil

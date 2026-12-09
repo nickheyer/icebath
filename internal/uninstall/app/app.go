@@ -25,6 +25,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
@@ -339,7 +340,7 @@ func (p *page) read(scope *uninstallv1.Scope, then func(read reading) tea.Cmd) t
 					p.err = err
 					p.opening.Refresh()
 				}
-				return p.hub.Fail(tui.Reason(err))
+				return p.hub.Fail(lang.Reason(err))
 			}
 			p.plan, p.scope = plan, scope
 			return then(reading{plan: plan, elsewhere: elsewhere})

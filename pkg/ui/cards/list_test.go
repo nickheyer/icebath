@@ -49,45 +49,47 @@ func TestAPickListsAcceptActionRunsTheButtonThatNamesIt(t *testing.T) {
 		return func(*List, int) []wm.Hint { return hints }
 	}
 
-	// The first of a pick list's own buttons is the button that the accept action runs, whatever its action
+	// The accept action runs the first of a pick list's own buttons, regardless of that button's action
 	l := list(true, own(wm.Hint{Action: "hub.add"}, wm.Hint{Action: "hub.remove"}))
 	if got := byOf(l.Hints()); !slices.Equal(got, []string{pickAccept, ""}) {
-		t.Errorf("the buttons name the second actions %q, want the accept action on the first", got)
+		t.Errorf("the buttons have the second actions %q, want the accept action on the first button", got)
 	}
 	if got := accept(l); !slices.Equal(got, []string{"hub.add"}) {
 		t.Errorf("the accept action ran %v, want the first button's action", got)
 	}
 
-	// A first button that is only a word has no action to run, so no button names the accept action and it runs none
+	// A first button that is only a word has no action to run, so no button gets the accept action as its second action and the accept
+	// action runs nothing
 	l = list(true, own(wm.Hint{Label: "locked"}, wm.Hint{Action: "hub.remove"}))
 	if got := byOf(l.Hints()); !slices.Equal(got, []string{"", ""}) {
-		t.Errorf("the buttons after a word name the second actions %q, want none", got)
+		t.Errorf("the buttons after a word have the second actions %q, want every second action empty", got)
 	}
 	if got := accept(l); len(got) != 0 {
 		t.Errorf("the accept action ran %v on a row whose first button is only a word", got)
 	}
 
-	// A pick list without its own buttons runs its primary action, wherever that action's button stands among the context's actions
+	// A pick list without its own buttons runs its primary action, wherever that action's button sits among the context's actions
 	l = list(true, nil)
 	hints := l.Hints()
 	at := slices.IndexFunc(hints, func(h wm.Hint) bool { return h.Action == "hub.use" })
 	if at < 0 || hints[at].By != pickAccept || len(slices.DeleteFunc(byOf(hints), func(by string) bool { return by == "" })) != 1 {
-		t.Errorf("the buttons %v name the second actions %q, want the accept action on the primary action's button alone", hints, byOf(hints))
+		t.Errorf("the buttons %v have the second actions %q, want the accept action only on the primary action's button", hints, byOf(hints))
 	}
 	if got := accept(l); !slices.Equal(got, []string{"hub.use"}) {
 		t.Errorf("the accept action ran %v, want the primary action", got)
 	}
 
-	// The accept action only closes the search bar of a list that is not a pick list, so none of its buttons names the action
+	// In a list that is not a pick list, the accept action only closes the search bar, so no button gets the accept action as its second
+	// action
 	l = list(false, own(wm.Hint{Action: "hub.add"}))
 	if got := byOf(l.Hints()); !slices.Equal(got, []string{""}) {
-		t.Errorf("the buttons of a list that is not a pick list name the second actions %q, want none", got)
+		t.Errorf("the buttons in a list that is not a pick list have the second actions %q, want every second action empty", got)
 	}
 	if got := accept(l); len(got) != 0 {
 		t.Errorf("the accept action ran %v in a list that is not a pick list", got)
 	}
 
-	// While a key is being recorded, the buttons are the recording's, and the accept action presses none of them
+	// While a key is being recorded, the buttons are the recording buttons, and the accept action presses none of them
 	l = list(true, own(wm.Hint{Action: "hub.add"}))
 	l.Capture("Press a key.", func(string) tea.Cmd { return nil })
 	if got := l.Hints(); len(got) != 1 || got[0].Action != "capture.cancel" || got[0].By != "" {

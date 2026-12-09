@@ -3,6 +3,7 @@ package status
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/spf13/cast"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/security"
 	"github.com/nickheyer/icebath/v2/internal/status"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -102,7 +104,8 @@ func kept(path string) string {
 	return path
 }
 
-// shown returns the whole value written on one line: a list by its items, a table by its entry count and names, a duration in words.
+// shown returns the whole value written on one line: a list by its items, a table by its entry count and names, a duration in words, and
+// an address without the parts that may carry a key (security.Shown).
 func shown(value any) string {
 	switch v := value.(type) {
 	case nil:
@@ -112,9 +115,18 @@ func shown(value any) string {
 	case time.Duration:
 		return strs.Span(v)
 	case string:
+		// An address goes without its user info, query and fragment, with long path segments and every known secret shape masked,
+		// because a service may take its key in any of them
+		if u, err := url.Parse(strings.TrimSpace(v)); err == nil && u.Host != "" {
+			return security.Shown(v)
+		}
 		return strs.Line(v)
 	case []string:
-		return strings.Join(v, ", ")
+		items := make([]string, len(v))
+		for i, item := range v {
+			items[i] = shown(item)
+		}
+		return strings.Join(items, ", ")
 	case []any:
 		items := make([]string, len(v))
 		for i, item := range v {

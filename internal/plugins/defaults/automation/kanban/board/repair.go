@@ -68,7 +68,11 @@ func (b *Boards) inspectFile(ctx context.Context, slug string, mending bool) (Re
 		return s.repair(ctx, out, mending)
 	}
 	err = sqlitex.FirstOpen(out.File, 5*time.Second, func(bool) error {
-		probe, err := sql.Open("sqlite", b.source(out.File))
+		uri, err := b.source(out.File)
+		if err != nil {
+			return err
+		}
+		probe, err := sql.Open("sqlite", uri)
 		if err != nil {
 			return err
 		}
@@ -104,7 +108,7 @@ func (b *Boards) inspectFile(ctx context.Context, slug string, mending bool) (Re
 			out.Status = "corrupt"
 			return nil
 		}
-		probe, err = sql.Open("sqlite", b.source(out.File))
+		probe, err = sql.Open("sqlite", uri)
 		if err != nil {
 			return err
 		}

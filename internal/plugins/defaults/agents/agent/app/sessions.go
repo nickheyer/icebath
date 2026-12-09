@@ -23,6 +23,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
@@ -32,12 +33,11 @@ const sessionsContext = "agent.sessions"
 // Sessions each list of the screen reads, at most
 const sessionLimit = 200
 
-// Least time between the starts of two reads of the sessions, so a store that changes fast, as it does while a session works, is read at
-// most twice a second
+// Least time between the starts of two session reads, so a store that changes fast while a session works is read at most twice a second
 const sessionsSpacing = 500 * time.Millisecond
 
 var sessionsKeys = []keys.Action{
-	// Most of these actions have no keys of their own, because a dialog gives their buttons number keys and More lists every action. The
+	// Most of these actions have no default key, because a dialog gives their buttons number keys and More lists every action. The
 	// list's text keys leave ctrl+t free for clone.
 	{ID: "agent.sessions.beside", Context: sessionsContext, Label: "open beside", Doc: "Open the session in a new window beside this one"},
 	{ID: "agent.sessions.space", Context: sessionsContext, Label: "new space", Doc: "Open the session in a new space"},
@@ -59,7 +59,7 @@ const (
 	scopeArchived
 )
 
-// Session the screen lists, with its search words, folder path, tree depth, parent name, and optional draft chat window.
+// A session the screen lists, with its search words, folder path, tree depth, parent name, and its window while it is an unsaved draft
 type listing struct {
 	session    *sessionsv1.Session
 	words      string
@@ -69,15 +69,15 @@ type listing struct {
 	draft      *chat
 }
 
-// Screen of every session of a profile: those a process runs and those only stored
+// Screen that lists every session in a profile, both those a process runs and those only stored
 type browser struct {
 	desk *desk
-	// Window the screen was opened from, which a session opened from the list replaces only when empty
+	// Chat window in focus when the screen opened. A session picked in the list replaces it only while it is empty
 	from *chat
 	hub  *cards.Hub
 	list *cards.List
 	rows []listing
-	// Profile whose sessions are listed, the terminal's when empty
+	// Profile to list, the terminal's profile when empty
 	profile string
 	scope   sessionScope
 	loaded  bool
@@ -87,19 +87,19 @@ type browser struct {
 	// Count that moves each time the sessions are read again, and the rows as last made of them
 	version int
 	memo    rowsMemo
-	// What each row says of the session, and the lines of the detail of each row as last said, for the rows as last made
+	// For each row as last made: the words saying what its session is doing, and the detail lines last worked out for it
 	states  []string
 	details []sessionDetail
-	// Ends as the screen closes, and with it the watch of the store and the reads under way
+	// Ends when the screen closes, which stops the store watch and any running reads
 	ctx context.Context
-	// A read of the sessions runs, and another was asked for meanwhile, which follows it once the spacing between reads passed
+	// A session read runs, and another was asked for meanwhile, which follows it once the spacing between reads passed
 	reading, again bool
 	// The note under the list says the sessions are being read again at the user's asking, until that read is in
 	noted bool
 }
 
-// Lines of the detail of one row as last said, with whether the list showed the first message and the count of messages then, which the
-// lines say where the row does not
+// Detail lines last made for a row, and whether the list showed the first message and the message count when they were made. The lines
+// show those two where the row does not
 type sessionDetail struct {
 	ok, preview, count bool
 	lines              []string
@@ -116,7 +116,7 @@ func (b *browser) name(row listing) string {
 // titled returns what a session is called in its row (name), dim while the session has no title, and indented when nested under a parent.
 func (b *browser) titled(row listing) string {
 	name := b.name(row)
-	if strs.Line(row.session.GetTitle()) == "" && b.desk.showing(row.session.GetId()) == nil {
+	if safeLine(row.session.GetTitle()) == "" && b.desk.showing(row.session.GetId()) == nil {
 		name = render.Dim(name, b.desk.kit.Env.Theme)
 	}
 	if row.depth > 0 {
@@ -126,7 +126,7 @@ func (b *browser) titled(row listing) string {
 	return name
 }
 
-// What the server that answers says of the session while it runs it, nil while it does not
+// Live state the answering server reports for the session while it runs it, nil while it does not
 func (b *browser) live(row listing) *agentv1.LiveSession {
 	return b.desk.registry.of(row.session.GetId())
 }
@@ -134,7 +134,7 @@ func (b *browser) live(row listing) *agentv1.LiveSession {
 // Whether this terminal may write the session: no live process runs it, or the server that answers runs it for this terminal
 func (b *browser) writable(row listing) bool { return row.draft != nil || b.runBy(row) == "" }
 
-// Who runs the session when this terminal may not write it, empty when it may
+// Who runs the session when this terminal may not write it, empty when this terminal may write it
 func (b *browser) runBy(row listing) string {
 	if row.draft != nil {
 		return ""
@@ -148,8 +148,10 @@ func (b *browser) running(row listing) bool {
 	return live != nil && live.GetMine()
 }
 
+// projectCell returns the project or folder cell of a session's row: the project the server names, otherwise the last element of the
+// stored folder. Both are stored text, so each goes through safeLine.
 func projectCell(s *sessionsv1.Session, live *agentv1.LiveSession) string {
-	if p := strings.TrimSpace(live.GetProject()); p != "" {
+	if p := safeLine(live.GetProject()); p != "" {
 		return p
 	}
 	dir := cmp.Or(s.GetGitRoot(), s.GetDirectory(), live.GetDirectory())
@@ -157,10 +159,10 @@ func projectCell(s *sessionsv1.Session, live *agentv1.LiveSession) string {
 	if base == "" || base == "." || base == string(filepath.Separator) {
 		return ""
 	}
-	return base
+	return safeLine(base)
 }
 
-// Columns of the list: the name, project/folder, what the session is doing, the first message, how many messages and when it was last used
+// List columns: the name, project/folder, what the session is doing, the first message, how many messages and when it was last used
 var sessionColumns = []render.Column{{Title: "Session"}, {Title: "Project", Rank: -4}, {}, {Title: "First message", Flex: 1, Rank: -3},
 	{Title: "Messages", Right: true, Rank: -2}, {Title: "Last used", Right: true, Rank: -1}}
 
@@ -171,7 +173,7 @@ func (b *browser) open(filter string) tea.Cmd {
 		b.scope = scopeActive
 		filter = ""
 	}
-	// The screen's watch of the store and its reads end as it closes
+	// The screen's store watch and its reads end when it closes
 	ctx, stop := context.WithCancel(kit.Env.Ctx)
 	b.ctx = ctx
 	b.list = cards.NewList(kit.Env, cards.ListSpec{
@@ -184,7 +186,7 @@ func (b *browser) open(filter string) tea.Cmd {
 		Pick:    true,
 		Columns: sessionColumns,
 		// Made again only once the sessions were read again, what the server runs changed, a window opened or closed here, the look changed
-		// or the day turned. The details said of the rows before are forgotten then
+		// or the day turned. The detail lines made for the rows before are dropped then
 		Rows: func() [][]string {
 			t := kit.Env.Theme
 			key := strconv.Itoa(b.version) + ":" + strconv.FormatUint(b.desk.registry.version, 10) + ":" + strconv.Itoa(b.desk.windows) + dayLook(t)
@@ -195,7 +197,7 @@ func (b *browser) open(filter string) tea.Cmd {
 					b.states[i] = b.state(row)
 					proj := projectCell(row.session, b.live(row))
 					cells := []string{b.titled(row), render.Dim(proj, t), render.Dim(b.states[i], t),
-						render.Dim(strs.Line(row.session.GetPreview()), t), "", render.Dim(when(row.session), t)}
+						render.Dim(safeLine(row.session.GetPreview()), t), "", render.Dim(when(row.session), t)}
 					if n := row.session.GetMessages(); n > 0 {
 						cells[4] = render.Dim(strconv.FormatInt(n, 10), t)
 					}
@@ -208,7 +210,7 @@ func (b *browser) open(filter string) tea.Cmd {
 			})
 		},
 		Words: func(i int) string { return b.rows[i].words },
-		// Asked of every row to size the pane, so each row's lines are said once for the rows as made and the columns in view
+		// The list asks every row for its lines to size the pane, so each row's lines are made once until the rows or shown columns change
 		Detail: func(i int) []string {
 			if i < 0 || i >= len(b.rows) || i >= len(b.details) {
 				return nil
@@ -291,8 +293,9 @@ func (b *browser) archivedHint() wm.Hint {
 	return wm.Hint{Action: "agent.sessions.archived", Label: "all"}
 }
 
-// Buttons for a session, most used first. A session this terminal may not write is opened, read or cloned only. One a window here shows is
-// gone to. Any other is opened beside, renamed, closed or deleted too
+// Buttons for a session, most used first, with More last. A draft window is focused only. A session this terminal may not write is
+// viewed or cloned only. A session a window here shows is focused, renamed or pinned. Any other is opened, opened beside, renamed,
+// closed or deleted
 func (b *browser) hints(row listing) []wm.Hint {
 	if row.draft != nil {
 		return []wm.Hint{{Action: "hub.use", Label: "focus"}, {Action: "agent.sessions.more"}}
@@ -328,7 +331,7 @@ func (b *browser) pinHint(row listing) wm.Hint {
 	return wm.Hint{Action: "agent.sessions.pin"}
 }
 
-// Everything the screen does, with the highlighted session and with the list, in a view of its own, each row with the key that does it
+// Everything the screen does, with the highlighted session and with the list, in a separate view, each row with the key that does it
 // straight from the list when its action has a key
 func (b *browser) more(row *listing) tea.Cmd {
 	var deeds []deed
@@ -440,7 +443,7 @@ func (b *browser) toggleBar(row listing) tea.Cmd {
 	return b.desk.kit.WM.Touch(b.hub)
 }
 
-// Opens a window of a new session in place of the screen
+// Opens a new session window in place of the screen
 func (b *browser) fresh() tea.Cmd {
 	return b.leave(b.desk.kit.WM.OpenHere(b.desk.start(nil, b.profile)))
 }
@@ -451,8 +454,8 @@ func (b *browser) showArchived() tea.Cmd {
 	return b.reread()
 }
 
-// Runs a change of the session the user asked for while this terminal may write it. For one another terminal or the server runs, says
-// who runs it
+// Runs a session change the user asked for while this terminal may write the session. For a session another terminal or the server runs,
+// says who runs it
 func (b *browser) writes(row listing, change func(row listing) tea.Cmd) tea.Cmd {
 	if row.draft != nil {
 		return nil
@@ -463,8 +466,8 @@ func (b *browser) writes(row listing, change func(row listing) tea.Cmd) tea.Cmd 
 	return change(row)
 }
 
-// What a session is doing in a few words: shown in the window the screen came from or in another, run by another terminal or the server,
-// waiting for an answer, working, or run here. Then whether it is pinned or archived. Nothing for one that is only stored
+// A few words on what a session is doing: shown in the window the screen came from or in another, run by another terminal or the server,
+// waiting for an answer, working, or running here. Then whether it is pinned or archived. An empty string when the session is only stored
 func (b *browser) state(row listing) string {
 	var words []string
 	id, live := row.session.GetId(), b.live(row)
@@ -504,10 +507,10 @@ func when(s *sessionsv1.Session) string {
 	if at == nil {
 		return ""
 	}
-	return render.When(at.AsTime())
+	return strs.When(at.AsTime())
 }
 
-// Where a session was started, in words: this app, the command line, a scheduled job, a subagent or the chat app of that name
+// Where a session was started, in words: this app, the command line, a scheduled job, a subagent or the chat app with that name
 func origin(source string) string {
 	switch source {
 	case "":
@@ -539,7 +542,7 @@ func relationWith(kind, parent string) string {
 		return "Clone of another session"
 	case relationSubagent:
 		if parent != "" {
-			return "Subagent of " + parent
+			return "Subagent for " + parent
 		}
 		return "Subagent"
 	case "fork":
@@ -564,7 +567,7 @@ func (b *browser) detail(i int) []string {
 	row := b.rows[i]
 	s := row.session
 	var previewBlock, stateBlock, meta []string
-	if preview := strs.Line(s.GetPreview()); preview != "" && !b.list.Shows(3) {
+	if preview := safeLine(s.GetPreview()); preview != "" && !b.list.Shows(3) {
 		previewBlock = []string{"Started with: " + preview}
 	}
 	switch said := b.runBy(row); {
@@ -607,8 +610,9 @@ func (b *browser) detail(i int) []string {
 	if s.GetGitBranch() != "" {
 		facts = append(facts, "Git branch: "+s.GetGitBranch())
 	}
+	// The model, the account, the profile, the origin, the folder and the branch are stored with the session
 	if len(facts) > 0 {
-		meta = append(meta, render.Dim(strings.Join(facts, " · "), t))
+		meta = append(meta, render.Dim(safeLine(strings.Join(facts, " · ")), t))
 	}
 	var size []string
 	if !b.list.Shows(4) && s.GetMessages() > 0 {
@@ -657,7 +661,8 @@ func (b *browser) reread() tea.Cmd {
 	return b.load()
 }
 
-// Reads the stored sessions of the profile, active terminal sessions, subagent children, and parent titles, then lays them out in DFS family tree order.
+// Reads the profile's stored sessions, active terminal sessions, subagent children, and parent titles, then lays them out in DFS family
+// tree order.
 func (b *browser) read() tea.Cmd {
 	ctx, scope, started, listed := b.ctx, b.scope, time.Now(), b.profile
 	var showing []string
@@ -747,7 +752,7 @@ func (b *browser) read() tea.Cmd {
 				}
 			}
 		}
-		// Include synthetic rows for live sessions or empty draft windows not yet in SQLite.
+		// Include synthetic rows for live sessions or empty draft windows missing from the store.
 		if scope != scopeArchived {
 			for _, m := range mine {
 				id := m.GetSessionId()
@@ -967,9 +972,9 @@ func (b *browser) take(rows []listing, scope sessionScope, err error) tea.Cmd {
 	b.failing = err != nil
 	switch {
 	case told && len(rows) > 0:
-		return b.hub.Fail("Your stored sessions could not be read, so only sessions open in windows are listed. " + tui.Reason(err))
+		return b.hub.Fail("Your stored sessions could not be read, so only sessions open in windows are listed. " + lang.Reason(err))
 	case told:
-		return b.hub.Fail(tui.Reason(err))
+		return b.hub.Fail(lang.Reason(err))
 	}
 	return nil
 }
@@ -1047,7 +1052,8 @@ func (b *browser) spaceRow(row listing) tea.Cmd {
 	return b.space(row.session)
 }
 
-// Focuses an already-open window for the session, opens subagents beside their parent, reuses an empty draft window, or opens beside existing windows.
+// Focuses an already-open window for the session, opens subagents beside their parent, reuses an empty draft window, or opens beside
+// existing windows.
 func (b *browser) use(session *sessionsv1.Session) tea.Cmd {
 	kit := b.desk.kit
 	if c := b.desk.showing(session.GetId()); c != nil {
@@ -1065,12 +1071,12 @@ func (b *browser) use(session *sessionsv1.Session) tea.Cmd {
 	return b.leave(b.desk.openBeside(session))
 }
 
-// Opens the session in a new window beside the windows of the space, or goes to the window that shows it
+// Opens the session in a new window beside the other windows in the space, or goes to the window that shows it
 func (b *browser) beside(session *sessionsv1.Session) tea.Cmd {
 	return b.leave(b.desk.openBeside(session))
 }
 
-// Opens the session in a new space of its own, or goes to the window that shows it
+// Opens the session in a window in a new space, or goes to the window that shows it
 func (b *browser) space(session *sessionsv1.Session) tea.Cmd {
 	if session != nil {
 		delete(b.desk.ending, session.GetId())
@@ -1088,8 +1094,7 @@ func (b *browser) space(session *sessionsv1.Session) tea.Cmd {
 	return b.leave(tea.Batch(cmd, kit.WM.Switch(kit.WM.IndexOf(space)), kit.WM.Focus(c)))
 }
 
-// Clones the session into a new session of this terminal, shown in a window that replaces the one the screen came from, or in
-// a new window
+// Clones the session into a new session in this terminal, then opens the clone just as picking a row opens its session
 func (b *browser) clone(row listing) tea.Cmd {
 	kit := b.desk.kit
 	name, session := b.name(row), row.session
@@ -1105,7 +1110,7 @@ func (b *browser) clone(row listing) tea.Cmd {
 	})
 }
 
-// Refusal of a change to a session this terminal may not write, which says who runs it
+// Refuses a change to a session this terminal may not write, saying who runs it
 func (b *browser) notWritable(row listing) tea.Cmd {
 	return b.hub.Fail(b.runBy(row) + " Clone it to change it here.")
 }
@@ -1117,16 +1122,18 @@ func (b *browser) rename(row listing) tea.Cmd {
 	kit := b.desk.kit
 	name := b.name(row)
 	session := row.session
-	field := cards.Field{Label: "Title", Value: session.GetTitle()}
+	// The field starts with the stored title as it is drawn, and a title left as it was renames nothing
+	shown := safeLine(session.GetTitle())
+	field := cards.Field{Label: "Title", Value: shown}
 	return kit.Ask(b.hub, "Rename "+name, field, "Rename", func(title string) tea.Cmd {
-		if title == "" || title == session.GetTitle() {
+		if title == "" || title == shown {
 			return nil
 		}
 		b.hub.Busy("Renaming " + name + "...")
 		return tui.Call(b.hub, func() (*sessionsv1.RenameResponse, error) {
 			return b.desk.sessions.Rename(kit.Env.Ctx, &sessionsv1.RenameRequest{Id: session.GetId(), Title: title, Profile: session.GetProfile()})
 		}, func(response *sessionsv1.RenameResponse) tea.Cmd {
-			return tea.Batch(b.hub.Done(name+" is now called "+cmp.Or(response.GetTitle(), title)+"."), b.load())
+			return tea.Batch(b.hub.Done(name+" is now called "+safeLine(cmp.Or(response.GetTitle(), title))+"."), b.load())
 		})
 	})
 }
@@ -1222,25 +1229,25 @@ func (b *browser) remove(row listing) tea.Cmd {
 	return nil
 }
 
-// Saves the session to a file in the steps of the one save flow (save.go)
+// Saves the session to a file through the shared save flow (save.go)
 func (b *browser) export(row listing) tea.Cmd {
 	return b.desk.saveFlow(b.desk.kit.Flow(b.hub, "Export"), row.session.GetProfile(), row.session.GetId(), b.name(row))
 }
 
-// Opens the delete job of Session storage, the one place old sessions are deleted
+// Opens the delete job on the Session storage page, the one place where old sessions are deleted
 func (b *browser) prune() tea.Cmd {
 	return b.leave(b.desk.kit.Open(sessionsapp.Storage, profile.Join(b.profile, sessionsapp.StorageDelete)))
 }
 
-// One thing a screen does, as a row of the view that lists all it does: its words, the heading it is listed under, the keymap action whose
-// key does it straight from the screen, the word on its button, and what it does
+// One thing a screen does, as a row in the view listing all it does: its words, the heading above it, the keymap action with the key that
+// does it straight from the screen, the word on its button, and what it does
 type deed struct {
 	title, group, action, verb string
 	run                        func() tea.Cmd
 }
 
 // View over the hub of everything a screen does, under headings, each row with the key that does it straight from the screen when its
-// action has a key. Enter does the highlighted one, the view closing first
+// action has a key. Enter closes the view first, then does the highlighted action
 func showDeeds(kit *tui.Kit, hub *cards.Hub, title string, deeds []deed) tea.Cmd {
 	t := kit.Env.Theme
 	var view *cards.List

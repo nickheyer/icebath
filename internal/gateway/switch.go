@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/rs/zerolog/log"
+
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
@@ -141,22 +143,37 @@ func (g *Gateway) back(ctx context.Context, link *Link, r *route, agent Agent, f
 		g.brief(ctx, link, r, titled(target)+" is in use in another chat. Start that chat over with /new there, then go back to the session here.")
 		return nil
 	}
+	// A session talks in one topic at a time, so a topic never takes up one that another topic is bound to
+	if refusal, err := g.topicTaken(ctx, store, r, target.GetId()); err != nil || refusal != "" {
+		if err == nil {
+			g.brief(ctx, link, r, refusal)
+		}
+		return err
+	}
 	if target.GetEnded() != nil {
 		if err := store.Reopen(ctx, target.GetId()); err != nil {
 			return err
 		}
 	}
+	// A session an agent started for a task becomes the chat's own before the chat takes it
+	if err := chatOwned(ctx, store, target); err != nil {
+		return err
+	}
 	if err := g.bind(ctx, link, r, store, target.GetId()); err != nil {
 		return err
 	}
-	// The session belongs to this chat from now on, so the chat finds it again by itself
-	platform := r.Platform
-	if err := store.Update(ctx, target.GetId(), sessions.Change{Surface: &platform, Peer: g.peer(r)}); err != nil {
+	// The session belongs to this chat from now on, so the chat finds it again by itself, and a local conversation it continues moves here
+	if err := g.stampPeer(ctx, link, r, store, target.GetId()); err != nil {
 		return err
+	}
+	// A topic that took up an earlier session is bound to it as restored
+	if err := g.topicBound(ctx, link.Config, r, sessions.TopicRestored); err != nil && !errors.Is(err, sessions.ErrNotFound) {
+		link.Log().Warn().Str("session", target.GetId()).Err(err).Msg("A topic could not be bound to the session it took up")
 	}
 	if err := agent.Leave(ctx, current, target.GetId(), sessions.EndSwitch); err != nil && !errors.Is(err, sessions.ErrNotFound) {
 		link.Log().Warn().Str("session", current).Err(err).Msg("A chat's previous session did not end cleanly")
 	}
+	used(ctx, link, store, target.GetId())
 	g.followed(link, r, true)
 	g.tell(ctx, link, r, "This chat continues in "+titled(target)+"."+g.recap(ctx, store, target.GetId()))
 	return nil
@@ -264,6 +281,8 @@ type Resumable struct {
 	// Messages is its message count, and Last is the agent's full last reply on one line. Last is empty when the agent has not replied.
 	Messages int
 	Last     string
+	// Preview is the first thing the user wrote there on one line, filled by Unbound and empty when the user wrote nothing
+	Preview string
 	// The chat talks to it now, or another chat does, so it goes on here only once that one started over
 	Current, Held bool
 }
@@ -302,4 +321,190 @@ func (l *Link) Resumable(ctx context.Context, chat Chat, person Person) ([]Resum
 			Held: session.GetId() != current && g.held(session.GetId(), r)})
 	}
 	return out, nil
+}
+
+// Unbound returns the person's sessions on the connection's app that a topic can take up, at most limit, the most recently active first:
+// none that a topic is bound to, none that a chat of the app talks to now, and none that a summary ended, each with its first prompt as
+// its preview. The session store decides it in one read, so the list is whole whether or not the other chats are connected. A
+// connection without a host, a person without an id or a limit of 0 gets an empty list, and a negative limit lists every such session.
+func (l *Link) Unbound(ctx context.Context, person Person, limit int) ([]Resumable, error) {
+	g := l.host
+	if g == nil || person.ID == "" || limit == 0 {
+		return nil, nil
+	}
+	store, err := g.store(l.Config)
+	if err != nil {
+		return nil, err
+	}
+	listed, err := store.Unbound(ctx, l.Profile(), l.Platform.Name, person.ID, limit)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Resumable, 0, len(listed))
+	for _, session := range listed {
+		out = append(out, Resumable{ID: session.GetId(), Title: titled(session), Messages: int(session.GetMessages()), Preview: session.GetPreview()})
+	}
+	return out, nil
+}
+
+// Topics returns the topic tables the profile's session store keeps for the connection's app, false when it keeps none for it, when the
+// connection has no host, or when the profile's session store can't be found.
+func (l *Link) Topics() (sessions.TopicStore, bool) {
+	if l.host == nil {
+		return nil, false
+	}
+	store, err := l.host.store(l.Config)
+	if err != nil {
+		return nil, false
+	}
+	return store.Routing().Topics(l.Platform.Name)
+}
+
+// BindTopics binds each topic of the direct chat that a chat of the connection talks in, or only the one topic chat names, to the session
+// it talks to now, where the person turned topics on in the chat, as the save of each chat does. It is for an app that turned topics on
+// in a chat whose topics talk to sessions already. A connection without a host binds nothing.
+func (l *Link) BindTopics(ctx context.Context, chat Chat) error {
+	g := l.host
+	if g == nil {
+		return nil
+	}
+	var found []*route
+	g.mu.Lock()
+	for _, r := range g.routes {
+		r.mu.Lock()
+		same := r.Profile == l.Profile() && r.Platform == l.Platform.Name && r.Chat.ID == chat.ID && r.Chat.Thread != "" &&
+			(chat.Thread == "" || r.Chat.Thread == chat.Thread)
+		r.mu.Unlock()
+		if same {
+			found = append(found, r)
+		}
+	}
+	g.mu.Unlock()
+	var failed []error
+	for _, r := range found {
+		if err := g.topicBound(ctx, l.Config, r, ""); err != nil && !errors.Is(err, sessions.ErrNotFound) {
+			failed = append(failed, err)
+		}
+	}
+	return errors.Join(failed...)
+}
+
+// keptScope returns the session store scope that keeps the records of the kind for the app
+func keptScope(platform, kind string) string {
+	return platform + "/kept/" + kind
+}
+
+// Records returns the records of the kind that the connection keeps of its chats in the profile's session store, by the key each was kept
+// under, which a profile renamed or removed takes with it. A connection without a host keeps none.
+func (l *Link) Records(ctx context.Context, kind string) (map[string]string, error) {
+	g := l.host
+	if g == nil {
+		return nil, nil
+	}
+	store, err := g.store(l.Config)
+	if err != nil {
+		return nil, err
+	}
+	found, err := store.Routes(ctx, keptScope(l.Platform.Name, kind))
+	if err != nil {
+		return nil, err
+	}
+	own := sessions.ChatKey(l.Profile(), l.Platform.Name) + ":"
+	out := map[string]string{}
+	for key, entry := range found {
+		if rest, ok := strings.CutPrefix(key, own); ok && rest != "" {
+			out[rest] = entry
+		}
+	}
+	return out, nil
+}
+
+// Record keeps the entry, a JSON text, under the key among the connection's records of the kind, and an empty entry deletes the record. The
+// write goes through when the caller's context ends. A connection without a host keeps nothing.
+func (l *Link) Record(ctx context.Context, kind, key, entry string) error {
+	g := l.host
+	if g == nil || key == "" {
+		return nil
+	}
+	store, err := g.store(l.Config)
+	if err != nil {
+		return err
+	}
+	scope, full := keptScope(l.Platform.Name, kind), sessions.ChatKey(l.Profile(), l.Platform.Name, key)
+	if entry == "" {
+		return store.DeleteRoute(context.WithoutCancel(ctx), scope, full)
+	}
+	return store.SetRoute(context.WithoutCancel(ctx), scope, full, entry)
+}
+
+// topicTaken returns what a topic of a direct chat is told when the session it would take up is bound to another topic, and empty when
+// it may take it: an app without topic tables, a chat outside a topic and a session no topic or this topic is bound to are free.
+func (g *Gateway) topicTaken(ctx context.Context, store sessions.Store, r *route, session string) (string, error) {
+	r.mu.Lock()
+	chat, profile, platform := r.Chat, r.Profile, r.Platform
+	r.mu.Unlock()
+	if chat.Thread == "" || cmp.Or(chat.Kind, Direct) != Direct {
+		return "", nil
+	}
+	topics, ok := store.Routing().Topics(platform)
+	if !ok {
+		return "", nil
+	}
+	held, err := topics.SessionTopic(ctx, session)
+	if err != nil || held == nil {
+		return "", err
+	}
+	if held.Profile == sessions.TopicProfile(profile) && held.Chat == chat.ID && held.Thread == chat.Thread {
+		return "", nil
+	}
+	return (&sessions.TopicLinked{Session: session}).Error(), nil
+}
+
+// topicBound binds the topic of a direct chat the route is in to the session it talks to now, where the app keeps topic tables and the
+// person turned topics on in the chat: a session bound to another topic of the profile moves here, as the route is what the chat talks
+// to. Mode empty keeps a binding that names the session already as it is and binds any other session as TopicAuto, and TopicRestored
+// marks the binding so. The bind compares against the binding it read, so a bind that another one overtook writes nothing.
+func (g *Gateway) topicBound(ctx context.Context, cfg *config.Config, r *route, mode string) error {
+	r.mu.Lock()
+	chat, user, key, session, profile, platform := r.Chat, r.User.ID, r.Key, r.Session, r.Profile, r.Platform
+	r.mu.Unlock()
+	if chat.Thread == "" || session == "" || cmp.Or(chat.Kind, Direct) != Direct {
+		return nil
+	}
+	store, err := g.store(cfg)
+	if err != nil {
+		return err
+	}
+	topics, ok := store.Routing().Topics(platform)
+	if !ok {
+		return nil
+	}
+	held, err := topics.Topic(ctx, profile, chat.ID, chat.Thread)
+	if err != nil {
+		return err
+	}
+	if held != nil && held.Session == session && (mode == "" || held.Mode == mode) {
+		return nil
+	}
+	if on, err := topics.TopicsOn(ctx, profile, chat.ID, user); err != nil || !on {
+		return err
+	}
+	bind := sessions.TopicBind{Profile: profile, Chat: chat.ID, Thread: chat.Thread, User: user, Key: key, Session: session,
+		Mode: cmp.Or(mode, sessions.TopicAuto), Move: true}
+	if held != nil {
+		bind.Expected = held.Session
+	}
+	_, err = topics.BindTopic(ctx, bind)
+	return err
+}
+
+// topicKept binds the topic the route is in to its session as topicBound does, for the save of a route, which goes on whatever the bind
+// answers: a failure is logged, and a session deleted meanwhile has nothing to bind.
+func (g *Gateway) topicKept(ctx context.Context, cfg *config.Config, r *route) {
+	if err := g.topicBound(ctx, cfg, r, ""); err != nil && !errors.Is(err, sessions.ErrNotFound) {
+		r.mu.Lock()
+		chat, thread := r.Chat.ID, r.Chat.Thread
+		r.mu.Unlock()
+		log.Warn().Str("chat", chat).Str("thread", thread).Err(err).Msg("A topic could not be bound to the session its chat talks to")
+	}
 }

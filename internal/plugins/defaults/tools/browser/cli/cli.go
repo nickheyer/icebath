@@ -13,6 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/cli"
 	browserv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/browser/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/browser/v1/browserv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 type commands struct {
@@ -53,10 +54,10 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 				return err
 			}
 			if !reply.GetClosed() {
-				fmt.Fprintln(cmd.ErrOrStderr(), "✗ "+reply.GetMessage())
+				fmt.Fprintln(cmd.ErrOrStderr(), "✗ "+safe(reply.GetMessage()))
 				return cli.Exit(1)
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), "✓ "+reply.GetMessage())
+			fmt.Fprintln(cmd.OutOrStdout(), "✓ "+safe(reply.GetMessage()))
 			return nil
 		},
 	}
@@ -88,10 +89,10 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 			}
 			// With a variable of the environment still naming a browser, the agent stays on it, which is no success to mark
 			if reply.GetHeld() {
-				fmt.Fprintln(cmd.OutOrStdout(), reply.GetNote())
+				fmt.Fprintln(cmd.OutOrStdout(), safe(reply.GetNote()))
 				return nil
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), "✓ "+reply.GetNote())
+			fmt.Fprintln(cmd.OutOrStdout(), "✓ "+safe(reply.GetNote()))
 			return nil
 		},
 	}
@@ -138,19 +139,25 @@ func connectTo(cmd *cobra.Command, service browserv1connect.BrowserServiceClient
 		switch kind := event.GetEvent().(type) {
 		case *browserv1.ConnectEvent_Progress:
 			if kind.Progress.GetLevel() == "error" {
-				fmt.Fprintln(cmd.ErrOrStderr(), "  ⚠ "+kind.Progress.GetMessage())
+				fmt.Fprintln(cmd.ErrOrStderr(), "  ⚠ "+safe(kind.Progress.GetMessage()))
 				continue
 			}
-			fmt.Fprintln(out, "  "+kind.Progress.GetMessage())
+			fmt.Fprintln(out, "  "+safe(kind.Progress.GetMessage()))
 		case *browserv1.ConnectEvent_Connected:
 			if !kind.Connected.GetConnected() {
-				fmt.Fprintln(cmd.ErrOrStderr(), "✗ "+kind.Connected.GetNote())
+				fmt.Fprintln(cmd.ErrOrStderr(), "✗ "+safe(kind.Connected.GetNote()))
 				return cli.Exit(1)
 			}
-			fmt.Fprintln(out, "✓ "+kind.Connected.GetNote())
+			fmt.Fprintln(out, "✓ "+safe(kind.Connected.GetNote()))
 			return nil
 		}
 	}
+}
+
+// What the server said, as a terminal shows it safely: without escape sequences, without control characters but tabs and line breaks,
+// and without Unicode TAG characters, which a terminal shows as nothing and which a browser's answer can carry
+func safe(text string) string {
+	return term.StripTags(term.SanitizeDisplay(text))
 }
 
 // Profile a command acts for: the one its --profile names, otherwise none, which the server takes as the profile of the window the command

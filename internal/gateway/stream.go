@@ -8,7 +8,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nickheyer/icebath/v2/internal/config"
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -17,11 +19,15 @@ var clock = time.Now
 
 // A reply as its chat sees it while the agent writes it: what was written so far, and the message or draft that shows it
 type stream struct {
-	// The reply so far, as the agent wrote it
+	// The reply so far: its settled start with every secret in it masked as the chat is shown it, then what the agent wrote after that,
+	// kept as written while it may yet be or complete a secret
 	text strings.Builder
-	// Characters of the reply the chat was last shown, and when
-	shown   int
-	updated time.Time
+	// The settled start of the reply, masked, which the next scrub goes on from rather than scrubbing the reply again from its start
+	scrubbed string
+	// Characters the agent wrote of the reply, how many it had written when the chat was last shown the reply, and when the chat was last
+	// shown it or found nothing of it settled to show
+	written, shown int
+	updated        time.Time
 	// When the first of the reply arrived
 	started time.Time
 	// Messages of the chat that show the reply, in order, a long reply going on in the next as it outgrows one, with what each shows
@@ -85,27 +91,49 @@ func (g *Gateway) grow(ctx context.Context, f *follow, event Event) {
 	s := f.stream
 	if event.Restart {
 		s.text.Reset()
-		s.shown, s.held = 0, false
+		s.scrubbed, s.written, s.shown, s.held = "", 0, 0, false
 	}
 	s.text.WriteString(event.Delta)
-	now, written := clock(), utf8.RuneCountInString(s.text.String())
-	if s.held || written-s.shown < s.grown || !s.updated.IsZero() && now.Sub(s.updated) < s.gap {
+	s.written += utf8.RuneCountInString(event.Delta)
+	now := clock()
+	if s.held || s.written-s.shown < s.grown || !s.updated.IsZero() && now.Sub(s.updated) < s.gap {
 		return
 	}
-	g.show(ctx, f, s, written, now)
+	g.show(ctx, f, s, now)
 }
 
-// Shows the chat the reply as it stands, with the mark of a reply still being written after it: in the app's draft, or in the messages
-// that show it, the first posted as an answer to the user's message. A reply the app took no update of waits to be whole
-func (g *Gateway) show(ctx context.Context, f *follow, s *stream, written int, now time.Time) {
+// Scrubs the reply for the chat as far as it settled, all of it once done, in place, and returns the reply with the end of its settled
+// start. The settled start, every secret in it masked, stands in place of what the agent wrote, and the text after it may yet be or
+// complete a secret, so it stays as written until it settles. A start that settled stays settled, and a scrub goes over only what settled
+// since, with a bounded look back
+func (s *stream) scrub(cfg *config.Config, done bool) (string, int) {
+	written := s.text.String()
+	text, end := terminal.ChatSettled(cfg, written, s.scrubbed, done)
+	if text != written {
+		s.text.Reset()
+		s.text.WriteString(text)
+	}
+	s.scrubbed = text[:end]
+	return text, end
+}
+
+// Shows the chat the reply as far as it settled, with the mark of a reply still being written after it: in the app's draft, or in the
+// messages that show it, the first posted as an answer to the user's message. A reply the app took no update of waits to be whole
+func (g *Gateway) show(ctx context.Context, f *follow, s *stream, now time.Time) {
 	link, r := f.link, f.route
 	conn, err := link.connection()
 	if err != nil {
 		return
 	}
-	// What may yet be the word for staying silent is held back, so a chat is never shown a reply that is then left out
-	text := g.draft(link.Config, unsaid(s.text.String()))
+	// Only the settled start of the reply shows, with every secret in it masked: past it the text may yet be or complete a secret, whose
+	// head the chat would see before the mask that hides it could. What may yet be the word for staying silent is held back too, so a
+	// chat is never shown a reply that is then left out
+	reply, end := s.scrub(link.Config, false)
+	text := g.draft(link.Config, reply[:min(end, len(unsaid(reply)))])
 	if strings.TrimSpace(text) == "" {
+		// Nothing shows yet, and the next look waits the gap an update waits, so a start held back is not scrubbed again for each piece the
+		// agent writes
+		s.updated = now
 		return
 	}
 	parts := link.split(text + s.cursor)
@@ -150,16 +178,16 @@ func (g *Gateway) show(ctx context.Context, f *follow, s *stream, written int, n
 		s.held = true
 		return
 	}
-	s.shown, s.updated = written, now
+	s.shown, s.updated = s.written, now
 }
 
 // Why a reply can't grow in a message of an app
 var errFixed = errors.New("the app does not return a message id or support edits")
 
-// Brings the messages that show the reply in line with its parts: a message whose part changed is changed, a part with no message yet is
-// posted, the first as an answer to the message asked, and a message past the last part goes where the app takes messages back. Each
-// carries the mentions of the people its words call, and what the reply is of the session's doing as far as it is known: Answer while
-// it grows, Interim or Answer once it took its last form
+// Brings the messages that show the reply in line with its parts, cut from the settled text of the reply with every secret in it masked:
+// a message whose part changed is changed, a part with no message yet is posted, the first as an answer to the message asked, and a
+// message past the last part goes where the app takes messages back. Each carries the mentions of the people its words call, and what the
+// reply is of the session's doing as far as it is known: Answer while it grows, Interim or Answer once it took its last form
 func (s *stream) lay(ctx context.Context, conn Connection, chat Chat, parts []string, asked string, calls []Mention, role string) error {
 	editor, edits := conn.(Editor)
 	if !edits {
@@ -229,15 +257,19 @@ func (g *Gateway) unshow(ctx context.Context, f *follow, lost bool) {
 	r.posting.Lock()
 	defer r.posting.Unlock()
 	chat := r.chat()
-	text := g.draft(link.Config, unsaid(s.text.String()))
-	parts := link.split(text)
-	if (lost || len(parts) == 0) && s.clear(ctx, conn, chat) {
+	if lost && s.clear(ctx, conn, chat) {
 		return
 	}
-	if len(parts) > 0 {
-		s.lay(ctx, conn, chat, parts, "", g.calls(ctx, link, chat, text), Answer)
-		settle(ctx, conn, chat, s.ids)
+	// The reply ended, so all of it is settled, and it shows with every secret in it masked
+	reply, _ := s.scrub(link.Config, true)
+	text := g.draft(link.Config, unsaid(reply))
+	parts := link.split(text)
+	if len(parts) == 0 {
+		s.clear(ctx, conn, chat)
+		return
 	}
+	s.lay(ctx, conn, chat, parts, "", g.calls(ctx, link, chat, text), Answer)
+	settle(ctx, conn, chat, s.ids)
 }
 
 // Brings what the chat was shown of a reply in line with the reply as the session kept it, true when that delivered the message: the
@@ -271,6 +303,9 @@ func (g *Gateway) finish(ctx context.Context, f *follow, id int64, markdown stri
 	if !interim && id > sent {
 		markdown = g.bare(ctx, link, r, session, markdown)
 	}
+	// What the chat is shown and hears of the reply has every secret in it masked, as all text a chat is sent has. The reply is whole, so
+	// all of it is settled, and a start the chat watched grow keeps the masks it was shown with
+	markdown, _ = terminal.ChatSettled(link.Config, markdown, s.scrubbed, true)
 	text, files := g.media(link.Config, markdown)
 	parts := link.split(text)
 	calls := g.calls(ctx, link, chat, text)
@@ -352,10 +387,10 @@ func (g *Gateway) rest(ctx context.Context, f *follow, id int64, files, named []
 	}
 	chat := r.chat()
 	// The files go together as posts sends them, and a file the app would not take is said in the chat with why, as posts says it, the
-	// rest still going
+	// rest still going. What the app said of the failure may quote a secret, such as an address with a token in it, which is masked
 	refused := func(file File, err error) {
-		notice := Outgoing{Text: link.Platform.render(fmt.Sprintf("%s could not be sent here: %s", whence(file, files, named),
-			strs.Full(link.sayErr(err).Error())))}
+		said := fmt.Sprintf("%s could not be sent here: %s", whence(file, files, named), strs.Full(link.sayErr(err).Error()))
+		notice := Outgoing{Text: link.Platform.render(terminal.RedactChat(link.Config, said))}
 		if _, err := conn.Send(ctx, chat, notice); err != nil {
 			link.Log().Warn().Str("chat", chat.ID).Err(link.sayErr(err)).Msg("A chat was not notified about a reply file that failed to send")
 		}

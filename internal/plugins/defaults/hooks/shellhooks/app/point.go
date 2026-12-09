@@ -11,11 +11,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 )
 
-// Said of a hook, a hook folder or a webhook set on an event nothing fires
+// neverFired is the warning for a hook, a hook folder or a webhook set on an event that nothing in this icebath fires
 const neverFired = "Nothing in this icebath fires it, so a hook set on it never runs."
 
-// The event of the name as the server describes it: what a hook of it reads, what its answer may do and what fires it. nil for one the
-// listing does not describe
+// point returns how the server describes the named event: what a hook for the event reads, what a hook answer may do and what fires the
+// event. It returns nil when the listing does not describe the event.
 func (p *page) point(name string) *hooksv1.Point {
 	for _, point := range p.listing.GetDescribed() {
 		if point.GetName() == name {
@@ -25,7 +25,8 @@ func (p *page) point(name string) *hooksv1.Point {
 	return nil
 }
 
-// What fires an event here, each place a sentence. The warning that nothing does for one nothing fires
+// firedLines returns one sentence for each place in this icebath that fires the event, or the neverFired warning when nothing fires the
+// event.
 func (p *page) firedLines(event string) []string {
 	t := p.kit.Env.Theme
 	sites := p.point(event).GetSites()
@@ -56,7 +57,7 @@ func (p *page) pointLines(event string) []string {
 		render.Section("Hook input", input, t), render.Section("Response actions", answers, t))
 }
 
-// Opens the page telling of an event over the page it was asked on
+// pointPage opens the page about an event over the current page
 func (p *page) pointPage(event string) tea.Cmd {
 	return p.showPage(shellconfig.PointOf(event).Title, Screen+":event:"+event, p.pointLines(event))
 }

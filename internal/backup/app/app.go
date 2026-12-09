@@ -1,5 +1,6 @@
-// Screens of the backups: Backups, the page of their settings area, with the archives, taking one, verifying, restoring and bringing one
-// in from a file, and the check of every database; Snapshots, with the quick snapshots, taking, restoring and removing them
+// Package app draws the backup screens. Backups is the page for the backup settings area. It lists the archives, creates, verifies and
+// restores an archive, imports an archive from a file and checks every database. Snapshots lists the quick snapshots and creates, restores
+// and removes them.
 package app
 
 import (
@@ -21,13 +22,13 @@ import (
 )
 
 const (
-	// Screen of the archives, the page of the settings area of backups
+	// Screen identifies the archives screen. It is also the page for the backup settings area
 	Screen = "backups"
-	// Screen of the quick snapshots
+	// SnapshotsScreen identifies the quick snapshots screen
 	SnapshotsScreen = "snapshots"
 )
 
-// What the page of Backups is opened at to show the snapshots, as a search of Settings finds them
+// atSnapshots is the Backups screen argument that opens the Snapshots page from a Settings search
 const atSnapshots = "snapshots"
 
 type screens struct{}
@@ -69,21 +70,21 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// What a restore asks of the backup it writes back: an archive by its path, or a snapshot by its id
+// restoring runs a backup restore for either an archive by its path or a snapshot by its ID
 type restoring struct {
 	kit     *tui.Kit
 	hub     *cards.Hub
 	service backupv1connect.BackupServiceClient
-	// Words the job page and its questions name the backup by
+	// title is the backup name that the job page and its questions show
 	title string
-	// Request as the user settled it so far
+	// request is the restore request with the choices that the user made so far
 	request *backupv1.RestoreRequest
-	// Runs once a restore ended, such as to read a list again
+	// ended runs after a restore ends, for example to read a list again
 	ended func() tea.Cmd
 }
 
-// Runs the restore on a job page: what it says as it goes, then how it ended. A backup another installation signed, or none signed, and
-// windows working on its profiles each ask the user once, the restore running again with their word
+// run runs the restore on a job page and shows its progress, then its result. A backup that another installation signed, or that has no
+// signature, asks the user once. Other active windows on its profiles also ask the user once. After the user agrees, the restore runs again
 func (r *restoring) run() tea.Cmd {
 	var done *backupv1.Done
 	return r.kit.Job(r.hub, "Restore "+r.title, func(out tui.Output) tui.Outcome {
@@ -127,7 +128,7 @@ func (r *restoring) run() tea.Cmd {
 	})
 }
 
-// Says on the job page what an event of a long task tells
+// told shows a long task event on the job page
 func told(out tui.Output, event *backupv1.Event) {
 	switch kind := event.GetKind().(type) {
 	case *backupv1.Event_Line:
@@ -139,7 +140,7 @@ func told(out tui.Output, event *backupv1.Event) {
 	}
 }
 
-// Says on the job page how a restore ended
+// restored shows the restore result on the job page
 func restored(out tui.Output, done *backupv1.Done, outcome *tui.Outcome) {
 	switch {
 	case done.GetUntrusted():

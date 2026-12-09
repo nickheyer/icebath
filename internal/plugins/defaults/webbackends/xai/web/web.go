@@ -15,6 +15,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/credentials"
+	"github.com/nickheyer/icebath/v2/internal/mcp"
 	xaiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/xai/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/xai/hosted"
 	"github.com/nickheyer/icebath/v2/internal/provider"
@@ -168,8 +169,15 @@ func (b backends) search(ctx context.Context, cfg *config.Config, query string, 
 	if err != nil {
 		return web.Failed("Could not reach xAI: " + err.Error()), nil
 	}
+	return answered(response, limit)
+}
+
+// answered reads xAI's reply to a search. A failed status, and an error object in a reply of 200, fail the search with xAI's words on one
+// line, cut to 300 characters and with every credential and hidden character masked (mcp.BodyHead), because the model and the user read
+// them
+func answered(response *web.Response, limit int) (*web.Results, error) {
 	if !response.OK() {
-		message := fmt.Sprintf("xAI web search returned HTTP %d: %s", response.Status, response.Text())
+		message := fmt.Sprintf("xAI web search returned HTTP %d: %s", response.Status, mcp.BodyHead(response.Text()))
 		return web.Failed(strings.TrimRightFunc(message, unicode.IsSpace)), nil
 	}
 	text := web.Decoded(response.Header.Get("Content-Type"), response.Body)
@@ -181,7 +189,8 @@ func (b backends) search(ctx context.Context, cfg *config.Config, query string, 
 		return nil, errors.New("The xAI Responses API reply is not a JSON object.")
 	}
 	if answer.Error != nil {
-		return web.Failed("xAI returned an error: " + cmp.Or(answer.Error["message"].String(), answer.Error["code"].String(), "unknown error")), nil
+		said := cmp.Or(mcp.BodyHead(answer.Error["message"].String()), mcp.BodyHead(answer.Error["code"].String()), "unknown error")
+		return web.Failed(strings.TrimRightFunc("xAI returned an error: "+said, unicode.IsSpace)), nil
 	}
 	return web.Found(results(answer, limit)), nil
 }

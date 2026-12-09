@@ -13,9 +13,10 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 )
 
-// Format of an export a name given for one stands for, empty for none
+// Export format named by a format name or alias, empty when the name is unknown
 func saveFormat(name string) string {
 	switch strings.ToLower(name) {
 	case "jsonl", "json", "snapshot":
@@ -40,7 +41,7 @@ var saveFormats = []tui.Choice{
 	{ID: export.FormatJSONL, Title: "JSONL", Detail: "Complete session backup for import into icebath"},
 	{ID: export.FormatHTML, Title: "HTML", Detail: "Web page"},
 	{ID: export.FormatQMD, Title: "Quarto", Detail: "Markdown for Quarto"},
-	{ID: export.FormatTrace, Title: "Trace", Detail: "Claude Code format for the Hugging Face trace viewer"},
+	{ID: export.FormatTrace, Title: "Trace", Detail: "Agent trace format for the Hugging Face trace viewer"},
 	{ID: export.FormatTrajectory, Title: "Trajectory", Detail: "ShareGPT format for training tools"},
 }
 
@@ -60,10 +61,10 @@ func joined(lines []saveLine) (string, bool) {
 	return strings.Join(said, " "), bad
 }
 
-// Saves the session of the profile to a file through the server: in the format, to the file named, under the home folder for ~ and a
-// relative one under the session's folder or, for a session with none, the folder the app works in, otherwise into the exports folder of
-// the profile, a file there already replaced. Secrets hidden when asked, and in a trace and a trajectory always. What the save told, each
-// line in its tone
+// Saves the profile's session to a file through the server, in the format given. A named file goes under the home folder for ~, and a
+// relative path goes under the session's folder, or under the folder the app works in for a session without a folder. With no file named,
+// the file goes into the profile's exports folder, replacing a file already there. Secrets are hidden when asked, and always in a trace and
+// a trajectory. Returns the lines the save told, each in its tone
 func (d *desk) save(ctx context.Context, profile, id, format, file, workDir string, redact bool) ([]saveLine, error) {
 	if file = strings.TrimSpace(file); file == "-" {
 		return nil, errors.New("Enter a file path, or leave empty to use the exports folder.")
@@ -72,7 +73,7 @@ func (d *desk) save(ctx context.Context, profile, id, format, file, workDir stri
 	stream, err := d.sessions.Save(ctx, &sessionsv1.SaveRequest{Format: format, Session: id, Profile: profile, Output: file,
 		Base: workDir, Redact: redact, Raw: !redact && !masked, Force: true})
 	if err != nil {
-		return nil, errors.New(tui.Reason(err))
+		return nil, errors.New(lang.Reason(err))
 	}
 	defer stream.Close()
 	var lines []saveLine
@@ -85,17 +86,17 @@ func (d *desk) save(ctx context.Context, profile, id, format, file, workDir stri
 		}
 	})
 	if outcome.Err != nil {
-		return nil, errors.New(tui.Reason(outcome.Err))
+		return nil, errors.New(lang.Reason(outcome.Err))
 	}
 	return lines, nil
 }
 
 // Saves a session to a file in steps: the kind of file, whether its secrets are hidden, then where it goes. The one way a user saves
-// one session, from the sessions list and from /save alike. What came of it is said along the bottom of the flow's dialog
+// one session, from the sessions list and from /save alike. The outcome shows along the bottom of the flow's dialog
 func (d *desk) saveFlow(flow *tui.Flow, profile, id, name string) tea.Cmd {
 	kit, hub := d.kit, flow.Hub()
 	secrets := []tui.Choice{
-		{ID: "hide", Title: "Redact", Detail: "Replace API keys and other secrets with placeholders"},
+		{ID: "hide", Title: "Redact", Detail: "Hide API keys and other secrets in the exported file"},
 		{ID: "keep", Title: "Keep", Detail: "Include secrets in the exported file"},
 	}
 	file := cards.Field{ID: "file", Label: "File"}
@@ -121,7 +122,7 @@ func (d *desk) saveFlow(flow *tui.Flow, profile, id, name string) tea.Cmd {
 	})
 }
 
-// The lines a save told as a note of the window says them, each after the mark of its tone
+// The lines a save told, worded for a note in the window, each after its tone's mark
 func (c *chat) saved(lines []saveLine) string {
 	g := c.kit.Env.Theme.Glyphs
 	marks := map[sessionsv1.Tone]string{sessionsv1.Tone_TONE_GOOD: g.Success + " ", sessionsv1.Tone_TONE_WARN: g.Warn + " ",
@@ -181,7 +182,7 @@ func (c *chat) saveTo(argument string) (tea.Cmd, bool) {
 	}), true
 }
 
-// /branch or /fork [title]: clones the session into a new one, which takes this window's place. The session cloned goes on where it runs
+// /branch or /fork [title]: clones the session into a new one, which takes this window's place. The cloned session continues where it runs
 func (c *chat) branch(argument string) (tea.Cmd, bool) {
 	echo := strings.TrimSpace("/branch " + argument)
 	switch {

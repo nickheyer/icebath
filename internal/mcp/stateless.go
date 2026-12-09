@@ -18,7 +18,8 @@ var ErrUnrecognized = errors.New("The server answered in a form of MCP that iceb
 // Network failure of a stateless call, before any answer came
 type RequestError struct{ Err error }
 
-func (e *RequestError) Error() string { return "request failed: " + e.Err.Error() }
+// Error shows the failure through Redact: a *url.Error quotes the address of the last request, which a redirect from the server chose
+func (e *RequestError) Error() string { return "The request failed: " + Redact(e.Err.Error()) }
 
 func (e *RequestError) Unwrap() error { return e.Err }
 

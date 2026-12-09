@@ -95,9 +95,39 @@ func storePrompt(ctx context.Context, q querier, id, prompt string, tools []stri
 	if n, _ := result.RowsAffected(); n == 0 {
 		return sessions.ErrNotFound
 	}
-	_, err = q.ExecContext(ctx, `DELETE FROM system_prompts WHERE hash NOT IN (SELECT system_prompt_hash FROM sessions WHERE system_prompt_hash IS NOT NULL)`)
+	_, err = q.ExecContext(ctx, unusedPrompts)
 	return err
 }
+
+// storeToolPin keeps the tool pin of the session, the JSON text of the tools its prompt was built with, once by its hash in system_prompts
+// beside the prompts however many sessions pin it, and names that row in tools_hash. A nil pin clears the pin of the session. The prompts
+// and pins that no session names any more go, as they go when a prompt is stored, and a session the store does not have is
+// sessions.ErrNotFound. The tool pin of a worker (session.tools) and of the store's own verb share it
+func storeToolPin(ctx context.Context, q querier, id string, pin []byte) error {
+	var hash any
+	if pin != nil {
+		sum := sha256.Sum256(pin)
+		hash = hex.EncodeToString(sum[:])
+		if _, err := q.ExecContext(ctx, `INSERT OR IGNORE INTO system_prompts (hash, prompt) VALUES (?, ?)`, hash, string(pin)); err != nil {
+			return err
+		}
+	}
+	result, err := q.ExecContext(ctx, `UPDATE sessions SET tools_hash = ? WHERE id = ?`, hash, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := result.RowsAffected(); n == 0 {
+		return sessions.ErrNotFound
+	}
+	_, err = q.ExecContext(ctx, unusedPrompts)
+	return err
+}
+
+// unusedPrompts deletes the stored prompts and the stored tool lists that no session names any more. Both live in system_prompts: a
+// session names its prompt in system_prompt_hash and the tool list of that prompt in tools_hash, and a row that either column of any
+// session names stays
+const unusedPrompts = `DELETE FROM system_prompts WHERE hash NOT IN (SELECT system_prompt_hash FROM sessions WHERE system_prompt_hash IS NOT NULL)
+	AND hash NOT IN (SELECT tools_hash FROM sessions WHERE tools_hash IS NOT NULL)`
 
 func (s *store) PromptEpoch(ctx context.Context, id string) (int64, error) {
 	db, done, err := s.read(ctx)
@@ -111,29 +141,30 @@ func (s *store) PromptEpoch(ctx context.Context, id string) (int64, error) {
 	return epoch.Int64, err
 }
 
-func (s *store) RefreshPrompts(ctx context.Context, id string) (int64, error) {
+func (s *store) RefreshPrompts(ctx context.Context, id string) (int64, int64, error) {
 	return s.askRebuild(ctx, refreshSession+id, " AND id = ?", []any{id})
 }
 
-func (s *store) RefreshProfile(ctx context.Context, profile string) (int64, error) {
+func (s *store) RefreshProfile(ctx context.Context, profile string) (int64, int64, error) {
 	return s.askRebuild(ctx, refreshProfile+profile, " AND profile = ?", []any{profile})
 }
 
-// Moves the count at the key past every count of a refresh, returning how many sessions the condition takes hold a prompt
-func (s *store) askRebuild(ctx context.Context, key, condition string, args []any) (int64, error) {
-	var held int64
+// Moves the count at the key past every count of a refresh, returning how many sessions the condition takes hold a prompt and the new count
+func (s *store) askRebuild(ctx context.Context, key, condition string, args []any) (int64, int64, error) {
+	var held, epoch int64
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		var current sql.NullInt64
 		if err := tx.QueryRowContext(ctx, `SELECT MAX(CAST(value AS INTEGER)) FROM state_meta WHERE substr(key, 1, ?) = ?`, len(refreshKeys),
 			refreshKeys).Scan(&current); err != nil {
 			return err
 		}
-		if err := setMeta(ctx, tx, key, strconv.FormatInt(current.Int64+1, 10)); err != nil {
+		epoch = current.Int64 + 1
+		if err := setMeta(ctx, tx, key, strconv.FormatInt(epoch, 10)); err != nil {
 			return err
 		}
 		return tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions WHERE system_prompt_hash IS NOT NULL`+condition, args...).Scan(&held)
 	})
-	return held, err
+	return held, epoch, err
 }
 
 func (s *store) RepairPrompts(ctx context.Context, request *sessionsv1.RepairPromptsRequest, expected func(tools []string) []string) (*sessionsv1.RepairPromptsResponse, error) {

@@ -44,6 +44,16 @@ const (
 	SessionServiceSearchProcedure = "/icebath.sessions.v1.SessionService/Search"
 	// SessionServicePromptsProcedure is the procedure name of the SessionService's Prompts RPC.
 	SessionServicePromptsProcedure = "/icebath.sessions.v1.SessionService/Prompts"
+	// SessionServicePageProcedure is the procedure name of the SessionService's Page RPC.
+	SessionServicePageProcedure = "/icebath.sessions.v1.SessionService/Page"
+	// SessionServiceExpandProcedure is the procedure name of the SessionService's Expand RPC.
+	SessionServiceExpandProcedure = "/icebath.sessions.v1.SessionService/Expand"
+	// SessionServiceTimelineProcedure is the procedure name of the SessionService's Timeline RPC.
+	SessionServiceTimelineProcedure = "/icebath.sessions.v1.SessionService/Timeline"
+	// SessionServiceJumpProcedure is the procedure name of the SessionService's Jump RPC.
+	SessionServiceJumpProcedure = "/icebath.sessions.v1.SessionService/Jump"
+	// SessionServiceStoredProcedure is the procedure name of the SessionService's Stored RPC.
+	SessionServiceStoredProcedure = "/icebath.sessions.v1.SessionService/Stored"
 	// SessionServiceExportProcedure is the procedure name of the SessionService's Export RPC.
 	SessionServiceExportProcedure = "/icebath.sessions.v1.SessionService/Export"
 	// SessionServiceImportProcedure is the procedure name of the SessionService's Import RPC.
@@ -82,6 +92,8 @@ const (
 	SessionServiceNoticesProcedure = "/icebath.sessions.v1.SessionService/Notices"
 	// SessionServiceInsightsProcedure is the procedure name of the SessionService's Insights RPC.
 	SessionServiceInsightsProcedure = "/icebath.sessions.v1.SessionService/Insights"
+	// SessionServiceAnalyticsProcedure is the procedure name of the SessionService's Analytics RPC.
+	SessionServiceAnalyticsProcedure = "/icebath.sessions.v1.SessionService/Analytics"
 )
 
 var (
@@ -153,6 +165,41 @@ var (
 			StreamType: connect.StreamTypeUnary,
 			Schema:     v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Prompts"),
 			Procedure:  SessionServicePromptsProcedure,
+		}
+	})
+	sessionServicePageSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Page"),
+			Procedure:  SessionServicePageProcedure,
+		}
+	})
+	sessionServiceExpandSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Expand"),
+			Procedure:  SessionServiceExpandProcedure,
+		}
+	})
+	sessionServiceTimelineSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Timeline"),
+			Procedure:  SessionServiceTimelineProcedure,
+		}
+	})
+	sessionServiceJumpSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Jump"),
+			Procedure:  SessionServiceJumpProcedure,
+		}
+	})
+	sessionServiceStoredSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Stored"),
+			Procedure:  SessionServiceStoredProcedure,
 		}
 	})
 	sessionServiceExportSpec = sync.OnceValue(func() connect.Spec {
@@ -281,6 +328,13 @@ var (
 			Procedure:  SessionServiceInsightsProcedure,
 		}
 	})
+	sessionServiceAnalyticsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_sessions_v1_sessions_proto.Services().ByName("SessionService").Methods().ByName("Analytics"),
+			Procedure:  SessionServiceAnalyticsProcedure,
+		}
+	})
 )
 
 // SessionServiceClient is a client for the icebath.sessions.v1.SessionService service.
@@ -288,7 +342,7 @@ type SessionServiceClient interface {
 	Create(context.Context, *v1.CreateRequest) (*v1.CreateResponse, error)
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
 	Get(context.Context, *v1.GetRequest) (*v1.GetResponse, error)
-	// Session of a profile an id, the start of one or a title names
+	// Finds the session in a profile that an id, the start of an id or a title identifies
 	Resolve(context.Context, *v1.ResolveRequest) (*v1.ResolveResponse, error)
 	Rename(context.Context, *v1.RenameRequest) (*v1.RenameResponse, error)
 	Delete(context.Context, *v1.DeleteRequest) (*v1.DeleteResponse, error)
@@ -296,22 +350,34 @@ type SessionServiceClient interface {
 	Mark(context.Context, *v1.MarkRequest) (*v1.MarkResponse, error)
 	// Copies a session into a new one that goes its own way from there
 	Branch(context.Context, *v1.BranchRequest) (*v1.BranchResponse, error)
-	// Messages of past sessions that match words
+	// Finds messages in past sessions that match words
 	Search(context.Context, *v1.SearchRequest) (*v1.SearchResponse, error)
 	// Messages the user sent in a session, newest first, for picking one to rewind to
 	Prompts(context.Context, *v1.PromptsRequest) (*v1.PromptsResponse, error)
+	// One page of a session's messages in the order a person reads them: the messages sent to the model, the messages shown to a person or
+	// every stored message, of the session alone or of its whole compression lineage
+	Page(context.Context, *v1.PageRequest) (*v1.PageResponse, error)
+	// One shown message of a session with its whole content, such as a tool result that a page cut to its preview
+	Expand(context.Context, *v1.ExpandRequest) (*v1.ExpandResponse, error)
+	// The prompts a person sent in a session and the sessions it continues, oldest first, a page at a time
+	Timeline(context.Context, *v1.TimelineRequest) (*v1.TimelineResponse, error)
+	// The page of shown messages that starts at one prompt of the timeline
+	Jump(context.Context, *v1.JumpRequest) (*v1.JumpResponse, error)
+	// A stored session's shown messages with the compaction handoffs among them, read without running the session: polled forward from a
+	// cursor, or paged back from the newest message
+	Stored(context.Context, *v1.StoredRequest) (*v1.StoredResponse, error)
 	// Sessions with their messages, for writing them out
 	Export(context.Context, *v1.ExportRequest) (*v1.ExportResponse, error)
 	Import(context.Context, *v1.ImportRequest) (*v1.ImportResponse, error)
 	// Save writes a profile's sessions to files in a format, or sends a session trace to Hugging Face, reporting each step line by line.
 	Save(context.Context, *v1.SaveRequest) (SessionServiceSaveClientStream, error)
-	// Brings back into a profile the sessions of a JSONL export that the store does not hold yet, telling how far it got
+	// Brings back into a profile the sessions from a JSONL export that the store does not have yet, and reports how far it got
 	Restore(context.Context, *v1.RestoreRequest) (SessionServiceRestoreClientStream, error)
-	// Other coding agents of the server's computer whose conversations icebath imports
+	// Lists the other coding agents on the server's computer with conversations that icebath imports
 	Importers(context.Context, *v1.ImportersRequest) (*v1.ImportersResponse, error)
-	// Conversations of one of those agents on the server's computer, newest first
+	// Lists the conversations from one of those agents on the server's computer, newest first
 	Importable(context.Context, *v1.ImportableRequest) (*v1.ImportableResponse, error)
-	// Imports the conversation in a session file of another agent on the server's computer, unless the profile imported it before
+	// Imports the conversation in another agent's session file on the server's computer, unless the profile imported it before
 	Adopt(context.Context, *v1.AdoptRequest) (*v1.AdoptResponse, error)
 	// Deletes the sessions a filter matches, or lists them on a dry run
 	Prune(context.Context, *v1.PruneRequest) (*v1.PruneResponse, error)
@@ -324,16 +390,19 @@ type SessionServiceClient interface {
 	RefreshPrompts(context.Context, *v1.RefreshPromptsRequest) (*v1.RefreshPromptsResponse, error)
 	// Finds, and clears with apply, stored system prompts built with fewer tools than the session has
 	RepairPrompts(context.Context, *v1.RepairPromptsRequest) (*v1.RepairPromptsResponse, error)
-	// Turns of a session lost when the server stopped mid-turn
+	// Lists the turns a session lost when the server stopped mid-turn
 	Lost(context.Context, *v1.LostRequest) (*v1.LostResponse, error)
 	// Acknowledges lost turns so the session runs again
 	Discard(context.Context, *v1.DiscardRequest) (*v1.DiscardResponse, error)
-	// Tells the watcher each time sessions are made, changed or deleted
+	// Tells the watcher whenever sessions are made, changed or deleted
 	Watch(context.Context, *v1.WatchRequest) (SessionServiceWatchClientStream, error)
 	// What icebath has to tell you once, such as a session database it set aside
 	Notices(context.Context, *v1.NoticesRequest) (*v1.NoticesResponse, error)
-	// What the sessions of a profile started over the last days came to: their use, their models, tools and folders, and when they ran
+	// Sums up the sessions a profile started over the last days: their use, their models, tools and folders, and when they ran
 	Insights(context.Context, *v1.InsightsRequest) (*v1.InsightsResponse, error)
+	// What the sessions of a profile used since a moment, as the rows the usage dashboard reads: by day, by model, in total, by model and
+	// provider from the sessions and from their model calls, and by helper task
+	Analytics(context.Context, *v1.AnalyticsRequest) (*v1.AnalyticsResponse, error)
 }
 
 // NewSessionServiceClient constructs a client for the icebath.sessions.v1.SessionService service.
@@ -427,7 +496,7 @@ type SessionServiceHandler interface {
 	Create(context.Context, *v1.CreateRequest) (*v1.CreateResponse, error)
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
 	Get(context.Context, *v1.GetRequest) (*v1.GetResponse, error)
-	// Session of a profile an id, the start of one or a title names
+	// Finds the session in a profile that an id, the start of an id or a title identifies
 	Resolve(context.Context, *v1.ResolveRequest) (*v1.ResolveResponse, error)
 	Rename(context.Context, *v1.RenameRequest) (*v1.RenameResponse, error)
 	Delete(context.Context, *v1.DeleteRequest) (*v1.DeleteResponse, error)
@@ -435,22 +504,34 @@ type SessionServiceHandler interface {
 	Mark(context.Context, *v1.MarkRequest) (*v1.MarkResponse, error)
 	// Copies a session into a new one that goes its own way from there
 	Branch(context.Context, *v1.BranchRequest) (*v1.BranchResponse, error)
-	// Messages of past sessions that match words
+	// Finds messages in past sessions that match words
 	Search(context.Context, *v1.SearchRequest) (*v1.SearchResponse, error)
 	// Messages the user sent in a session, newest first, for picking one to rewind to
 	Prompts(context.Context, *v1.PromptsRequest) (*v1.PromptsResponse, error)
+	// One page of a session's messages in the order a person reads them: the messages sent to the model, the messages shown to a person or
+	// every stored message, of the session alone or of its whole compression lineage
+	Page(context.Context, *v1.PageRequest) (*v1.PageResponse, error)
+	// One shown message of a session with its whole content, such as a tool result that a page cut to its preview
+	Expand(context.Context, *v1.ExpandRequest) (*v1.ExpandResponse, error)
+	// The prompts a person sent in a session and the sessions it continues, oldest first, a page at a time
+	Timeline(context.Context, *v1.TimelineRequest) (*v1.TimelineResponse, error)
+	// The page of shown messages that starts at one prompt of the timeline
+	Jump(context.Context, *v1.JumpRequest) (*v1.JumpResponse, error)
+	// A stored session's shown messages with the compaction handoffs among them, read without running the session: polled forward from a
+	// cursor, or paged back from the newest message
+	Stored(context.Context, *v1.StoredRequest) (*v1.StoredResponse, error)
 	// Sessions with their messages, for writing them out
 	Export(context.Context, *v1.ExportRequest) (*v1.ExportResponse, error)
 	Import(context.Context, *v1.ImportRequest) (*v1.ImportResponse, error)
 	// Save writes a profile's sessions to files in a format, or sends a session trace to Hugging Face, reporting each step line by line.
 	Save(context.Context, *v1.SaveRequest, SessionServiceSaveServerStream) error
-	// Brings back into a profile the sessions of a JSONL export that the store does not hold yet, telling how far it got
+	// Brings back into a profile the sessions from a JSONL export that the store does not have yet, and reports how far it got
 	Restore(context.Context, *v1.RestoreRequest, SessionServiceRestoreServerStream) error
-	// Other coding agents of the server's computer whose conversations icebath imports
+	// Lists the other coding agents on the server's computer with conversations that icebath imports
 	Importers(context.Context, *v1.ImportersRequest) (*v1.ImportersResponse, error)
-	// Conversations of one of those agents on the server's computer, newest first
+	// Lists the conversations from one of those agents on the server's computer, newest first
 	Importable(context.Context, *v1.ImportableRequest) (*v1.ImportableResponse, error)
-	// Imports the conversation in a session file of another agent on the server's computer, unless the profile imported it before
+	// Imports the conversation in another agent's session file on the server's computer, unless the profile imported it before
 	Adopt(context.Context, *v1.AdoptRequest) (*v1.AdoptResponse, error)
 	// Deletes the sessions a filter matches, or lists them on a dry run
 	Prune(context.Context, *v1.PruneRequest) (*v1.PruneResponse, error)
@@ -463,16 +544,19 @@ type SessionServiceHandler interface {
 	RefreshPrompts(context.Context, *v1.RefreshPromptsRequest) (*v1.RefreshPromptsResponse, error)
 	// Finds, and clears with apply, stored system prompts built with fewer tools than the session has
 	RepairPrompts(context.Context, *v1.RepairPromptsRequest) (*v1.RepairPromptsResponse, error)
-	// Turns of a session lost when the server stopped mid-turn
+	// Lists the turns a session lost when the server stopped mid-turn
 	Lost(context.Context, *v1.LostRequest) (*v1.LostResponse, error)
 	// Acknowledges lost turns so the session runs again
 	Discard(context.Context, *v1.DiscardRequest) (*v1.DiscardResponse, error)
-	// Tells the watcher each time sessions are made, changed or deleted
+	// Tells the watcher whenever sessions are made, changed or deleted
 	Watch(context.Context, *v1.WatchRequest, SessionServiceWatchServerStream) error
 	// What icebath has to tell you once, such as a session database it set aside
 	Notices(context.Context, *v1.NoticesRequest) (*v1.NoticesResponse, error)
-	// What the sessions of a profile started over the last days came to: their use, their models, tools and folders, and when they ran
+	// Sums up the sessions a profile started over the last days: their use, their models, tools and folders, and when they ran
 	Insights(context.Context, *v1.InsightsRequest) (*v1.InsightsResponse, error)
+	// What the sessions of a profile used since a moment, as the rows the usage dashboard reads: by day, by model, in total, by model and
+	// provider from the sessions and from their model calls, and by helper task
+	Analytics(context.Context, *v1.AnalyticsRequest) (*v1.AnalyticsResponse, error)
 }
 
 // RegisterSessionServiceHandler registers svc as the icebath.sessions.v1.SessionService
@@ -490,6 +574,11 @@ func RegisterSessionServiceHandler(server *connect.Server, svc SessionServiceHan
 		connect.Method{Spec: sessionServiceBranchSpec(), Handler: adapter.branch},
 		connect.Method{Spec: sessionServiceSearchSpec(), Handler: adapter.search},
 		connect.Method{Spec: sessionServicePromptsSpec(), Handler: adapter.prompts},
+		connect.Method{Spec: sessionServicePageSpec(), Handler: adapter.page},
+		connect.Method{Spec: sessionServiceExpandSpec(), Handler: adapter.expand},
+		connect.Method{Spec: sessionServiceTimelineSpec(), Handler: adapter.timeline},
+		connect.Method{Spec: sessionServiceJumpSpec(), Handler: adapter.jump},
+		connect.Method{Spec: sessionServiceStoredSpec(), Handler: adapter.stored},
 		connect.Method{Spec: sessionServiceExportSpec(), Handler: adapter.export},
 		connect.Method{Spec: sessionServiceImportSpec(), Handler: adapter._import},
 		connect.Method{Spec: sessionServiceSaveSpec(), Handler: adapter.save},
@@ -508,6 +597,7 @@ func RegisterSessionServiceHandler(server *connect.Server, svc SessionServiceHan
 		connect.Method{Spec: sessionServiceWatchSpec(), Handler: adapter.watch},
 		connect.Method{Spec: sessionServiceNoticesSpec(), Handler: adapter.notices},
 		connect.Method{Spec: sessionServiceInsightsSpec(), Handler: adapter.insights},
+		connect.Method{Spec: sessionServiceAnalyticsSpec(), Handler: adapter.analytics},
 	)
 }
 
@@ -614,6 +704,26 @@ func (UnimplementedSessionServiceHandler) Prompts(context.Context, *v1.PromptsRe
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.sessions.v1.SessionService.Prompts is not implemented")
 }
 
+func (UnimplementedSessionServiceHandler) Page(context.Context, *v1.PageRequest) (*v1.PageResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.sessions.v1.SessionService.Page is not implemented")
+}
+
+func (UnimplementedSessionServiceHandler) Expand(context.Context, *v1.ExpandRequest) (*v1.ExpandResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.sessions.v1.SessionService.Expand is not implemented")
+}
+
+func (UnimplementedSessionServiceHandler) Timeline(context.Context, *v1.TimelineRequest) (*v1.TimelineResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.sessions.v1.SessionService.Timeline is not implemented")
+}
+
+func (UnimplementedSessionServiceHandler) Jump(context.Context, *v1.JumpRequest) (*v1.JumpResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.sessions.v1.SessionService.Jump is not implemented")
+}
+
+func (UnimplementedSessionServiceHandler) Stored(context.Context, *v1.StoredRequest) (*v1.StoredResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.sessions.v1.SessionService.Stored is not implemented")
+}
+
 func (UnimplementedSessionServiceHandler) Export(context.Context, *v1.ExportRequest) (*v1.ExportResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.sessions.v1.SessionService.Export is not implemented")
 }
@@ -684,6 +794,10 @@ func (UnimplementedSessionServiceHandler) Notices(context.Context, *v1.NoticesRe
 
 func (UnimplementedSessionServiceHandler) Insights(context.Context, *v1.InsightsRequest) (*v1.InsightsResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.sessions.v1.SessionService.Insights is not implemented")
+}
+
+func (UnimplementedSessionServiceHandler) Analytics(context.Context, *v1.AnalyticsRequest) (*v1.AnalyticsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.sessions.v1.SessionService.Analytics is not implemented")
 }
 
 type sessionServiceClient struct {
@@ -765,6 +879,46 @@ func (c *sessionServiceClient) Search(ctx context.Context, req *v1.SearchRequest
 func (c *sessionServiceClient) Prompts(ctx context.Context, req *v1.PromptsRequest) (*v1.PromptsResponse, error) {
 	var res v1.PromptsResponse
 	if err := c.client.CallUnary(ctx, sessionServicePromptsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *sessionServiceClient) Page(ctx context.Context, req *v1.PageRequest) (*v1.PageResponse, error) {
+	var res v1.PageResponse
+	if err := c.client.CallUnary(ctx, sessionServicePageSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *sessionServiceClient) Expand(ctx context.Context, req *v1.ExpandRequest) (*v1.ExpandResponse, error) {
+	var res v1.ExpandResponse
+	if err := c.client.CallUnary(ctx, sessionServiceExpandSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *sessionServiceClient) Timeline(ctx context.Context, req *v1.TimelineRequest) (*v1.TimelineResponse, error) {
+	var res v1.TimelineResponse
+	if err := c.client.CallUnary(ctx, sessionServiceTimelineSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *sessionServiceClient) Jump(ctx context.Context, req *v1.JumpRequest) (*v1.JumpResponse, error) {
+	var res v1.JumpResponse
+	if err := c.client.CallUnary(ctx, sessionServiceJumpSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *sessionServiceClient) Stored(ctx context.Context, req *v1.StoredRequest) (*v1.StoredResponse, error) {
+	var res v1.StoredResponse
+	if err := c.client.CallUnary(ctx, sessionServiceStoredSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -914,6 +1068,14 @@ func (c *sessionServiceClient) Insights(ctx context.Context, req *v1.InsightsReq
 	return &res, nil
 }
 
+func (c *sessionServiceClient) Analytics(ctx context.Context, req *v1.AnalyticsRequest) (*v1.AnalyticsResponse, error) {
+	var res v1.AnalyticsResponse
+	if err := c.client.CallUnary(ctx, sessionServiceAnalyticsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
 type sessionServiceHandler struct{ svc SessionServiceHandler }
 
 func (h sessionServiceHandler) create(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
@@ -1030,6 +1192,66 @@ func (h sessionServiceHandler) prompts(ctx context.Context, _ connect.Spec, stre
 		return err
 	}
 	res, err := h.svc.Prompts(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h sessionServiceHandler) page(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.PageRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Page(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h sessionServiceHandler) expand(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ExpandRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Expand(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h sessionServiceHandler) timeline(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.TimelineRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Timeline(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h sessionServiceHandler) jump(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.JumpRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Jump(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h sessionServiceHandler) stored(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.StoredRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Stored(ctx, &req)
 	if err != nil {
 		return err
 	}
@@ -1230,6 +1452,18 @@ func (h sessionServiceHandler) insights(ctx context.Context, _ connect.Spec, str
 		return err
 	}
 	res, err := h.svc.Insights(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h sessionServiceHandler) analytics(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.AnalyticsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Analytics(ctx, &req)
 	if err != nil {
 		return err
 	}

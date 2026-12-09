@@ -17,13 +17,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Headings of the page besides the features of the programs
+// upkeepGroup and optionsGroup are the page headings besides the program feature headings
 const (
 	upkeepGroup  = "Upkeep"
 	optionsGroup = "Options"
 )
 
-// Row of the page: a program, a job over every program, an option or the row of the advanced options
+// row is one page row: a program, a job over every program, an option or the advanced options row
 type row struct {
 	program  *packagesv1.Program
 	job      *job
@@ -31,7 +31,7 @@ type row struct {
 	advanced bool
 }
 
-// Heading the row is listed under: the feature of its program, otherwise upkeep or the options
+// group returns the heading for the row: the program feature for a program, Upkeep for a job, and Options otherwise
 func (r row) group() string {
 	switch {
 	case r.program != nil:
@@ -48,7 +48,7 @@ type job struct {
 	run                func(l *cards.List) tea.Cmd
 }
 
-// Shows the page, then reads the programs and the options. An argument opens the page of that program
+// open shows the page, then reads the programs and the options. A non-empty argument then opens the page for that program
 func (p *page) open(argument string) tea.Cmd {
 	t := p.kit.Env.Theme
 	p.list = cards.NewList(p.kit.Env, cards.ListSpec{
@@ -123,8 +123,8 @@ func (p *page) open(argument string) tea.Cmd {
 	return tea.Batch(cmd, p.load(true, then))
 }
 
-// Cells of rows as made now, or those made before when the rows are the same and their cells read the same: the very slice handed back
-// again tells a list that nothing it shows changed, so it sifts, measures and asks for the panes of its rows nothing again
+// same returns the earlier cell slice when the rows and their cells are unchanged, and the new cells otherwise. Returning the same slice
+// tells a list that its content did not change, so the list skips filtering, measuring and pane requests for its rows.
 func same[R comparable](rows, before []R, cells, was [][]string) [][]string {
 	if was != nil && slices.Equal(rows, before) && slices.EqualFunc(cells, was, func(a, b []string) bool { return slices.Equal(a, b) }) {
 		return was
@@ -132,7 +132,7 @@ func same[R comparable](rows, before []R, cells, was [][]string) [][]string {
 	return cells
 }
 
-// Opens the page of the program the argument names, saying so when there is none of that name
+// opened opens the page for the named program, or shows an error when no program has that name
 func (p *page) opened(name string) tea.Cmd {
 	if p.program(name) == nil {
 		return p.hub.Fail("There is no program " + name + ".")
@@ -183,7 +183,7 @@ func (p *page) cells(r row) []string {
 	return cells
 }
 
-// Whether a program stands installed, at its pin or not, broken or not
+// installed reports whether a program is installed, at its pinned version or not, and broken or not
 func installed(program *packagesv1.Program) bool {
 	switch program.GetState() {
 	case packagesv1.State_STATE_CURRENT, packagesv1.State_STATE_OUTDATED, packagesv1.State_STATE_BROKEN:
@@ -192,7 +192,7 @@ func installed(program *packagesv1.Program) bool {
 	return false
 }
 
-// How a program stands cleanly without version clutter.
+// state returns the program state as a short word, without version details.
 func state(program *packagesv1.Program, t theme.Theme) string {
 	switch program.GetState() {
 	case packagesv1.State_STATE_UNSUPPORTED:
@@ -213,7 +213,8 @@ func state(program *packagesv1.Program, t theme.Theme) string {
 	return render.Dim("Available", t)
 }
 
-// Lines about a program: short status or warning only when actionable; row already shows the summary.
+// detail returns the detail lines for a program: a short status or warning only when the user can act on it. The row already shows the
+// summary.
 func detail(program *packagesv1.Program, t theme.Theme) []string {
 	switch program.GetState() {
 	case packagesv1.State_STATE_UNSUPPORTED:
@@ -221,9 +222,9 @@ func detail(program *packagesv1.Program, t theme.Theme) []string {
 			return []string{render.Dim(why, t)}
 		}
 	case packagesv1.State_STATE_BROKEN:
-		return []string{"Broken installation; run Check to repair."}
+		return []string{"Broken installation. Run Check to repair."}
 	case packagesv1.State_STATE_OUTDATED:
-		return []string{"Older than expected; run Install to update."}
+		return []string{"Older than expected. Run Install to update."}
 	case packagesv1.State_STATE_CURRENT:
 		if program.GetRemoved() && program.GetShared() {
 			return []string{render.Dim("Removed here, kept for other profiles.", t)}
@@ -239,7 +240,7 @@ func detail(program *packagesv1.Program, t theme.Theme) []string {
 		case program.GetRemoved():
 			return []string{"Removed from this profile."}
 		case !program.GetOptional():
-			return []string{"Required; run Install."}
+			return []string{"Required. Run Install."}
 		}
 	}
 	return nil
@@ -254,7 +255,7 @@ func programFacts(program *packagesv1.Program) []render.Fact {
 	return []render.Fact{{Label: "Needed by", Value: needed}}
 }
 
-// Lines under the rows about the row in hand
+// detail returns the detail lines under the list for the selected row
 func (p *page) detail(r row) []string {
 	switch {
 	case r.program != nil:

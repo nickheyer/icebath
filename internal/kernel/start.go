@@ -12,13 +12,14 @@ import (
 	"connectrpc.com/connect/v2"
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/app"
+	appconfig "github.com/nickheyer/icebath/v2/internal/app/config"
 	"github.com/nickheyer/icebath/v2/internal/cli"
 	"github.com/nickheyer/icebath/v2/internal/client"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/install"
 	"github.com/nickheyer/icebath/v2/internal/languages"
 	languagesconfig "github.com/nickheyer/icebath/v2/internal/languages/config"
+	"github.com/nickheyer/icebath/v2/internal/launch"
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/running"
 	serverserver "github.com/nickheyer/icebath/v2/internal/server/server"
@@ -26,6 +27,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/state"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1/agentv1connect"
@@ -34,8 +36,6 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/lang"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/tui"
-	uilang "github.com/nickheyer/icebath/v2/pkg/ui/lang"
 )
 
 const (
@@ -45,10 +45,18 @@ const (
 	letGoPoll     = 100 * time.Millisecond
 )
 
-// Start runs icebath in server, TUI window, or CLI command mode according to opts and releases resources on exit.
-func (p *Program) Start(opts RunOptions) (err error) {
+// errServerArgs refuses a server start with arguments. main.go runs icebath server ahead of the command line, so the command line's
+// server command runs only when a launch flag came before server, and that start gets the same refusal. Every process that serves then
+// goes through the serving branch of Start, under the startup watchdog that main.go armed for it
+var errServerArgs = errors.New("icebath server takes no arguments.\nUsage: icebath server")
+
+// Start runs icebath as a server, as a frontend's window, or as a command according to opts, and releases resources on exit. The frontend
+// is the program a user works in. A nil frontend serves and runs commands, and a launch that wants a window fails with a sentence that
+// says this build has no terminal app.
+func (p *Program) Start(opts RunOptions, front Frontend) (err error) {
 	ctx := p.ctx
 	args, dir, serving, boot, picked, by := opts.Args, opts.Dir, opts.Serving, opts.Boot, opts.Picked, opts.PickedBy
+	p.front = front
 
 	kill := func() {
 		p.tm.KillForeground(true)
@@ -62,6 +70,9 @@ func (p *Program) Start(opts RunOptions) (err error) {
 	var here *install.Presence
 	var recheck context.CancelFunc
 	defer func() {
+		// A start that ends before it serves leaves its cleanup to the exit watchdog, so the startup watchdog never ends a stopping process
+		// with the restart code
+		launch.StartupOf(ctx).Disarm()
 		if recheck != nil {
 			recheck()
 		}
@@ -79,7 +90,8 @@ func (p *Program) Start(opts RunOptions) (err error) {
 	}
 
 	completing := cli.Completing(args)
-	router := &WarningRouter{serving: serving, app: p.App, notices: p.Server.Notices, mask: p.lg.Masked}
+	router := &WarningRouter{serving: serving, notices: p.Server.Notices, mask: p.lg.Masked}
+	p.router = router
 	p.Config.Telling(func(text string) { router.Tell("", text) })
 	p.pr.Telling(router.Tell)
 	if !completing {
@@ -104,18 +116,24 @@ func (p *Program) Start(opts RunOptions) (err error) {
 		p.pr.Running(p.self)
 		p.tm.Running(p.self)
 		p.s.Running(p.self)
+		// The startup watchdog writes its exit code and reason into this process's record before it ends a stalled server start
+		launch.StartupOf(ctx).Recording(p.self.Exiting)
 	}
 
 	if err := p.pr.Load(picked, by, os.Stderr); err != nil {
 		return err
+	}
+	if serving {
+		// The startup watchdog settings apply once the settings load, and a variable in the environment wins over its setting
+		launch.StartupOf(ctx).Configure(p.Config)
 	}
 	if err := p.self.Update(func(procRec *running.Process) { procRec.Start = p.Config.Profile() }); err != nil {
 		log.Warn().Err(err).Msg("The profile this process started on could not be written into its record")
 	}
 
 	p.Server.Limit()
-	defer p.App.Console()()
-	p.st.Waiting(p.App.StartupWait)
+	defer p.console()()
+	p.st.Waiting(func() time.Duration { return p.Config.GetDuration(appconfig.StartupWait) })
 	p.lg.Open()
 	p.di.Start()
 
@@ -165,14 +183,37 @@ func (p *Program) Start(opts RunOptions) (err error) {
 
 	if serving {
 		if len(args) > 1 {
-			return errors.New("icebath server takes no arguments.\nUsage: icebath server")
+			return errServerArgs
 		}
 		defer sessionscli.Told(context.WithoutCancel(ctx), client.InProcess(p.Server.Services, nil), os.Stderr)
 		p.fr.Unattended(ctx)
+		// A server that restarts in a tight loop waits a backoff before it serves, and the startup watchdog counts the wait as progress
+		p.ln.Storm(ctx)
 		return serve(ctx)
 	}
 
-	return p.runWindowOrCommand(ctx, args, by, opts.Yolo, here, router, serve, &recheck)
+	return p.runWindowOrCommand(ctx, args, by, opts.Yolo, here, router, &recheck)
+}
+
+// getenv reads an environment variable for work this terminal does itself. On this terminal's own server it reads the profile's value,
+// where an empty profile means the window's profile. On another computer's server it reads this computer's value
+func (p *Program) getenv(profileName, name string) string {
+	if p.st.Running() != "" {
+		return p.Config.Computer(name)
+	}
+	return p.Config.EnvOf(cmp.Or(profileName, p.window.Profile()), name)
+}
+
+// used reads the value in use for a setting on the window's profile, as YAML. A key without a value reads as null
+func used(ctx context.Context, settings configv1connect.ConfigServiceClient, key string) (string, error) {
+	response, err := settings.Value(ctx, &configv1.ValueRequest{Key: key, Raw: true})
+	if err != nil {
+		return "", fmt.Errorf("the setting %s could not be read: %w", key, err)
+	}
+	if !response.GetFound() {
+		return "null", nil
+	}
+	return response.GetJson(), nil
 }
 
 func (p *Program) runWindowOrCommand(
@@ -182,14 +223,15 @@ func (p *Program) runWindowOrCommand(
 	yolo bool,
 	here *install.Presence,
 	router *WarningRouter,
-	serve func(context.Context) error,
 	recheck *context.CancelFunc,
 ) error {
 	cfg := p.Config
 	window := client.NewWindow(cfg.Profile())
 	window.Yolo(yolo)
 	window.Pings(serverserver.Ping)
-	p.App.Window(window)
+	// Requests wait for the time the setting gives even when no frontend asks the user about a late answer
+	window.Waits(func() time.Duration { return cfg.GetDuration(appconfig.RequestWait) }, nil)
+	p.window = window
 
 	var spoken *lang.Language
 	speak := func(ctx context.Context, conn *connect.Client) {
@@ -198,7 +240,7 @@ func (p *Program) runWindowOrCommand(
 			local = cfg.In(window.Profile())
 		}
 		var named string
-		if value, err := app.Used(ctx, configv1connect.NewConfigServiceClient(conn), languagesconfig.Use, ""); err == nil {
+		if value, err := used(ctx, configv1connect.NewConfigServiceClient(conn), languagesconfig.Use); err == nil {
 			json.Unmarshal([]byte(value), &named)
 		}
 		id, ok := p.lh.Resolve(local, named)
@@ -210,7 +252,9 @@ func (p *Program) runWindowOrCommand(
 		}
 		spoken = p.lh.Language(local, id)
 		window.Speak(spoken.ID())
-		uilang.Use(spoken)
+		if speaker, ok := p.front.(Speaker); ok {
+			speaker.Speak(spoken)
+		}
 	}
 
 	letGo := func(ctx context.Context) bool {
@@ -291,32 +335,46 @@ func (p *Program) runWindowOrCommand(
 		return ""
 	}
 
-	p.App.Refusing(func(profileName, backend, then string) string {
-		if p.st.Running() != "" {
-			return ""
-		}
-		if backend == "" {
-			if saved, err := p.st.Backend(profileName); err == nil {
-				backend = saved
+	seat := &Terminal{
+		window: window,
+		getenv: p.getenv,
+		refuses: func(profileName, backend, then string) string {
+			if p.st.Running() != "" {
+				return ""
 			}
-		}
-		if backend == "" {
-			return ""
-		}
-		why := underWay(ctx, then)
-		if why == "" || p.st.Reach(ctx, profileName, backend) != nil {
-			return ""
-		}
-		return why
-	})
+			if backend == "" {
+				if saved, err := p.st.Backend(profileName); err == nil {
+					backend = saved
+				}
+			}
+			if backend == "" {
+				return ""
+			}
+			why := underWay(ctx, then)
+			if why == "" || p.st.Reach(ctx, profileName, backend) != nil {
+				return ""
+			}
+			return why
+		},
+		connects: func(name string) bool {
+			if p.st.Running() != "" {
+				return false
+			}
+			backend, err := p.st.Backend(name)
+			return err == nil && (backend != "" || p.st.Unreached() != "")
+		},
+	}
+	if seated, ok := p.front.(Seated); ok {
+		seated.Seat(seat)
+	}
 
-	move := func(name, backend string) func(shown []tui.Shown) error {
-		return func(shown []tui.Shown) error {
+	move := func(name, backend string) func(open []Open) error {
+		return func(open []Open) error {
 			if why := underWay(ctx, "move"); why != "" {
 				return errors.New(why)
 			}
 			byProfile := map[string][]string{}
-			for _, s := range shown {
+			for _, s := range open {
 				byProfile[s.Profile] = append(byProfile[s.Profile], s.ID)
 			}
 			remote := sessionsv1connect.NewSessionServiceClient(client.Remote(backend, window, cfg.In(name).Getenv))
@@ -334,7 +392,7 @@ func (p *Program) runWindowOrCommand(
 					return wrapBackendError(err, backend)
 				}
 			}
-			p.App.Reconnect(name)
+			p.move(name)
 			return nil
 		}
 	}
@@ -344,7 +402,7 @@ func (p *Program) runWindowOrCommand(
 			(*recheck)()
 			*recheck = nil
 		}
-		p.App.FellBack("", nil)
+		p.reached(func(reach *Reach) { reach.Fell, reach.Answers, reach.Move = "", false, nil })
 		backend, err := p.st.Backend(name)
 		if err != nil {
 			return nil, "", err
@@ -382,17 +440,20 @@ func (p *Program) runWindowOrCommand(
 			}
 		}
 		p.st.Connected(name, on, cmp.Or(unreached, held))
-		p.App.Server(on, name)
+		p.reached(func(reach *Reach) { reach.Profile, reach.Server = name, on })
 		here.SetProfile(name)
 		proc.Retitle(proc.Title{Profile: window.Profile()})
 		p.rn.Schedules(backend == "")
 		speak(ctx, conn)
 		if held != "" {
-			p.App.FellBack(state.Address(backend), move(name, backend))
-			p.App.Answers()
+			p.reached(func(reach *Reach) {
+				reach.Fell, reach.Answers, reach.Move = state.Address(backend), true, move(name, backend)
+			})
 		}
 		if unreached != "" {
-			p.App.FellBack(state.Address(backend), move(name, backend))
+			p.reached(func(reach *Reach) {
+				reach.Fell, reach.Answers, reach.Move = state.Address(backend), false, move(name, backend)
+			})
 			var watch context.Context
 			watch, *recheck = context.WithCancel(ctx)
 			go func() {
@@ -408,7 +469,7 @@ func (p *Program) runWindowOrCommand(
 					answered := p.st.Reach(asked, name, backend) == nil
 					done()
 					if answered && watch.Err() == nil {
-						p.App.Answers()
+						p.reached(func(reach *Reach) { reach.Answers = reach.Fell != "" })
 						return
 					}
 				}
@@ -427,16 +488,9 @@ func (p *Program) runWindowOrCommand(
 		return conn, "", nil
 	}
 
-	p.App.Connecting(func(name string) bool {
-		if p.st.Running() != "" {
-			return false
-		}
-		backend, err := p.st.Backend(name)
-		return err == nil && (backend != "" || p.st.Unreached() != "")
-	})
 	p.st.OnChange(func(name string) {
 		if name == p.st.Profile() {
-			p.App.Reconnect(name)
+			p.move(name)
 		}
 	})
 
@@ -446,7 +500,8 @@ func (p *Program) runWindowOrCommand(
 		return err
 	}
 	p.joinedMsg = said
-	if launched, err := sessionscli.Launch(ctx, conn, cfg.Dir(), args, p.launchSession); launched {
+	// Launch registrants word their failures in the user's language
+	if launched, err := sessionscli.Launch(lang.With(ctx, spoken), conn, cfg.Dir(), args, p.launchSession); launched {
 		if err != nil && p.st.Unreached() != "" {
 			msg := err.Error()
 			if failure, ok := errors.AsType[*connect.Error](err); ok {
@@ -468,13 +523,15 @@ func (p *Program) runWindowOrCommand(
 		}
 		conn = client.Remote(backend, window, cfg.Getenv)
 		p.st.Connected(cfg.Profile(), backend, "")
-		p.App.Server(backend, cfg.Profile())
+		p.reached(func(reach *Reach) { reach.Profile, reach.Server = cfg.Profile(), backend })
 	}
 	if backend == "" {
 		p.sc.Serve(p.Server.Notices)
 	}
 	p.c.Launch(p.ln.Flags(), p.launchGiven)
-	p.c.Serve(serve)
+	// The command line lists icebath server for its help. Its server command runs only after a launch flag that came before server, and
+	// it refuses that start
+	p.c.Serve(func(context.Context) error { return errServerArgs })
 
 	command := lang.With(client.WithWindow(ctx, window), spoken)
 	if backend == "" {
@@ -485,11 +542,20 @@ func (p *Program) runWindowOrCommand(
 	return wrapBackendError(err, backend)
 }
 
+// launchSession runs the frontend's window on the connection, inside the work that launch registrants do around it. A move to another
+// profile's server connects again and runs the frontend once more. A run with no frontend fails with a sentence about the missing
+// terminal app
 func (p *Program) launchSession(ctx context.Context, conn *connect.Client) error {
+	if p.front == nil {
+		p.router.SwitchToCommand()
+		return errors.New("This build of icebath has no terminal app, so it can't open a window. Run a command such as icebath chat, or " +
+			"use a build with the terminal app.")
+	}
 	if err := p.self.Update(func(procRec *running.Process) { procRec.Purpose = running.AsWindow }); err != nil {
 		log.Warn().Err(err).Msg("This terminal could not say in its record that it runs a window")
 	}
-	p.App.Say(p.joinedMsg)
+	p.router.Window(p.say)
+	p.say(p.joinedMsg)
 	defer p.lg.Alone()()
 	return p.ln.Around(ctx, conn, p.launchGiven, func(ctx context.Context) error {
 		for {
@@ -499,8 +565,8 @@ func (p *Program) launchSession(ctx context.Context, conn *connect.Client) error
 				p.storing.Store(true)
 				p.pr.Worked()
 			}
-			err := p.App.Run(ctx, conn)
-			again, ok := errors.AsType[*app.Reconnect](err)
+			err := p.run(ctx, conn)
+			again, ok := errors.AsType[*Rejoin](err)
 			if !ok {
 				return err
 			}
@@ -508,7 +574,7 @@ func (p *Program) launchSession(ctx context.Context, conn *connect.Client) error
 			if conn, said, err = p.joinFn(ctx, again.Profile, true); err != nil {
 				return err
 			}
-			p.App.Say(said)
+			p.say(said)
 		}
 	})
 }

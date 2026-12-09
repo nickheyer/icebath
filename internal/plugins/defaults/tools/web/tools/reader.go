@@ -17,7 +17,7 @@ func (r *registrant) Fetch(ctx context.Context, cfg *config.Config, session stri
 	for i, url := range urls {
 		items[i] = url
 	}
-	asked, blocked := validate(items)
+	asked, blocked := validate(cfg, items)
 	if blocked {
 		return nil, errors.New("The address appears to contain an API key or a token, and secrets are never sent in an address.")
 	}

@@ -19,7 +19,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Headings of the rows of the page of a room
+// Group headings for rows on a room page
 const (
 	groupWaiting = "Waiting on you"
 	groupRoom    = "Room"
@@ -29,24 +29,24 @@ const (
 	groupFiles   = "Files"
 )
 
-// Standings of replies in the order the page counts them, each with its words
+// Reply states in the order the page counts them, each with the words shown for it
 var standings = []struct{ status, words string }{{queued, "waiting to answer"}, {running, "answering"}, {stopping, "being stopped"},
 	{indeterminate, "not known"}, {deferred, "put off"}, {settled, "answered"}, {failed, "failed"}, {cancelled, "stopped"}}
 
-// The page of a room over its window: what waits on the user, what can be done with the room, what each member does now, the members
-// and the files of the log read so far. It shows the room as its window read it last, and again with each read
+// Room page shown over the room window: pending items, room actions, current member work, the members and the files in the log read
+// so far. It shows the room from the last window read, and again after each read
 type sheet struct {
 	r    *room
 	hub  *cards.Hub
 	list *cards.List
-	// Rows of the page as last made, their cells as the list holds them, and the look they were made in
+	// Page rows from the last build, their cells in the form the list keeps, and the theme used for that build
 	entries []entry
 	rows    [][]string
 	look    theme.ID
 }
 
-// One row of the page under its heading: what it stands for, which keeps the cursor on it as the page is made again, its cells, the lines
-// under the list about it, the word of its button and what enter does on it, nothing for nil, and the further answers it takes
+// One page row under its heading: the key for the item it shows, which keeps the cursor on the row when the page is rebuilt, its cells,
+// the detail lines below the list, the label for its enter button, what enter does, nil for nothing, and the extra answers it takes
 type entry struct {
 	key     string
 	group   string
@@ -57,15 +57,15 @@ type entry struct {
 	answers []answer
 }
 
-// An answer a row of the page takes besides enter: its action, the word of its button and what it does
+// An extra answer a page row takes besides enter: its action, its button label and what it does
 type answer struct {
 	action string
 	label  string
 	do     func() tea.Cmd
 }
 
-// Opens the page of the room over its window with the cursor on the first row whose key starts with at, the first row for none, then asks
-// along its bottom what ask asks, when given
+// Opens the room page over its window, placing the cursor on the first row with a key that starts with the at prefix, otherwise on the
+// first row, then runs ask along the page bottom when ask is given
 func (r *room) page(at string, ask func(s *sheet) tea.Cmd) tea.Cmd {
 	kit := r.d.kit
 	t := kit.Env.Theme
@@ -79,7 +79,7 @@ func (r *room) page(at string, ask func(s *sheet) tea.Cmd) tea.Cmd {
 		Primary: "hub.use",
 		Intro:   s.intro,
 		Columns: []render.Column{{}, {Flex: 1}, {}},
-		// The rows made as the room was read, handed back as the very rows until a read or the look changes them
+		// Returns the rows built at the last read. The slice stays the same until a read or a theme change rebuilds it
 		Rows: func() [][]string {
 			if s.look != kit.Env.Theme.ID() {
 				s.remake()
@@ -144,7 +144,7 @@ func (r *room) page(at string, ask func(s *sheet) tea.Cmd) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// Row i of the page, nil for none
+// Page row i, nil when i is out of range
 func (s *sheet) at(i int) *entry {
 	if i < 0 || i >= len(s.entries) {
 		return nil
@@ -152,7 +152,7 @@ func (s *sheet) at(i int) *entry {
 	return &s.entries[i]
 }
 
-// Action of a row's further answer on the row in hand, nothing on a row that takes no such answer
+// Handler for an extra answer action: runs it on the selected row, and does nothing on a row without that answer
 func (s *sheet) answering(action string) func(*cards.List, int) tea.Cmd {
 	return func(_ *cards.List, i int) tea.Cmd {
 		e := s.at(i)
@@ -168,7 +168,7 @@ func (s *sheet) answering(action string) func(*cards.List, int) tea.Cmd {
 	}
 }
 
-// Shows the room as its window read it last, its name in the title and the cursor kept on the row it was on
+// Shows the room from the last window read, with its name in the title and the cursor kept on the same row
 func (s *sheet) show() {
 	held := ""
 	if e := s.at(s.list.Index()); e != nil {
@@ -182,8 +182,8 @@ func (s *sheet) show() {
 	}
 }
 
-// Makes the rows of the page again from the room as its window read it last, in the look of now. Rows that read as before stay the very
-// rows the list holds, so a read that changed nothing of them makes the list neither measure nor paint again
+// Rebuilds the page rows from the last window read, in the current theme. When the theme and every row are unchanged, the list keeps the
+// same row slice, so it neither measures nor paints again
 func (s *sheet) remake() {
 	look := s.r.d.kit.Env.Theme.ID()
 	entries := s.made()
@@ -196,7 +196,7 @@ func (s *sheet) remake() {
 	s.entries, s.look = entries, look
 }
 
-// Whether two rows of the page read the same: what they stand for, their heading, cells, lines under the list and buttons
+// Whether two page rows look the same: their keys, headings, cells, detail lines and buttons
 func alike(a, b entry) bool {
 	return a.key == b.key && a.group == b.group && a.verb == b.verb && (a.use == nil) == (b.use == nil) && slices.Equal(a.cells, b.cells) &&
 		slices.Equal(a.detail, b.detail) && slices.EqualFunc(a.answers, b.answers, func(x, y answer) bool {
@@ -208,7 +208,7 @@ func alike(a, b entry) bool {
 func (s *sheet) intro() []string {
 	r := s.r
 	t := r.d.kit.Env.Theme
-	return []string{render.Heading(r.Title(), t) + apart + render.Dim(r.id, t)}
+	return []string{render.Heading(r.Title(), t) + apart + render.Dim(plain(r.id), t)}
 }
 
 // status returns the page's trailer: the room's work status and its reply count for each status, so their changes move no row.
@@ -227,7 +227,7 @@ func (s *sheet) status() string {
 	return strings.Join(parts, " · ")
 }
 
-// Buttons for the row in hand, then those of the room while it takes them
+// Buttons for the selected row, then the room buttons while the room is live
 func (s *sheet) hints(i int) []wm.Hint {
 	var hints []wm.Hint
 	if e := s.at(i); e != nil {
@@ -249,8 +249,7 @@ func (s *sheet) hints(i int) []wm.Hint {
 		wm.Hint{Action: "hub.remove", Label: "disband"})
 }
 
-// Rows of the page: what waits on the user, what can be done with the room, what the members do now, the members and the files of the
-// log
+// Builds the page rows: pending items, room actions, current member work, the members and the log files
 func (s *sheet) made() []entry {
 	r := s.r
 	t := r.d.kit.Env.Theme
@@ -318,25 +317,27 @@ func (s *sheet) approval(ask *roomsv1.Approval) entry {
 	what := asked(who, ask)
 	field := func(name, value string) string { return render.Dim(name+": ", t) + value }
 	detail := []string{render.Warm(what, t)}
-	if title := strs.Line(ask.GetTitle()); title != "" && strings.TrimSpace(ask.GetCommand()) != "" {
+	// The command shows whole under the other details and keeps its line breaks
+	command := strings.TrimSpace(drawable(ask.GetCommand()))
+	if title := plain(ask.GetTitle()); title != "" && command != "" {
 		detail = append(detail, field("About", title))
 	}
-	if reason := strs.Line(ask.GetReason()); reason != "" {
+	if reason := plain(ask.GetReason()); reason != "" {
 		detail = append(detail, field("Why", reason))
 	}
-	if command := strings.TrimSpace(ask.GetCommand()); command != "" {
+	if command != "" {
 		detail = append(append(detail, make([]string, space.Gap)...), command)
 	}
-	if when := render.Relative(timeOf(ask.GetAsked())); when != "" {
+	if when := strs.Relative(timeOf(ask.GetAsked())); when != "" {
 		detail = append(detail, field("Asked", when))
 	}
-	if until := render.Relative(timeOf(ask.GetDeadline())); until != "" {
+	if until := strs.Relative(timeOf(ask.GetDeadline())); until != "" {
 		detail = append(detail, field("Waits until", until))
 	}
 	e := entry{key: "wait:ask:" + ask.GetMember() + ":" + ask.GetRequest(), group: groupWaiting,
 		cells: []string{render.Warm(t.Glyphs.Ask, t), what, render.Dim(ago(ask.GetAsked()), t)}}
 	if choice := ask.GetChoice(); choice != "" {
-		e.detail = append(detail, render.Dim("You answered "+choice+". The reply takes it up next.", t))
+		e.detail = append(detail, render.Dim("You answered "+plain(choice)+". The reply takes it up next.", t))
 		return e
 	}
 	e.detail = detail
@@ -367,7 +368,7 @@ func (s *sheet) pending(wait *roomsv1.Pending, why string) entry {
 		paint = render.Bad
 	}
 	detail := []string{paint(what, t)}
-	if since := render.Relative(timeOf(wait.GetSince())); since != "" {
+	if since := strs.Relative(timeOf(wait.GetSince())); since != "" {
 		detail = append(detail, render.Dim("Waiting since "+since, t))
 	}
 	e := entry{key: "wait:task:" + wait.GetTask(), group: groupWaiting, cells: []string{paint(t.Glyphs.Warn, t), what,
@@ -387,7 +388,8 @@ func (s *sheet) pending(wait *roomsv1.Pending, why string) entry {
 	return e
 }
 
-// Row of the discussion that paused, which Continue lets go on as long again: enter on it, or the key of Continue of the page anywhere
+// Builds the row for a paused discussion. Enter on the row, or the page Continue key from any row, resumes it under the same round and
+// reply limits until it reaches its continue limit
 func (s *sheet) paused(pause *roomsv1.Pause) entry {
 	r := s.r
 	t := r.d.kit.Env.Theme
@@ -405,7 +407,7 @@ func (s *sheet) paused(pause *roomsv1.Pause) entry {
 			"same round and reply limits.", t)}, verb: "continue", use: resume}
 }
 
-// Row of a reply not over that no one need answer: what its member does now
+// Builds the row for a reply in progress that does not wait on the user: what its member is doing now
 func (s *sheet) task(task *roomsv1.Task) entry {
 	r := s.r
 	t := r.d.kit.Env.Theme
@@ -422,14 +424,14 @@ func (s *sheet) task(task *roomsv1.Task) entry {
 	if task.GetGeneration() > 1 {
 		detail = append(detail, render.Dim("This is its "+strs.Place(int(task.GetGeneration()))+" try.", t))
 	}
-	if started := render.Relative(timeOf(task.GetStarted())); started != "" {
+	if started := strs.Relative(timeOf(task.GetStarted())); started != "" {
 		detail = append(detail, render.Dim("Started "+started, t))
 	}
 	return entry{key: "task:" + task.GetId(), group: groupNow, cells: []string{mark, words, render.Dim(since, t)}, detail: detail}
 }
 
-// Row of a member: its name and handle with the profile it answers as, of this computer or of the peer it is reached through, how the room
-// reaches one of another icebath and what it does now, enter addressing it in the message box
+// Builds the row for a member: its name and handle, the profile it uses here or on its peer, a warning when the link to a member on
+// another icebath is broken, and what it does now. Enter addresses the member in the message box
 func (s *sheet) member(member *roomsv1.Member) entry {
 	r := s.r
 	t := r.d.kit.Env.Theme
@@ -440,15 +442,15 @@ func (s *sheet) member(member *roomsv1.Member) entry {
 			break
 		}
 	}
-	answers := member.GetProfile()
+	answers := plain(member.GetProfile())
 	detail := []string{called(member, t) + render.Dim(" · answers as the profile "+answers, t)}
 	mark := render.Dim(t.Glyphs.Agent, t)
 	if peer := member.GetPeer(); peer != "" || member.GetInstallation() != "" {
-		answers = cmp.Or(member.GetPeerProfile(), "the default profile") + " on " + cmp.Or(peer, member.GetInstallation())
+		answers = cmp.Or(plain(member.GetPeerProfile()), "the default profile") + " on " + cmp.Or(plain(peer), plain(member.GetInstallation()))
 		detail = []string{called(member, t) + render.Dim(" · answers as "+answers, t)}
 		if broken := linked(member); broken != "" {
 			mark = render.Warm(t.Glyphs.Warn, t)
-			detail = append(detail, render.Warm(label(member)+" "+broken+". "+strs.Full(member.GetLinkError()), t))
+			detail = append(detail, render.Warm(label(member)+" "+broken+". "+strs.Full(plain(member.GetLinkError())), t))
 		}
 	}
 	if now != "" {
@@ -458,25 +460,27 @@ func (s *sheet) member(member *roomsv1.Member) entry {
 		detail: detail}
 	if r.live() {
 		e.verb = "address"
-		e.use = func() tea.Cmd { return tea.Batch(s.hub.Leave(), r.mention(member.GetHandle())) }
+		e.use = func() tea.Cmd { return tea.Batch(s.hub.Leave(), r.mention(plain(member.GetHandle()))) }
 	}
 	return e
 }
 
-// Row of a file of a message of the log: open on enter for a picture or text, save beside it, and for any other kind save on enter
+// Builds the row for a file attached to a logged message: enter opens a picture or text file, with save beside it, and saves any other
+// kind
 func (s *sheet) file(kept logged) entry {
 	t := s.r.d.kit.Env.Theme
 	file := kept.file
-	about := strings.Join(slices.DeleteFunc([]string{render.Bytes(file.GetSize()), kept.from, ago(kept.at)}, func(part string) bool {
+	name := plain(file.GetName())
+	about := strings.Join(slices.DeleteFunc([]string{strs.Bytes(file.GetSize()), kept.from, ago(kept.at)}, func(part string) bool {
 		return part == ""
 	}), " · ")
-	detail := []string{render.Heading(file.GetName(), t), render.Dim(strings.Join(slices.DeleteFunc([]string{file.GetKind(), file.GetMime(),
-		render.Bytes(file.GetSize())}, func(part string) bool { return part == "" }), " · "), t)}
+	detail := []string{render.Heading(name, t), render.Dim(strings.Join(slices.DeleteFunc([]string{plain(file.GetKind()), plain(file.GetMime()),
+		strs.Bytes(file.GetSize())}, func(part string) bool { return part == "" }), " · "), t)}
 	if kept.from != "" {
-		detail = append(detail, render.Dim(strings.TrimSpace("Sent by "+kept.from+" "+render.Relative(timeOf(kept.at))), t))
+		detail = append(detail, render.Dim(strings.TrimSpace("Sent by "+kept.from+" "+strs.Relative(timeOf(kept.at))), t))
 	}
 	save := func() tea.Cmd { return s.save(file) }
-	e := entry{key: "file:" + file.GetId(), group: groupFiles, cells: []string{render.Warm(t.Glyphs.Attach, t), file.GetName(),
+	e := entry{key: "file:" + file.GetId(), group: groupFiles, cells: []string{render.Warm(t.Glyphs.Attach, t), name,
 		render.Dim(about, t)}, detail: detail, verb: "save", use: save}
 	if opens(file) {
 		e.verb, e.use = "open", func() tea.Cmd { return s.open(file) }
@@ -494,7 +498,7 @@ func (s *sheet) rename() tea.Cmd {
 	return r.d.rename(s.hub, r.id, r.Title(), r.load)
 }
 
-// Stops the work of the room after the question along the bottom of the page
+// Stops the room work after the question along the bottom of the page
 func (s *sheet) stop() tea.Cmd {
 	r := s.r
 	if !r.live() {
@@ -512,7 +516,7 @@ func (s *sheet) disband() tea.Cmd {
 	return r.d.disband(s.hub, s.list, r.id, r.Title(), r.load)
 }
 
-// Stops the work of the room after the question asked along the bottom of the list, saying how many replies it stopped
+// Stops the room work after the question asked along the bottom of the list, saying how many replies it stopped
 func (d *desk) stop(hub *cards.Hub, on *cards.List, id, name string, then func() tea.Cmd) tea.Cmd {
 	// One id for this stop, so a stop asked again after its answer was lost changes nothing more
 	cancel := "stop:" + strs.Random(16)
@@ -563,14 +567,14 @@ func (d *desk) rename(hub *cards.Hub, id, name string, then func() tea.Cmd) tea.
 	})
 }
 
-// Lets the discussion that paused go on as long again
+// Resumes a paused discussion under the same round and reply limits
 func (d *desk) resume(hub *cards.Hub, id, discussion string, then func() tea.Cmd) tea.Cmd {
 	return act(d, hub, "Letting the discussion go on...", func(ctx context.Context) (*roomsv1.ContinueResponse, error) {
 		return d.service.Continue(ctx, &roomsv1.ContinueRequest{Room: id, Discussion: discussion})
 	}, func(*roomsv1.ContinueResponse) string { return "Discussion resumed." }, then)
 }
 
-// Answers the approval the reply of a member waits on
+// Answers a member's approval request so its reply can go ahead
 func (d *desk) answer(hub *cards.Hub, id string, ask *roomsv1.Approval, choice, who string, then func() tea.Cmd) tea.Cmd {
 	request := &roomsv1.ApproveRequest{Room: id, Member: ask.GetMember(), Task: ask.GetTask(), Generation: ask.GetGeneration(),
 		Request: ask.GetRequest(), Choice: choice}
@@ -583,7 +587,7 @@ func (d *desk) answer(hub *cards.Hub, id string, ask *roomsv1.Approval, choice, 
 	}, func(*roomsv1.ApproveResponse) string { return said }, then)
 }
 
-// Has a reply put off tried again, or the preparation of a room that stalled, as it stood when it was shown
+// Retries a deferred reply, or a stalled room preparation, in the state the row showed
 func (d *desk) retry(hub *cards.Hub, id string, wait *roomsv1.Pending, who string, then func() tea.Cmd) tea.Cmd {
 	said := "Retrying the reply from " + who + "."
 	if wait.GetStatus() == stalled {
@@ -595,8 +599,8 @@ func (d *desk) retry(hub *cards.Hub, id string, wait *roomsv1.Pending, who strin
 	}, func(*roomsv1.RetryResponse) string { return said }, then)
 }
 
-// Lets go of a reply put off or one whose outcome is not known, after the question asked along the bottom of the list, so the discussion
-// goes on without it
+// Discards a deferred reply or a reply with an unknown outcome after the question asked along the bottom of the list, so the discussion
+// continues without it
 func (d *desk) discard(hub *cards.Hub, on *cards.List, id string, wait *roomsv1.Pending, who string, then func() tea.Cmd) tea.Cmd {
 	request := &roomsv1.DiscardRequest{Room: id, Task: wait.GetTask(), Generation: wait.GetGeneration(), Cancels: wait.GetCancels()}
 	on.Confirm(cards.Question{Text: "Discard the reply from " + who + "? The discussion continues without it.", Verb: "Discard", Deletes: true},

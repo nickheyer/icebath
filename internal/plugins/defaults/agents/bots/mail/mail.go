@@ -1,6 +1,7 @@
 package mail
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -68,6 +70,8 @@ const (
 const (
 	// Another reply held the Bot Session past the queue wait
 	Busy = "target_busy"
+	// It waited past its lifetime before any reply to it began
+	Expired = "queued_expired"
 	// The loop guard of the Bot Session refused the messages of bots for a while
 	Looping = "loop_guard"
 	// The id was settled as never sent before a message came under it
@@ -223,6 +227,20 @@ type Delivery struct {
 // Whether a claim of an icebath holds it now
 func (d Delivery) Held(now time.Time) bool {
 	return d.Process != "" && d.Expires.After(now)
+}
+
+// Deliveries that wait, never given to their bot and held by no claim, oldest first and whatever their place in their line: those an
+// icebath looks over for any that waited past their lifetime, which Due gives only once they come first in their line or their queue wait
+// passed
+func (s *Store) Waiting(ctx context.Context) ([]Delivery, error) {
+	var out []Delivery
+	err := s.read(ctx, func(q sqlitex.Querier) error {
+		var err error
+		out, err = gather(q.QueryContext(ctx, `SELECT `+columns+` FROM deliveries WHERE status = ? AND run = '' AND
+			(process = '' OR expires_at <= ?) ORDER BY created_at, rowid`, Queued, time.Now().UnixMilli()))
+		return err
+	})
+	return out, err
 }
 
 // How a delivery ended, as the icebath that followed it settles it

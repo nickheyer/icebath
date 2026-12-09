@@ -16,10 +16,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Pages inside Skills that a search of Settings finds: finding skills, the bundles, the sources, the trusted projects, the skills you
-// changed, the changes waiting for approval and the settings of the skills hub at once. Each category, each skill under its category, each
-// bundle and the sections of options a skill asks for from the last reading of the skills, read again behind, as reading every skill takes
-// time
+// skillPages lists the Skills pages that a Settings search finds. The pages for finding skills, the bundles, the sources, the trusted
+// projects, the skills that the user changed, the changes that wait for approval and the skills hub settings come at once. The category
+// pages, the skill pages, the bundle pages and the skill secrets and skill options sections come from the last skills reading, and
+// tui.Remembered reads them again in the background, because reading every skill takes time. The skill secrets and skill options sections
+// appear only when a skill asks for them
 func skillPages(kit *tui.Kit, service skillsv1connect.SkillsServiceClient, name string) []tui.Page {
 	pages := []tui.Page{
 		{Title: "Find skills", About: "Browse, search and install skills from the skill hub", Words: "hub install browse", Argument: "hub"},
@@ -34,32 +35,19 @@ func skillPages(kit *tui.Kit, service skillsv1connect.SkillsServiceClient, name 
 	return append(pages, tui.Remembered("skills:"+name, func() []tui.Page { return readPages(kit, service, name) })...)
 }
 
-// Pages of the skills as they are now: each category, each skill under its category, each bundle, and the sections of secrets and options
-// while a skill asks for one. nil when the skills can't be read
+// readPages reads the current skills and returns their pages: each category, each skill under its category, each bundle, and the skill
+// secrets and skill options sections when a skill asks for them. It returns nil when the skills cannot be read
 func readPages(kit *tui.Kit, service skillsv1connect.SkillsServiceClient, name string) []tui.Page {
 	scope := &skillsv1.Scope{Profile: name, Directory: workDir(kit)}
 	response, err := service.List(kit.Env.Ctx, &skillsv1.ListRequest{Scope: scope, Surface: surface})
 	if err != nil {
 		return nil
 	}
-	pages := []tui.Page{}
-	for _, category := range response.GetCategories() {
-		about := strings.TrimSuffix(category.GetAbout(), ".")
-		if about == "" {
-			about = category.GetTitle() + " skills"
-		}
-		pages = append(pages, tui.Page{Title: category.GetTitle(), About: about, Words: "skills category", Argument: categoryOf + category.GetName()})
-	}
-	for _, skill := range response.GetSkills() {
-		pages = append(pages, tui.Page{Title: skill.GetName(), Trail: []string{skill.GetCategoryTitle()}, About: strs.Line(skill.GetDescription()),
-			Words: "skill", Argument: skillOf + skill.GetName()})
-	}
+	var bundles []*skillsv1.Bundle
 	if bundled, err := service.Bundles(kit.Env.Ctx, &skillsv1.BundlesRequest{Scope: scope}); err == nil {
-		for _, b := range bundled.GetBundles() {
-			pages = append(pages, tui.Page{Title: "/" + b.GetSlug(), Trail: []string{"Bundles"}, About: "Skill bundle with " + strs.And(b.GetSkills()),
-				Words: "bundle " + b.GetName(), Argument: bundleOf + b.GetName()})
-		}
+		bundles = bundled.GetBundles()
 	}
+	pages := pagesOf(response, bundles)
 	held := map[string]bool{sections[0]: response.GetSecrets() > 0, sections[1]: response.GetValues() > 0}
 	for _, key := range sections[:2] {
 		if held[key] {
@@ -69,15 +57,37 @@ func readPages(kit *tui.Kit, service skillsv1connect.SkillsServiceClient, name s
 	return pages
 }
 
-// Titles and descriptions of the sections of options, as the pages a search finds say them before the settings are read
+// pagesOf returns the search pages for the skills read and the bundles: each category, each skill under its category and each bundle. The
+// titles, trails and descriptions a search shows read safe to draw, and each page opens by the name as stored
+func pagesOf(response *skillsv1.ListResponse, bundles []*skillsv1.Bundle) []tui.Page {
+	pages := []tui.Page{}
+	for _, category := range response.GetCategories() {
+		about := strings.TrimSuffix(plain(category.GetAbout()), ".")
+		if about == "" {
+			about = plain(category.GetTitle()) + " skills"
+		}
+		pages = append(pages, tui.Page{Title: plain(category.GetTitle()), About: about, Words: "skills category", Argument: categoryOf + category.GetName()})
+	}
+	for _, skill := range response.GetSkills() {
+		pages = append(pages, tui.Page{Title: plain(skill.GetName()), Trail: []string{plain(skill.GetCategoryTitle())}, About: plain(skill.GetDescription()),
+			Words: "skill", Argument: skillOf + skill.GetName()})
+	}
+	for _, b := range bundles {
+		pages = append(pages, tui.Page{Title: "/" + plain(b.GetSlug()), Trail: []string{"Bundles"}, About: "Skill bundle with " + strs.And(plainAll(b.GetSkills())),
+			Words: "bundle " + b.GetName(), Argument: bundleOf + b.GetName()})
+	}
+	return pages
+}
+
+// sectionTitles and sectionAbouts are the option section titles and descriptions that search pages show before the settings are read
 var (
 	sectionTitles = map[string]string{sections[0]: "Skill secrets", sections[1]: "Skill options", sections[2]: "Skills hub"}
 	sectionAbouts = map[string]string{sections[0]: "API keys and other secrets that your skills need", sections[1]: "Values that your installed skills read",
 		sections[2]: "How the skills hub signs in to GitHub"}
 )
 
-// Opens a section of the options of the area over its page: its everyday settings, and its advanced ones in place while few, otherwise
-// behind a row of their own
+// sectionPage opens an option section from this area over the page. It lists the everyday settings first. It lists the advanced settings in
+// place while they are few, and otherwise behind a single row that opens them
 func (s *screen) sectionPage(key string) tea.Cmd {
 	t := s.kit.Env.Theme
 	info := s.options.Info(key)
@@ -88,7 +98,7 @@ func (s *screen) sectionPage(key string) tea.Cmd {
 	var advanced bool
 	var view *cards.List
 	view = cards.NewList(s.kit.Env, cards.ListSpec{
-		Title:   info.GetTitle(),
+		Title:   plain(info.GetTitle()),
 		Glyph:   t.Glyphs.Settings,
 		Key:     Screen + ":" + key,
 		Context: cards.HubContext,

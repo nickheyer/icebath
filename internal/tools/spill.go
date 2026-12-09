@@ -2,15 +2,21 @@ package tools
 
 import (
 	"cmp"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -28,6 +34,8 @@ const (
 	spillCloseTag = "</persisted-output>"
 	// Folder of the profile results are saved in
 	SpillDir = "cache/spillover"
+	// Name of that folder, which every pointer at a saved result holds, so a scan of messages reads only the rows that hold it
+	SpillMarker = "spillover"
 )
 
 const (
@@ -51,6 +59,13 @@ const Unlimited = math.MaxInt
 
 // What a file name of a saved result can't hold
 var unsafeName = regexp.MustCompile(`[^A-Za-z0-9_.-]+`)
+
+// A file name a saved result can have, the only kind the collection removes
+var spillSafe = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+
+// A pointer at a saved result in a text, with its file name: the folder name, then a slash or a run of backslashes, so a Windows path
+// counts as it is and escaped inside JSON text, then the name
+var spillName = regexp.MustCompile(SpillMarker + `(?:/|\\+)([A-Za-z0-9_.-]+)`)
 
 // Tools whose results are never saved to files
 var pinned = map[string]bool{"read_file": true}
@@ -116,7 +131,7 @@ func spillFile(id string) string {
 }
 
 // Start of a text cut at its last line break within the limit, and whether more follows
-func Preview(content string, limit int) (string, bool) {
+func Excerpt(content string, limit int) (string, bool) {
 	if utf8.RuneCountInString(content) <= limit {
 		return content, false
 	}
@@ -266,7 +281,7 @@ func Spill(env *Env, content, tool, id string, threshold, preview int) string {
 		return content
 	}
 	saved := pageable(content)
-	head, more := Preview(saved, preview)
+	head, more := Excerpt(saved, preview)
 	if path := writeSpill(env.Config, saved, spillFile(id)); path != "" {
 		shown := path
 		if env.Visible != nil {
@@ -283,24 +298,231 @@ func Spill(env *Env, content, tool, id string, threshold, preview int) string {
 	return fmt.Sprintf("%s\n\n[Truncated: tool response was %s chars. Full output could not be saved to sandbox.]", head, strs.Thousands(utf8.RuneCountInString(content)))
 }
 
-// Deletes the profile's saved results older than the retention, at least a day, that no transcript points at any more. How many went.
-// Referenced tells whether a transcript names a file, and an error keeps it
-func Sweep(cfg *config.Config, retention time.Duration, referenced func(name string) (bool, error)) int {
-	entries, err := os.ReadDir(spillFolder(cfg))
+// SpillNames returns the file names of the saved results that the texts point at, each once, in the order they first appear. A pointer
+// at a command's output or at a result saved inside a sandbox's own folder names no saved result, and a name that would step out of the
+// folder is left out (upstream session_rules/media.py retirement_candidates_in_text and spillover_names_in_text)
+func SpillNames(texts ...string) []string {
+	var names []string
+	seen := map[string]bool{}
+	for _, text := range texts {
+		for _, match := range spillName.FindAllStringSubmatch(text, -1) {
+			name := match[1]
+			if name == "." || name == ".." || seen[name] {
+				continue
+			}
+			seen[name] = true
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// Archives is what the collection of saved results reads and writes in the session store: the names that the messages still point at,
+// and the candidates that the deletes of sessions recorded.
+type Archives interface {
+	// SpillReferences returns the names of the saved results that any message of any session points at, in its text or in the text sent
+	// for it, read over every row of every profile with no cap.
+	SpillReferences(ctx context.Context) (map[string]bool, error)
+	// RetiredSpill returns, by the key of each candidate, the name of each saved result that a removed session pointed at, which the
+	// collection has not taken yet.
+	RetiredSpill(ctx context.Context) (map[string]string, error)
+	// ForgetSpill deletes the candidates with the keys, once the collection took them.
+	ForgetSpill(ctx context.Context, keys []string) error
+}
+
+// CollectSpill removes the saved results that removed sessions pointed at and that no message of the store points at any more, then
+// forgets their candidates. A candidate whose name a message still points at, in any letter case, is forgotten with its file kept, as a
+// later delete of that message's session records it again. A result is saved under the profile its session was on, and a session moved
+// to another profile still points there, so the file is removed from the folder of saved results of every profile. When the candidates,
+// the names the messages point at or the profiles can't be read, every file and candidate stays, and a file that can't be removed keeps
+// its candidate for the next collection (upstream session_retention.py collect_retired_spillover).
+func CollectSpill(ctx context.Context, cfg *config.Config, store Archives) {
+	retired, err := store.RetiredSpill(ctx)
+	if err != nil {
+		log.Debug().Err(err).Msg("The saved tool results of removed sessions were kept, because their records could not be read")
+		return
+	}
+	if len(retired) == 0 {
+		return
+	}
+	folders, listed := spillFolders(cfg)
+	if !listed {
+		log.Debug().Msg("The saved tool results of removed sessions were kept, because the profile folders could not be listed")
+		return
+	}
+	referenced, err := store.SpillReferences(ctx)
+	if err != nil {
+		log.Debug().Err(err).Msg("The saved tool results of removed sessions were kept, because the messages that point at them could not be read")
+		return
+	}
+	named := anyCase(referenced)
+	var taken []string
+	for _, key := range slices.Sorted(maps.Keys(retired)) {
+		if name := retired[key]; named[strings.ToLower(name)] || removeSpill(folders, name) {
+			taken = append(taken, key)
+		}
+	}
+	if err := store.ForgetSpill(ctx, taken); err != nil {
+		log.Debug().Err(err).Msg("The records of collected tool results stay until the next collection, because they could not be deleted")
+		return
+	}
+	if left := len(retired) - len(taken); left > 0 {
+		log.Debug().Msgf("Collected the saved tool results of removed sessions, %s kept for the next collection", strs.Count(left, "file"))
+	}
+}
+
+// anyCase returns the names in lower case. A file system that matches names in any letter case, as those of Windows and macOS do by
+// default, opens one file for a name a message gives in other letters, so a file is kept while any message names it in any case
+func anyCase(names map[string]bool) map[string]bool {
+	out := make(map[string]bool, len(names))
+	for name := range names {
+		out[strings.ToLower(name)] = true
+	}
+	return out
+}
+
+// spillFolders returns the folder of saved results of every profile, and false when the profiles can't be listed. The folders of the
+// profiles sit side by side, so they are listed from the parent of the folder of the profile of cfg, and none is there when that parent is
+// missing
+func spillFolders(cfg *config.Config) ([]string, bool) {
+	profile := cfg.Profile()
+	if profile == "" {
+		return nil, false
+	}
+	entries, err := os.ReadDir(filepath.Dir(cfg.ProfileDir(profile)))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, true
+	}
+	if err != nil {
+		return nil, false
+	}
+	var folders []string
+	for _, entry := range entries {
+		if entry.IsDir() && config.Named(entry.Name()) {
+			folders = append(folders, filepath.Join(cfg.ProfileDir(entry.Name()), filepath.FromSlash(SpillDir)))
+		}
+	}
+	return folders, true
+}
+
+// removeSpill removes the saved result with the name from each folder and reports whether none is left behind. A missing file, a name no
+// saved result can have and anything there that is neither a file nor a link leave nothing to remove; a file that can't be removed is left
+// behind
+func removeSpill(folders []string, name string) bool {
+	if !spillSafe.MatchString(name) || name == "." || name == ".." {
+		return true
+	}
+	gone := true
+	for _, folder := range folders {
+		path := filepath.Join(folder, name)
+		info, err := os.Lstat(path)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			continue
+		case err != nil:
+			gone = false
+			continue
+		case !info.Mode().IsRegular() && info.Mode()&fs.ModeSymlink == 0:
+			continue
+		}
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			gone = false
+		}
+	}
+	return gone
+}
+
+// Collector runs CollectSpill in the background after sessions are removed, one run at a time: a removal that commits while a run goes
+// asks for one more run once it ends, so a burst of deletes reads the store twice at most. The zero value is ready to use.
+type Collector struct {
+	mu sync.Mutex
+	// A run goes now, and one more is asked for after it
+	running, again bool
+	// The settings and the store that the next run reads, the latest given
+	cfg   *config.Config
+	store Archives
+	// Close ran, so no run starts again
+	closed bool
+	// The run that goes, which Close waits for
+	runs sync.WaitGroup
+}
+
+// Collect starts a collection of the store's saved results of removed sessions in the background, or asks the run that goes for one
+// more. The runs end early once ctx ends, and after Close it does nothing.
+func (c *Collector) Collect(ctx context.Context, cfg *config.Config, store Archives) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed || ctx.Err() != nil {
+		return
+	}
+	c.cfg, c.store = cfg, store
+	if c.running {
+		c.again = true
+		return
+	}
+	c.running = true
+	c.runs.Add(1)
+	go c.run(ctx)
+}
+
+// run collects until no run is asked for any more, Close ran or ctx ended
+func (c *Collector) run(ctx context.Context) {
+	defer c.runs.Done()
+	for {
+		c.mu.Lock()
+		cfg, store := c.cfg, c.store
+		c.again = false
+		c.mu.Unlock()
+		CollectSpill(ctx, cfg, store)
+		c.mu.Lock()
+		if !c.again || c.closed || ctx.Err() != nil {
+			c.running = false
+			c.mu.Unlock()
+			return
+		}
+		c.mu.Unlock()
+	}
+}
+
+// Close keeps any collection from starting and waits for the one that goes.
+func (c *Collector) Close() error {
+	c.mu.Lock()
+	c.closed = true
+	c.mu.Unlock()
+	c.runs.Wait()
+	return nil
+}
+
+// Sweep deletes the profile's saved results older than the retention, at least a day, that no message of the store points at any more
+// in any letter case, and returns how many went. The names the messages point at are read once, over every session, profile and row, and
+// only when a file is old enough; when they can't be read every file stays (upstream tools/results.py cleanup_spillover_cache).
+func Sweep(ctx context.Context, cfg *config.Config, retention time.Duration, store Archives) int {
+	folder := spillFolder(cfg)
+	entries, err := os.ReadDir(folder)
 	if err != nil {
 		return 0
 	}
 	cutoff := time.Now().Add(-max(retention, spillAgeFloor))
-	removed := 0
+	var expired []string
 	for _, entry := range entries {
 		info, err := entry.Info()
 		if err != nil || !info.Mode().IsRegular() || !info.ModTime().Before(cutoff) {
 			continue
 		}
-		if kept, err := referenced(entry.Name()); err != nil || kept {
-			continue
-		}
-		if os.Remove(filepath.Join(spillFolder(cfg), entry.Name())) == nil {
+		expired = append(expired, entry.Name())
+	}
+	if len(expired) == 0 {
+		return 0
+	}
+	referenced, err := store.SpillReferences(ctx)
+	if err != nil {
+		log.Debug().Err(err).Msg("The expired saved tool results were kept, because the messages that point at them could not be read")
+		return 0
+	}
+	named := anyCase(referenced)
+	removed := 0
+	for _, name := range expired {
+		if !named[strings.ToLower(name)] && os.Remove(filepath.Join(folder, name)) == nil {
 			removed++
 		}
 	}

@@ -130,7 +130,8 @@ try { $real.Write($said, 0, $said.Length); $real.Flush() } catch {}
 exit 1
 `
 
-// Command of the guard: Windows PowerShell with the guard as its encoded command, which no execution policy holds back
+// guardCommand returns the guard command: Windows PowerShell with the guard script as its encoded command, which no execution policy
+// blocks.
 func guardCommand() *exec.Cmd {
 	shell, err := exec.LookPath("powershell.exe")
 	if err != nil {
@@ -177,8 +178,8 @@ func restoreStderr(real *os.File) error {
 	return err
 }
 
-// Starts the guard inheriting the handles, their values passed in the environment, in a process group of its own that no console interrupt
-// reaches
+// spawnGuard starts the guard with the handles for it to inherit, and passes the handle values to the guard in the environment. The guard
+// runs in its own process group, which no console interrupt reaches.
 func spawnGuard(cmd *exec.Cmd, files []*os.File) error {
 	var hs []string
 	var inherit []syscall.Handle
@@ -195,7 +196,8 @@ func spawnGuard(cmd *exec.Cmd, files []*os.File) error {
 	return cmd.Start()
 }
 
-// Console modes of both ends as the program found them, as the guard reads them back: the input's and the output's in decimal
+// saveOrig stores in t.orig the console modes that the program found on both ends, in the form the guard reads: the input mode and the
+// output mode in decimal, separated by a space.
 func (t *ttyState) saveOrig() error {
 	var in, out uint32
 	if err := windows.GetConsoleMode(windows.Handle(t.in.Fd()), &in); err != nil {

@@ -193,6 +193,8 @@ type compressor struct {
 	aggressive      bool
 
 	pruneRearm int
+	// Early trim runway the last prune moves to once its messages are stored, 0 while no prune waits
+	pendingRearm int
 	// Early trim runway before the attempt, put back when its result is not stored
 	rearmBefore int
 	reclaimed   string
@@ -235,7 +237,7 @@ func (c *compressor) Bind(env *contexts.Env) {
 		c.clearCooldown()
 		c.overloadAborts = 0
 		c.verify, c.madeProgress = false, false
-		c.pruneRearm, c.reclaimed = 0, ""
+		c.pruneRearm, c.pendingRearm, c.reclaimed = 0, 0, ""
 		c.persist(context.Background())
 		c.setModelConfig(context.Background(), pruneRearmKey, nil)
 	}
@@ -454,6 +456,21 @@ func (c *compressor) Settled(outcome contexts.Outcome) {
 	}
 }
 
+func (c *compressor) Pruned(stored, kept bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	rearm := c.pendingRearm
+	c.pendingRearm = 0
+	if !stored || rearm == 0 {
+		return
+	}
+	c.pruneRearm, c.reclaimed = rearm, ""
+	// A prune stored through the full rewrite stored no settings with its messages
+	if !kept {
+		c.setModelConfig(context.Background(), pruneRearmKey, c.pruneRearm)
+	}
+}
+
 func (c *compressor) TimedOut(failure, kind string, idle time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -490,7 +507,7 @@ func (c *compressor) resetSession() {
 	c.verify, c.madeProgress, c.persistFailed = false, false, false
 	c.aborted, c.refusedGrow = false, false
 	c.resetUsagePairing()
-	c.pruneRearm, c.reclaimed = 0, ""
+	c.pruneRearm, c.pendingRearm, c.reclaimed = 0, 0, ""
 }
 
 func (c *compressor) Status() contexts.Status {

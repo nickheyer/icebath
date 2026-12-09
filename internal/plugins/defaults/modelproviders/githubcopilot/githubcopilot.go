@@ -2,7 +2,6 @@ package githubcopilot
 
 import (
 	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/githubcopilot/app"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/githubcopilot/credentials"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/githubcopilot/models"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/githubcopilot/provider"
@@ -12,6 +11,5 @@ func Register(registries *plugins.Registries) {
 	provider.Register(registries.Provider)
 	credentials.Register(registries.Credentials, registries.Config)
 	models.Register(registries.Models)
-	app.Register(registries.Connectors)
 	registerCli(registries.SignIns)
 }

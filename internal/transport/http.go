@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -22,30 +23,33 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// HTTP transports of a wire, one for each connect limit and certificate setting of the providers it reaches, so connections are reused
+// Pool keeps the HTTP transports for a wire: one transport for each connect limit and certificate setup among the providers that the wire
+// reaches, so connections are reused
 type Pool struct {
 	transports sync.Map
 }
 
-// Certificate settings of a provider's connections, and the transport of the profile's environment they are made over, which names their
-// proxy and the authorities the profile trusts
+// trust is the certificate setup for the connections to a provider, with the profile environment transport that makes them. That transport
+// sets the proxy and the authorities that the profile trusts
 type trust struct {
 	connect time.Duration
-	// File of the authorities the provider adds, as it is read and as its setting writes it, which a warning names
+	// ca is the file with the authorities that the provider adds, read from the setting, and caShown is the setting text that a warning shows
 	ca, caShown string
 	insecure    bool
 	base        *http.Transport
-	// Speaks HTTP/1.1 alone, offering no ALPN
+	// plain reports whether the provider speaks only HTTP/1.1, without an ALPN protocol in the handshake
 	plain bool
 }
 
-// HTTP client of a provider: through the proxy and authorities of its profile's environment, its dial and handshake bounded by the
-// connect limit, its server checked as the provider's settings say, and redirects left to the caller when follow is false
+// Client returns the HTTP client for a provider. The client goes through the proxy and authorities from the profile environment, bounds its
+// dial and handshake by the connect limit and checks the server the way the provider settings say. With follow, the client follows
+// redirects with httpx.Redirect, so a credential never leaves the first request's origin. Without follow, the client returns a redirect to
+// the caller as the answer
 func (p *Pool) Client(settings config.View, connect time.Duration, follow bool) *http.Client {
 	return p.client(settings, connect, follow, false)
 }
 
-// Plain is Client for a provider whose program speaks HTTP/1.1 alone and offers no ALPN, as Antigravity's hub does (httpx.Plain)
+// Plain is Client for a provider with a program that speaks only HTTP/1.1 without an ALPN protocol, like the Antigravity hub (httpx.Plain)
 func (p *Pool) Plain(settings config.View, connect time.Duration, follow bool) *http.Client {
 	return p.client(settings, connect, follow, true)
 }
@@ -68,18 +72,23 @@ func (p *Pool) client(settings config.View, connect time.Duration, follow, plain
 		}
 		pooled, _ = p.transports.LoadOrStore(key, transport)
 	}
-	client := &http.Client{Transport: carried{base: pooled.(*http.Transport), profile: settings.Profile()}}
+	client := &http.Client{Transport: carried{base: pooled.(*http.Transport), profile: settings.Profile()}, CheckRedirect: httpx.Redirect}
 	if query := provider.QueryOf(settings); len(query) > 0 {
 		client.Transport = queried{base: client.Transport, query: query}
 	}
 	if !follow {
-		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		client.CheckRedirect = unfollowed
 	}
 	return client
 }
 
-// The transport of a provider's client that hands each secret a request carries to the logs before it goes, as a key another program's
-// sign-in holds or one a renewal minted comes from nowhere the settings keep
+// unfollowed is the CheckRedirect for a client that never follows a redirect. The client returns the redirect to the caller as the answer
+func unfollowed(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
+}
+
+// carried is the transport for a provider client. It passes each secret in the request headers to the log redactor before the request goes
+// out, because a key from another program's sign-in, or a key that a renewal minted, is not in the settings
 type carried struct {
 	base    http.RoundTripper
 	profile string
@@ -90,15 +99,17 @@ func (c carried) RoundTrip(request *http.Request) (*http.Response, error) {
 	return c.base.RoundTrip(request)
 }
 
-// The transport of a provider whose settings add query parameters: every request of its client goes with them, the one place every
-// request to the provider passes, except one AWS signed, whose signature an added parameter would break
+// queried is the transport for a provider with settings that add query parameters. Every request from the client gets the parameters,
+// because every request to the provider passes through this transport. Two requests go without them: a request that AWS signed, because an
+// added parameter would break the signature, and a redirect hop in a chain that has left the first request's origin, because an API key
+// among the parameters must never reach another origin
 type queried struct {
 	base  http.RoundTripper
 	query url.Values
 }
 
 func (q queried) RoundTrip(request *http.Request) (*http.Response, error) {
-	if strings.HasPrefix(request.Header.Get("Authorization"), "AWS4-") {
+	if strayed(request) || strings.HasPrefix(request.Header.Get("Authorization"), "AWS4-") {
 		return q.base.RoundTrip(request)
 	}
 	out := request.Clone(request.Context())
@@ -109,7 +120,21 @@ func (q queried) RoundTrip(request *http.Request) (*http.Response, error) {
 	return q.base.RoundTrip(out)
 }
 
-// TLS settings of a provider: the authorities its profile's environment trusts with its own added, or no check at all
+// strayed reports whether the request is a redirect hop in a chain that has left its first request's origin: the request or an earlier hop
+// has another scheme, host or effective port. Go sets Response on each redirect hop, and the Request field in that response is the hop
+// before, so the walk reaches the first request. A chain that comes back to the origin stays strayed, and a first request without an origin
+// counts as left, the same rule that httpx.Redirect applies to the headers
+func strayed(request *http.Request) bool {
+	first, hops := request, []*http.Request{}
+	for first.Response != nil && first.Response.Request != nil {
+		hops = append(hops, first)
+		first = first.Response.Request
+	}
+	return slices.ContainsFunc(hops, func(hop *http.Request) bool { return !httpx.SameBaseOrigin(first.URL.String(), hop.URL.String()) })
+}
+
+// tlsConfig returns the TLS settings for a provider: the authorities that the profile environment trusts plus the authorities that the
+// provider adds, or no server check at all
 func tlsConfig(t trust, env httpx.Env) *tls.Config {
 	config := &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: t.insecure, RootCAs: httpx.Roots(env)}
 	if t.ca == "" {
@@ -118,7 +143,7 @@ func tlsConfig(t trust, env httpx.Env) *tls.Config {
 	pool := httpx.Pool(env)
 	raw, err := os.ReadFile(t.ca)
 	if err != nil || !pool.AppendCertsFromPEM(raw) {
-		// The file is named as its setting writes it, never with the value of a variable it names
+		// The warning shows the file path from the setting text and never the value from a variable in that text
 		shown, why := cmp.Or(t.caShown, t.ca), "it has no certificates"
 		if err != nil {
 			why = strings.ReplaceAll(err.Error(), t.ca, shown)
@@ -132,10 +157,10 @@ func tlsConfig(t trust, env httpx.Env) *tls.Config {
 }
 
 // Extra sets the provider headers on every request, over the request's own headers: the transports' extra headers for the OpenAI APIs
-// that accept them, then the provider's additions (its kind's variables, such as OPENAI_PROJECT_ID, and its own Headers), and the request's
-// affinity key under the provider's affinity header. The affinity key is the work's Affinity, otherwise its session's scope, which a summary
-// that continues the session in a new session keeps. No added header replaces a header that icebath controls, or the credential of a
-// keyed request. When the route's credential sets an added header to another value, the credential's value stays. It returns a
+// that accept them, then the provider's additions (its kind's variables, such as OPENAI_PROJECT_ID, and its own Headers), and the
+// request's affinity key under the provider's affinity header. The affinity key is the work's Affinity, otherwise its session's scope,
+// which a summary that continues the session in a new session keeps. No added header replaces a header that icebath controls, or a keyed
+// request's credential. When the route's credential sets an added header to another value, the credential's value stays. It returns a
 // user-facing error for an added header or parameter that can't be sent, and the request is refused with that error, like every route on
 // such a provider
 func Extra(h http.Header, cfg *config.Config, spec provider.Spec, route provider.Route, settings config.View, affinity string, openai bool) error {
@@ -163,7 +188,8 @@ func Extra(h http.Header, cfg *config.Config, spec provider.Spec, route provider
 	return nil
 }
 
-// Value of the header of the name in a map of headers, its name in any case
+// folded returns the value for the header name in a header map, with the name matched in any case, and false when the map has no such
+// header
 func folded(headers map[string]string, name string) (string, bool) {
 	for key, value := range headers {
 		if strings.EqualFold(key, name) {

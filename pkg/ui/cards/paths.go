@@ -15,69 +15,71 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Kind of path a field holds, which tab completes
+// PathKind is the kind of path in a field, which tab completes
 type PathKind int
 
 const (
 	// No path: tab goes on to the next field
 	PathNone PathKind = iota
-	// A file, offered among the files and folders of the folder typed so far
+	// A file, offered among the files and folders in the folder typed so far
 	PathFile
-	// A folder, offered among the folders alone
+	// A folder, offered only among folders
 	PathFolder
 	// A program: a bare name offered among the programs on PATH, anything else as a file
 	PathProgram
 )
 
 const (
-	// Time the entries of a folder read for completing a path are offered as they are, after which they are read again in the background
+	// folderFresh is how long the entries read from a folder for path completion are offered unchanged. After that, the entries are read
+	// again in the background
 	folderFresh = 2 * time.Second
-	// Time a folder no completion asked of is kept
+	// folderKept is how long a folder stays kept after the last completion request for it
 	folderKept = time.Minute
-	// Most entries of one folder read for completing paths, so a folder of millions of files neither takes long to read nor holds much: a
-	// folder holding more is completed from the first of them the system lists
+	// folderMost is the maximum number of entries read from one folder for path completion, so a folder with millions of files neither takes
+	// long to read nor uses much memory. A folder with more entries is completed from the first entries that the system lists
 	folderMost = 100_000
-	// Entries of a folder read at a time
+	// folderBatch is the number of folder entries read at a time
 	folderBatch = 1024
 )
 
-// Folders read off the UI loop for completing paths, one set to each place that completes them: the entries each folder had when it was
-// read, offered at once, read again in the background once they are older than folderFresh, and let go of once no completion asked of them
-// for folderKept, by a sweep that runs while any folder is held
+// Folders keeps the folders read off the UI loop for path completion, one set for each place that completes paths. It offers the entries
+// that each folder had at its last read at once, reads them again in the background once they are older than folderFresh, and releases a
+// folder when no completion requested it for folderKept, through a sweep that runs while any folder is kept
 type Folders struct {
 	mu       sync.Mutex
 	read     map[string]*folder
 	sweeping bool
 }
 
-// One folder as it was read
+// folder is one folder from its last read
 type folder struct {
 	// Entries sorted by name, so those a word starts are found by halving
 	entries []pathEntry
-	// When it was read, zero before it was, and when a completion last asked of it
+	// at is the time of the last read, or zero before the first read, and asked is the time of the last completion request
 	at, asked time.Time
-	// A read of it is under way
+	// reading reports whether the folder is being read
 	reading bool
 }
 
-// One entry of a folder: its name, whether it is a folder, and whether it is a program that may be run
+// pathEntry is one folder entry: its name, whether it is a folder, and whether it is a program that may be run
 type pathEntry struct {
 	name      string
 	dir, exec bool
 }
 
-// Sent to the card that completes once a folder it asked of was read, so a completion that waited on it completes again
+// FolderRead goes to the card that completes paths after its requested folder was read, so a completion that waited on the folder
+// completes again
 type FolderRead struct {
 	Card wm.Card
 }
 
 func (m FolderRead) Addressee() wm.Card { return m.Card }
 
-// Completions of the path a word starts, as tab offers them, from the folders as they were read: the entries of its folder whose names
-// start with what follows its last slash, hidden ones only once a dot is typed, folders ending in a slash, at most limit of them. A word
-// starting ~/ is in the home folder, ~ alone is that folder, and any other that is not absolute is in base. A bare word for a program is
-// offered the programs on PATH it starts. Ready is false while a folder the word needs was never read. The command reads what is not read
-// yet or was read too long ago off the UI loop, then tells the card
+// Offers returns the tab completions for the path that a word starts, from the folders at their last read: the entries in the word's
+// folder with names that start with the text after its last slash, hidden entries only once a dot is typed, and folders with a trailing
+// slash, up to limit entries. A word that starts with ~/ is in the home folder, a lone ~ is the home folder, and any other relative word is
+// in base. A bare word for a program gets the programs on PATH that it starts. ready is false while the word needs a folder that was never
+// read. The read command reads unread or stale folders off the UI loop, then notifies the card
 func (f *Folders) Offers(card wm.Card, word, base string, kind PathKind, limit int) (offers []Offer, ready bool, read tea.Cmd) {
 	if kind == PathProgram && word != "" && !strings.ContainsAny(word, `/\~`) {
 		dirs := filepath.SplitList(os.Getenv("PATH"))
@@ -88,7 +90,7 @@ func (f *Folders) Offers(card wm.Card, word, base string, kind PathKind, limit i
 	if word == "~" {
 		return []Offer{{Text: "~/", Display: "~/"}}, true, nil
 	}
-	// A word in the home folder, ~/ or ~\ on Windows, is the one ExpandHome reads
+	// A word in the home folder, ~/ or ~\ on Windows, is a word that ExpandHome expands
 	target := fsx.ExpandHome(word)
 	if target == word && !filepath.IsAbs(word) {
 		target = base + string(filepath.Separator) + word
@@ -119,8 +121,8 @@ func (f *Folders) Offers(card wm.Card, word, base string, kind PathKind, limit i
 	return offers, true, read
 }
 
-// Entries of the folders as they were read, whether every one of them was, and the command that reads those never read or read too long
-// ago, nil when none needs it
+// list returns the folder entries from the last reads, whether every folder was read, and the command that reads the folders that are
+// unread or stale, or nil when no folder needs a read
 func (f *Folders) list(card wm.Card, dirs []string) (map[string][]pathEntry, bool, tea.Cmd) {
 	now := time.Now()
 	f.mu.Lock()
@@ -129,7 +131,7 @@ func (f *Folders) list(card wm.Card, dirs []string) (map[string][]pathEntry, boo
 		f.read = map[string]*folder{}
 	}
 	f.forget(now)
-	// The folders asked of now are let go of a while after the last ask, whether or not another completion comes
+	// The sweep releases the folders requested now a while after the last request, whether or not another completion comes
 	if !f.sweeping {
 		f.sweeping = true
 		time.AfterFunc(folderKept, f.sweep)
@@ -196,7 +198,7 @@ func (f *Folders) sweep() {
 	time.AfterFunc(folderKept, f.sweep)
 }
 
-// readFolder returns a folder's entries sorted by name, at most folderMost of them, or nil when the folder can't be read
+// readFolder returns up to folderMost folder entries sorted by name, or nil when the folder can't be read
 func readFolder(dir string) []pathEntry {
 	d, err := os.Open(dir)
 	if err != nil {
@@ -222,13 +224,14 @@ func readFolder(dir string) []pathEntry {
 	return out
 }
 
-// Index of the first of the entries, sorted by name, whose name sorts at or after the prefix, where those the prefix starts begin
+// startOf returns the index of the first entry, in entries sorted by name, with a name that sorts at or after prefix. The entries with
+// names that start with prefix begin there
 func startOf(entries []pathEntry, prefix string) int {
 	at, _ := slices.BinarySearchFunc(entries, prefix, func(e pathEntry, prefix string) int { return strings.Compare(e.name, prefix) })
 	return at
 }
 
-// Programs of the folders on PATH, in their order, whose names start with the word, each once, by name
+// programs returns the programs in the PATH folders, in PATH order, with names that start with word, each name once
 func programs(word string, dirs []string, listed map[string][]pathEntry, limit int) []Offer {
 	var offers []Offer
 	seen := map[string]bool{}

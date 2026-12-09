@@ -53,6 +53,9 @@ func (s *Sessions) Naming(places func() []tools.Place) {
 // on, and those that stood out
 func (s *Sessions) Insights(ctx context.Context, store Store, cfg *config.Config, days int, source string) (insights.Report, error) {
 	days, source = max(days, 1), s.placeOf(source)
+	// The usage deltas queued before the report land first, so the counters it reads are exact. A drain that runs out of time reads what is
+	// committed
+	store.FlushUsage(ctx, UsageFlushWait)
 	now := time.Now().Local()
 	year, month, day := now.Date()
 	since := time.Date(year, month, day, 0, 0, 0, 0, time.Local).AddDate(0, 0, 1-days)
@@ -84,6 +87,9 @@ func (s *Sessions) Insights(ctx context.Context, store Store, cfg *config.Config
 	}
 	found := listen(ctx, store, counted, append(slices.Clone(known.Loads), known.Edits...))
 	in.Tools, in.ToolsRead, in.Roles, in.CallsRead = found.tools, int64(found.toolsRead), found.roles, int64(found.callsRead)
+	in.Results, in.StoredMessages = found.results, found.stored.Total
+	in.Stored = insights.Roles{User: storedCount(found.stored.User), Assistant: storedCount(found.stored.Assistant),
+		Tool: storedCount(found.stored.Tool)}
 	for _, call := range found.calls {
 		skill := insights.SkillOf(call.Arguments)
 		switch {
@@ -138,25 +144,47 @@ func recordOf(session *sessionsv1.Session) insights.Session {
 }
 
 // What insights read of the messages of the sessions counted: the calls of each tool, of the newest sessions. The calls of the skill tools
-// and the messages by who wrote them, of every session. And of how many sessions each
+// and the messages by who wrote them, of every session. And of how many sessions each. Every message of every session stored, and the
+// tool results stored of the newest sessions
 type heard struct {
 	tools     map[string]int64
 	toolsRead int
 	calls     []Called
 	roles     insights.Roles
 	callsRead int
+	stored    MessageStats
+	results   map[string]int64
 }
 
 // Reads what the sessions of the ids hold that insights count, the calls of the tools of the names among it. What the store could not count
-// is left empty
+// is left empty. What is stored is read only once what is shown of the same sessions was, so both count the sessions the report says
+// they were read from
 func listen(ctx context.Context, store Store, ids, names []string) heard {
 	newest := ids[:min(insightTools, len(ids))]
-	out := heard{tools: map[string]int64{}}
+	out := heard{tools: map[string]int64{}, results: map[string]int64{}}
 	if calls, read, err := store.ToolCalls(ctx, newest); err == nil {
 		out.tools, out.toolsRead = calls, read
+		if results, err := store.ToolResults(ctx, newest); err == nil {
+			for _, by := range results {
+				for tool, n := range by {
+					out.results[tool] += n
+				}
+			}
+		}
 	}
 	if calls, roles, err := store.Calls(ctx, ids, names); err == nil {
 		out.calls, out.roles, out.callsRead = calls, roles, len(ids)
+		if stored, err := store.MessageStats(ctx, ids); err == nil {
+			out.stored = stored
+		}
 	}
 	return out
+}
+
+// A count by role of MessageStats as a number, zero where no message was stored
+func storedCount(n *int64) int64 {
+	if n == nil {
+		return 0
+	}
+	return *n
 }

@@ -1,6 +1,6 @@
-// The screen of Trajectories: the files of trajectories the profile keeps with their size, saving every session as one on and off, sending
-// a file to the user's Hugging Face dataset, and compressing a file or a folder to the token budget, each compression followed with its
-// metrics, stopped, continued and forgotten
+// Package app is the Trajectories screen. It lists the trajectory files that the profile keeps with their sizes, turns saving every session
+// as a trajectory on and off, sends a file to the user's Hugging Face dataset, and compresses a file or a folder to the token budget. It
+// follows each compression with its metrics and can stop, continue and forget it
 package app
 
 import (
@@ -22,15 +22,17 @@ import (
 	trajectoriesv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/trajectories/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/trajectories/v1/trajectoriesv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen of the trajectories
+// Screen identifies the trajectories screen
 const Screen = "trajectories"
 
 const trajectoriesContext = "trajectories"
@@ -38,7 +40,7 @@ const trajectoriesContext = "trajectories"
 // How often the files and the compressions are read again while the screen is shown
 const refresh = 2 * time.Second
 
-// What the argument of the screen opens over the list
+// argCompress is the screen argument that opens the compress form over the list
 const argCompress = "compress"
 
 var trajectoryKeys = []keys.Action{
@@ -75,7 +77,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// One row of the list: a file of trajectories or a compression
+// item is one list row: a trajectory file or a compression
 type item struct {
 	file *trajectoriesv1.File
 	job  *trajectoriesv1.Job
@@ -87,13 +89,13 @@ type page struct {
 	profile string
 	hub     *cards.Hub
 	list    *cards.List
-	// What was last read: the files and the compressions
+	// files and jobs are the files and the compressions from the last read
 	files  *trajectoriesv1.FilesResponse
 	jobs   *trajectoriesv1.JobsResponse
 	items  []item
 	loaded bool
 	err    error
-	// Count of the reads asked and the newest one shown, and of the times what was read changed
+	// asked numbers each read request, heard is the number for the last read applied, and gen counts the reads that changed the list
 	asked, heard, gen int
 	watching          bool
 	// reading is the number of the busy note that shows while the user waits for a read, and zero while no one waits
@@ -213,7 +215,7 @@ func (p *page) open(argument string) tea.Cmd {
 	return tea.Batch(cmd, p.load(then), p.watch())
 }
 
-// Time of a stamp, zero for none
+// timeOf returns the time in a stamp, or the zero time when the stamp is nil
 func timeOf(stamp *timestamppb.Timestamp) time.Time {
 	if stamp == nil {
 		return time.Time{}
@@ -221,7 +223,7 @@ func timeOf(stamp *timestamppb.Timestamp) time.Time {
 	return stamp.AsTime()
 }
 
-// What a user calls the state of a compression, in the colour of what it means
+// stateWords returns the user-facing label for a compression state, in a color that matches the state
 func stateWords(state string, t theme.Theme) string {
 	switch state {
 	case "running":
@@ -272,7 +274,7 @@ func (p *page) detail(it item) []string {
 // counts.
 func itemFacts(it item) []render.Fact {
 	if f := it.file; f != nil {
-		return []render.Fact{{Label: "Path", Value: f.GetPath()}, {Label: "Changed", Value: render.Relative(timeOf(f.GetModified()))},
+		return []render.Fact{{Label: "Path", Value: f.GetPath()}, {Label: "Changed", Value: strs.Relative(timeOf(f.GetModified()))},
 			{Label: "Uploads as", Value: f.GetName()}}
 	}
 	j := it.job
@@ -280,7 +282,7 @@ func itemFacts(it item) []render.Fact {
 	if !j.GetOptions().GetDry() {
 		into = j.GetOutput()
 	}
-	return []render.Fact{{Label: "Started", Value: render.Relative(timeOf(j.GetStarted()))}, {Label: "From", Value: j.GetOptions().GetInput()},
+	return []render.Fact{{Label: "Started", Value: strs.Relative(timeOf(j.GetStarted()))}, {Label: "From", Value: j.GetOptions().GetInput()},
 		{Label: "Into", Value: into}, {Label: "Compressed", Value: strconv.Itoa(int(j.GetCompressed()))},
 		{Label: "Under the budget", Value: strconv.Itoa(int(j.GetSkipped()))}, {Label: "Failed", Value: strconv.Itoa(int(j.GetFailed()))},
 		{Label: "Summaries", Value: strconv.Itoa(int(j.GetSummaries()))}}
@@ -303,8 +305,8 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 			if at > p.heard {
 				p.heard = at
 				// A failed read raises a toast when the failure is new or the user waits on the read
-				if err != nil && (p.reading != 0 || p.err == nil || tui.Reason(err) != tui.Reason(p.err)) {
-					cmds = append(cmds, p.hub.Fail(tui.Reason(err)))
+				if err != nil && (p.reading != 0 || p.err == nil || lang.Reason(err) != lang.Reason(p.err)) {
+					cmds = append(cmds, p.hub.Fail(lang.Reason(err)))
 				}
 				p.hub.Over(p.reading)
 				p.reading = 0
@@ -365,12 +367,13 @@ func (p *page) save() tea.Cmd {
 	})
 }
 
-// Sends the file to the user's Hugging Face dataset of trajectories, asking whether a dataset made for it is public and for a token when
-// the profile keeps none
+// upload sends the file to the user's Hugging Face trajectory dataset. Its form asks whether a new dataset is public, and asks for a token
+// when the profile has no token
 func (p *page) upload(file *trajectoriesv1.File) tea.Cmd {
 	form := cards.NewForm(p.kit.Env, cards.FormSpec{
 		Title: "Upload " + file.GetTitle(),
-		Intro: []string{"It goes to your dataset of trajectories on Hugging Face at " + file.GetName() + ", every secret icebath knows masked."},
+		Intro: []string{"It goes to your dataset of trajectories on Hugging Face at " + strs.Line(term.StripToolMetadata(term.SanitizeDisplay(file.GetName()))) +
+			", every secret icebath knows masked."},
 		Fields: []cards.Field{
 			{ID: "public", Label: "Public", Kind: cards.FieldBool, Value: "false",
 				Help: "Make the dataset public if it is made now. It is private otherwise."},
@@ -387,7 +390,7 @@ func (p *page) upload(file *trajectoriesv1.File) tea.Cmd {
 				return func() tea.Cmd {
 					f.SetBusy(false)
 					if err != nil {
-						return p.hub.Fail(tui.Reason(err))
+						return p.hub.Fail(lang.Reason(err))
 					}
 					return tea.Batch(p.hub.PopTo(p.list), p.hub.Done(sent.GetMessage()))
 				}
@@ -397,7 +400,7 @@ func (p *page) upload(file *trajectoriesv1.File) tea.Cmd {
 	return p.hub.Push(form)
 }
 
-// Text of a number of a form, empty for none
+// number returns n as form field text, or an empty string when n is zero
 func number(n int64) string {
 	if n == 0 {
 		return ""
@@ -405,7 +408,7 @@ func number(n int64) string {
 	return strconv.FormatInt(n, 10)
 }
 
-// A value as the pickers take it, held as YAML, and the text one they hand back holds
+// yamlOf encodes a value as YAML for the pickers, and fromYAML decodes the YAML text that a picker returns
 func yamlOf(value string) string {
 	out, _ := yaml.Marshal(value)
 	return strings.TrimSpace(string(out))
@@ -417,7 +420,7 @@ func fromYAML(value string) string {
 	return out
 }
 
-// Starts a compression of a file or a folder from a form filled in with what the settings give
+// compress opens a form, prefilled from the settings defaults, that starts a compression for a file or a folder
 func (p *page) compress(input string) tea.Cmd {
 	defaults := p.files.GetDefaults()
 	fields := []cards.Field{
@@ -493,7 +496,7 @@ func (p *page) compress(input string) tea.Cmd {
 				return func() tea.Cmd {
 					f.SetBusy(false)
 					if err != nil {
-						return p.hub.Fail(tui.Reason(err))
+						return p.hub.Fail(lang.Reason(err))
 					}
 					id := started.GetJob().GetId()
 					return tea.Batch(p.hub.PopTo(p.list), p.hub.Done("Started the compression "+id+"."),
@@ -505,7 +508,7 @@ func (p *page) compress(input string) tea.Cmd {
 	return p.hub.Push(form)
 }
 
-// Stops a compression going on, or goes on with one that stopped, failed or was cut short
+// toggle stops a running compression, or continues a compression that stopped, failed or was cut short
 func (p *page) toggle(j *trajectoriesv1.Job) tea.Cmd {
 	request := &trajectoriesv1.JobRequest{Profile: p.profile, Id: j.GetId()}
 	switch j.GetState() {
@@ -589,7 +592,7 @@ func metrics(j *trajectoriesv1.Job, w int, t theme.Theme) []string {
 			render.Fact{Label: "Took", Value: strs.Span(time.Duration(m.GetDurationSeconds() * float64(time.Second)).Round(time.Second))}))
 }
 
-// One compression with its metrics, read again while it goes on and the page is shown
+// sheet shows one compression with its metrics, and reads it again while it runs and the page is shown
 func (p *page) sheet(id string) tea.Cmd {
 	var job *trajectoriesv1.Job
 	var sheet *cards.Page
@@ -599,7 +602,7 @@ func (p *page) sheet(id string) tea.Cmd {
 			got, err := p.service.Job(p.kit.Env.Ctx, &trajectoriesv1.JobRequest{Profile: p.profile, Id: id})
 			return func() tea.Cmd {
 				if err != nil {
-					return p.hub.Fail(tui.Reason(err))
+					return p.hub.Fail(lang.Reason(err))
 				}
 				job = got.GetJob()
 				if job.GetState() != "running" || !p.hub.Shown() || !p.hub.Holds(sheet) {

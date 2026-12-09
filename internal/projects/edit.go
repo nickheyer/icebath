@@ -129,9 +129,9 @@ func shape(projects []Project, made Project, folders []string, slug string, head
 		}
 		made.Folders = append(made.Folders, Folder{Path: folder, Added: now})
 	}
-	made.ID = newID()
+	made.ID = projectID()
 	for slices.ContainsFunc(projects, func(project Project) bool { return strings.EqualFold(project.ID, made.ID) }) {
-		made.ID = newID()
+		made.ID = projectID()
 	}
 	return made, nil
 }
@@ -538,8 +538,9 @@ func (p *Projects) after(ctx context.Context, was, now Project) {
 
 // Has every session of every profile whose project the change made a difference to build its prompt again, so it names its project as it
 // stands now: each session in a folder of the project as it was or as it is, whose project, read as Of reads it, was or is this one. The
-// sessions are listed whole, as a session keeps its folder as it was given and the store matches a folder by its text alone. An ended one
-// is built again too, as reopening it brings back the prompt it kept. A failure is only logged
+// store names the folders the sessions of each profile recorded, archived ones included, each as the sessions keep it, and only the
+// sessions of a folder whose project was or is this one are read, each under its own folder, as the store matches a folder by its text
+// alone. An ended one is built again too, as reopening it brings back the prompt it kept. A failure is only logged
 func (p *Projects) refresh(ctx context.Context, was, now Project) {
 	store, err := p.sessions.Current()
 	if err != nil {
@@ -570,21 +571,20 @@ func (p *Projects) refresh(ctx context.Context, was, now Project) {
 	// Folder of each session with its links resolved, by the folder as the sessions keep it
 	real := map[string]string{}
 	for _, name := range names {
-		found, _, err := sessions.ListBare(ctx, store, &sessionsv1.Filter{Profile: name, IncludeArchived: true, IncludeHidden: true,
-			IncludeChildren: true, IncludeEmpty: true, IncludeOwned: true, IncludePinned: true})
+		kept, err := store.Folders(ctx, name, true)
 		if err != nil {
 			log.Debug().Str("profile", name).Err(err).Msg("A session's prompt was not built again after its project changed")
 			continue
 		}
-		for _, session := range found {
-			dir := strings.TrimSpace(session.GetDirectory())
+		for _, folder := range kept {
+			dir := strings.TrimSpace(folder.Path)
 			if dir == "" || !filepath.IsAbs(dir) {
 				continue
 			}
 			if _, ok := real[dir]; !ok {
 				real[dir] = fsx.Resolved(dir)
 			}
-			if !slices.ContainsFunc(folders, func(folder string) bool { return holds(folder, real[dir]) || holds(folder, dir) }) {
+			if !slices.ContainsFunc(folders, func(path string) bool { return holds(path, real[dir]) || holds(path, dir) }) {
 				continue
 			}
 			in, _ := within(before, dir, real[dir])
@@ -592,8 +592,20 @@ func (p *Projects) refresh(ctx context.Context, was, now Project) {
 			if in.ID != id && out.ID != id {
 				continue
 			}
-			if _, err := store.RefreshPrompts(ctx, session.GetId()); err != nil {
-				log.Debug().Str("session", session.GetId()).Err(err).Msg("A session's prompt was not built again after its project changed")
+			found, _, err := sessions.ListBare(ctx, store, &sessionsv1.Filter{Profile: name, Directory: folder.Path, IncludeArchived: true,
+				IncludeHidden: true, IncludeChildren: true, IncludeEmpty: true, IncludeOwned: true, IncludePinned: true})
+			if err != nil {
+				log.Debug().Str("profile", name).Str("folder", folder.Path).Err(err).Msg("A session's prompt was not built again after its project changed")
+				continue
+			}
+			for _, session := range found {
+				// The folders under this one come back too, and each of them is read under its own entry
+				if session.GetDirectory() != folder.Path {
+					continue
+				}
+				if _, _, err := store.RefreshPrompts(ctx, session.GetId()); err != nil {
+					log.Debug().Str("session", session.GetId()).Err(err).Msg("A session's prompt was not built again after its project changed")
+				}
 			}
 		}
 	}

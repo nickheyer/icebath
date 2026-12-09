@@ -12,17 +12,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen whose key asks the server again every call it did not answer in time
+// askAgainScreen identifies the screen with the key that retries every call that the server did not answer in time
 const askAgainScreen = "ask_again"
 
-// How long the window waits for its server to answer a request, as Answer wait says. None for no limit
+// RequestWait returns how long the window waits for its server to answer a request, from the Request timeout setting. Zero removes the limit
 func (a *App) RequestWait() time.Duration {
 	return a.config.GetDuration(appconfig.RequestWait)
 }
 
-// Asks the user whether a call its server did not answer in time goes again: a warning names the call, the wait and the key that asks
-// again, and the call is given up when the key is not pressed while the warning stands, or the window closes. A call made before the
-// window runs, or with no window at all, is given up at once
+// Unanswered asks the user whether to retry a call that the server did not answer in time. A warning shows the call, the wait and the key
+// that retries the call. Unanswered returns false when the user does not press that key while the warning is on screen, or when the window
+// closes. It also returns false at once for a call made before the window runs or with no window at all
 func (a *App) Unanswered(timed *calls.TimedOut) bool {
 	a.mu.Lock()
 	kit := a.kit
@@ -35,12 +35,14 @@ func (a *App) Unanswered(timed *calls.TimedOut) bool {
 	a.asked = append(a.asked, answer)
 	a.asking.Unlock()
 	defer a.unask(answer)
-	// A call that changes something is said to have perhaps been done already, so asking it again is the user's choice made knowing that
+	// The Said text warns that a call that changes something may have taken effect already, so the user decides on a retry with that
+	// knowledge
 	text := timed.Said()
 	if key := kit.Env.Keys.Reach("open." + askAgainScreen); key != "" {
 		text += " Press " + key + " to retry."
 	}
-	// Handed to the UI loop from a goroutine of its own, so a call made on that loop waits out its answer rather than the loop itself
+	// A separate goroutine sends the warning to the UI loop because Send blocks until the loop takes the message. A call made on that loop
+	// then waits only for its answer
 	go kit.Apply(func() tea.Cmd { return kit.WM.Toast(text, wm.Warn, calls.Offered) })
 	timer := time.NewTimer(calls.Offered)
 	defer timer.Stop()
@@ -53,7 +55,7 @@ func (a *App) Unanswered(timed *calls.TimedOut) bool {
 	return false
 }
 
-// Takes the answer of a call off the calls waiting on the user
+// unask removes the answer channel for one call from the calls that wait on the user
 func (a *App) unask(answer chan bool) {
 	a.asking.Lock()
 	defer a.asking.Unlock()
@@ -65,14 +67,14 @@ func (a *App) unask(answer chan bool) {
 	}
 }
 
-// Whether a call waits on the user to say it goes again
+// unanswered reports whether a call waits for the user to choose a retry
 func (a *App) unanswered() bool {
 	a.asking.Lock()
 	defer a.asking.Unlock()
 	return len(a.asked) > 0
 }
 
-// Has every call that waits on the user go again
+// askAgain answers yes to every call that waits on the user, so each call retries
 func (a *App) askAgain() {
 	a.asking.Lock()
 	defer a.asking.Unlock()
@@ -85,7 +87,8 @@ func (a *App) askAgain() {
 	a.asked = nil
 }
 
-// The screen whose key asks again what the server did not answer in time, ready while a call waits on the user
+// againScreen returns the screen with the key that retries the calls that the server did not answer in time. The screen is ready while a
+// call waits on the user
 func (a *App) againScreen() tui.Screen {
 	return tui.Screen{ID: askAgainScreen, Title: "Ask again", Short: "Retry the timed-out server request",
 		Actions: []keys.Action{keys.Leading("", "open."+askAgainScreen, "ask again", "Retry the timed-out server request", "W")},

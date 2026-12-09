@@ -68,6 +68,12 @@ const (
 	RoomsServicePromoteProcedure = "/icebath.plugins.rooms.v1.RoomsService/Promote"
 	// RoomsServiceWorkProcedure is the procedure name of the RoomsService's Work RPC.
 	RoomsServiceWorkProcedure = "/icebath.plugins.rooms.v1.RoomsService/Work"
+	// RoomsServiceSettingsProcedure is the procedure name of the RoomsService's Settings RPC.
+	RoomsServiceSettingsProcedure = "/icebath.plugins.rooms.v1.RoomsService/Settings"
+	// RoomsServiceConfigureProcedure is the procedure name of the RoomsService's Configure RPC.
+	RoomsServiceConfigureProcedure = "/icebath.plugins.rooms.v1.RoomsService/Configure"
+	// RoomsServiceEditMembersProcedure is the procedure name of the RoomsService's EditMembers RPC.
+	RoomsServiceEditMembersProcedure = "/icebath.plugins.rooms.v1.RoomsService/EditMembers"
 )
 
 var (
@@ -225,6 +231,27 @@ var (
 			Procedure:  RoomsServiceWorkProcedure,
 		}
 	})
+	roomsServiceSettingsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Settings"),
+			Procedure:  RoomsServiceSettingsProcedure,
+		}
+	})
+	roomsServiceConfigureSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("Configure"),
+			Procedure:  RoomsServiceConfigureProcedure,
+		}
+	})
+	roomsServiceEditMembersSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_plugins_rooms_v1_rooms_proto.Services().ByName("RoomsService").Methods().ByName("EditMembers"),
+			Procedure:  RoomsServiceEditMembersProcedure,
+		}
+	})
 )
 
 // RoomsServiceClient is a client for the icebath.plugins.rooms.v1.RoomsService service.
@@ -274,6 +301,12 @@ type RoomsServiceClient interface {
 	Promote(context.Context, *v1.PromoteRequest) (*v1.PromoteResponse, error)
 	// Who hosted a room from its start, and what each host was doing in it as it last told
 	Work(context.Context, *v1.WorkRequest) (*v1.WorkResponse, error)
+	// The settings of a room: what it is for, the notes every member reads, and who a message that names nobody goes to
+	Settings(context.Context, *v1.SettingsRequest) (*v1.SettingsResponse, error)
+	// Saves the settings of a room this icebath hosts, which apply from the next message. A routing or a lead left out keeps its value
+	Configure(context.Context, *v1.ConfigureRequest) (*v1.ConfigureResponse, error)
+	// Replaces the members of a room this icebath hosts while no work goes on in it
+	EditMembers(context.Context, *v1.EditMembersRequest) (*v1.EditMembersResponse, error)
 }
 
 // NewRoomsServiceClient constructs a client for the icebath.plugins.rooms.v1.RoomsService service.
@@ -329,6 +362,12 @@ type RoomsServiceHandler interface {
 	Promote(context.Context, *v1.PromoteRequest) (*v1.PromoteResponse, error)
 	// Who hosted a room from its start, and what each host was doing in it as it last told
 	Work(context.Context, *v1.WorkRequest) (*v1.WorkResponse, error)
+	// The settings of a room: what it is for, the notes every member reads, and who a message that names nobody goes to
+	Settings(context.Context, *v1.SettingsRequest) (*v1.SettingsResponse, error)
+	// Saves the settings of a room this icebath hosts, which apply from the next message. A routing or a lead left out keeps its value
+	Configure(context.Context, *v1.ConfigureRequest) (*v1.ConfigureResponse, error)
+	// Replaces the members of a room this icebath hosts while no work goes on in it
+	EditMembers(context.Context, *v1.EditMembersRequest) (*v1.EditMembersResponse, error)
 }
 
 // RegisterRoomsServiceHandler registers svc as the icebath.plugins.rooms.v1.RoomsService
@@ -358,6 +397,9 @@ func RegisterRoomsServiceHandler(server *connect.Server, svc RoomsServiceHandler
 		connect.Method{Spec: roomsServiceReplicaStateSpec(), Handler: adapter.replicaState},
 		connect.Method{Spec: roomsServicePromoteSpec(), Handler: adapter.promote},
 		connect.Method{Spec: roomsServiceWorkSpec(), Handler: adapter.work},
+		connect.Method{Spec: roomsServiceSettingsSpec(), Handler: adapter.settings},
+		connect.Method{Spec: roomsServiceConfigureSpec(), Handler: adapter.configure},
+		connect.Method{Spec: roomsServiceEditMembersSpec(), Handler: adapter.editMembers},
 	)
 }
 
@@ -450,6 +492,18 @@ func (UnimplementedRoomsServiceHandler) Promote(context.Context, *v1.PromoteRequ
 
 func (UnimplementedRoomsServiceHandler) Work(context.Context, *v1.WorkRequest) (*v1.WorkResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.rooms.v1.RoomsService.Work is not implemented")
+}
+
+func (UnimplementedRoomsServiceHandler) Settings(context.Context, *v1.SettingsRequest) (*v1.SettingsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.rooms.v1.RoomsService.Settings is not implemented")
+}
+
+func (UnimplementedRoomsServiceHandler) Configure(context.Context, *v1.ConfigureRequest) (*v1.ConfigureResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.rooms.v1.RoomsService.Configure is not implemented")
+}
+
+func (UnimplementedRoomsServiceHandler) EditMembers(context.Context, *v1.EditMembersRequest) (*v1.EditMembersResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.plugins.rooms.v1.RoomsService.EditMembers is not implemented")
 }
 
 type roomsServiceClient struct {
@@ -627,6 +681,30 @@ func (c *roomsServiceClient) Promote(ctx context.Context, req *v1.PromoteRequest
 func (c *roomsServiceClient) Work(ctx context.Context, req *v1.WorkRequest) (*v1.WorkResponse, error) {
 	var res v1.WorkResponse
 	if err := c.client.CallUnary(ctx, roomsServiceWorkSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *roomsServiceClient) Settings(ctx context.Context, req *v1.SettingsRequest) (*v1.SettingsResponse, error) {
+	var res v1.SettingsResponse
+	if err := c.client.CallUnary(ctx, roomsServiceSettingsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *roomsServiceClient) Configure(ctx context.Context, req *v1.ConfigureRequest) (*v1.ConfigureResponse, error) {
+	var res v1.ConfigureResponse
+	if err := c.client.CallUnary(ctx, roomsServiceConfigureSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *roomsServiceClient) EditMembers(ctx context.Context, req *v1.EditMembersRequest) (*v1.EditMembersResponse, error) {
+	var res v1.EditMembersResponse
+	if err := c.client.CallUnary(ctx, roomsServiceEditMembersSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -892,6 +970,42 @@ func (h roomsServiceHandler) work(ctx context.Context, _ connect.Spec, stream co
 		return err
 	}
 	res, err := h.svc.Work(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h roomsServiceHandler) settings(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SettingsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Settings(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h roomsServiceHandler) configure(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ConfigureRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Configure(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h roomsServiceHandler) editMembers(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.EditMembersRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.EditMembers(ctx, &req)
 	if err != nil {
 		return err
 	}

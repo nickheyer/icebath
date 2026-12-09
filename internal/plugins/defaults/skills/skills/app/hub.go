@@ -17,12 +17,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Skills a page of the skill hub shows
+// Skills per skill hub page
 const hubPage = 50
 
 // Registries the skill hub searches, by the name the service takes, every one of them first
@@ -36,25 +37,25 @@ var registries = []tui.Choice{
 	{ID: "weights & biases", Title: "Weights & Biases"}, {ID: "qdrant", Title: "Qdrant"}, {ID: "pinecone", Title: "Pinecone"},
 }
 
-// Title of a registry, its name when the page does not know it. A skill of a GitHub repository the hub knows is labelled by its provider
-// as the hub writes it, which names the same registry in another case
+// Registry title, or the registry name safe to draw when the page does not know it. A skill from a GitHub repository the hub knows carries
+// its provider's label in the hub's own spelling, which may differ in case from the registry ID, so the match ignores case
 func registry(id string) string {
 	for _, r := range registries {
 		if strings.EqualFold(r.ID, id) {
 			return r.Title
 		}
 	}
-	return id
+	return plain(id)
 }
 
-// One page of the skill hub: what a browse or a search found, and the registries that were too slow
+// One skill hub page: what a browse or a search found, and the registries that were too slow
 type found struct {
 	skills []*skillsv1.HubSkill
 	pages  int32
 	late   []string
 }
 
-// Row of the skill hub: a skill, something the page does, or a step to the next or the page before
+// Skill hub row: a skill, something the page does, or a step to the next or the previous page
 type hubRow struct {
 	skill *skillsv1.HubSkill
 	act   *act
@@ -68,11 +69,11 @@ func (s *screen) findSkills() tea.Cmd {
 		page found
 		list *cards.List
 		rows []hubRow
-		// Readings asked for, of which only the last is shown, so a page asked for before another can't come after it, and the readings
-		// shown
+		// Readings asked for and readings shown. Only the latest reading asked for is shown, so a page asked for before another can't come
+		// after it
 		asked, answers int
-		// Cells as last made and what they were made of: the readings of the registries shown, the reading of your skills, the page, the
-		// search, the registry and the theme
+		// Cells as last made and the inputs they were made from: the registry readings shown, the skills reading, the page, the search, the
+		// registry and the theme
 		made struct {
 			ok               bool
 			answers, gen, at int
@@ -96,7 +97,7 @@ func (s *screen) findSkills() tea.Cmd {
 				if mine != asked {
 					return nil
 				}
-				// A note said since, such as how an install went, is left as it is
+				// A note shown since, like an install result, stays on screen
 				if s.hub.Waiting() {
 					s.hub.Quiet()
 				}
@@ -111,7 +112,7 @@ func (s *screen) findSkills() tea.Cmd {
 				// that were too slow and were left out.
 				switch {
 				case err != nil:
-					return s.hub.Fail(tui.Reason(err))
+					return s.hub.Fail(lang.Reason(err))
 				case len(page.skills) == 0 && query != "":
 					return s.hub.Say("Nothing in the registries matches “"+query+"”.", cards.NoteInfo)
 				case len(page.skills) == 0:
@@ -123,11 +124,12 @@ func (s *screen) findSkills() tea.Cmd {
 			}
 		})
 	}
-	// Once a skill is installed the registries are read again for what they now mark as installed, and your skills for what the page and
-	// the pages under it say of them
+	// Once a skill is installed, the registries are read again for what they mark as installed, and your skills are read again for what
+	// the page and the pages under it show about them
 	installed := func() tea.Cmd { return tea.Batch(reload(), s.reload()) }
 	t := s.kit.Env.Theme
-	// Updates are of the skills installed from the hub, and the row shows with none too, for the records of installs whose folder is gone
+	// The Updates row covers the skills installed from the hub. It shows even when there are none, for install records that outlived their
+	// folder
 	acts := func() []*act {
 		return []*act{
 			{title: "Search", value: s.query, about: "Searches the registries by name, description and tags.", verb: "search", opens: true,
@@ -255,8 +257,8 @@ func (s *screen) findSkills() tea.Cmd {
 	return tea.Batch(s.hub.Push(list), reload())
 }
 
-// Cells of a row of the skill hub: what the page does with its value, a skill with where it comes from, how far it is trusted and whether it
-// is installed, or a step to another page
+// Cells for a skill hub row: an action with its value, a skill with its source registry, its trust level and whether it is installed, or
+// a step to another page
 func (s *screen) hubCells(r hubRow, pages int32) []string {
 	t := s.kit.Env.Theme
 	switch {
@@ -275,14 +277,15 @@ func (s *screen) hubCells(r hubRow, pages int32) []string {
 		said += " · " + trust
 	}
 	if r.skill.GetInstalled() {
-		return []string{r.skill.GetName(), "", render.Good("Installed", t) + render.Dim(" · "+said, t)}
+		return []string{plain(r.skill.GetName()), "", render.Good("Installed", t) + render.Dim(" · "+said, t)}
 	}
-	return []string{r.skill.GetName(), "", render.Dim(said, t)}
+	return []string{plain(r.skill.GetName()), "", render.Dim(said, t)}
 }
 
-// hubFacts returns a hub skill's identifier and tags as labeled values, the same on the hub list and on the install job.
+// hubFacts returns a hub skill's identifier and tags as labeled values, the same on the hub list and on the install job. A registry wrote
+// them, so each reads safe to draw.
 func hubFacts(identifier string, tags []string) []render.Fact {
-	return []render.Fact{{Label: "Identifier", Value: identifier}, {Label: "Tags", Value: strings.Join(tags, ", ")}}
+	return []render.Fact{{Label: "Identifier", Value: plain(identifier)}, {Label: "Tags", Value: strings.Join(plainAll(tags), ", ")}}
 }
 
 // hubDetail returns the lines under the skill hub about the selected row: what a skill does and what its registry says about it. Its
@@ -298,7 +301,7 @@ func (s *screen) hubDetail(r hubRow) []string {
 	it := r.skill
 	var details []string
 	for _, detail := range it.GetDetails() {
-		details = append(details, render.Dim(detail, t))
+		details = append(details, render.Dim(drawable(detail), t))
 	}
 	return render.Blocks([]string{described(it.GetDescription())}, details)
 }
@@ -315,7 +318,7 @@ func (s *screen) search(reload func() tea.Cmd) tea.Cmd {
 	return s.hub.Push(form)
 }
 
-// Picks the registry the page lists and searches from the registries of the skill hub
+// Picks the skill hub registry the page lists and searches
 func (s *screen) pickRegistry(reload func() tea.Cmd) tea.Cmd {
 	return s.kit.PickFrom(s.hub, "Registry", []string{"Pick the skill hub registry to list and search."}, "choose", registries,
 		cmp.Or(s.source, "all"), func(choice tui.Choice) tea.Cmd {
@@ -346,7 +349,7 @@ func (s *screen) installByName(reload func() tea.Cmd) tea.Cmd {
 	return s.hub.Push(form)
 }
 
-// One page of browsing, or the matches of a search, in every registry or the one named
+// One page of browse results, or the search matches, in every registry or in the named registry
 func (s *screen) browse(scope *skillsv1.Scope, query, source string, page int) (found, error) {
 	ctx := s.kit.Env.Ctx
 	if query != "" {
@@ -370,11 +373,11 @@ func (s *screen) browse(scope *skillsv1.Scope, query, source string, page int) (
 	return out, outcome.Err
 }
 
-// A skill of the hub read without installing it on a job page, its SKILL.md formatted, enter installing it
+// Reads a hub skill on a job page without installing it, with its SKILL.md formatted and enter installing it
 func (s *screen) inspectHub(identifier string, after func() tea.Cmd) tea.Cmd {
 	request := &skillsv1.InspectRequest{Scope: s.scope(), Identifier: identifier}
-	return s.kit.Job(s.hub, identifier, func(out tui.Output) tui.Outcome {
-		out.Status("Reading " + identifier)
+	return s.kit.Job(s.hub, plain(identifier), func(out tui.Output) tui.Outcome {
+		out.Status("Reading " + plain(identifier))
 		stream, err := s.service.Inspect(s.kit.Env.Ctx, request)
 		if err != nil {
 			return tui.Outcome{Err: err}
@@ -384,37 +387,44 @@ func (s *screen) inspectHub(identifier string, after func() tea.Cmd) tea.Cmd {
 		if err != nil {
 			return tui.Outcome{Err: err}
 		}
-		skill := final.GetSkill()
-		if skill == nil {
-			return tui.Outcome{Err: errors.New("No registry has " + identifier + ". Check the name, or search for it.")}
-		}
-		from := "From " + cmp.Or(registry(skill.GetLabel()), skill.GetSource()) + "."
-		if trust := trustWords[skill.GetTrust()]; trust != "" {
-			from += " " + trust + "."
-		}
-		out.Line(skill.GetName(), tui.ToneStep)
-		out.Line(described(skill.GetDescription()), tui.TonePlain)
-		out.Line(from, tui.TonePlain)
-		for _, detail := range skill.GetDetails() {
-			out.Line(detail, tui.ToneDim)
-		}
-		out.Facts(hubFacts(skill.GetIdentifier(), skill.GetTags()))
-		if preview := final.GetPreview(); preview != "" {
-			out.Line("The start of its SKILL.md", tui.ToneStep)
-			out.Markdown(preview)
-		}
-		outcome := tui.Outcome{Note: "Read " + skill.GetName() + ".", Info: true}
-		if !skill.GetInstalled() {
-			outcome.Next = &tui.Next{Label: "install", Run: func() tea.Cmd { return s.install(skill.GetIdentifier(), "", "", after) }}
-		}
-		return outcome
+		return s.inspected(out, identifier, final, after)
 	}, nil)
 }
 
-// What /skills inspect shows: the installed skill of the name, otherwise the hub's
+// inspected shows what a registry has for a hub skill on its job page: its name, what it does, where it comes from, what the registry says
+// about it, its identifier and tags, and the start of its SKILL.md, then offers to install it. A registry wrote every one of these words, so
+// each is made safe to draw, the SKILL.md before it is read as markdown
+func (s *screen) inspected(out tui.Output, identifier string, final *skillsv1.InspectResponse, after func() tea.Cmd) tui.Outcome {
+	skill := final.GetSkill()
+	if skill == nil {
+		return tui.Outcome{Err: errors.New("No registry has " + plain(identifier) + ". Check the name, or search for it.")}
+	}
+	from := "From " + cmp.Or(registry(skill.GetLabel()), plain(skill.GetSource())) + "."
+	if trust := trustWords[skill.GetTrust()]; trust != "" {
+		from += " " + trust + "."
+	}
+	out.Line(plain(skill.GetName()), tui.ToneStep)
+	out.Line(described(skill.GetDescription()), tui.TonePlain)
+	out.Line(from, tui.TonePlain)
+	for _, detail := range skill.GetDetails() {
+		out.Line(drawable(detail), tui.ToneDim)
+	}
+	out.Facts(hubFacts(skill.GetIdentifier(), skill.GetTags()))
+	if preview := drawable(final.GetPreview()); preview != "" {
+		out.Line("The start of its SKILL.md", tui.ToneStep)
+		out.Markdown(preview)
+	}
+	outcome := tui.Outcome{Note: "Read " + plain(skill.GetName()) + ".", Info: true}
+	if !skill.GetInstalled() {
+		outcome.Next = &tui.Next{Label: "install", Run: func() tea.Cmd { return s.install(skill.GetIdentifier(), "", "", after) }}
+	}
+	return outcome
+}
+
+// Shows the installed skill with the given name for /skills inspect, and the hub skill when none is installed
 func (s *screen) inspect(name string) tea.Cmd {
 	request := &skillsv1.ShowRequest{Scope: s.scope(), Name: name}
-	s.hub.Busy("Reading " + name + "...")
+	s.hub.Busy("Reading " + plain(name) + "...")
 	return tui.Async(func() func() tea.Cmd {
 		read, err := s.fetch(request)
 		return func() tea.Cmd {
@@ -423,15 +433,15 @@ func (s *screen) inspect(name string) tea.Cmd {
 				return s.readPage(name, read)
 			}
 			if connect.CodeOf(err) != connect.CodeNotFound {
-				return s.hub.Fail(tui.Reason(err))
+				return s.hub.Fail(lang.Reason(err))
 			}
 			return s.inspectHub(name, s.reload)
 		}
 	})
 }
 
-// What an install of the hub is asked: the skill, the name and folder it is given, and whether it goes over an installed copy, or past
-// what the scan found as well
+// A hub install request: the skill, the name and folder to give it, whether it replaces an installed copy, and whether it goes past what
+// the scan found
 type wanted struct {
 	identifier, name, category string
 	reinstall, force           bool
@@ -442,14 +452,14 @@ func (s *screen) install(identifier, name, category string, after func() tea.Cmd
 	return s.stage(wanted{identifier: identifier, name: name, category: category}, after)
 }
 
-// Fetches and scans a skill on a job page as it is wanted, which then offers what the install leaves to do: a name to give, the skill to
+// Fetches and scans the wanted skill on a job page, which then offers what the install leaves to do: a name to give, the skill to
 // install, or the install to run again past what stopped it
 func (s *screen) stage(w wanted, after func() tea.Cmd) tea.Cmd {
 	request := &skillsv1.StageRequest{Scope: s.scope(), Identifier: w.identifier, Name: w.name, Category: w.category, Reinstall: w.reinstall,
 		Force: w.force}
 	var final *skillsv1.StageResponse
-	return s.kit.Job(s.hub, "Install "+w.identifier, func(out tui.Output) tui.Outcome {
-		out.Status("Fetching " + w.identifier)
+	return s.kit.Job(s.hub, "Install "+plain(w.identifier), func(out tui.Output) tui.Outcome {
+		out.Status("Fetching " + plain(w.identifier))
 		stream, err := s.service.Stage(s.kit.Env.Ctx, request)
 		if err != nil {
 			return tui.Outcome{Err: err}
@@ -463,8 +473,8 @@ func (s *screen) stage(w wanted, after func() tea.Cmd) tea.Cmd {
 		switch final.GetOutcome() {
 		case skillsv1.Outcome_OUTCOME_STAGED:
 			id := final.GetPending().GetId()
-			// The staged copy waits for the user's yes while the page of the skills shows. One staged once the page left the screen
-			// is set aside at once, as the page closing set the others aside, and fetched and scanned again should the page show again
+			// The staged copy waits for the user's yes while the Skills page shows. A copy staged after the page left the screen is
+			// discarded at once, like the others were when the page closed, and is fetched and scanned again if the page shows again
 			if !s.hub.Shown() {
 				s.discard(id)
 				return nil
@@ -477,7 +487,7 @@ func (s *screen) stage(w wanted, after func() tea.Cmd) tea.Cmd {
 	})
 }
 
-// Name a skill at an address may be given: lower case letters, digits, - and _, from a letter
+// Allowed name for a skill installed from an address: lower case letters, digits, - and _, starting with a letter
 var skillName = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
 
 // Asks the name of a skill at an address that has none of its own, then installs it by that name
@@ -487,23 +497,24 @@ func (s *screen) askName(w wanted, pending *skillsv1.Pending, after func() tea.C
 			return "Use lower case letters, digits, - and _, starting with a letter."
 		}
 		return ""
-	}, Help: "The skill at " + pending.GetUrl() + " doesn't have a name. Give it one."}
+	}, Help: "The skill at " + plain(pending.GetUrl()) + " doesn't have a name. Give it one."}
 	return s.kit.Ask(s.hub, "Skill name", field, "Install", func(name string) tea.Cmd {
 		w.name = name
 		return s.stage(w, after)
 	})
 }
 
-// What a staged install says and leaves the user as its job ends, said on its page: a name to give, a skill to install, its result, or
-// the install to run again past what stopped it when that can
+// The outcome a staged install shows on its page when its job ends: a name to give, a skill to install, its result, or the install to
+// run again past what stopped it when that is allowed. The address, the skill, its name and its folders read safe to draw
 func (s *screen) staged(out tui.Output, w wanted, final *skillsv1.StageResponse, after func() tea.Cmd) tui.Outcome {
 	pending := final.GetPending()
+	identifier, name := plain(w.identifier), plain(pending.GetName())
 	switch final.GetOutcome() {
 	case skillsv1.Outcome_OUTCOME_NEEDS_NAME:
-		return tui.Outcome{Note: "The skill at " + pending.GetUrl() + " has no name. Give it a name to install it.", Info: true,
+		return tui.Outcome{Note: "The skill at " + plain(pending.GetUrl()) + " has no name. Give it a name to install it.", Info: true,
 			Next: &tui.Next{Label: "name", Run: func() tea.Cmd { return s.askName(w, pending, after) }}}
 	case skillsv1.Outcome_OUTCOME_STAGED:
-		where := pending.GetCategory()
+		where := plain(pending.GetCategory())
 		if where != "" {
 			where += "/"
 		}
@@ -520,36 +531,36 @@ func (s *screen) staged(out tui.Output, w wanted, final *skillsv1.StageResponse,
 		if pending.GetAskCategory() {
 			out.Line("You pick the folder among your skills it goes in as you install it.", tui.TonePlain)
 		} else {
-			out.Line(fmt.Sprintf("Its files go in %s/%s%s/.", pending.GetSkillsDir(), where, pending.GetName()), tui.TonePlain)
+			out.Line(fmt.Sprintf("Its files go in %s/%s%s/.", plain(pending.GetSkillsDir()), where, name), tui.TonePlain)
 		}
-		return tui.Outcome{Note: "Read the scan before you install " + pending.GetName() + ".", Info: true,
+		return tui.Outcome{Note: "Read the scan before you install " + name + ".", Info: true,
 			Next: &tui.Next{Label: "install", Run: func() tea.Cmd { return s.commit(w, pending, after) }}}
 	case skillsv1.Outcome_OUTCOME_INSTALLED:
-		return tui.Outcome{Note: "Installed " + w.identifier + "."}
+		return tui.Outcome{Note: "Installed " + identifier + "."}
 	case skillsv1.Outcome_OUTCOME_FAILED:
-		outcome := tui.Outcome{Problems: true, Note: w.identifier + " was not installed. The lines above say why."}
+		outcome := tui.Outcome{Problems: true, Note: identifier + " was not installed. The lines above say why."}
 		if final.GetForceable() {
 			forced := w
 			forced.force = true
 			outcome.Next = &tui.Next{Label: "install anyway", Question: &cards.Question{
-				Text: "Install " + w.identifier + " anyway? The scan found risks in it, listed above.", Verb: "Install"},
+				Text: "Install " + identifier + " anyway? The scan found risks in it, listed above.", Verb: "Install"},
 				Run: func() tea.Cmd { return s.stage(forced, after) }}
 		}
 		return outcome
 	}
-	outcome := tui.Outcome{Note: "Nothing to install. " + w.identifier + " is installed already.", Info: true}
+	outcome := tui.Outcome{Note: "Nothing to install. " + identifier + " is installed already.", Info: true}
 	if final.GetForceable() {
 		again := w
 		again.reinstall = true
 		outcome.Next = &tui.Next{Label: "reinstall", Question: &cards.Question{
-			Text: "Install " + w.identifier + " again? A fresh copy replaces the one you have, once its scan lets it.", Verb: "Install"},
+			Text: "Install " + identifier + " again? A fresh copy replaces the one you have, once its scan lets it.", Verb: "Install"},
 			Run: func() tea.Cmd { return s.stage(again, after) }}
 	}
 	return outcome
 }
 
-// Installs a staged skill on a job page, picking its folder among your skills first when it is a skill at an address. A staged copy set
-// aside since, as the page of the skills left the screen, is fetched and scanned again first
+// Installs a staged skill on a job page, picking its folder among your skills first when it is a skill from an address. A staged copy
+// that was discarded when the Skills page left the screen is fetched and scanned again first
 func (s *screen) commit(w wanted, pending *skillsv1.Pending, after func() tea.Cmd) tea.Cmd {
 	id := pending.GetId()
 	do := func(category string) tea.Cmd {
@@ -558,9 +569,9 @@ func (s *screen) commit(w wanted, pending *skillsv1.Pending, after func() tea.Cm
 		}
 		delete(s.waiting, id)
 		request := &skillsv1.CommitRequest{Scope: s.scope(), Id: id, Category: category}
-		installed := false
-		return s.kit.Job(s.hub, "Install "+pending.GetName(), func(out tui.Output) tui.Outcome {
-			out.Status("Installing " + pending.GetName())
+		installed, name := false, plain(pending.GetName())
+		return s.kit.Job(s.hub, "Install "+name, func(out tui.Output) tui.Outcome {
+			out.Status("Installing " + name)
 			stream, err := s.service.Commit(s.kit.Env.Ctx, request)
 			if err != nil {
 				return tui.Outcome{Err: err}
@@ -571,9 +582,9 @@ func (s *screen) commit(w wanted, pending *skillsv1.Pending, after func() tea.Cm
 				return tui.Outcome{Err: err}
 			}
 			if installed = final.GetOutcome() == skillsv1.Outcome_OUTCOME_INSTALLED; installed {
-				return tui.Outcome{Note: "Installed " + pending.GetName() + "."}
+				return tui.Outcome{Note: "Installed " + name + "."}
 			}
-			return tui.Outcome{Problems: true, Note: pending.GetName() + " was not installed. The lines above say why."}
+			return tui.Outcome{Problems: true, Note: name + " was not installed. The lines above say why."}
 		}, func() tea.Cmd {
 			if installed {
 				return after()
@@ -589,14 +600,8 @@ func (s *screen) commit(w wanted, pending *skillsv1.Pending, after func() tea.Cm
 
 // Picks the folder a skill is installed in: the skills folder itself, named by its path, a folder inside it, or a new one typed
 func (s *screen) pickCategory(pending *skillsv1.Pending, done func(category string) tea.Cmd) tea.Cmd {
-	const fresh = "\x00new"
-	choices := []tui.Choice{{ID: "", Title: pending.GetSkillsDir(), Verb: "Install"}}
-	for _, category := range pending.GetCategories() {
-		choices = append(choices, tui.Choice{ID: category, Title: category, Verb: "Install"})
-	}
-	choices = append(choices, tui.Choice{ID: fresh, Title: "New folder"})
-	intro := []string{"Folder to install " + pending.GetName() + " in."}
-	return s.kit.PickFrom(s.hub, "Folder", intro, "choose", choices, pending.GetCategory(), func(choice tui.Choice) tea.Cmd {
+	intro := []string{"Folder to install " + plain(pending.GetName()) + " in."}
+	return s.kit.PickFrom(s.hub, "Folder", intro, "choose", categoryChoices(pending), pending.GetCategory(), func(choice tui.Choice) tea.Cmd {
 		if choice.ID != fresh {
 			return done(choice.ID)
 		}
@@ -610,18 +615,31 @@ func (s *screen) pickCategory(pending *skillsv1.Pending, done func(category stri
 	})
 }
 
+// fresh is the choice ID that types a new folder to install a skill in
+const fresh = "\x00new"
+
+// categoryChoices returns the folders a staged skill can be installed in: the skills folder itself, named by its path, each folder inside
+// it, then a new folder. The folders are the server's, shown safe to draw, and each choice keeps the folder as stored
+func categoryChoices(pending *skillsv1.Pending) []tui.Choice {
+	choices := []tui.Choice{{ID: "", Title: plain(pending.GetSkillsDir()), Verb: "Install"}}
+	for _, category := range pending.GetCategories() {
+		choices = append(choices, tui.Choice{ID: category, Title: plain(category), Verb: "Install"})
+	}
+	return append(choices, tui.Choice{ID: fresh, Title: "New folder"})
+}
+
 // Name of a folder among the skills
 var categoryName = regexp.MustCompile(`^[a-z][a-z0-9_/-]*$`)
 
-// Sets aside the installs left waiting as the page leaves the screen
+// Discards the installs left waiting when the page leaves the screen
 func (s *screen) discardWaiting() tea.Cmd {
 	s.discard(slices.Collect(maps.Keys(s.waiting))...)
 	clear(s.waiting)
 	return nil
 }
 
-// Drops installs staged for this page's profile, off the UI loop. One the server no longer holds is gone already, and the server drops what
-// is left waiting too long by itself
+// Drops installs staged for this page's profile, off the UI loop. Discarding an install the server already dropped is harmless, and the
+// server also drops installs left waiting too long
 func (s *screen) discard(ids ...string) {
 	if len(ids) == 0 {
 		return

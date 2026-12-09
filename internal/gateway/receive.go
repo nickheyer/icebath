@@ -335,7 +335,7 @@ func (g *Gateway) converse(ctx context.Context, link *Link, message Message, nam
 	spoke := message.Spoken || len(heard) > 0
 	said := Said{Text: wording(message, files, problems, heard, g.shown(link.Config), true), ID: message.ID, Files: files, Known: answers(link.Config),
 		Commands: commands, Grace: link.Config.GetDuration(gatewayconfig.FollowupGrace), Spoken: spoke, Cut: message.Cut, Waits: message.Waits,
-		Platform: link.Platform.Name}
+		Platform: link.Platform.Name, From: message.From, ChatType: cmp.Or(message.Chat.Kind, Direct)}
 	if word != "" {
 		// A command reaches the agent with the command first, the way the commands of the server are found: without what the message
 		// answers before it, and without the name of the bot some apps write after the word in a chat of several people. The files it
@@ -376,6 +376,26 @@ func (g *Gateway) converse(ctx context.Context, link *Link, message Message, nam
 	// it. A command is answered at once
 	if word == "" {
 		g.shorten(ctx, link, r, agent, session)
+	}
+	// A session that moved to another profile while the message was read is no chat's of this profile any more, so the message goes to
+	// the session the chat finds in its own profile
+	r.mu.Lock()
+	moved := r.moved
+	r.mu.Unlock()
+	if moved != "" {
+		if r, err = g.route(ctx, link, message); err != nil {
+			return err
+		}
+		r.mu.Lock()
+		r.private = ""
+		if message.Private && word != "" {
+			r.private = message.ID
+		}
+		r.mu.Unlock()
+		g.answering(ctx, link, r, files)
+		session = g.asked(ctx, link, r, agent, message.ID, named, spoke)
+		g.followed(link, r, true)
+		ctx = g.inLanguage(ctx, link, r, message.From)
 	}
 	err = agent.Send(ctx, session, said)
 	if errors.Is(err, sessions.ErrNotFound) {

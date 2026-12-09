@@ -171,10 +171,11 @@ func (p *Profiles) create(canon string, r Request) (Made, error) {
 		}
 	}()
 	bare := cloning && r.NoCredentials
+	madeMode := Settled(p.config).Made
 	if r.All {
-		err = cloneAll(sourceDir, staging, bare)
+		err = cloneAll(sourceDir, staging, bare, madeMode)
 	} else {
-		err = bootstrap(sourceDir, staging, r.SyncImports, bare)
+		err = bootstrap(sourceDir, staging, r.SyncImports, bare, madeMode)
 	}
 	if err != nil {
 		return Made{}, err
@@ -258,18 +259,21 @@ func leave(dir string, left []Left) ([]string, error) {
 	case err != nil:
 		return nil, err
 	default:
-		var lines []string
-		for _, line := range strings.SplitAfter(string(data), "\n") {
-			if name, ok := config.Assigned(line); ok {
-				if at := slices.IndexFunc(left, func(one Left) bool { return slices.Contains(one.Variables, name) }); at >= 0 {
-					held[at] = true
-					continue
-				}
+		text := config.Recoded(data)
+		var kept []byte
+		from := 0
+		for _, one := range config.Assignments(text) {
+			at := slices.IndexFunc(left, func(l Left) bool { return slices.Contains(l.Variables, one.Name) })
+			if at < 0 {
+				continue
 			}
-			lines = append(lines, line)
+			held[at] = true
+			kept = append(kept, text[from:one.Start]...)
+			from = one.After(text)
 		}
-		if kept := strings.Join(lines, ""); kept != string(data) {
-			if err := fsx.Write(env, []byte(kept), 0o600); err != nil {
+		// Nothing taken out leaves the file as it is, its encoding included
+		if from > 0 {
+			if err := fsx.Write(env, append(kept, text[from:]...), 0o600); err != nil {
 				return nil, err
 			}
 		}
@@ -320,14 +324,14 @@ func warnings(err error) []string {
 }
 
 // Copies every file of the source but its history and the files of its runs
-func cloneAll(source, dest string, bare bool) error {
+func cloneAll(source, dest string, bare bool, dirMode fs.FileMode) error {
 	if err := copyTree(source, dest, func(rel string, entry fs.DirEntry) bool {
 		return !strings.Contains(rel, "/") && history[rel] || unexportable(entry) || bare && credentialStore(rel)
 	}); err != nil {
 		return err
 	}
 	// Files a profile writes in place are its own, so a linked one in the source is never written through from the copy
-	for _, name := range []string{".env", "config.yaml", "auth.json", "SOUL.md"} {
+	for _, name := range []string{".env", "config.yaml", "SOUL.md"} {
 		at := filepath.Join(dest, name)
 		if info, err := os.Lstat(at); err != nil || info.Mode()&fs.ModeSymlink == 0 {
 			continue
@@ -343,7 +347,7 @@ func cloneAll(source, dest string, bare bool) error {
 		}
 	}
 	for _, dir := range layout {
-		if err := os.MkdirAll(filepath.Join(dest, dir), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Join(dest, dir), dirMode); err != nil {
 			return err
 		}
 	}
@@ -356,9 +360,9 @@ func cloneAll(source, dest string, bare bool) error {
 }
 
 // Fresh layout, with the settings, keys, skills, memory files and installed extensions of the source when there is one
-func bootstrap(source, dest string, syncImports, bare bool) error {
+func bootstrap(source, dest string, syncImports, bare bool, dirMode fs.FileMode) error {
 	for _, dir := range layout {
-		if err := os.MkdirAll(filepath.Join(dest, dir), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Join(dest, dir), dirMode); err != nil {
 			return err
 		}
 	}
@@ -464,8 +468,8 @@ func forgetKeys(source *config.Config, dir string) error {
 	return fsx.Write(path, stripped, 0o600)
 }
 
-// Copies the launch profile's .env into a new profile whose .env is still the stub it starts with, never over keys of its own, every line
-// that sets one of the variables left behind left out
+// Copies the launch profile's .env into a new profile whose .env is still the empty file it starts with, never over keys of its own, every
+// assignment that sets one of the variables left behind left out
 func mirrorKeys(launch, dir string, left []string) (bool, error) {
 	from, to := filepath.Join(launch, ".env"), filepath.Join(dir, ".env")
 	held, err := config.ReadDotenv(from)
@@ -480,12 +484,14 @@ func mirrorKeys(launch, dir string, left []string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	var lines []string
-	for _, line := range strings.SplitAfter(string(data), "\n") {
-		if name, ok := config.Assigned(line); ok && slices.Contains(left, name) {
-			continue
+	text := config.Recoded(data)
+	var kept []byte
+	at := 0
+	for _, one := range config.Assignments(text) {
+		if slices.Contains(left, one.Name) {
+			kept = append(kept, text[at:one.Start]...)
+			at = one.After(text)
 		}
-		lines = append(lines, line)
 	}
-	return true, fsx.Write(to, []byte(strings.Join(lines, "")), 0o600)
+	return true, fsx.Write(to, append(kept, text[at:]...), 0o600)
 }

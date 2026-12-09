@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 
+	"github.com/nickheyer/icebath/v2/internal/skills/pending"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
@@ -17,6 +18,8 @@ const (
 type reviewKey struct{}
 
 type actorKey struct{}
+
+type attendedKey struct{}
 
 // The background review of skills a context runs: the skill files it read, which it may change
 type review struct {
@@ -33,6 +36,35 @@ func Review(ctx context.Context) context.Context {
 func reviewing(ctx context.Context) *review {
 	r, _ := ctx.Value(reviewKey{}).(*review)
 	return r
+}
+
+// Context of a background review the user asked for, such as one started from the Memory screen: every guard of a review holds, and only
+// the gates for reviews nobody asked for stand down
+func Attended(ctx context.Context) context.Context {
+	return context.WithValue(ctx, attendedKey{}, true)
+}
+
+// Whether the context runs a background review of memory or skills, asked for or not
+func Reviewing(ctx context.Context) bool {
+	return reviewing(ctx) != nil
+}
+
+// Whether the context runs a background review nobody asked for
+func Unattended(ctx context.Context) bool {
+	attended, _ := ctx.Value(attendedKey{}).(bool)
+	return reviewing(ctx) != nil && !attended
+}
+
+// Who a write held for approval says asked for it: pending.Review in a background review, pending.Curator for the curator, otherwise
+// pending.Foreground
+func Origin(ctx context.Context) string {
+	switch {
+	case reviewing(ctx) != nil:
+		return pending.Review
+	case actor(ctx) == ActorCurator:
+		return pending.Curator
+	}
+	return pending.Foreground
 }
 
 // Context whose skill changes the change log records as made by the actor

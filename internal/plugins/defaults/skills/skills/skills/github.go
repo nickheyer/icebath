@@ -41,7 +41,8 @@ import (
 var tapProviders = map[string]string{
 	"openai/skills": "OpenAI", "anthropics/skills": "Anthropic", "huggingface/skills": "HuggingFace", "nvidia/skills": "NVIDIA",
 	"voltagent/awesome-agent-skills": "VoltAgent", "garrytan/gstack": "gstack", "minimax-ai/cli": "MiniMax", "wandb/skills": "Weights & Biases",
-	"qdrant/skills": "Qdrant", "pinecone-io/skills": "Pinecone",
+	"qdrant/skills": "Qdrant", "pinecone-io/skills": "Pinecone", "makenotion/skills": "Notion", "airtable/skills": "Airtable",
+	"shopify/shopify-ai-toolkit": "Shopify",
 }
 
 // Provider of a repository, empty when it is none the hub knows
@@ -61,7 +62,8 @@ var defaultTaps = func() []tap {
 	taps := []tap{
 		{"openai/skills", "skills/.curated/", ""}, {"openai/skills", "skills/.system/", ""}, {"anthropics/skills", "skills/", ""},
 		{"huggingface/skills", "skills/", ""}, {"NVIDIA/skills", "skills/", ""}, {"wandb/skills", "skills/", ""}, {"qdrant/skills", "skills/", ""},
-		{"pinecone-io/skills", "skills/", ""}, {"garrytan/gstack", "", ""}, {"K-Dense-AI/scientific-agent-skills", "skills/", "science"},
+		{"pinecone-io/skills", "skills/", ""}, {"makenotion/skills", "skills/", ""}, {"Airtable/skills", "plugins/airtable/skills/", ""},
+		{"Shopify/Shopify-AI-Toolkit", "skills/", ""}, {"garrytan/gstack", "", ""}, {"K-Dense-AI/scientific-agent-skills", "skills/", "science"},
 	}
 	for _, category := range []string{"biology", "chemistry", "cloud-compute", "coding", "data-engineering", "databases", "document-parsing",
 		"llm-tools", "ml-inference", "ml-training", "other", "physics", "quantum", "research", "scholar-evaluation", "visualization", "writing"} {

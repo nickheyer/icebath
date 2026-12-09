@@ -4,7 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"net/url"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -18,17 +18,14 @@ import (
 	"github.com/rs/zerolog/log"
 
 	browserconfig "github.com/nickheyer/icebath/v2/internal/browser/config"
+	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/internal/web"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-const (
-	maxStored  = 2_000_000
-	walkDepth  = 320
-	walkMarker = "[redacted: nesting limit]"
-)
+const maxStored = 2_000_000
 
 func policyErr(message string, extra ...any) map[string]any {
 	out := map[string]any{"success": false, "error": message}
@@ -38,37 +35,40 @@ func policyErr(message string, extra ...any) map[string]any {
 	return out
 }
 
-// Text the browser sent with its secrets masked, tool output being where the model reads it
-func redactText(s string) string { return redact.Text(s, false, redact.Ends) }
+// Text the browser sent with its secrets masked whatever the settings say, the values the profile holds first: tool output is where the
+// model reads it
+func (s *scope) redactText(value string) string {
+	return redact.Text(s.cfg.Profile(), value, redact.Mode{Force: true})
+}
 
-func redactAny(v any) any {
+func (s *scope) redactAny(v any) any {
 	switch t := v.(type) {
 	case nil:
 		return nil
 	case string:
-		return redactText(t)
+		return s.redactText(t)
 	}
-	return redactText(text(v))
+	return s.redactText(text(v))
 }
 
-// Nested browser data with its text masked, a tree past the walk limit replaced by the marker
-func redactOutput(value any, depth int) any {
-	if depth >= walkDepth {
-		return walkMarker
+// Nested browser data with its text and its keys masked, a tree past the walk limit replaced by the marker
+func (s *scope) redactOutput(value any, depth int) any {
+	if depth >= redact.WalkDepth {
+		return redact.WalkMarker
 	}
 	switch t := value.(type) {
 	case string:
-		return redactText(t)
+		return s.redactText(t)
 	case []any:
 		out := make([]any, len(t))
 		for i, item := range t {
-			out[i] = redactOutput(item, depth+1)
+			out[i] = s.redactOutput(item, depth+1)
 		}
 		return out
 	case map[string]any:
 		out := make(map[string]any, len(t))
 		for k, v := range t {
-			out[redactText(k)] = redactOutput(v, depth+1)
+			out[s.redactText(k)] = s.redactOutput(v, depth+1)
 		}
 		return out
 	}
@@ -76,15 +76,31 @@ func redactOutput(value any, depth int) any {
 }
 
 // Every place the typed text shows up masked as the masking would mask it alone
-func redactTyped(value any, typed string) any {
+func (s *scope) redactTyped(value any, typed string) any {
 	if typed == "" {
 		return value
 	}
-	masked := redactText(typed)
+	masked := s.redactText(typed)
 	if masked == typed {
 		return value
 	}
 	return replaceTyped(value, typed, masked)
+}
+
+// Arguments of a browser_type call as a person sees them: the text it types masked whatever the settings say, the values the profile holds
+// first, so a password it types never shows where the call is displayed. Arguments without a text are shown as they are
+func shownType(cfg *config.Config, args map[string]any) map[string]any {
+	typed, ok := args["text"].(string)
+	if !ok {
+		return args
+	}
+	profile := ""
+	if cfg != nil {
+		profile = cfg.Profile()
+	}
+	shown := maps.Clone(args)
+	shown["text"] = redact.Text(profile, typed, redact.Mode{Force: true})
+	return shown
 }
 
 func replaceTyped(value any, needle, masked string) any {
@@ -107,13 +123,9 @@ func replaceTyped(value any, needle, masked string) any {
 	return value
 }
 
-// Refusal of an address that carries an API key or token, plain or percent decoded
-func secretURL(raw string) map[string]any {
-	decoded, err := url.PathUnescape(raw)
-	if err != nil {
-		decoded = raw
-	}
-	if web.CarriesSecret(raw) || web.CarriesSecret(decoded) {
+// Refusal of an address that carries an API key or token, as written or percent decoded, as the profile's secrets tell it
+func (s *scope) secretURL(raw string) map[string]any {
+	if web.CarriesSecret(s.cfg, raw) {
 		return policyErr("Blocked: URL contains what appears to be an API key or token. Secrets must not be sent in URLs.")
 	}
 	return nil
@@ -121,11 +133,11 @@ func secretURL(raw string) map[string]any {
 
 // Navigation target normalized, and the refusal of one that carries a secret, reaches cloud metadata or the website policy blocks
 func (s *scope) navigationPolicy(raw string) (string, map[string]any) {
-	if refused := secretURL(raw); refused != nil {
+	if refused := s.secretURL(raw); refused != nil {
 		return raw, refused
 	}
 	raw = web.NormalizeURL(raw)
-	if refused := secretURL(raw); refused != nil {
+	if refused := s.secretURL(raw); refused != nil {
 		return raw, refused
 	}
 	if web.AlwaysBlocked(raw) {
@@ -336,7 +348,7 @@ func (s *scope) threshold() int64 {
 // The whole snapshot, masked, kept in the web cache at the path the agent's file tools see. Empty on failure
 func (s *scope) storeSnapshot(snapshot string) string {
 	path, err := func() (string, error) {
-		content := redactText(snapshot)
+		content := s.redactText(snapshot)
 		if n := utf8.RuneCountInString(content); n > maxStored {
 			content = strs.Head(content, maxStored) + fmt.Sprintf("\n\n[... stored copy truncated at %s chars, %s total ...]", strs.Thousands(maxStored), strs.Thousands(n))
 		}

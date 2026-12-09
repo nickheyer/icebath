@@ -2,7 +2,6 @@ package ironproxy
 
 import (
 	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/egress/ironproxy/app"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/egress/ironproxy/cli"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/egress/ironproxy/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/egress/ironproxy/packages"
@@ -22,7 +21,5 @@ func Register(registries *plugins.Registries) {
 	registerDoctor(registries.Doctor, egress)
 	security.Register(registries.Security)
 	cli.Register(registries.CLI)
-	app.Register(registries.App)
-	registerPrograms(registries.Programs)
 	registerBackup(registries.Backup)
 }

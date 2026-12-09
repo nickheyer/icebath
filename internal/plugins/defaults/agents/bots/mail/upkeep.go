@@ -106,7 +106,11 @@ func (s *Store) Count(ctx context.Context) (int64, error) {
 
 // Opens the file of the bots at the path to read, such as a copy a backup holds, without changing it
 func readOnly(path string) (*sql.DB, error) {
-	return sql.Open("sqlite", "file:"+path+"?"+url.Values{"mode": {"ro"}, "_pragma": {"busy_timeout(5000)"}}.Encode())
+	uri, err := sqlitex.URI(path, url.Values{"mode": {"ro"}, "_pragma": {"busy_timeout(5000)"}}.Encode())
+	if err != nil {
+		return nil, err
+	}
+	return sql.Open("sqlite", uri)
 }
 
 // Why the file at the path, the file of the bots or a copy of it, can't be used as one: another program's, or of a layout the bots can't

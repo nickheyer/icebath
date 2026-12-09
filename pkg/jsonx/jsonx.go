@@ -94,10 +94,11 @@ func (o *Object) Clone() *Object {
 	return out
 }
 
-// The object as one line of JSON in its order, for code that writes it through encoding/json
+// The object as one line of JSON in its order, for code that writes it through encoding/json. encoding/json takes only valid JSON from
+// it, so a float that is no finite number comes out as null
 func (o *Object) MarshalJSON() ([]byte, error) {
 	var b bytes.Buffer
-	if err := (&writer{b: &b}).value(o); err != nil {
+	if err := (&writer{b: &b, finite: true}).value(o); err != nil {
 		return nil, err
 	}
 	return b.Bytes(), nil
@@ -186,6 +187,8 @@ type writer struct {
 	indent string
 	ascii  bool
 	depth  int
+	// finite writes null for NaN and the infinities, which json.dumps writes as NaN, Infinity and -Infinity
+	finite bool
 }
 
 // Writes what comes before the item at the place: its comma, and its line and indent when indenting
@@ -233,9 +236,9 @@ func (w *writer) value(v any) error {
 	case uint32:
 		w.b.WriteString(strconv.FormatUint(uint64(x), 10))
 	case float64:
-		w.float(x, 64)
+		w.float(x)
 	case float32:
-		w.float(float64(x), 32)
+		w.float(float64(x))
 	case *Object:
 		if x == nil {
 			w.b.WriteString("null")
@@ -312,30 +315,15 @@ func (w *writer) list(n int, at func(i int) any) error {
 	return nil
 }
 
-// Writes a number that still reads as one with a fraction: the shortest digits, an integral value with .0, an exponent below a millionth
-// and from 1e21 up, and null for what is no finite number
-func (w *writer) float(f float64, size int) {
-	if math.IsNaN(f) || math.IsInf(f, 0) {
+// Writes a float the way json.dumps writes it, through floatJSON: the Python repr, which keeps .0 on an integral value and switches to an
+// exponent of at least two digits below 1e-4 and from 1e16 up, and NaN, Infinity and -Infinity for what is no finite number. A float32
+// is the Python float of the same value, as Dumps writes it. With finite set, what is no finite number is null
+func (w *writer) float(f float64) {
+	if w.finite && (math.IsNaN(f) || math.IsInf(f, 0)) {
 		w.b.WriteString("null")
 		return
 	}
-	format := byte('f')
-	if abs := math.Abs(f); abs != 0 && (abs < 1e-6 || abs >= 1e21) {
-		format = 'e'
-	}
-	text := strconv.FormatFloat(f, format, -1, size)
-	if format == 'e' {
-		// An exponent of one digit is written without its leading zero
-		if n := len(text); n >= 4 && text[n-4] == 'e' && text[n-3] == '-' && text[n-2] == '0' {
-			text = text[:n-2] + text[n-1:]
-		}
-		w.b.WriteString(text)
-		return
-	}
-	w.b.WriteString(text)
-	if f == math.Trunc(f) {
-		w.b.WriteString(".0")
-	}
+	w.b.WriteString(floatJSON(f))
 }
 
 const hex = "0123456789abcdef"
@@ -468,8 +456,9 @@ func repr(b *strings.Builder, v any) {
 	case int64:
 		b.WriteString(strconv.FormatInt(x, 10))
 	case float64:
-		data, _ := Encode(x)
-		b.Write(data)
+		b.WriteString(floatRepr(x))
+	case float32:
+		b.WriteString(floatRepr(float64(x)))
 	case []any:
 		b.WriteByte('[')
 		for i, item := range x {

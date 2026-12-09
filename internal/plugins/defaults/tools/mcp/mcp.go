@@ -3,7 +3,6 @@ package mcp
 import (
 	"github.com/nickheyer/icebath/v2/internal/plugins"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/acp"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/app"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/cli"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/doctor"
@@ -37,7 +36,6 @@ func Register(registries *plugins.Registries) {
 	security.Register(registries.Security, manager)
 	monitoring.Register(registries.Monitoring, registries.Config, manager)
 	migrate.Register(registries.Migrate, manager)
-	app.Register(registries.App, registries.Views)
 	cli.Register(registries.CLI)
 	registerBackup(registries.Backup)
 }

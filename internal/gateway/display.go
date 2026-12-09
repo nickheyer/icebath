@@ -18,6 +18,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/spf13/cast"
 )
@@ -171,7 +172,8 @@ func (g *Gateway) beat(ctx context.Context, link *Link, r *route, w *work, mode 
 	}
 }
 
-// Shows the notice that the reply still runs: in its message where it was posted and the app changes messages, otherwise in a new one
+// Shows the notice that the reply still runs: in its message where it was posted and the app changes messages, otherwise in a new one.
+// What the agent said it does may quote a secret, which the notice masks as all text a chat is sent does
 func (g *Gateway) still(ctx context.Context, link *Link, r *route, w *work, id, text string) {
 	conn, err := link.connection()
 	if err != nil {
@@ -180,7 +182,7 @@ func (g *Gateway) still(ctx context.Context, link *Link, r *route, w *work, id, 
 	r.posting.Lock()
 	defer r.posting.Unlock()
 	chat := r.chat()
-	out := Outgoing{Text: link.Platform.render(text), Silent: true}
+	out := Outgoing{Text: link.Platform.render(terminal.RedactChat(link.Config, text)), Silent: true}
 	if editor, ok := conn.(Editor); ok && id != "" && editor.Edit(ctx, chat, id, out) == nil {
 		return
 	}
@@ -276,7 +278,8 @@ func (g *Gateway) doing(ctx context.Context, f *follow, calls []Call) {
 			if subject := def.SubjectOf(call.Arguments); mode == gatewayconfig.StatusFull && subject != "" {
 				phrase += ": " + subject
 			}
-			phrase += "..."
+			// The line is text the chat is shown, so a secret in what the call works on is masked there
+			phrase = terminal.RedactChat(link.Config, phrase+"...")
 		}
 		if err := liner.ShowStatus(ctx, f.route.chat(), phrase); err != nil {
 			link.Log().Debug().Err(err).Msg("The app's line of what the bot does could not be changed")
@@ -393,7 +396,7 @@ func (g *Gateway) thinks(ctx context.Context, f *follow, reasoning string) {
 		return
 	}
 	t.mu.Lock()
-	t.add("💬 " + reasoning)
+	t.add(link.Config, "💬 "+reasoning)
 	t.shell = false
 	t.mu.Unlock()
 	g.showLines(ctx, f, t, false)

@@ -19,7 +19,7 @@ import (
 // Quiet time after a sheet or a guarded overlay comes into view before keys and clicks reach it
 const SheetArmDelay = 600 * time.Millisecond
 
-// Gap a burst of typing must leave before keys reach a sheet instead of its card
+// sheetBurstGap is the pause that a burst of typing must leave before keys reach a sheet instead of its card.
 const sheetBurstGap = 300 * time.Millisecond
 
 // Card that gives the sheets it holds a part of its content, such as the rows above its prompt, in content coordinates
@@ -32,7 +32,7 @@ type Fitter interface {
 	FitIn(w, h int) (int, int)
 }
 
-// Overlay that, like a sheet, holds its answer keys back for a moment after it appears and while a burst of typing goes on
+// Guarded is an overlay that, like a sheet, delays its answer keys for a moment after it appears and while a burst of typing continues.
 type Guarded interface {
 	Guarded() bool
 }
@@ -50,13 +50,13 @@ func closesItself(c Card) bool {
 // Frame tick that repaints a sheet once its keys arm
 type sheetTickMsg struct{}
 
-// Tick that repaints after the guard of a sheet may have lapsed
+// sheetTick returns a tick that repaints after the sheet guard may have lapsed.
 func sheetTick(after time.Duration) tea.Cmd {
 	return tea.Tick(after, func(time.Time) tea.Msg { return sheetTickMsg{} })
 }
 
-// Shows the sheet inside the frame of the card that asked for it, queued behind the sheets that card already holds, the card glowing while it
-// is not focused. A card that is not open shows the sheet as an overlay
+// Attach shows the sheet inside the card frame, queued behind the sheets already on that card, and makes the card glow while it is not
+// focused. When the card is not open, the sheet shows as an overlay.
 func (m *Model) Attach(card, sheet Card) tea.Cmd {
 	if card == nil || sheet == nil || m.sheetEntry(sheet) != nil {
 		return nil
@@ -79,7 +79,7 @@ func (m *Model) Attach(card, sheet Card) tea.Cmd {
 	return tea.Batch(append(cmds, m.wake())...)
 }
 
-// Brings the first sheet of a card into view, its guard starting now
+// showSheet shows the first sheet on the card and starts the sheet guard now.
 func (m *Model) showSheet(host *entry) tea.Cmd {
 	s := host.sheets[0]
 	s.shownAt, s.lastKey = m.now(), time.Time{}
@@ -87,7 +87,7 @@ func (m *Model) showSheet(host *entry) tea.Cmd {
 	return sheetTick(SheetArmDelay)
 }
 
-// Takes the sheet out of the card it sits in, the next one waiting there coming into view
+// Detach takes the sheet out of its card, and the next sheet waiting on that card appears.
 func (m *Model) Detach(sheet Card) tea.Cmd {
 	s := m.sheetEntry(sheet)
 	if s == nil {
@@ -109,7 +109,7 @@ func (m *Model) Detach(sheet Card) tea.Cmd {
 	return tea.Batch(append(cmds, m.wake())...)
 }
 
-// Drops every sheet of a card that is closing, each told it lost its place
+// dropSheets drops every sheet on a closing card, and sends each sheet a FocusMsg that clears its focus and a ClosedMsg.
 func (m *Model) dropSheets(host *entry) tea.Cmd {
 	var cmds []tea.Cmd
 	for _, s := range host.sheets {
@@ -121,7 +121,8 @@ func (m *Model) dropSheets(host *entry) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// Drops the sheets attached for one card of the host, each told it lost its place, the next sheet left coming into view
+// dropSheetsOf drops the sheets that card c attached to the host, sends each dropped sheet a FocusMsg that clears its focus and a
+// ClosedMsg, and shows the next remaining sheet.
 func (m *Model) dropSheetsOf(host *entry, c Card) tea.Cmd {
 	var cmds []tea.Cmd
 	firstGone := len(host.sheets) > 0 && host.sheets[0].of == c
@@ -149,7 +150,7 @@ func (m *Model) dropSheetsOf(host *entry, c Card) tea.Cmd {
 // Whether the card waits as a sheet inside another card's frame
 func (m *Model) Attached(sheet Card) bool { return m.sheetEntry(sheet) != nil }
 
-// Entry of a sheet wherever it sits, nil when the card is no sheet
+// sheetEntry returns the entry for sheet card c wherever it sits, or nil when c is not a sheet.
 func (m *Model) sheetEntry(c Card) *entry {
 	if c == nil {
 		return nil
@@ -166,7 +167,7 @@ func (m *Model) sheetEntry(c Card) *entry {
 	return nil
 }
 
-// Every sheet of every workspace, those in view first and then the waiting ones, each workspace in order
+// allSheets returns every sheet in every workspace: the shown sheets first and then the waiting sheets, with the workspaces in order.
 func (m *Model) allSheets() []*entry {
 	var shown, waiting []*entry
 	for _, ws := range m.spaces {
@@ -183,7 +184,7 @@ func (m *Model) allSheets() []*entry {
 	return append(shown, waiting...)
 }
 
-// Sheet in view in the card, nil when it shows none
+// showing returns the sheet shown in the card, or nil when the card has no sheet.
 func showing(e *entry) *entry {
 	if e == nil || len(e.sheets) == 0 {
 		return nil
@@ -191,13 +192,13 @@ func showing(e *entry) *entry {
 	return e.sheets[0]
 }
 
-// Whether keys reach the sheet now: not right after it came into view, nor amid a burst of typing that went to its card
+// armed reports whether keys reach the sheet. Keys do not reach it right after it appears or during a burst of typing aimed at its card.
 func (m *Model) armed(s *entry) bool {
 	now := m.now()
 	return now.Sub(s.shownAt) >= SheetArmDelay && now.Sub(s.lastKey) >= sheetBurstGap
 }
 
-// Whether the card of an overlay asks for the guard
+// guards reports whether the overlay card asks for the guard.
 func (m *Model) guards(e *entry) bool {
 	g, ok := e.card.(Guarded)
 	return ok && g.Guarded()
@@ -394,8 +395,8 @@ func (m *Model) sheetLabel(key sheetKey, bg color.Color) string {
 	return ""
 }
 
-// What the label of the sheet in view in a card is drawn from: the theme, the language, the sheet's title, how many sheets wait in the
-// card, whether the card waits outside the focus, the room on the sheet's top edge and how lit its card is
+// sheetKey lists the inputs for the label on the sheet shown in a card: the theme, the language, the sheet title, how many sheets wait in
+// the card, whether the card waits outside the focus, the room on the sheet top edge and how lit the card is.
 type sheetKey struct {
 	look, lang uint64
 	title      string
@@ -405,7 +406,7 @@ type sheetKey struct {
 	lit        float64
 }
 
-// What the line a sheet shows while it holds its keys back is drawn from
+// armingKey lists the inputs for the waiting line that a sheet shows while it holds its keys back.
 type armingKey struct {
 	look, lang uint64
 }
@@ -480,7 +481,8 @@ func (m *Model) sheetWheel(e *entry, msg tea.MouseWheelMsg, sx, sy int) (tea.Cmd
 	return m.forward(showing(e), msg), true
 }
 
-// Focuses the card a sheet waits in, the sheets in view first and the oldest first, then a card that glows for attention, skipping the focused card
+// FocusAttention focuses a card where a sheet waits, with shown sheets first and the oldest sheet first, then a card that glows for
+// attention. It skips the focused card.
 func (m *Model) FocusAttention() tea.Cmd {
 	focused := m.focused()
 	var best *entry
@@ -512,8 +514,8 @@ func (m *Model) withSheets(st Status) (Status, map[*Workspace]Lane) {
 	lanes := m.sheetLanes
 	clear(lanes)
 	focused := m.focused()
-	// The first sheet in view in a card other than the focused one, in the order of the spaces and their cards, and how many sheets wait
-	// in such cards
+	// first is the first sheet shown in a card other than the focused card, in space order and then card order, and waiting counts the
+	// sheets in such cards
 	var first *entry
 	waiting := 0
 	for _, ws := range m.spaces {
@@ -523,7 +525,7 @@ func (m *Model) withSheets(st Status) (Status, map[*Workspace]Lane) {
 				if e.closing {
 					continue
 				}
-				// A space flags a card in it that waits on the user. What works and what finished the session entries say
+				// A space flags a card in it that waits on the user. The session entries report which cards work and which finished
 				if signalOf(st, e.card) == Blocked {
 					lane.Signal = Blocked
 				}
@@ -566,7 +568,7 @@ func spaceLabelOf(ws *Workspace, ell string) string {
 	return ""
 }
 
-// Signal the app reports for the card, the strongest of its tabs for a tab group
+// signalOf returns the signal that the app reports for the card, or the strongest tab signal for a tab group.
 func signalOf(st Status, c Card) Signal {
 	if g, grouped := c.(*Tabs); grouped {
 		var out Signal
@@ -578,12 +580,13 @@ func signalOf(st Status, c Card) Signal {
 	return st.Cards[c]
 }
 
-// Words of the waiting item a sheet makes, with the titles of the card and the sheet they were made from
+// sheetNote caches the waiting item text for a sheet, with the card title and the sheet title that produced it.
 type sheetNote struct {
 	host, sheet, text string
 }
 
-// Words of the waiting item the sheet makes, its card and its own title, made again only once either title changed
+// sheetNotice returns the waiting item text for the sheet: its card title and its own title. It builds the text again only when either
+// title changed.
 func (m *Model) sheetNotice(s *entry) string {
 	host, sheet := s.host.card.Title(), s.card.Title()
 	if c := &m.sheetNote; c.text == "" || c.host != host || c.sheet != sheet {

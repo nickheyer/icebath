@@ -65,6 +65,6 @@ func Register(cfg *config.Config) {
 		Title:    "WhatsApp Business",
 		About:    "WhatsApp Business through the Meta Cloud API",
 		Order:    45,
-		Settings: slices.Concat(settings, access.Settings(Key, Shape)),
+		Settings: gatewayconfig.Private(slices.Concat(settings, access.Settings(Key, Shape))),
 	}})
 }

@@ -4,8 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
+
+	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
@@ -119,16 +120,21 @@ func (a *Agent) Move(old, renamed string) ([]string, error) {
 			a.changed(r)
 		}
 	}
-	// The background delegations of its sessions are listed under its new name
-	if a.async != nil && slices.ContainsFunc(a.async.read(), func(r *record) bool { return r.Profile == old }) {
-		a.async.change(func(records []*record) []*record {
-			for _, r := range records {
-				if r.Profile == old {
-					r.Profile = renamed
-				}
-			}
-			return records
-		})
+	// The background delegations of its sessions are listed under its new name: the units this process runs write their rows there, and
+	// the ledger moves whatever a process wrote under the old name after the store moved the rows with the sessions
+	if a.async == nil {
+		return nil, nil
+	}
+	a.async.rename(old, renamed)
+	failed := fmt.Errorf("The background subagents of the profile %s could not follow it to %s. They follow at the next start.", old, renamed)
+	store, err := a.store()
+	if err != nil {
+		log.Warn().Str("profile", old).Err(err).Msg("The background delegation ledger could not be opened for a renamed profile")
+		return nil, failed
+	}
+	if _, err := store.Coordination().MoveDelegations(context.WithoutCancel(a.ctx), old, renamed); err != nil {
+		log.Warn().Str("profile", old).Err(err).Msg("The background delegations of a renamed profile could not move")
+		return nil, failed
 	}
 	return nil, nil
 }

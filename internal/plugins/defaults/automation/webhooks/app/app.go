@@ -1,5 +1,5 @@
-// The screen of Webhooks: every webhook of the profile with whether it takes events, how the one listener of this computer stands, adding
-// and changing webhooks with their secret shown once, testing one, and the events each received
+// The Webhooks screen: the profile's webhooks and whether each takes events, the state of this computer's single listener, adding and
+// changing webhooks with the secret shown once, sending a test event, and the events each webhook received
 package app
 
 import (
@@ -31,12 +31,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen of the webhooks
+// Screen is the webhooks screen ID
 const Screen = "webhooks"
 
 const hooksContext = "webhooks"
@@ -46,7 +47,7 @@ var hookKeys = []keys.Action{
 	{ID: "webhooks.events", Context: hooksContext, Label: "events", Doc: "Show the events the selected webhook received", Default: []string{"e"}},
 }
 
-// What the argument of the screen opens over the list
+// Arguments that start adding a webhook or open the events from every webhook over the list
 const (
 	argAdd    = "add"
 	argEvents = "events"
@@ -78,7 +79,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// The list of webhooks of one profile
+// The webhooks list for one profile
 type page struct {
 	kit     *tui.Kit
 	service webhooksv1connect.WebhooksServiceClient
@@ -86,20 +87,19 @@ type page struct {
 	// skills and tools read what a webhook's lists pick from
 	skills skillsv1connect.SkillsServiceClient
 	tools  toolsv1connect.ToolServiceClient
-	// Profile the list was opened on, the one in use when empty
+	// Name of the profile to read webhooks from, or empty to use the active profile
 	profile  string
 	hub      *cards.Hub
 	list     *cards.List
 	hooks    []*webhooksv1.Hook
 	listener *webhooksv1.Listener
-	// Scheduled jobs of the profile, which the form of a webhook offers to run, the kinds a webhook may be of and the schemes of signature
-	// it may take
+	// The profile's scheduled jobs that a webhook's form offers to run, the kinds of webhook, and the signature schemes a webhook can take
 	jobs    []*webhooksv1.Job
 	kinds   []*webhooksv1.Kind
 	schemes []*webhooksv1.Scheme
 	loaded  bool
 	err     error
-	// Rows of the list once the webhooks are read, the count of the times they changed, and the cells as last made of them
+	// The list rows once the webhooks are read, the count of the times they changed, and the cells last made from them
 	rows  []row
 	gen   int
 	table table
@@ -111,9 +111,9 @@ type page struct {
 	places runnerapp.Places
 }
 
-// Rows of a list as last made and what they were made from: the generation of what they show and the look. Rows that tell how long ago
-// something was are made again once a second. Rows made again that read as before are handed back as the rows made before, so the list
-// finds nothing changed, until the minute turns, when they go again so the lines under the list that tell the time are asked for again
+// The list rows as last made, with the generation and the look they were made from. Rows that tell how long ago something was are made
+// again once a second. When rows made again read the same as the rows before, the rows before are given back, so the list finds nothing
+// changed, until the minute turns, when the new rows are given back so the lines under the list that tell the time are asked for again
 type table struct {
 	ok   bool
 	gen  int
@@ -140,8 +140,8 @@ func (t *table) of(gen int, look theme.ID, clocked bool, build func() [][]string
 	return rows
 }
 
-// Sends what a form asks through the call, the form taking no second send until the answer comes: a failure is said along the bottom with
-// the form kept as it was typed, otherwise then runs with the answer. A change sent from no form passes nil
+// send runs the call for a form and blocks a second send until the answer comes. A failure shows along the bottom and keeps the typed
+// values in the form, and a success runs then with the result. A change sent without a form passes a nil form
 func send[R any](hub *cards.Hub, form *cards.Form, call func() (R, error), then func(result R) tea.Cmd) tea.Cmd {
 	if form != nil {
 		form.SetBusy(true)
@@ -153,14 +153,14 @@ func send[R any](hub *cards.Hub, form *cards.Form, call func() (R, error), then 
 				form.SetBusy(false)
 			}
 			if err != nil {
-				return hub.Fail(tui.Reason(err))
+				return hub.Fail(lang.Reason(err))
 			}
 			return then(result)
 		}
 	})
 }
 
-// Row of the list: a webhook, or one that adds a webhook, shows every event or opens the settings
+// row is one list row: a webhook, or a row that adds a webhook, shows every event or opens the settings
 type row struct {
 	hook     *webhooksv1.Hook
 	add      bool
@@ -179,8 +179,8 @@ func (p *page) open(argument string) tea.Cmd {
 		Primary: "hub.use",
 		Status:  p.status,
 		Columns: []render.Column{{}, {}, {}},
-		// The rows are made again only once the webhooks or the look changed, and handed back as the very rows while they read the same; a
-		// minute turning makes them again, so the line under the list that says when a webhook was made is asked for again
+		// The rows are made again only once the webhooks or the look changed, and once a second. While they read the same, the rows made
+		// before are given back, except when the minute turns, so the line under the list that says when a webhook was made is asked for again
 		Rows: func() [][]string {
 			return p.table.of(p.gen, p.kit.Env.Theme.ID(), true, func() [][]string {
 				cells := make([][]string, len(p.rows))
@@ -262,7 +262,7 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 		listed, err := p.service.List(p.kit.Env.Ctx, &webhooksv1.ListRequest{Profile: p.profile})
 		var places runnerapp.Places
 		if read && err == nil {
-			// Places that could not be read leave the addresses as they are, read again with the next list, and never hide the webhooks
+			// Places that could not be read leave the addresses unchanged, get read again with the next list, and never hide the webhooks
 			places, _ = runnerapp.ReadPlaces(p.kit.Env.Ctx, p.runners, p.profile)
 		}
 		return func() tea.Cmd {
@@ -285,7 +285,7 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 				p.gen++
 				p.list.Refresh()
 				if err != nil {
-					cmds = append(cmds, p.hub.Fail(tui.Reason(err)))
+					cmds = append(cmds, p.hub.Fail(lang.Reason(err)))
 				}
 			}
 			if then != nil {
@@ -308,7 +308,7 @@ func (p *page) order() []row {
 	return append(rows, row{add: true}, row{events: true}, row{settings: true})
 }
 
-// Cells of a row: its name, what it takes and how it stands
+// cells returns a row's cells: its name, the events it takes and its state
 func (p *page) cells(r row) []string {
 	t := p.kit.Env.Theme
 	opens := render.Dim(t.Glyphs.Forward, t)
@@ -323,7 +323,7 @@ func (p *page) cells(r row) []string {
 	return []string{"Settings", opens, render.Dim("Listener and event limits", t)}
 }
 
-// The events a webhook takes, in words: what it subscribes to for a webhook of Microsoft Graph
+// takes says in words which events a webhook takes, or which resources a Microsoft Graph webhook subscribes to
 func takes(hook *webhooksv1.Hook) string {
 	if len(hook.GetResources()) > 0 {
 		return strs.And(hook.GetResources())
@@ -334,7 +334,8 @@ func takes(hook *webhooksv1.Hook) string {
 	return strs.And(hook.GetEvents())
 }
 
-// How a webhook stands, in the colour of what it means: a declared route that does not read first, and one the settings declare said so
+// state gives a webhook's state in a colour that fits it. A declared route that cannot be read shows Unreadable before anything else, and a
+// route the settings declare shows Declared
 func state(hook *webhooksv1.Hook, t theme.Theme) string {
 	switch {
 	case hook.GetProblem() != "":
@@ -351,7 +352,7 @@ func state(hook *webhooksv1.Hook, t theme.Theme) string {
 	return render.Good("On", t)
 }
 
-// What a webhook does with each event, in words
+// does says in words what a webhook does with each event
 func (p *page) does(hook *webhooksv1.Hook) string {
 	switch {
 	case hook.GetCronJob() != "":
@@ -362,14 +363,14 @@ func (p *page) does(hook *webhooksv1.Hook) string {
 	return "Runs the agent, delivering to " + p.places.Said(hook.GetDeliver())
 }
 
-// Lines under the list about the row in hand
+// detail returns the lines under the list about the selected row
 func (p *page) detail(r row) []string {
 	t := p.kit.Env.Theme
 	switch {
 	case r.hook != nil:
 		facts := p.does(r.hook)
 		if created := r.hook.GetCreated(); created != nil && !r.hook.GetDeclared() {
-			facts += " · Made " + render.Relative(created.AsTime())
+			facts += " · Made " + strs.Relative(created.AsTime())
 		}
 		lines := []string{r.hook.GetUrl(), render.Dim(facts, t)}
 		if problem := r.hook.GetProblem(); problem != "" {
@@ -415,7 +416,7 @@ func (p *page) detail(r row) []string {
 	return []string{"Whether icebath takes events, where it listens, and how many events a webhook takes."}
 }
 
-// Buttons for the row in hand
+// hints returns the buttons for the selected row
 func (p *page) hints(i int) []wm.Hint {
 	add := wm.Hint{Action: "hub.add", Label: "add"}
 	if i < 0 || i >= len(p.rows) {
@@ -428,7 +429,7 @@ func (p *page) hints(i int) []wm.Hint {
 	return []wm.Hint{{Action: "hub.use", Label: "open"}, add}
 }
 
-// Action on the webhook of the row in hand, nothing on any other row
+// withHook makes an action that runs on the selected row's webhook and does nothing on any other row
 func (p *page) withHook(do func(hook *webhooksv1.Hook) tea.Cmd) func(*cards.List, int) tea.Cmd {
 	return func(_ *cards.List, i int) tea.Cmd {
 		if i < 0 || i >= len(p.rows) || p.rows[i].hook == nil {
@@ -451,7 +452,7 @@ func (p *page) use(r row) tea.Cmd {
 	return tea.Batch(p.hub.Leave(), p.kit.Open(configapp.Settings, profile.Join(p.profile, webhooksconfig.Key)))
 }
 
-// Adds a webhook, its kind picked first when there are several
+// add adds a webhook, asking for its kind first when there are several
 func (p *page) add() tea.Cmd {
 	if len(p.kinds) < 2 {
 		return p.edit(nil, "")
@@ -465,7 +466,7 @@ func (p *page) add() tea.Cmd {
 	})
 }
 
-// The kind of the name as the list has it, the signed events for none or one the list does not name
+// kind returns the listed kind with the given name, or the signed events kind when the name is blank or not listed
 func (p *page) kind(name string) *webhooksv1.Kind {
 	for _, kind := range p.kinds {
 		if kind.GetName() == name {
@@ -475,7 +476,7 @@ func (p *page) kind(name string) *webhooksv1.Kind {
 	return &webhooksv1.Kind{Name: name, Title: "Signed events", Posted: true}
 }
 
-// The scheme of signature of the name as the list has it, any scheme for none or one the list does not name
+// scheme returns the listed signature scheme with the given name, or the Any scheme when the name is blank or not listed
 func (p *page) scheme(name string) *webhooksv1.Scheme {
 	for _, scheme := range p.schemes {
 		if scheme.GetName() == name {
@@ -485,7 +486,8 @@ func (p *page) scheme(name string) *webhooksv1.Scheme {
 	return &webhooksv1.Scheme{Name: "auto", Title: "Any", About: "Whatever scheme the event comes signed in"}
 }
 
-// The schemes a webhook's form offers, any first, each with what signs that way
+// schemeChoices returns the signature schemes a webhook's form offers, Any first, each labeled with its signature headers, or just Any when
+// no scheme is listed
 func (p *page) schemeChoices() []cards.Choice {
 	var choices []cards.Choice
 	for _, scheme := range p.schemes {
@@ -497,7 +499,7 @@ func (p *page) schemeChoices() []cards.Choice {
 	return choices
 }
 
-// The lines a sender follows to post to the webhook signed as it takes, with its address
+// sender opens a page with the steps a sender follows to sign its posts to the webhook in the scheme the webhook takes
 func (p *page) sender(hook *webhooksv1.Hook) tea.Cmd {
 	t := p.kit.Env.Theme
 	blocks := [][]string{{"How a sender signs each event it posts to " + hook.GetName() + ", using " + p.scheme(hook.GetScheme()).GetTitle() + "."}}
@@ -727,7 +729,7 @@ func (p *page) jobChoices(current string) []cards.Choice {
 	return choices
 }
 
-// The webhook of the kind the form's values make, or what is wrong with one
+// made builds the webhook that the form's values describe for the given kind, or returns the problem with a value
 func made(values map[string]string, kind string) (*webhooksv1.Hook, string) {
 	value := func(id string) string { return strings.TrimSpace(values[id]) }
 	seconds := func(id, what string) (int32, string) {
@@ -767,7 +769,8 @@ func made(values map[string]string, kind string) (*webhooksv1.Hook, string) {
 	return hook, ""
 }
 
-// Saves the webhook, showing its secret when it was given one. The form it was sent from, nil for none, takes no second send meanwhile
+// save saves the webhook and shows its secret when it was given one. The form that sent it, or nil without a form, blocks a second send
+// meanwhile
 func (p *page) save(form *cards.Form, hook *webhooksv1.Hook, original, secret string) tea.Cmd {
 	p.hub.Busy("Saving...")
 	return send(p.hub, form, func() (*webhooksv1.SaveResponse, error) {
@@ -782,7 +785,7 @@ func (p *page) save(form *cards.Form, hook *webhooksv1.Hook, original, secret st
 	})
 }
 
-// Shows the address and the secret of a webhook, the secret this once
+// secret shows a webhook's address and its secret, which is shown only this once
 func (p *page) secret(hook *webhooksv1.Hook, secret string) tea.Cmd {
 	var old []string
 	if until := hook.GetPreviousUntil(); until != nil {
@@ -814,7 +817,7 @@ func (p *page) rotate(hook *webhooksv1.Hook) tea.Cmd {
 	return p.hub.PopTo(p.list)
 }
 
-// Has what the kind of the webhook keeps put right now, such as its subscriptions of Microsoft Graph, saying what was done
+// renew asks the server to renew what the webhook's kind keeps up, such as its Microsoft Graph subscriptions, and says what was done
 func (p *page) renew(hook *webhooksv1.Hook) tea.Cmd {
 	p.hub.Busy("Renewing...")
 	return tui.Call(p.hub, func() (*webhooksv1.RenewResponse, error) {
@@ -838,7 +841,7 @@ func (p *page) remove(hook *webhooksv1.Hook) tea.Cmd {
 	return p.hub.PopTo(p.list)
 }
 
-// Sends the webhook a test event, the JSON of it and its type asked first
+// test sends the webhook a test event after asking for its JSON and its type
 func (p *page) test(hook *webhooksv1.Hook) tea.Cmd {
 	kind := "test"
 	if events := hook.GetEvents(); len(events) > 0 {
@@ -848,7 +851,7 @@ func (p *page) test(hook *webhooksv1.Hook) tea.Cmd {
 		Title: "Test " + hook.GetName(),
 		Fields: []cards.Field{
 			{ID: "payload", Label: "Payload", Help: "The event's JSON."},
-			{ID: "event", Label: "Type", Value: kind, Help: "If the webhook lists event types, choose one from its list."},
+			{ID: "event", Label: "Type", Value: kind, Help: "If the webhook lists event types, pick a type from that list."},
 		},
 		Submit: "Send",
 		Done: func(f *cards.Form, values map[string]string) tea.Cmd {
@@ -869,14 +872,14 @@ func (p *page) test(hook *webhooksv1.Hook) tea.Cmd {
 	return p.hub.Push(form)
 }
 
-// The events received lately, of one webhook when named
+// events lists the events received lately, from one webhook when a name is given or from every webhook
 func (p *page) events(name string) tea.Cmd {
 	t := p.kit.Env.Theme
 	var received []*webhooksv1.Delivery
 	loaded := false
 	var failed error
 	var list *cards.List
-	// Count of the reads asked and the newest one shown, the count of the times the events read changed, and the rows as last made of them
+	// Count of the reads asked and the newest one shown, the count of the times the events read changed, and the rows last made from them
 	asked, heard, gen := 0, 0, 0
 	var rows table
 	title := "Events"
@@ -907,7 +910,7 @@ func (p *page) events(name string) tea.Cmd {
 					return nil
 				case err != nil:
 					// The events read before stay, and the list shows the static failed text only when it has no rows.
-					return p.hub.Fail(tui.Reason(err))
+					return p.hub.Fail(lang.Reason(err))
 				}
 				p.hub.Quiet()
 				return nil
@@ -921,14 +924,14 @@ func (p *page) events(name string) tea.Cmd {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Columns: []render.Column{{}, {}, {}},
-		// The rows are made again only once the events or the look changed, and once a second for how long ago each came, the very rows
-		// handed back while they read the same
+		// The rows are made again only once the events or the look changed, and once a second for how long ago each came. While they read
+		// the same, the rows made before are given back
 		Rows: func() [][]string {
 			return rows.of(gen, p.kit.Env.Theme.ID(), true, func() [][]string {
 				t := p.kit.Env.Theme
 				out := make([][]string, len(received))
 				for i, r := range received {
-					out[i] = []string{render.Relative(r.GetAt().AsTime()), render.Dim(r.GetHook()+" · "+r.GetEvent(), t), outcome(r.GetStatus(), t)}
+					out[i] = []string{strs.Relative(r.GetAt().AsTime()), render.Dim(r.GetHook()+" · "+r.GetEvent(), t), outcome(r.GetStatus(), t)}
 				}
 				return out
 			})
@@ -982,7 +985,7 @@ func (p *page) events(name string) tea.Cmd {
 	return tea.Batch(p.hub.Push(list), read())
 }
 
-// What became of an event, in the colour of what it means
+// outcome gives an event's status in a colour that fits it
 func outcome(status string, t theme.Theme) string {
 	switch status {
 	case "accepted", "delivered":

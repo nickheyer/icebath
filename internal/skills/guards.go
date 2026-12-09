@@ -14,9 +14,17 @@ func LockRefusal(name string) string {
 	return fmt.Sprintf("Skill '%s' is locked by the user, so the agent cannot change it: skill_manage, write_file, patch and terminal all refuse. Don't retry or work around it, and don't copy it under another name. Tell the user what you would change. They can unlock it on the Curator screen (/curator unlock %s).", name, name)
 }
 
+// Refusal of any change to any skill while the record of the user's skill locks can't be read, the same the file and terminal tools give:
+// nothing says which skills are locked, so every one counts as locked. The detail says what is wrong with the record
+func UnreadableRefusal(detail string) string {
+	return strings.TrimSpace("skills/.usage.json holds the user's skill locks but cannot be read right now, so the agent cannot tell which " +
+		"skills are locked and refuses to change any of them. Don't retry or work around it, and don't copy a skill under another name. Tell " +
+		"the user their lock record is damaged. Repairing or deleting that file restores the guards. " + strs.Full(detail))
+}
+
 // Guards every change runs first: the user's content lock, and for a delete the background review's ownership guard
 func (s *Scope) preflight(ctx context.Context, action, name string) Result {
-	if refused := s.lockGuard(ctx, name, action); refused != nil {
+	if refused := s.lockGuard(name, action); refused != nil {
 		return refused
 	}
 	if action != "delete" {
@@ -28,22 +36,20 @@ func (s *Scope) preflight(ctx context.Context, action, name string) Result {
 	return nil
 }
 
-// Refuses any change to a skill the user locked. When the lock can't be read only a background review is refused
-func (s *Scope) lockGuard(ctx context.Context, name, action string) Result {
+// Refuses any change to a skill the user locked, found by the name given, its folder's name or the name its SKILL.md declares, as a lock is
+// kept under either. Whoever asks, every change is refused while the lock record can't be read
+func (s *Scope) lockGuard(name, action string) Result {
 	if action == "create" || name == "" {
 		return nil
 	}
 	candidates := []string{name, filepath.Base(name)}
 	if dir, ok := s.Find(name); ok {
-		candidates = append(candidates, filepath.Base(dir))
+		candidates = append(candidates, filepath.Base(dir), readName(filepath.Join(dir, "SKILL.md"), filepath.Base(dir)))
 	}
 	for _, candidate := range strs.Unique(candidates) {
 		locked, err := s.IsLocked(candidate)
 		if err != nil {
-			if reviewing(ctx) == nil {
-				return nil
-			}
-			return failure(fmt.Sprintf("Refusing %s for skill '%s': its lock state is unknown because skills/.usage.json in the profile folder can't be read. Leave the skill alone and tell the user the file needs fixing.", action, name), Result{"_locked": true})
+			return failure(fmt.Sprintf("Refusing %s for skill '%s': %s", action, name, UnreadableRefusal(err.Error())), Result{"_locked": true})
 		}
 		if locked {
 			return failure(fmt.Sprintf("Refusing %s: %s", action, LockRefusal(candidate)), Result{"_locked": true})

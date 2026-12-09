@@ -31,7 +31,7 @@ func (l Layout) Preferences() Layout {
 	return Layout{Ratio: l.Ratio, Mode: l.Mode, Main: l.Main, Recent: slices.Clone(l.Recent), Silenced: l.Silenced}
 }
 
-// One workspace as it stands, its tiles in stage order
+// WorkspaceLayout is the saved state for one workspace, with its tiles in stage order.
 type WorkspaceLayout struct {
 	ID     string        `json:"id"`
 	Mode   string        `json:"mode,omitempty"`
@@ -42,9 +42,9 @@ type WorkspaceLayout struct {
 	Tree   *SplitLayout  `json:"tree,omitempty"`
 	Focus  string        `json:"focus,omitempty"`
 	Zoom   string        `json:"zoom,omitempty"`
-	// Tab groups by the key of the frame they share, the keys of their tabs in order
+	// Groups maps the frame key for each tab group to its tab keys in order
 	Groups map[string][]string `json:"groups,omitempty"`
-	// State the cards keep between runs, by key, the tabs of the groups among them
+	// Cards has the state that each card keeps between runs, by card key, and includes the tabs inside groups
 	Cards map[string]json.RawMessage `json:"cards,omitempty"`
 }
 
@@ -60,7 +60,7 @@ type FloatLayout struct {
 	Box Box    `json:"box"`
 }
 
-// Node of the dwindle tree, a tile key at a leaf or a cut between two subtrees
+// SplitLayout is a saved dwindle tree node: a tile key at a leaf, or a cut between two subtrees.
 type SplitLayout struct {
 	Key      string       `json:"key,omitempty"`
 	Vertical bool         `json:"vertical,omitempty"`
@@ -82,7 +82,8 @@ func (m *Model) Layout() Layout {
 	return l
 }
 
-// Workspace as it stands, cards on their way out left off: the tabs of every group with the state each tab keeps as well as the group's
+// layoutOf returns the current workspace layout without closing cards. It saves the tabs in every group, with the state that each tab
+// keeps and the group state too.
 func (m *Model) layoutOf(ws *Workspace) WorkspaceLayout {
 	l := WorkspaceLayout{ID: ws.ID, Mode: ws.mode.String(), Ratio: ws.ratio, Main: ws.MainCount()}
 	for _, e := range ws.tiles {
@@ -136,9 +137,9 @@ func (m *Model) layoutOf(ws *Workspace) WorkspaceLayout {
 	return l
 }
 
-// Workspace with every key of a card passed through rename, keys it returns empty for left out along with their tree leaves, focus, zoom
-// and saved state. The key of a tab group is the manager's own and stays, its tabs renamed and the tab it showed with them. A group none of
-// whose tabs is left is left out
+// Rekeyed returns the workspace with ID id and every card key passed through rename. A key that rename maps to an empty string is dropped
+// with its tree leaf, focus, zoom and saved state. A tab group keeps its own key, which belongs to the manager, and rename maps its tabs
+// and the tab it showed. A group with no tabs left is dropped.
 func (l WorkspaceLayout) Rekeyed(id string, rename func(key string) string) WorkspaceLayout {
 	out := WorkspaceLayout{ID: id, Mode: l.Mode, Ratio: l.Ratio, Main: l.Main}
 	for key, tabs := range l.Groups {
@@ -190,7 +191,7 @@ func (l WorkspaceLayout) Rekeyed(id string, rename func(key string) string) Work
 		if renamed == "" {
 			continue
 		}
-		// The tab a group showed is named by the key of its card, renamed with the tabs
+		// A group state stores its shown tab as a card key, so rename maps that key like the other tabs
 		if _, grouped := out.Groups[renamed]; grouped {
 			var st tabsState
 			if json.Unmarshal(raw, &st) == nil {
@@ -235,7 +236,7 @@ func (n *SplitLayout) rekeyed(rename func(key string) string) *SplitLayout {
 	return &SplitLayout{Vertical: n.Vertical, Ratio: n.Ratio, A: a, B: b}
 }
 
-// Saved form of a split tree, nil for an empty one
+// splitOf returns the saved form for a split tree, or nil when the tree is empty.
 func splitOf(n *node) *SplitLayout {
 	if n == nil {
 		return nil
@@ -325,12 +326,13 @@ func (m *Model) RestoreWorkspace(ws *Workspace, l WorkspaceLayout, resolve func(
 		ws.main = l.Main
 	}
 	var cmds []tea.Cmd
-	// Entries by the key the saved layout names them by
+	// have maps a card key to its entry
 	have := map[string]*entry{}
 	for _, e := range ws.entries() {
 		have[e.key()] = e
 	}
-	// Card made for a saved key with the state it kept, started. nil where resolve makes none
+	// made returns the started card for a saved key, with its saved state applied. It returns nil when the key is empty or already open, or
+	// when resolve does not return a card with that key
 	made := func(key string) Card {
 		if key == "" || m.Has(key) {
 			return nil

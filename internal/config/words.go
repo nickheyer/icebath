@@ -14,15 +14,20 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/cast"
 
+	"github.com/nickheyer/icebath/v2/internal/config/credential"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What a secret shows once one is kept
-const Hidden = "••••••••"
+// What a secret shows once one is kept, which every writer puts back to the value kept and never stores
+const Hidden = credential.Hidden
+
+// What a setting whose zero means no limit says for that zero
+const unlimitedSaid = "Unlimited"
 
 // Value of the setting as a row of the settings screen and config show say it: a number with what it counts, a length of time in the
 // largest unit that divides it, a choice by its title. Nothing for a secret not kept, empty text, an empty list or table, or the zero value
-// of an Empty setting. A setting that follows another is said by the value Followed gives it
+// of an Empty setting. Unlimited for the zero of an Unlimited setting and for every value it reads as that zero. A setting that follows
+// another is said by the value Followed gives it
 func (s Setting) Say(value any) string {
 	text, isText := value.(string)
 	if s.Secret {
@@ -38,6 +43,10 @@ func (s Setting) Say(value any) string {
 	// Text that holds a reference is said as it is written, whatever the setting's kind, as what it stands for is no value to show
 	if isText && Referencing(text) {
 		return strings.TrimSpace(text)
+	}
+	// The zero of a setting whose zero means no limit is said as no limit, and so is each word and number under 0 it reads as that zero
+	if s.Unlimited && (s.IsZero(value) || s.limitless(value)) {
+		return unlimitedSaid
 	}
 	if s.Empty && s.IsZero(value) {
 		return ""
@@ -270,7 +279,8 @@ func (s Setting) Zeroed() any {
 }
 
 // What an input of the setting may be, in a few words, as a refused input is told: "1 to 10", "at least 1", "0 to 1", "30s, 5m or 2h",
-// "30s to 2h", "http:// or https://", "a folder that exists". Empty for a value that may be anything of its kind
+// "30s to 2h", "http:// or https://", "a folder that exists", and for a setting whose zero means no limit "1 or more, or unlimited". Empty
+// for a value that may be anything of its kind
 func (s Setting) Takes() string {
 	var least, most string
 	switch s.Kind() {
@@ -286,6 +296,9 @@ func (s Setting) Takes() string {
 		if s.Most != nil {
 			most = s.bound(*s.Most)
 		}
+		if s.Unlimited {
+			return limited(least, most, "more than 0")
+		}
 		if least == "" && most == "" && s.Counts == Share {
 			return "0% to 100%"
 		}
@@ -296,6 +309,9 @@ func (s Setting) Takes() string {
 		}
 		if s.Max != nil {
 			most = shortLength(*s.Max)
+		}
+		if s.Unlimited {
+			return limited(least, most, "30s, 5m, 2h")
 		}
 		if least == "" && most == "" {
 			return "30s, 5m or 2h"
@@ -321,6 +337,20 @@ func (s Setting) Takes() string {
 		return "at most " + most
 	}
 	return ""
+}
+
+// What a setting whose zero means no limit takes, in a few words: its bounds, or what it takes with no bound to say, then unlimited, such
+// as "1 or more, or unlimited", "1 to 50, or unlimited" or "30s, 5m, 2h or unlimited"
+func limited(least, most, unbound string) string {
+	switch {
+	case least != "" && most != "":
+		return least + " to " + most + ", or unlimited"
+	case least != "":
+		return least + " or more, or unlimited"
+	case most != "":
+		return "at most " + most + ", or unlimited"
+	}
+	return unbound + " or unlimited"
 }
 
 // bound returns a number bound in typed form: a byte count in its largest whole unit, a share in percent, and any other number unchanged.
@@ -360,14 +390,25 @@ func (s Setting) Blank() bool {
 
 // Value an input of the settings screen stores for the setting, the input sent as YAML: empty text stores the zero value of an Empty
 // setting, puts the default of a Blank one back, and is refused for any other, but a choice that has an empty option. A 0 typed for an
-// Empty number or length of time is refused with what it takes, as only an empty input writes that value. Null, the reset, and any other
-// value are left to Check
+// Empty number or length of time is refused with what it takes, as only an empty input writes that value, but where that zero means no
+// limit: there a 0, a number under 0 and a word for no limit such as unlimited or none store it. A choice typed in another case or with
+// spaces around it stores the option it spells. Null, the reset, and any other value are left to Check
 func (s Setting) Input(value any) (any, error) {
 	text, isText := value.(string)
+	// A word for no limit and a number under 0 are the zero of a setting whose zero means no limit, as a file or a variable reads them
+	if s.limitless(value) {
+		return s.Zeroed(), nil
+	}
 	// A toggle typed as a word is the toggle that a file or a variable reads from the same word
 	if isText && s.Kind() == Toggle {
-		if on, ok := toggleWords[strings.ToLower(strings.TrimSpace(text))]; ok {
+		if on, ok := toggleWords[strings.ToLower(strings.TrimFunc(text, strs.Space))]; ok {
 			return on, nil
+		}
+	}
+	// A choice typed in any case is the option that a file or a variable reads from the same text
+	if isText && s.Kind() == Choice {
+		if option, ok := s.optionSpelled(text); ok {
+			return option, nil
 		}
 	}
 	// A list typed as one text is the list that a file or a variable reads from the same text, split by the setting's Split
@@ -407,16 +448,17 @@ func (s Setting) Input(value any) (any, error) {
 			return nil, fmt.Errorf("%s: %s", s.Title, takes)
 		}
 		return nil, fmt.Errorf("%s: required", s.Title)
-	case s.Empty && value != nil && (s.Kind() == Number || s.Kind() == Duration) && s.IsZero(value):
+	case s.Empty && !s.Unlimited && value != nil && (s.Kind() == Number || s.Kind() == Duration) && s.IsZero(value):
 		return nil, fmt.Errorf("%s: %s", s.Title, s.Takes())
 	}
 	return value, nil
 }
 
-// Why a number is outside the bounds of the setting, nil when it is within them or is the zero value of an Empty setting
+// Why a number is outside the bounds of the setting, nil when it is within them, is the zero value of an Empty setting, or is a number
+// under 0 that a setting whose zero means no limit reads as that zero
 func (s Setting) within(number any) error {
 	n, ok := numeric(number)
-	if !ok || (s.Empty && s.IsZero(number)) {
+	if !ok || (s.Empty && s.IsZero(number)) || s.limitless(number) {
 		return nil
 	}
 	if (s.Least != nil && n < *s.Least) || (s.Most != nil && n > *s.Most) || s.outsideShare(n) {

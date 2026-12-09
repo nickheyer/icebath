@@ -2,6 +2,7 @@ package logs
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"path"
@@ -22,15 +23,12 @@ import (
 	logsconfig "github.com/nickheyer/icebath/v2/internal/logs/config"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/pkg/logx"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 // How long the records of a profile go to the files of the icebath folder once its folder is about to move, for a move that never said it
 // was done
 const holdFor = 30 * time.Second
-
-// Fewest characters a value a profile keeps as a secret must have to be masked wherever it stands, so a short word that happens to be a
-// value is not taken out of every record
-const knownLeast = 8
 
 // Fewest characters a value a profile keeps as a secret must have for a log to show its first six and last four, three quarters of it still
 // hidden. A shorter one shows as ***
@@ -132,9 +130,124 @@ type settings struct {
 	levelSaid, shownSaid string
 }
 
-// A text masked by the patterns of secrets, as every record is before anything else
+// A text masked by the patterns of secrets, as every record is before anything else: the values every profile holds (what the vault
+// filled and what its secret stores supplied), then every shape of a credential whatever the settings say, as a log is kept on disk and
+// read by every profile, then the credentials of the URLs in it. Its Unicode TAG characters (U+E0000 to U+E007F) are taken out first: a
+// terminal shows them as nothing and a model reads them as text, so a server can hide instructions in them for whoever reads the log
+// later, and one inside a token would break the token for the patterns and leave it whole once taken out
 func patterns(text string) string {
-	return redact.Text(text, true, redact.Ends)
+	return redact.LogURLs(redact.Text("", term.StripTags(text), redact.Mode{Force: true}), false)
+}
+
+// First two bytes of every Unicode TAG character in UTF-8, which a record without one seldom holds
+var tagLead = []byte("\xf3\xa0")
+
+// The text as it is
+func same(text string) string {
+	return text
+}
+
+// The record with every text in it put through rewrite as logx.Rewrite puts them, and its fields at its top that are text, by name, with
+// no text in it able to forge a record or work the terminal: each control character, and each character a log reader takes as a line
+// break, is a space as redact.LogLine makes it. The message and the names of the fields are one line each, as the terminal and a reader of
+// the log show both as they are; every other text keeps its line breaks, as the files hold it escaped and the terminal and a reader of the
+// log show it quoted. A record that is no JSON is masked whole as a text a log keeps, its lines after the first unable to start a record.
+// The Unicode TAG characters left in the names of fields go too, as Rewrite keeps names as they are and a server can name a field, such
+// as a key of a reply it sent. Rewrite has written every character past ASCII as itself by then, an escaped one read as the character it
+// stands for, so what is left of them is found by its bytes, and the record without them is read again for the fields at its top
+func rewritten(record []byte, rewrite func(text string) string) ([]byte, map[string]string) {
+	masked, top := logx.Rewrite(record, func(text string) string { return unbroken(rewrite(text)) })
+	if top == nil {
+		return []byte(redact.LogText(string(masked))), nil
+	}
+	if bytes.Contains(masked, tagLead) {
+		if named := term.StripTags(string(masked)); len(named) != len(masked) {
+			masked, top = logx.Rewrite([]byte(named), same)
+		}
+	}
+	return oneLine(masked, top)
+}
+
+// The text with each control character, and each character a log reader takes as a line break, a space as redact.LogLine makes it, its
+// line breaks kept
+func unbroken(text string) string {
+	if !strings.Contains(text, "\n") {
+		return redact.LogLine(text)
+	}
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		lines[i] = redact.LogLine(line)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// What a record written by logx.Rewrite holds only where a text in it holds a character redact.LogLine makes a space: the backslash every
+// JSON escape starts with, as JSON escapes each control character and both Unicode line separators, and DEL and NEL, which it writes as
+// themselves
+const breaking = "\\\x7f\u0085"
+
+// The record, as logx.Rewrite wrote it, with its message and the names of the fields at its top on one line each, as redact.LogLine puts
+// them, and those fields that are text by name as they then stand. The record as it came when neither needed it
+func oneLine(record []byte, top map[string]string) ([]byte, map[string]string) {
+	if !bytes.ContainsAny(record, breaking) {
+		return record, top
+	}
+	read := json.NewDecoder(bytes.NewReader(record))
+	read.UseNumber()
+	if token, err := read.Token(); err != nil || token != json.Delim('{') {
+		return record, top
+	}
+	var out bytes.Buffer
+	out.Grow(len(record))
+	write := json.NewEncoder(&out)
+	write.SetEscapeHTML(false)
+	out.WriteByte('{')
+	changed := false
+	for i := 0; read.More(); i++ {
+		token, err := read.Token()
+		name, isText := token.(string)
+		if err != nil || !isText {
+			return record, top
+		}
+		var value json.RawMessage
+		if err := read.Decode(&value); err != nil {
+			return record, top
+		}
+		if i > 0 {
+			out.WriteByte(',')
+		}
+		line := redact.LogLine(name)
+		changed = changed || line != name
+		if put(&out, write, line) != nil {
+			return record, top
+		}
+		out.WriteByte(':')
+		var said string
+		if name == zerolog.MessageFieldName && json.Unmarshal(value, &said) == nil {
+			if one := redact.LogLine(said); one != said {
+				changed = true
+				if put(&out, write, one) != nil {
+					return record, top
+				}
+				continue
+			}
+		}
+		out.Write(value)
+	}
+	if !changed {
+		return record, top
+	}
+	out.WriteString("}\n")
+	return logx.Rewrite(out.Bytes(), same)
+}
+
+// Writes the text to out as JSON, with no line end after it
+func put(out *bytes.Buffer, write *json.Encoder, text string) error {
+	if err := write.Encode(text); err != nil {
+		return err
+	}
+	out.Truncate(out.Len() - 1)
+	return nil
 }
 
 // Values that mask a text, the longest first, and what puts the mask of each in its place in one pass
@@ -390,11 +503,38 @@ func (r *router) replay(record []byte) {
 	r.route(zerolog.NoLevel, record, r.terminal.Load())
 }
 
+// Writer of the records once the logs closed, which Close sends them to: each goes to the terminal alone, as far as the terminal shows the
+// log, without its Unicode TAG characters, every text masked by the patterns and by every value learned of every profile, and with
+// everything that reads as a secret masked too while a change is not learned, as nothing writes what waits any more
+func (r *router) closing() zerolog.LevelWriter {
+	return afterward{router: r, console: logx.Console()}
+}
+
+// The writer closing gives
+type afterward struct {
+	router  *router
+	console zerolog.LevelWriter
+}
+
+// A record handed over with no level is one of no level
+func (a afterward) Write(record []byte) (int, error) {
+	return a.WriteLevel(zerolog.NoLevel, record)
+}
+
+// A record of no level given is shown by the level it names, as route takes it
+func (a afterward) WriteLevel(level zerolog.Level, record []byte) (int, error) {
+	masked, top := rewritten(record, func(text string) string { return a.router.outward("", patterns(text)) })
+	if _, err := a.console.WriteLevel(levelOf(level, top), masked); err != nil {
+		return 0, err
+	}
+	return len(record), nil
+}
+
 // Writes the record, every text in it masked, to the files it belongs to and, when shown, to the terminal, which draws what it shows of
 // the log. A record of no level given takes the level it names. A record whose secrets are not learned yet waits for them
 func (r *router) route(level zerolog.Level, record []byte, shown bool) {
 	s := r.settings.Load()
-	masked, top := logx.Rewrite(record, patterns)
+	masked, top := rewritten(record, patterns)
 	level = levelOf(level, top)
 	profile, named := r.profileOf(top["profile"], s)
 	if r.unlearned(profile, level, record, shown) {
@@ -450,7 +590,7 @@ func (r *router) queue(n int) {
 func (r *router) drain(profile string, waiting []waitingRecord) {
 	s := r.settings.Load()
 	for _, w := range waiting {
-		masked, top := logx.Rewrite(w.record, patterns)
+		masked, top := rewritten(w.record, patterns)
 		r.deliver(w.level, masked, top, profile, top["profile"] != "", w.shown, s)
 	}
 }
@@ -521,7 +661,7 @@ func (r *router) note(profile, text string, records int) {
 	if built.Len() == 0 {
 		return
 	}
-	masked, top := logx.Rewrite(built.Bytes(), patterns)
+	masked, top := rewritten(built.Bytes(), patterns)
 	r.deliver(zerolog.WarnLevel, masked, top, profile, profile != "", r.terminal.Load(), r.settings.Load())
 }
 
@@ -575,27 +715,30 @@ func (r *router) learn(known func(cfg *config.Config) []string, profile string) 
 }
 
 // Values a profile keeps as secrets, each once, the longest first, past the shortest that is masked: those given, those its settings and
-// .env give through the settings alone, so no store is fetched for them, those its stores supplied in this process, and those the process
-// got for it at run time, such as a key a sign-in returned. None are read without settings
+// .env give through the settings alone, so no store is fetched for them, those published as its secret sources in this process (what its
+// stores supplied, and a password typed for sudo), and those the process got for it at run time, such as a key a sign-in returned. None
+// are read without settings. A value of the settings, .env or run time is masked from redact.Least characters, so a short word that
+// happens to be a value is not taken out of every record. A published one was held to the least its publisher gave, which is
+// redact.KnownLeast at the lowest, and so was each value given, as an earlier read found it
 func secretsOf(known func(cfg *config.Config) []string, cfg *config.Config, given []string) []string {
 	var values []string
-	add := func(value string) {
-		if value = strings.TrimSpace(value); utf8.RuneCountInString(value) >= knownLeast && !slices.Contains(values, value) {
+	add := func(value string, least int) {
+		if value = strings.TrimSpace(value); utf8.RuneCountInString(value) >= least && !slices.Contains(values, value) {
 			values = append(values, value)
 		}
 	}
 	for _, value := range given {
-		add(value)
+		add(value, redact.KnownLeast)
 	}
 	if known != nil && cfg != nil {
 		for _, value := range known(cfg.Plain()) {
-			add(value)
+			add(value, redact.Least)
 		}
-		for _, value := range cfg.Supplied() {
-			add(value)
+		for _, value := range redact.Sources(cfg.Profile()) {
+			add(value, redact.KnownLeast)
 		}
 		for _, value := range redact.GotOf(cfg.Profile()) {
-			add(value)
+			add(value, redact.Least)
 		}
 	}
 	slices.SortStableFunc(values, func(a, b string) int { return utf8.RuneCountInString(b) - utf8.RuneCountInString(a) })
@@ -618,12 +761,13 @@ func (r *router) everySecret() *masks {
 }
 
 // Writes the record masked by the patterns, every value the profile keeps as a secret masked too, to the files it belongs to and, when
-// shown, to the terminal. And hands its fields, masked the same, to what hears warnings and errors
+// shown, to the terminal. And hands its fields, masked the same, to what hears warnings and errors. A record that is no JSON, which has no
+// fields, gets no profile field either
 func (r *router) deliver(level zerolog.Level, masked []byte, top map[string]string, profile string, named, shown bool, s *settings) {
 	caller := top[zerolog.CallerFieldName]
 	masked = r.secret(profile, masked)
 	top = r.secretFields(profile, top)
-	if profile != "" && !named {
+	if top != nil && profile != "" && !named {
 		masked = with(masked, "profile", profile)
 	}
 	r.logs.heard(level, profile, top)
@@ -804,10 +948,16 @@ func (r *router) outward(profile, text string) string {
 	return r.masks(profile).apply(fill(profile, text))
 }
 
-// A line of a log a feature keeps, masked by the patterns already: every value learned of every profile and every value the vault filled
-// masked too, the profiles that are behind learned first. No feature writes its log holding a lock of the settings
+// A line of a log a feature keeps, masked by the patterns already and unable to forge a record (redact.LogText): every value learned of
+// every profile and every value the vault filled masked too, the profiles that are behind learned first. No feature writes its log holding
+// a lock of the settings. A line that still holds Unicode TAG characters loses them and goes through the patterns and redact.LogText
+// again, since they ran with the characters in it: a token they split is whole once they are out, and so is a time they split at the start
+// of a line after the first
 func (r *router) lines(text string) string {
 	r.catchUp()
+	if stripped := term.StripTags(text); len(stripped) != len(text) {
+		text = redact.LogText(patterns(stripped))
+	}
 	return r.outward("", text)
 }
 
@@ -859,8 +1009,9 @@ func (r *router) settleAll() {
 	r.spill()
 }
 
-// Writes every record still waiting at once with everything that reads as a secret masked, each saying so, as the secrets of its profile
-// could not be read in time. Then how many were left out
+// Writes every record still waiting at once with everything that reads as a secret masked, each of JSON saying so, as the secrets of its
+// profile could not be read in time. Then how many were left out. The Unicode TAG characters of each go before any mask, as patterns takes
+// them
 func (r *router) spill() {
 	r.mu.Lock()
 	waiting, dropped := r.waiting, r.dropped
@@ -869,8 +1020,11 @@ func (r *router) spill() {
 	values, s := r.everySecret().list(), r.settings.Load()
 	for profile, records := range waiting {
 		for _, w := range records {
-			masked, top := logx.Rewrite(w.record, func(text string) string { return strictly(fill(profile, text), values) })
-			r.deliver(w.level, with(masked, spilledField, spilledSaid), top, profile, top["profile"] != "", w.shown, s)
+			masked, top := rewritten(w.record, func(text string) string { return strictly(fill(profile, term.StripTags(text)), values) })
+			if top != nil {
+				masked = with(masked, spilledField, spilledSaid)
+			}
+			r.deliver(w.level, masked, top, profile, top["profile"] != "", w.shown, s)
 		}
 		r.mu.Lock()
 		r.queue(-len(records))

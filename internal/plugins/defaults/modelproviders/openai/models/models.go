@@ -20,6 +20,7 @@ import (
 	openaiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openai/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // Facts.Extra keys that a Codex listing row fills. Each has the same-named listing field, unchanged, except FromCLI.
@@ -217,7 +218,7 @@ func probeable(token, base string) bool {
 	if token == "" {
 		return false
 	}
-	return !provider.BaseHostMatches(cmp.Or(strings.TrimSpace(base), catalogEndpoint), "chatgpt.com") || len(credentials.Claims(token)) > 0
+	return !httpx.BaseHostMatches(cmp.Or(strings.TrimSpace(base), catalogEndpoint), "chatgpt.com") || len(credentials.Claims(token)) > 0
 }
 
 func entries(ctx context.Context, cfg *config.Config, token, base string) ([]any, error) {

@@ -17,7 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The host of the chat apps as the service asks it
+// The chat app host methods the service calls
 type host interface {
 	Statuses(profile string) []gateway.Status
 	Reconnect(profile, platform string) error
@@ -39,10 +39,11 @@ func (s *service) Mount(services *connect.Server) {
 	gatewayv1connect.RegisterGatewayServiceHandler(services, s)
 }
 
-// How a connection stands as the screens name it
+// Connection state in the terms clients display. An app that is only on by default and lacks settings is off for the user, and an app
+// the user turned on that lacks settings is incomplete
 func state(cfg *config.Config, status gateway.Status) gatewayv1.State {
 	switch {
-	case !status.Wanted && !cfg.GetBool(gatewayconfig.Enabled(status.Platform.Name)):
+	case !status.Wanted && !gateway.Chosen(cfg, status.Platform):
 		return gatewayv1.State_STATE_OFF
 	case !status.Wanted:
 		return gatewayv1.State_STATE_INCOMPLETE
@@ -55,7 +56,7 @@ func state(cfg *config.Config, status gateway.Status) gatewayv1.State {
 	case gateway.Failed:
 		return gatewayv1.State_STATE_FAILED
 	}
-	// An app this icebath is about to connect has no connection yet, as one another icebath connects has none here
+	// Without a connection here, the app is either about to connect in this icebath or connected by another icebath
 	if status.Here {
 		return gatewayv1.State_STATE_CONNECTING
 	}
@@ -71,7 +72,7 @@ func (s *service) List(ctx context.Context, request *gatewayv1.ListRequest) (*ga
 	for _, status := range s.gateway.Statuses(cfg.Profile()) {
 		app := &gatewayv1.App{Name: status.Platform.Name, Title: status.Platform.Title, About: status.Platform.About, State: state(cfg, status),
 			Section: gatewayconfig.Platform(status.Platform.Name)}
-		// What a connection that is gone last said of itself says nothing of an app that is turned off or lacks something
+		// The last report from a closed connection is irrelevant for an app that is off or lacks settings
 		if status.Wanted {
 			app.Problem, app.Note, app.Needs = status.Problem, status.Note, status.Needs
 			if remedy := status.Remedy; remedy != nil {
@@ -95,7 +96,7 @@ func (s *service) Reconnect(ctx context.Context, request *gatewayv1.ReconnectReq
 	if err != nil {
 		return nil, err
 	}
-	// What the host refuses is the user's to put right, said as the host words it
+	// The user fixes whatever the host refuses, so the refusal keeps the host wording
 	if err := s.gateway.Reconnect(cfg.Profile(), request.GetApp()); err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
 	}

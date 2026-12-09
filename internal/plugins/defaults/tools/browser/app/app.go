@@ -1,5 +1,5 @@
-// Page of Browser in the settings menu: your own browser, connected and disconnected there and kept for every session, closing the browser
-// that holds your profile, where pages open with the page of each service, and the options of the browser
+// The Browser page in the settings menu: your own browser, connected and disconnected there and kept for every session, closing the browser
+// that holds your profile, where pages open with a page for each service, and the browser options
 package app
 
 import (
@@ -22,18 +22,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/browser/v1/browserv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen of Browser, the page of its area
+// The Browser screen ID, the page for the browser area
 const Screen = "browser"
 
-// Address a connect tries when given none: the debugging port of a browser on this computer
+// Default connect address, tried when no address is given: the debugging port on a local browser
 const defaultURL = "http://127.0.0.1:9222"
 
-// Options of Browser in the order a user sets them up. Any other everyday option of the browser follows them
+// Browser options in the order a user sets them up. Any other everyday browser option follows them
 var firstOptions = []string{browserconfig.CloudProvider, browserconfig.Engine, browserconfig.Headed, browserconfig.UseRealProfile,
 	browserconfig.DialogPolicy}
 
@@ -70,7 +71,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// The page of Browser for one profile
+// The Browser page for one profile
 type page struct {
 	kit      *tui.Kit
 	service  browserv1connect.BrowserServiceClient
@@ -88,13 +89,13 @@ type page struct {
 	err    error
 	// A view was opened over the first view, which reads again once it is back on top
 	opened bool
-	// Reads of the browser asked for so far and the newest of them taken, so a read that answers after a later one is dropped
+	// Browser reads asked for so far, and the newest read taken, so a read that answers after a later one is dropped
 	reads, heard int
-	// The read the user asked for, its spinner shown until it is in. Zero for none
+	// The read the user asked for, shown with a spinner until its answer arrives, or zero while no read is pending
 	asked int
 }
 
-// Row of the first view: your own browser, closing it, an option, the page of a service, or the row of the advanced options
+// A row in the first view: your own browser, closing it, an option, a service page, or the advanced options row
 type row struct {
 	own, close bool
 	setting    *configv1.Setting
@@ -183,7 +184,7 @@ func (p *page) open(argument string) tea.Cmd {
 			},
 		},
 		// Back on top once a view over it closed, it reads the browser again, which the options changed there may have changed. Those
-		// options are kept as they were changed, so they are not read again
+		// options already show their changed values, so they are not read again
 		OnFocus: func(*cards.List) tea.Cmd {
 			if !p.opened || p.hub.Depth() > 0 {
 				return nil
@@ -200,7 +201,7 @@ func (p *page) open(argument string) tea.Cmd {
 	return tea.Batch(cmd, p.load(true, func() tea.Cmd { return p.run(argument) }))
 }
 
-// Runs what the command names: connecting, disconnecting, closing your browser, or the page of a service. Nothing more for the state
+// Runs what the command names: connecting, disconnecting, closing your browser, or opening a service page. Status does nothing more
 func (p *page) run(argument string) tea.Cmd {
 	words := strings.Fields(argument)
 	if len(words) == 0 {
@@ -229,7 +230,7 @@ func (p *page) run(argument string) tea.Cmd {
 	}
 }
 
-// Rows of the first view, and the cells of the row of the advanced options when there is one
+// Rows in the first view, and the cells for the advanced options row when the page has that row
 func (p *page) rows() ([]row, []string) {
 	if !p.loaded || p.err != nil {
 		return nil, nil
@@ -250,8 +251,8 @@ func (p *page) rows() ([]row, []string) {
 	return rows, advanced
 }
 
-// Options of the browser in the order a user sets them up, and the cells of the row of the advanced ones with what it opens. The advanced
-// ones in place, no row, while they are few
+// Browser options in the order a user sets them up, plus the cells for the advanced options row and the view that row opens. While the
+// advanced options are few, they are listed with the everyday options and no advanced row is made
 func (p *page) browserOptions() (shown []*configv1.Setting, advanced []string, open func() tea.Cmd) {
 	everyday, rare := p.options.Section(browserconfig.Key)
 	advanced, open, apart := p.options.Advanced(browserconfig.Key)
@@ -269,7 +270,7 @@ func (p *page) browserOptions() (shown []*configv1.Setting, advanced []string, o
 	return ordered, advanced, open
 }
 
-// Cells of a row of the first view, the row of the advanced options having the cells given
+// Cells for a row in the first view, with the advanced options row taking the cells given
 func (p *page) cells(r row, advanced []string) []string {
 	t := p.kit.Env.Theme
 	opens := render.Dim(t.Glyphs.Forward, t)
@@ -288,7 +289,7 @@ func (p *page) cells(r row, advanced []string) []string {
 	return advanced
 }
 
-// State of a place pages open, in the color of how it stands
+// State of a place pages open, colored by whether it is ready
 func stateWords(place *browserv1.Service, t theme.Theme) string {
 	if place.GetReady() {
 		return place.GetState()
@@ -296,7 +297,7 @@ func stateWords(place *browserv1.Service, t theme.Theme) string {
 	return render.Warm(place.GetState(), t)
 }
 
-// Lines under the rows about the row in hand
+// Lines under the rows about the selected row
 func (p *page) detail(r row) []string {
 	t := p.kit.Env.Theme
 	switch {
@@ -332,7 +333,7 @@ func (p *page) load(settings bool, then func() tea.Cmd) tea.Cmd {
 			heard := at > p.heard
 			if heard {
 				p.heard = at
-				// What was read of the browser shows whether or not the options can be read after it
+				// The browser read sets the loaded state and the error shown, whether or not the options can be read after it
 				p.loaded, p.err = true, err
 				if err == nil {
 					p.take(status, places)
@@ -345,7 +346,7 @@ func (p *page) load(settings bool, then func() tea.Cmd) tea.Cmd {
 			}
 			var failed tea.Cmd
 			if heard && err != nil {
-				failed = p.hub.Fail(tui.Reason(err))
+				failed = p.hub.Fail(lang.Reason(err))
 			}
 			after := func() tea.Cmd {
 				if then == nil || p.err != nil {
@@ -364,7 +365,7 @@ func (p *page) load(settings bool, then func() tea.Cmd) tea.Cmd {
 	})
 }
 
-// Keeps what was read of the browser and where pages open, each place by its name
+// Keeps the browser status and the places pages open in, each place by its name
 func (p *page) take(status *browserv1.StatusResponse, places *browserv1.ServicesResponse) {
 	p.status, p.places = status, places
 	p.byName = make(map[string]*browserv1.Service, len(places.GetServices()))
@@ -384,7 +385,7 @@ func (p *page) watch(view *cards.List) {
 	p.options.Watch(view)
 }
 
-// Form asking the address of your browser, empty to find or start the one on this computer
+// Form asking for your browser address, empty to find or start a local browser
 func (p *page) ask() tea.Cmd {
 	var form *cards.Form
 	form = cards.NewForm(p.kit.Env, cards.FormSpec{
@@ -399,8 +400,8 @@ func (p *page) ask() tea.Cmd {
 	return p.hub.Push(form)
 }
 
-// Connects on a job page that shows each step as the server tells it and how it ended, carried on to its end when the page is closed; the
-// address is kept for every session once it connects
+// Connects on a job page that shows each step the server reports and how the connect ended. The connect runs to its end even when the page
+// is closed, and the address is kept for every session once it connects
 func (p *page) connect(address string) tea.Cmd {
 	shownAddress := cmp.Or(address, defaultURL)
 	return p.kit.Job(p.hub, "Connect", func(out tui.Output) tui.Outcome {
@@ -436,7 +437,8 @@ func (p *page) connect(address string) tea.Cmd {
 	}, func() tea.Cmd { return p.load(true, nil) })
 }
 
-// Disconnects your browser and forgets its address, saying so and that a variable of the environment wins when it names one
+// Disconnects your browser and forgets its address, then shows the server note, which also says when an environment variable still sets the
+// address
 func (p *page) disconnect() tea.Cmd {
 	p.hub.Busy("Disconnecting...")
 	return tui.Call(p.hub, func() (*browserv1.DisconnectResponse, error) {
@@ -477,7 +479,7 @@ func (p *page) confirmClose(l *cards.List) tea.Cmd {
 	})
 }
 
-// Closes the browser of the key, your default one for none, saying how that went
+// Closes the browser with the given key, or your default browser when the key is empty, and says how that went
 func (p *page) closeProfile(key, title string) tea.Cmd {
 	busy := "Closing your browser..."
 	if key != "" {

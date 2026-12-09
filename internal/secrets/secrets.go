@@ -275,11 +275,13 @@ func (h *Secrets) withLive(profile string, fixed []Source) []Source {
 }
 
 // Has the stores of a profile fetched again the next time a variable of it is read, for stores that came or went, such as those of an
-// extension that started or stopped
+// extension that started or stopped, and for a fetch the user asked for. What a store that fails in that fetch set the time before stays
 func (h *Secrets) Refresh(profile string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	delete(h.scopes, profile)
+	if s := h.scopes[profile]; s != nil {
+		s.stale.Store(true)
+	}
 }
 
 // Store of the profile with the name
@@ -392,6 +394,22 @@ func (h *Secrets) WrittenTokenEnv(cfg *config.Config, spec Spec) string {
 		}
 	}
 	return spec.TokenEnv
+}
+
+// Variables holding the stores' own credentials for the profile, each once in the order of the stores, such as the token of a 1Password
+// service account: the one credential that unlocks every other secret, which no command the agent runs gets
+func (h *Secrets) CredentialEnv(cfg *config.Config) []string {
+	var names []string
+	for _, source := range h.all(cfg) {
+		spec := source.Spec()
+		if spec.TokenSetting == "" && spec.TokenEnv == "" {
+			continue
+		}
+		if name := strings.TrimSpace(h.TokenEnv(cfg, spec)); name != "" && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 // Text a user gave a setting of a store as the store reads it, each ${NAME} standing for the variable it names among those the profile

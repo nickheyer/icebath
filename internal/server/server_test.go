@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -29,6 +31,9 @@ func (telling) Routes(mux *http.ServeMux, keyed func(http.Handler) http.Handler)
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "well") })
 	mux.Handle("GET /v1/thing", keyed(tell))
 	mux.Handle("GET /p/{profile}/v1/thing", keyed(tell))
+	who := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, KeyID(r.Context())) })
+	mux.Handle("GET /v1/key", keyed(who))
+	mux.Handle("GET /p/{profile}/v1/key", keyed(who))
 }
 
 // A server over the settings of a home of the test's own, with the profiles default and other
@@ -173,6 +178,37 @@ func TestTheEnvironmentSuppliesTheKey(t *testing.T) {
 	bare.handler("password")
 	if plain.Getenv(serverconfig.APIKeyVariable) != "" {
 		t.Error("a server that serves no routes made a key")
+	}
+}
+
+// A request let through with a key names its client by the id of the key: a digest of the profile and the key that never holds the key,
+// the same for every request with it, and another one for another key, for a rotated key and for the same key in another profile
+func TestKeyedNamesTheClientByTheIdOfItsKey(t *testing.T) {
+	srv, cfg := serving(t)
+	srv.Register(telling{})
+	web := httptest.NewServer(srv.handler("password"))
+	defer web.Close()
+	key := cfg.Getenv(serverconfig.APIKeyVariable)
+	sum := sha256.Sum256([]byte("default\x00" + key))
+	status, first := ask(t, web.URL, "/v1/key", key)
+	if status != http.StatusOK || first != hex.EncodeToString(sum[:16]) || strings.Contains(first, key) {
+		t.Fatalf("the key of the profile is named %d %q", status, first)
+	}
+	if _, again := ask(t, web.URL, "/v1/key", key); again != first {
+		t.Errorf("the same key is named %q and then %q", first, again)
+	}
+	if err := cfg.In("other").SaveEnv(serverconfig.APIKeyVariable, key); err != nil {
+		t.Fatal(err)
+	}
+	if status, other := ask(t, web.URL, "/p/other/v1/key", key); status != http.StatusOK || other == first || len(other) != 32 {
+		t.Errorf("the same key in another profile is named %d %q, the first profile's %q", status, other, first)
+	}
+	rotated := strings.Repeat("r", 32)
+	if err := cfg.SaveEnv(serverconfig.APIKeyVariable, rotated); err != nil {
+		t.Fatal(err)
+	}
+	if status, now := ask(t, web.URL, "/v1/key", rotated); status != http.StatusOK || now == first || len(now) != 32 {
+		t.Errorf("a rotated key is named %d %q, the earlier key %q", status, now, first)
 	}
 }
 

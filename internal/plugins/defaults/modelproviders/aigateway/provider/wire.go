@@ -1,6 +1,9 @@
 package provider
 
-import "github.com/nickheyer/icebath/v2/internal/provider"
+import (
+	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
+)
 
 // Host of Vercel's gateway, which takes the reasoning object for every model it serves
 const gatewayHost = "ai-gateway.vercel.sh"
@@ -8,7 +11,7 @@ const gatewayHost = "ai-gateway.vercel.sh"
 // defaultReasoning returns the reasoning for a request without a reasoning ask: medium on Vercel's gateway, and medium at another address
 // for a model that a source says reasons. Otherwise it returns an empty ask.
 func defaultReasoning(call *provider.Call) provider.Ask {
-	if provider.BaseHostMatches(call.Route.BaseURL, gatewayHost) || call.Facts.Reasoning.Takes {
+	if httpx.BaseHostMatches(call.Route.BaseURL, gatewayHost) || call.Facts.Reasoning.Takes {
 		return *provider.Effort("medium")
 	}
 	return provider.Ask{}

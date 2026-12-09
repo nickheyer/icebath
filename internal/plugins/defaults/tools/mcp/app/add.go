@@ -15,22 +15,24 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Seconds a server being added gets to answer before it is kept as it is
+// Seconds a server being added gets to answer before it is stored unchecked
 const probeWait = 15
 
-// What adding a server kept on the way, before the server itself is: the values set for it and whether it was signed in to. A server that
-// is then not kept takes them with it, so nothing is kept of one that was not added
+// The values and the sign-in that adding a server stored before the server itself. When the server is not stored in the end, adding takes
+// both back, so a server that was not added leaves nothing behind
 type made struct {
 	values []string
 	signed bool
 }
 
-// Adds a server in steps: one of the catalog or a server of your own. For one of your own its name, how it connects, then what runs it or
-// its address, and only when the server refuses without one its token. For one of the catalog only the values it can't run without.
-// Nothing is kept until the last step succeeds, and a server that signs in is kept once you signed in
+// Adds a server in steps, picked from the catalog or set up by hand. A custom server asks for a name and a connection method, then for the
+// command that runs it or for its address, and for a token only when the server refuses to answer without a token. A catalog server asks
+// only for the values it can't run without. Nothing is stored until the last step succeeds, and a server that signs in is stored once the
+// sign-in succeeds
 func (s *servers) add() tea.Cmd {
 	s.hub.Busy("Reading the catalog...")
 	return tui.Call(s.hub, func() (*mcpv1.CatalogResponse, error) {
@@ -44,7 +46,8 @@ func (s *servers) add() tea.Cmd {
 				continue
 			}
 			entries[entry.GetName()] = entry
-			choices = append(choices, tui.Choice{ID: entry.GetName(), Title: entry.GetName(), Detail: strs.Line(entry.GetDescription())})
+			// A catalog entry's name and description are another party's words, so each is made safe to draw
+			choices = append(choices, tui.Choice{ID: entry.GetName(), Title: plain(entry.GetName()), Detail: plain(entry.GetDescription())})
 		}
 		f := s.kit.Flow(s.hub, "Add")
 		return f.Pick("Choose a server.", choices, "", func(choice tui.Choice) tea.Cmd {
@@ -56,7 +59,7 @@ func (s *servers) add() tea.Cmd {
 	})
 }
 
-// Steps of a server of your own: its name, how it connects, then what that way needs
+// Steps for a custom server: a name, a connection method, then the fields that method needs
 func (s *servers) own(f *tui.Flow) tea.Cmd {
 	name := cards.Field{ID: "name", Label: "Name", Help: "Lowercase letters, digits, - and _.",
 		Check: s.free}
@@ -85,7 +88,7 @@ func (s *servers) own(f *tui.Flow) tea.Cmd {
 	})
 }
 
-// What is wrong with a name typed for a new server, empty when it can be one
+// Checks a name typed for a new server and returns the problem with it, or an empty string when the name is usable
 func (s *servers) free(typed string) string {
 	typed = strings.TrimSpace(typed)
 	switch {
@@ -99,12 +102,12 @@ func (s *servers) free(typed string) string {
 	return ""
 }
 
-// Tries a server reached at an address before it is kept: one that answers is kept, one that refuses without a token asks for its token as
-// the last step, and one that can't be reached now is kept as it is, the note saying why
+// Tries a server reached at an address before storing it. A server that answers is stored, a server that refuses without a token asks for
+// the token as the last step, and a server that can't be reached yet is stored unchanged with a note giving the reason
 func (s *servers) reach(f *tui.Flow, name, url string) tea.Cmd {
 	settings := map[string]any{"enabled": true, "url": url}
 	data, _ := json.Marshal(settings)
-	s.hub.Busy("Trying " + url + "...")
+	s.hub.Busy("Trying " + plain(url) + "...")
 	return tui.Call(s.hub, func() (*mcpv1.ProbeResponse, error) {
 		return s.service.Probe(s.kit.Env.Ctx, &mcpv1.ProbeRequest{Profile: s.profile, Name: name, Settings: string(data), ConnectTimeout: probeWait})
 	}, func(r *mcpv1.ProbeResponse) tea.Cmd {
@@ -136,12 +139,12 @@ func (s *servers) bearer(f *tui.Flow, name string, settings map[string]any, toke
 	})
 }
 
-// Signs in to a server not kept yet, then keeps it once the sign-in let icebath in, setting the values given first. The notice of the
-// catalog stands at the top of the sign-in page
+// Signs in to a server not stored yet. Once the sign-in succeeds, it sets the given values and stores the server. The catalog notice goes
+// at the top of the sign-in page
 func (s *servers) signFirst(f *tui.Flow, name string, settings map[string]any, values map[string]string, notice string) tea.Cmd {
 	data, _ := json.Marshal(settings)
 	request := &mcpv1.LoginRequest{Profile: s.profile, Name: name, Settings: string(data)}
-	// What a sign-in that did not let icebath in left behind, such as the client it signed up as, goes with the server that is not added
+	// Removes everything a failed sign-in stored, including the client it registered, then shows the failure. The server is not added
 	forget := func(said string) tea.Cmd {
 		s.hub.Busy("Undoing the sign-in...")
 		return tui.Async(func() func() tea.Cmd {
@@ -158,7 +161,7 @@ func (s *servers) signFirst(f *tui.Flow, name string, settings map[string]any, v
 		}
 		return s.keepValues(f, name, settings, values, "", made{signed: true})
 	}, func() tea.Cmd {
-		// Closed before it ended: the server is not added, and what the sign-in began goes
+		// The page closed before the sign-in ended: the server is not added, and everything the sign-in started is undone
 		return tui.Async(func() func() tea.Cmd {
 			s.undo(name, made{signed: true})
 			return func() tea.Cmd { return nil }
@@ -166,8 +169,8 @@ func (s *servers) signFirst(f *tui.Flow, name string, settings map[string]any, v
 	})
 }
 
-// Steps of a server of the catalog: the values it can't run without, when it lacks any, under the notice of the catalog for the user who
-// installs it, which tells how to get them
+// Steps for a catalog server: a form for the required values it lacks, if any, shown below the catalog notice for the installing user,
+// which explains how to get them
 func (s *servers) fromCatalog(f *tui.Flow, entry *mcpv1.Entry) tea.Cmd {
 	notice := strings.TrimSpace(entry.GetPostInstall())
 	var fields []cards.Field
@@ -179,8 +182,9 @@ func (s *servers) fromCatalog(f *tui.Flow, entry *mcpv1.Entry) tea.Cmd {
 		if spec.GetSecret() {
 			kind = cards.FieldSecret
 		}
-		help := cmp.Or(strs.Full(spec.GetPrompt()), "The value "+entry.GetName()+" asks for.")
-		fields = append(fields, cards.Field{ID: spec.GetName(), Label: spec.GetName(), Kind: kind, Value: spec.GetDefault(), Help: help,
+		// The catalog entry words the prompt, the label and the default, so each is made safe to draw
+		help := cmp.Or(strs.Full(plain(spec.GetPrompt())), "The value "+plain(entry.GetName())+" asks for.")
+		fields = append(fields, cards.Field{ID: spec.GetName(), Label: plain(spec.GetName()), Kind: kind, Value: plain(spec.GetDefault()), Help: help,
 			Check: func(typed string) string {
 				if strings.TrimSpace(typed) == "" {
 					return "This value is required."
@@ -197,12 +201,12 @@ func (s *servers) fromCatalog(f *tui.Flow, entry *mcpv1.Entry) tea.Cmd {
 	})
 }
 
-// Installs a server of the catalog: its repository cloned when it runs from source, then its settings kept with the values given, after a
-// sign-in for one that signs in. The notice of the catalog not shown yet goes on the sign-in page, otherwise with the note that it was
-// added
+// Installs a catalog server. It clones the repository when the server runs from source, then stores the settings with the given values,
+// after a sign-in for a server that signs in. A catalog notice not shown yet goes on the sign-in page, otherwise in a toast beside the
+// note that the server was added
 func (s *servers) install(f *tui.Flow, entry *mcpv1.Entry, values map[string]string, notice string) tea.Cmd {
 	name := entry.GetName()
-	s.hub.Busy("Adding " + name + "...")
+	s.hub.Busy("Adding " + plain(name) + "...")
 	return tui.Call(s.hub, func() (map[string]any, error) {
 		ctx := s.kit.Env.Ctx
 		dir := ""
@@ -241,14 +245,14 @@ func (s *servers) install(f *tui.Flow, entry *mcpv1.Entry, values map[string]str
 	})
 }
 
-// Sets the values a new server reads, then keeps the server. A value that can't be set ends the adding, with what was kept on the way
-// taken back
+// Sets the values a new server reads, then stores the server. A value that can't be set ends the adding and takes back everything stored
+// for the server so far
 func (s *servers) keepValues(f *tui.Flow, name string, settings map[string]any, values map[string]string, notice string, kept made) tea.Cmd {
 	if len(values) == 0 {
 		return s.added(f, name, settings, "", notice, kept)
 	}
 	ctx := s.kit.Env.Ctx
-	s.hub.Busy("Adding " + name + "...")
+	s.hub.Busy("Adding " + plain(name) + "...")
 	return tui.Async(func() func() tea.Cmd {
 		var failed error
 		for _, key := range slices.Sorted(maps.Keys(values)) {
@@ -262,7 +266,7 @@ func (s *servers) keepValues(f *tui.Flow, name string, settings map[string]any, 
 		}
 		return func() tea.Cmd {
 			if failed != nil {
-				return s.hub.Fail(name + " was not added. " + strs.Full(tui.Reason(failed)))
+				return s.hub.Fail(name + " was not added. " + strs.Full(lang.Reason(failed)))
 			}
 			return s.added(f, name, settings, "", notice, kept)
 		}
@@ -280,22 +284,22 @@ func (s *servers) undo(name string, kept made) {
 	}
 }
 
-// Keeps a new server through the one function that checks its name and its shape, then ends the flow with the server in hand and a note
-// of what was made with what goes with it. A notice of the catalog for the user who installs it is said apart. A server that is refused
-// keeps nothing: what was kept for it on the way is taken back
+// Stores a new server through the one call that checks the name and the settings, then ends the flow with the list reloaded on the server
+// and a note saying it was added, plus any extra text the caller passed. A catalog notice for the installing user shows in a separate toast.
+// When the server is refused, everything stored for it so far is taken back
 func (s *servers) added(f *tui.Flow, name string, settings map[string]any, after, notice string, kept made) tea.Cmd {
 	data, err := json.Marshal(settings)
 	if err != nil {
 		return s.hub.Fail(err.Error())
 	}
-	s.hub.Busy("Adding " + name + "...")
+	s.hub.Busy("Adding " + plain(name) + "...")
 	ctx := s.kit.Env.Ctx
 	return tui.Async(func() func() tea.Cmd {
 		saved, err := s.service.Save(ctx, &mcpv1.SaveRequest{Profile: s.profile, Name: name, Settings: string(data)})
 		refused := ""
 		switch issues := saved.GetIssues(); {
 		case err != nil:
-			refused = name + " was not added. " + strs.Full(tui.Reason(err))
+			refused = name + " was not added. " + strs.Full(lang.Reason(err))
 		case len(issues) > 0:
 			refused = name + " was not added. " + sentences(issues)
 		}

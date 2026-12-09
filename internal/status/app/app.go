@@ -16,18 +16,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/clip"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen of the report of this install
+// Screen is the screen ID for the System report on this install.
 const Screen = "system"
 
-// Keymap context of the rows of the report
+// systemContext is the keymap context for the report rows.
 const systemContext = "system"
 
-// Screen of the debug report, which shares the report of the install to ask for help
+// debugScreen is the screen ID for the debug report, which shares the install report when the user asks for help.
 const debugScreen = "debug"
 
 var systemKeys = []keys.Action{
@@ -46,6 +47,7 @@ var systemKeys = []keys.Action{
 
 type screens struct{}
 
+// Register adds the System screen to the terminal app.
 func Register(host *app.App) {
 	host.Register(screens{})
 }
@@ -69,38 +71,38 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// The report of one profile: the last one asked for, the rows made of it, and the reading going on
+// page shows the report for one profile: the last requested report, the rows built from it, and whether a read is running.
 type page struct {
 	kit     *tui.Kit
 	service statusv1connect.StatusServiceClient
-	// Profile reported, the one in use when empty
+	// profile is the reported profile. Empty reports the profile in use.
 	profile string
 	hub     *cards.Hub
 	list    *cards.List
-	// Context of what the page reads, which ends once it leaves the screen
+	// while returns the context for page reads, which ends when the page leaves the screen
 	while func() context.Context
-	// The report asked for last, how to stop the reading of it, and the count of readings asked, so a reading a later one replaced is
-	// dropped
+	// request is the last requested report, and stop cancels its read. asks counts the requested reads, so read drops a result after a
+	// later request replaces it.
 	request *statusv1.ReportRequest
 	stop    context.CancelFunc
 	asks    int
 	report  *statusv1.ReportResponse
 	reading bool
 	err     error
-	// The rows as last made, and the count of the times what they are made of changed
+	// rows are the rows from the last remake, gen counts the changes to their source, and table caches their cells
 	rows  []row
 	gen   int
 	table table
 }
 
-// A row of the page: one thing the report says, under its section, and how deep under another row it sits
+// row is one page row: one report line, its section, and its nesting depth under other rows.
 type row struct {
 	section *statusv1.Section
 	row     *statusv1.Row
 	depth   int
 }
 
-// Cells as last made, and the count of changes they were made for
+// table caches the cells from the last build and the gen value that they match.
 type table struct {
 	gen  int
 	ok   bool
@@ -212,8 +214,9 @@ func (p *page) open(words string) tea.Cmd {
 	return tea.Batch(cmd, p.read(request))
 }
 
-// The report the words after /system ask for: all for every section, deep for the checks that reach out too, every other word the name
-// or title of one section. And whether they ask for the setup summary, with dump or summary, and for the ends of its keys, with keys
+// asked parses the words after /system into a report request: all for every section, deep for the checks that also reach out, and any
+// other word for the name or title of one section. It also reports whether the words ask for the setup summary, with dump or summary,
+// and for the key ends in it, with keys.
 func asked(profile, words string) (*statusv1.ReportRequest, bool, bool) {
 	request := &statusv1.ReportRequest{Profile: profile}
 	summary, keys := false, false
@@ -238,12 +241,12 @@ func asked(profile, words string) (*statusv1.ReportRequest, bool, bool) {
 	return request, summary, keys
 }
 
-// The report asked for last, asked again
+// again returns a new request for the last requested report.
 func (p *page) again() *statusv1.ReportRequest {
 	return &statusv1.ReportRequest{Profile: p.profile, Depth: p.request.GetDepth(), Section: p.request.GetSection()}
 }
 
-// Reads the report asked for, the reading going on stopped. The rows of the last report stay until this one is read
+// read cancels the active read and reads the requested report. The rows from the last report stay until the new report arrives.
 func (p *page) read(request *statusv1.ReportRequest) tea.Cmd {
 	if p.stop != nil {
 		p.stop()
@@ -261,7 +264,7 @@ func (p *page) read(request *statusv1.ReportRequest) tea.Cmd {
 	return tui.AsyncTo(p.hub, func() func() tea.Cmd {
 		report, err := p.service.Report(ctx, request)
 		if err == nil && request.GetSection() != "" && len(report.GetSections()) == 0 {
-			// A section asked for by its title is read again under its name
+			// When the request gives a section title, read asks again with the section name
 			if name := p.sectionNamed(ctx, request); name != "" {
 				request.Section = name
 				report, err = p.service.Report(ctx, request)
@@ -279,7 +282,7 @@ func (p *page) read(request *statusv1.ReportRequest) tea.Cmd {
 				}
 				p.err = err
 				p.remake()
-				return p.hub.Fail(tui.Reason(err))
+				return p.hub.Fail(lang.Reason(err))
 			}
 			p.report, p.err = report, nil
 			p.remake()
@@ -291,7 +294,8 @@ func (p *page) read(request *statusv1.ReportRequest) tea.Cmd {
 	})
 }
 
-// Name of the section whose title the request names, in any case, read off the UI loop from every section of the report. Empty for none
+// sectionNamed returns the section name for the title in the request, matched in any case. It reads every report section off the UI loop,
+// and returns an empty string when no title matches.
 func (p *page) sectionNamed(ctx context.Context, request *statusv1.ReportRequest) string {
 	every, err := p.service.Report(ctx, &statusv1.ReportRequest{Profile: request.GetProfile(), Depth: statusv1.Depth_DEPTH_FULL})
 	if err != nil {
@@ -305,7 +309,7 @@ func (p *page) sectionNamed(ctx context.Context, request *statusv1.ReportRequest
 	return ""
 }
 
-// Makes the rows again from the report, each row followed by the rows under it, the cursor kept where it was
+// remake rebuilds the rows from the report, with each row followed by its child rows, and keeps the cursor in place.
 func (p *page) remake() {
 	var rows []row
 	var add func(section *statusv1.Section, in []*statusv1.Row, depth int)
@@ -323,7 +327,7 @@ func (p *page) remake() {
 	p.list.Refresh()
 }
 
-// Cells of the rows, made again only once what they show changed
+// cells returns the row cells, and rebuilds them only after their source changes.
 func (p *page) cells() [][]string {
 	if p.table.ok && p.table.gen == p.gen {
 		return p.table.rows
@@ -360,7 +364,7 @@ func (p *page) intro() []string {
 	return []string{"System overview."}
 }
 
-// Trailer of the frame: when the report was read
+// status returns the frame trailer with the report read time.
 func (p *page) status() string {
 	if p.report == nil {
 		return ""
@@ -368,7 +372,7 @@ func (p *page) status() string {
 	return "Read at " + p.report.GetRead().AsTime().Local().Format(time.TimeOnly)
 }
 
-// Sign of each mark a row has, none for a plain fact, as the report writes them in text
+// signs maps each row mark to the sign that the text report uses. A plain fact has no sign.
 var signs = map[statusv1.Mark]string{statusv1.Mark_MARK_GOOD: "✓", statusv1.Mark_MARK_OFF: "○", statusv1.Mark_MARK_WARN: "⚠",
 	statusv1.Mark_MARK_BAD: "✗"}
 
@@ -387,8 +391,8 @@ func mark(m statusv1.Mark, t theme.Theme) string {
 	return ""
 }
 
-// The report as plain text, as a copy of it reads: the title of each section over its rows, each row with its sign and the sentences
-// under it, the rows under a row further in, then what was left out
+// text renders the report as plain text, the way a copy reads: each section title over its rows, each row with its sign and its notes,
+// child rows indented further, then the note about what was left out.
 func text(report *statusv1.ReportResponse) string {
 	var out strings.Builder
 	var write func(rows []*statusv1.Row, depth int)

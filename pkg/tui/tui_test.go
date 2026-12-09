@@ -12,7 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Runs the command and every command it hands on, as the UI loop would, gathering the setting changes the cards are told
+// drain runs the command and every command it returns, the way the UI loop does, and collects the setting changes sent to the cards.
 func drain(cmd tea.Cmd) []cards.SettingChangedMsg {
 	if cmd == nil {
 		return nil
@@ -31,8 +31,8 @@ func drain(cmd tea.Cmd) []cards.SettingChangedMsg {
 	return told
 }
 
-// A change told with the value the settings service shows, which names a variable, reaches what follows the setting as it is read for use;
-// a value in use is told as it is, without reading it again
+// TestChangedTellsTheValueInUse checks that a change with the form that the settings service shows, which refers to a variable, reaches
+// the setting followers only after Changed reads the value in use. A value already in use reaches them unchanged and is not read again.
 func TestChangedTellsTheValueInUse(t *testing.T) {
 	var heard []string
 	screens := []Screen{{ID: "follower", Follows: map[string]func(*Kit, string) tea.Cmd{
@@ -54,29 +54,29 @@ func TestChangedTellsTheValueInUse(t *testing.T) {
 		shown: func(value string) bool { return strings.Contains(value, "${") }}}
 	told := drain(k.Changed("terminal.shell", `"/bin/bash"`))
 	if reads != 0 || !slices.Equal(heard, []string{`"/bin/bash"`}) || len(told) != 1 || told[0].Value != `"/bin/bash"` {
-		t.Fatalf("a value in use was read %d times and told as %v, %v", reads, heard, told)
+		t.Fatalf("a value in use was read %d times and reached the followers as %v, %v", reads, heard, told)
 	}
 	told = drain(k.Changed("terminal.shell", `"${SHELL}"`))
 	if reads != 1 || !slices.Equal(heard, []string{`"/bin/bash"`, `"/bin/zsh"`}) || len(told) != 1 || told[0].Value != `"/bin/zsh"` {
-		t.Fatalf("a value that names a variable was read %d times and told as %v, %v", reads, heard, told)
+		t.Fatalf("a value that refers to a variable was read %d times and reached the followers as %v, %v", reads, heard, told)
 	}
 	if k.values["terminal.shell"] != `"/bin/zsh"` {
 		t.Fatalf("the value kept for screens that follow it later is %q", k.values["terminal.shell"])
 	}
-	// One that can't be read for use is told to none, never as the reference
+	// A value that cannot be read for use does not reach any follower or card, and the reference is never sent instead.
 	failing = true
 	told = drain(k.Changed("terminal.shell", `"${OTHER}"`))
 	if len(told) != 0 || len(heard) != 2 || k.values["terminal.shell"] != `"/bin/zsh"` {
-		t.Fatalf("a value that could not be read was told as %v, %v", heard, told)
+		t.Fatalf("a value that could not be read still reached the followers or cards: %v, %v", heard, told)
 	}
-	// A kit that reads nothing tells every value as it is
+	// A kit that reads nothing sends every value unchanged.
 	bare := &Kit{shared: &shared{screens: screens, settings: map[string]string{}, values: map[string]string{}}}
 	if told := drain(bare.Changed("terminal.shell", `"${SHELL}"`)); len(told) != 1 || heard[len(heard)-1] != `"${SHELL}"` {
-		t.Fatalf("a kit that reads nothing told %v, %v", heard, told)
+		t.Fatalf("a kit that reads nothing sent %v, %v", heard, told)
 	}
 }
 
-// Card that counts how often it is drawn
+// counted is a card that counts how often it is drawn.
 type counted struct {
 	name  string
 	drawn int
@@ -90,8 +90,9 @@ func (c *counted) View(int, int) string {
 	return c.name
 }
 
-// A reading that found what its card holds already reaches the UI loop and is handed to no one: no card is drawn again. One that changed
-// what its card shows has that card drawn again and no other, and a reading with nothing to look at never reaches the UI loop
+// TestRereadDrawsItsCardOnlyWhenItChangedSomething checks that a reading that finds the content that its card already shows reaches the UI
+// loop and does not draw any card. A reading that changes its card content draws that card again and no other card, and a reading with
+// nothing to check never reaches the UI loop.
 func TestRereadDrawsItsCardOnlyWhenItChangedSomething(t *testing.T) {
 	m := &model{kit: &Kit{WM: wm.New()}}
 	m.kit.WM.SetSize(80, 24)
@@ -99,7 +100,7 @@ func TestRereadDrawsItsCardOnlyWhenItChangedSomething(t *testing.T) {
 	one, other := &counted{name: "one"}, &counted{name: "other"}
 	m.kit.WM.Open(space, one)
 	m.kit.WM.Open(space, other)
-	// The cards are drawn until they stand at rest
+	// The cards draw through 240 frames so their opening animations finish.
 	for range 240 {
 		m.kit.WM.Advance(1.0 / 60)
 		m.kit.WM.Redraw()
@@ -123,12 +124,12 @@ func TestRereadDrawsItsCardOnlyWhenItChangedSomething(t *testing.T) {
 	}
 	m.View()
 	if now := [2]int{one.drawn, other.drawn}; now != before {
-		t.Errorf("a reading that changed nothing had the cards drawn %v times, want none", [2]int{now[0] - before[0], now[1] - before[1]})
+		t.Errorf("a reading that changed nothing drew the cards %v more times, want [0 0]", [2]int{now[0] - before[0], now[1] - before[1]})
 	}
 	m.Update(read("read again"))
 	m.View()
 	if now := [2]int{one.drawn - before[0], other.drawn - before[1]}; now != [2]int{1, 0} {
-		t.Errorf("a reading that changed what its card shows had the cards drawn %v times, want its own once and no other", now)
+		t.Errorf("a reading that changed what its card shows drew the cards %v more times, want [1 0]", now)
 	}
 	if msg := Reread(one, func() func() bool { return nil })(); msg != nil {
 		t.Errorf("a reading with nothing to look at reached the UI loop as %T", msg)

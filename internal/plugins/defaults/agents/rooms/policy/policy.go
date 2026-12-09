@@ -56,17 +56,18 @@ func (l Limits) Capacity() int64 {
 	// A member answers once a round, and once more in a round for each message with files it was not handed yet: the message of the
 	// person, the replies, and the messages of the thread before it that a prompt repeats
 	turns := MaxMembers * (budgets*rounds + 1 + budgets*messages + deltaLines)
-	// The message, each Continue, and for every reply what it posted and how it ended
-	return 1 + room.MaxContinues + 2*turns
+	// The message, the pick of who takes it with the end of the routing task of a lead, each Continue, and for every reply what it posted
+	// and how it ended
+	return 3 + room.MaxContinues + 2*turns
 }
 
-// What comes next for a room, one of Idle, Admit and Rest, with what that kind needs
+// What comes next for a room, one of Idle, Admit, Rest and Route, with what that kind needs
 type Decision struct {
 	Kind string
 	// Reply owed next, for Admit
 	Identity room.Identity
 	Work     room.Work
-	// Event that says the discussion came to rest, for Rest
+	// Event that says the discussion came to rest, for Rest, and the room.routed event of the router's pick, for Route
 	Draft room.Draft
 }
 

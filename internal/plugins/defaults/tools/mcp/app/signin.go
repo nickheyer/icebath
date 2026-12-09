@@ -15,14 +15,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/clip"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// How often an open sign in page looks whether it is still in view
+// How often an open sign-in page checks whether it is still on screen
 const watchEvery = 2 * time.Second
 
-// Opens the link in the browser of this computer, telling the hub when it could not
+// Opens the link in the browser on this computer, telling the hub when it could not
 func open(kit *tui.Kit, hub *cards.Hub, link string) tea.Cmd {
 	if link == "" {
 		return nil
@@ -55,7 +56,8 @@ func copyLink(kit *tui.Kit, hub *cards.Hub, link string) tea.Cmd {
 	})
 }
 
-// Asks the address the browser ended on, for a sign in of the profile, the window's when empty, whose browser could not reach icebath
+// Asks for the address the browser ended on when the browser could not reach icebath during a sign-in. An empty profile means the
+// window's profile
 func paste(kit *tui.Kit, hub *cards.Hub, service mcpv1connect.McpServiceClient, profile, id string) tea.Cmd {
 	if id == "" {
 		return nil
@@ -73,20 +75,20 @@ func paste(kit *tui.Kit, hub *cards.Hub, service mcpv1connect.McpServiceClient, 
 	})
 }
 
-// Sign in running on a page of a hub
+// Sign-in running on a hub page
 type signing struct {
 	kit     *tui.Kit
 	hub     *cards.Hub
 	service mcpv1connect.McpServiceClient
 	page    *cards.Page
-	// Profile the server is of, the window's when empty, and the server
+	// Profile that owns the server, where empty means the window's profile, then the server name
 	profile string
 	name    string
 	id      string
 	link    string
 	code    string
 	// Where the browser comes back to once the user approved
-	redirect string
+	redirect    string
 	ended       bool
 	failed      string
 	keepOnError bool
@@ -95,57 +97,60 @@ type signing struct {
 	stopped []func() tea.Cmd
 	// The sign-in was stopped because its page left the screen
 	halted bool
-	// When the page opened, which the spinner beside what the sign-in waits on turns from
+	// When the page opened. The spinner frames are counted from this time
 	since time.Time
 }
 
-// Signs in to a server on a page pushed on the hub, the note of the catalog for the user who installs it at its top: the link opened in
-// this computer's browser, copied, or the address the browser ended on pasted, until the server approves it or it fails. Done gets the
-// last event, closing the page stops it, and stopped then runs, for a caller with something to take back
+// Signs in to a server on a page pushed on the hub, with the catalog note for the installing user at the top. The user opens the link in
+// this computer's browser, copies it, or pastes the address the browser ended on, until the server approves or the sign-in fails.
+// Done gets the last event. Closing the page stops the sign-in and then runs stopped, for a caller with something to take back
 func signin(kit *tui.Kit, hub *cards.Hub, service mcpv1connect.McpServiceClient, request *mcpv1.LoginRequest, note string,
 	keepOnError bool, done func(event *mcpv1.LoginEvent) tea.Cmd, stopped ...func() tea.Cmd) tea.Cmd {
 	ctx, cancel := context.WithCancel(kit.Env.Ctx)
 	s := &signing{kit: kit, hub: hub, service: service, profile: request.GetProfile(), name: request.GetName(),
 		keepOnError: keepOnError, cancel: cancel, stopped: stopped, since: time.Now()}
 	var noted []string
-	if note != "" {
+	if note = drawable(note); strings.TrimSpace(note) != "" {
 		noted = strings.Split(note, "\n")
 	}
+	// The server names itself and gives the link, the code, the address it sends the browser back to and the reason a sign-in failed, so
+	// the page shows each of them made safe to draw
+	name := plain(s.name)
 	s.page = cards.NewPage(kit.Env, cards.PageSpec{
-		Title:   "Sign in to " + s.name,
+		Title:   "Sign in to " + name,
 		Key:     Screen + ":signin:" + s.name,
 		Context: signinContext,
 		Lines: func(int) []string {
 			t := kit.Env.Theme
-			// The sign-in stopped as this page left the screen, which a toast said. Shown again, the page says what to do
+			// The sign-in stopped when this page left the screen, and a toast reported it. When the page shows again, it says what to do
 			if s.halted {
 				return []string{render.Dim("Go back and sign in again.", t)}
 			}
 			if s.failed != "" {
-				return render.Blocks(noted, []string{render.Bad("Sign-in failed.", t), s.failed}, []string{render.Dim("Go back and try again.", t)})
+				return render.Blocks(noted, []string{render.Bad("Sign-in failed.", t), plain(s.failed)}, []string{render.Dim("Go back and try again.", t)})
 			}
 			if s.link == "" {
 				return render.Blocks(noted, []string{cards.Spinning("Starting the sign-in...", s.since, t)})
 			}
 			ask := "Approve icebath in your browser at this link:"
 			if s.code != "" {
-				ask = "Open this link on any device and enter the code " + render.Good(s.code, t) + " there:"
+				ask = "Open this link on any device and enter the code " + render.Good(plain(s.code), t) + " there:"
 			}
-			wait := "icebath waits for " + s.name + " to approve. If your browser can't reach icebath, paste the address it ended on."
+			wait := "icebath waits for " + name + " to approve. If your browser can't reach icebath, paste the address it ended on."
 			if s.redirect != "" {
-				wait = "icebath waits for " + s.name + " to approve, which sends your browser back to " + s.redirect + ". If your browser can't " +
-					"reach that address, paste the address it ended on."
+				wait = "icebath waits for " + name + " to approve, which sends your browser back to " + plain(s.redirect) + ". If your browser " +
+					"can't reach that address, paste the address it ended on."
 			}
 			if s.code != "" {
-				wait = "icebath waits for " + s.name + " to approve."
+				wait = "icebath waits for " + name + " to approve."
 			}
 			waiting := cards.Spinning(wait, s.since, t)
 			if s.ended {
 				waiting = render.Dim(wait, t)
 			}
-			return render.Blocks(noted, []string{ask, render.Warm(s.link, t)}, []string{waiting})
+			return render.Blocks(noted, []string{ask, render.Warm(plain(s.link), t)}, []string{waiting})
 		},
-		// The spinner beside what the sign-in waits on turns until it ended
+		// The spinner beside the waiting line turns until the sign-in ends
 		Frame: func() (int, bool) {
 			if s.ended {
 				return -1, false
@@ -177,7 +182,7 @@ func signin(kit *tui.Kit, hub *cards.Hub, service mcpv1connect.McpServiceClient,
 	return hub.Push(s.page)
 }
 
-// Runs what a key of the page does while the sign-in still runs, nothing once it stopped
+// Runs a page key action while the sign-in still runs, and does nothing once it stopped
 func (s *signing) live(act func() tea.Cmd) tea.Cmd {
 	if s.halted {
 		return nil
@@ -185,7 +190,7 @@ func (s *signing) live(act func() tea.Cmd) tea.Cmd {
 	return act()
 }
 
-// Reads the sign in's events: the link shown and opened, the outcome handed to done
+// Reads the sign-in events: shows and opens the link, then passes the outcome to done
 func (s *signing) run(ctx context.Context, request *mcpv1.LoginRequest, done func(event *mcpv1.LoginEvent) tea.Cmd) {
 	defer s.cancel()
 	finish := func(event *mcpv1.LoginEvent) {
@@ -209,20 +214,20 @@ func (s *signing) run(ctx context.Context, request *mcpv1.LoginRequest, done fun
 	}
 	stream, err := s.service.Login(ctx, request)
 	if err != nil {
-		finish(&mcpv1.LoginEvent{Done: true, Error: tui.Reason(err)})
+		finish(&mcpv1.LoginEvent{Done: true, Error: lang.Reason(err)})
 		return
 	}
 	defer stream.Close()
 	for {
 		event, err := stream.Receive()
 		switch {
-		// The server ends a sign-in with how it ended. A stream that just stops left that out
+		// The server ends every sign-in with a final event. A stream that stops without that event ended early
 		case errors.Is(err, io.EOF):
 			finish(&mcpv1.LoginEvent{Done: true, Error: "Sign-in ended without a result."})
 			return
 		case err != nil:
 			if ctx.Err() == nil {
-				finish(&mcpv1.LoginEvent{Done: true, Error: tui.Reason(err)})
+				finish(&mcpv1.LoginEvent{Done: true, Error: lang.Reason(err)})
 			}
 			return
 		case event.GetDone():
@@ -240,8 +245,8 @@ func (s *signing) run(ctx context.Context, request *mcpv1.LoginRequest, done fun
 	}
 }
 
-// Stops the sign in once its page is no longer in view, such as the page of a menu whose area the user left, which nothing tells the
-// page: every little while until the sign-in ends it asks the page alone, so the other cards are not drawn again for it
+// Stops the sign-in once its page is off screen, for example a menu page the user left by moving to another area. No event reports
+// that to the page, so until the sign-in ends it asks the page alone every few seconds, and the other cards are not drawn again for it
 func (s *signing) watch(ctx context.Context) {
 	ticker := time.NewTicker(watchEvery)
 	defer ticker.Stop()
@@ -255,7 +260,7 @@ func (s *signing) watch(ctx context.Context) {
 	}
 }
 
-// Stops the sign-in once its page left the hub or the hub is not in view, on the UI loop
+// Stops the sign-in once its page left the hub or the hub is off screen, on the UI loop
 func (s *signing) check() tea.Cmd {
 	if s.ended || s.hub.Holds(s.page) && s.hub.Shown() {
 		return nil
@@ -263,8 +268,7 @@ func (s *signing) check() tea.Cmd {
 	return s.halt()
 }
 
-// halt stops the sign-in that has not ended, on the UI loop: its partial setup is undone and the server is notified, and a toast says it
-// stopped.
+// Stops a sign-in that has not ended, on the UI loop: its partial setup is undone and the server is notified, and a toast says it stopped
 func (s *signing) halt() tea.Cmd {
 	if s.ended {
 		return nil

@@ -59,6 +59,17 @@ type result struct {
 	Note              string          `json:"note,omitempty"`
 }
 
+// Characters of output a command keeps when the setting holds no positive count, the setting's own default
+const defaultOutputLimit = 50_000
+
+// Most characters of a command's output the model reads, its head and tail kept around a notice of what was cut
+func outputLimit(cfg *config.Config) int {
+	if limit := cfg.GetInt(toolsconfig.OutputMaxBytes); limit > 0 {
+		return limit
+	}
+	return defaultOutputLimit
+}
+
 // Warning when the backend made its sandbox again while the command ran
 const recreatedNote = "The execution environment was recreated while running this command (the previous container/sandbox was gone). Persistent " +
 	"files were restored where the backend supports it, but background processes and any files outside persisted paths from earlier commands " +
@@ -71,13 +82,13 @@ func (r *registrant) finish(ctx context.Context, call *tools.Call, lease *termin
 	if req.workdir == "" && res.Cwd != "" {
 		lease.Record(res.Cwd)
 	}
-	output, authFailed, cleared := r.sudoNotes(call, command, res.Output)
+	output, authFailed, cleared := r.sudoNotes(call, command, res.Output, res.Signals)
 	// The transform_terminal_output hooks may replace the output before it is cut to fit and the model reads it
 	code := res.Code
 	output = r.hooks.TransformTerminal(ctx, cfg, hooks.TerminalOutput{Command: command, Output: output, ReturnCode: &code,
 		Task: cmp.Or(hooks.TurnOf(ctx).Task, call.SessionID), Backend: lease.Backend.Name, ID: call.ToolCallID})
-	limit := cfg.GetInt(toolsconfig.OutputMaxBytes)
-	output = term.StripANSI(terminal.Truncate(output, limit, ""))
+	// The values held for the profile are masked before the cut, which would otherwise leave a fragment of one that no later scrub matches
+	output = term.StripANSI(terminal.Truncate(cfg.Profile(), output, outputLimit(cfg), ""))
 	output = terminal.Redact(cfg, strings.TrimSpace(output), command, false)
 	meaning := exitMeaning(command, res.Code)
 	hint := ""

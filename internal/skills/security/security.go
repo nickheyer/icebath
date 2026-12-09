@@ -37,6 +37,7 @@ func (c checks) hub(ctx context.Context, cfg *config.Config) ([]security.Finding
 	}
 	root := fsx.Resolved(dir)
 	var out []security.Finding
+	var unscanned []string
 	scanned := 0
 	for _, name := range slices.Sorted(maps.Keys(lock.Installed)) {
 		entry := lock.Installed[name]
@@ -47,21 +48,32 @@ func (c checks) hub(ctx context.Context, cfg *config.Config) ([]security.Finding
 		if !fsx.Within(fsx.Resolved(folder), root) || !fsx.IsDir(folder) {
 			continue
 		}
-		verdict, ran, err := c.skills.Scan(ctx, cfg, folder, cmp.Or(entry.Trust, "community"))
-		if err != nil || !ran {
+		// Scanned as the skill it is, from where it came, judged by the trust its record gives it: a record without one is judged as
+		// community, never by what the publisher's identifier would earn
+		verdict, err := c.skills.ScanSkill(ctx, cfg, folder, cmp.Or(entry.Identifier, entry.Source), cmp.Or(entry.Trust, "community"))
+		if err != nil {
+			unscanned = append(unscanned, name)
 			continue
 		}
 		scanned++
 		if verdict.Level != "dangerous" && verdict.Allowed {
 			continue
 		}
-		out = append(out, security.Finding{Key: name, Severity: security.High, Title: "The guard calls the skill " + name + " dangerous",
+		// A caution the skill's trust does not let through, such as a read of a key its commands never receive, weighs less than danger
+		severity, title := security.High, "The guard calls the skill "+name+" dangerous"
+		if verdict.Level != "dangerous" {
+			severity, title = security.Medium, "The guard advises caution with the skill "+name
+		}
+		out = append(out, security.Finding{Key: name, Severity: severity, Title: title,
 			About: strs.Full(cmp.Or(verdict.Reason, "Its scan found content that blocks installs.")) + " " + strings.TrimSpace(verdict.Report) +
 				" The skill came from " + cmp.Or(entry.Identifier, entry.Source) + ", and the agent follows it and runs its scripts as you.",
 			Fix: "Remove the skill in /skills unless you read it and trust it."})
 	}
 	if scanned > 0 {
 		security.Looked(ctx, "Scanned "+strs.Count(scanned, "skill")+" from the hub")
+	}
+	if len(unscanned) > 0 {
+		security.Looked(ctx, "Could not scan "+strs.And(unscanned)+", so the guard says nothing of them")
 	}
 	return out, nil
 }

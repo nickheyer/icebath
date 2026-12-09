@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -14,6 +15,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/cli"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/kernel"
+	kernelapp "github.com/nickheyer/icebath/v2/internal/kernel/app"
+	"github.com/nickheyer/icebath/v2/internal/launch"
 	"github.com/nickheyer/icebath/v2/internal/logs"
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	profilecli "github.com/nickheyer/icebath/v2/internal/profile/cli"
@@ -27,6 +30,14 @@ func main() {
 			signals = append(signals, syscall.SIGHUP)
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), signals...)
+		// A stop the Windows service manager asks of the server ends it the way a stop signal does
+		go func() {
+			select {
+			case <-proc.Stopping():
+				stop()
+			case <-ctx.Done():
+			}
+		}()
 		context.AfterFunc(ctx, func() {
 			stop()
 			handleSecondSignal(signals)
@@ -42,7 +53,7 @@ func main() {
 			for _, line := range kernel.FormatErrors(err) {
 				fmt.Fprintln(os.Stderr, line)
 			}
-			os.Exit(code)
+			proc.Exit(code)
 		}
 	})
 }
@@ -57,7 +68,7 @@ func handleSecondSignal(signals []os.Signal) {
 		if self, err := os.FindProcess(os.Getpid()); err == nil && self.Signal(got) == nil {
 			time.Sleep(time.Second)
 		}
-		os.Exit(1)
+		proc.Exit(1)
 	}()
 }
 
@@ -66,7 +77,18 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	// The --yolo flag comes out before the command is read, so icebath --yolo server serves like icebath server --yolo
+	yolo := config.Yes(os.Getenv("ICEBATH_YOLO_MODE"))
+	if i, end := slices.Index(args, "--yolo"), slices.Index(args, "--"); i >= 0 && (end < 0 || i < end) {
+		args = slices.Delete(slices.Clone(args), i, i+1)
+		yolo = true
+	}
 	serving := len(args) > 0 && args[0] == "server" && !cli.Helped(args[1:])
+	// The startup watchdog ends a server start that stalls before it serves, so the service manager starts the server again
+	startup := launch.NewStartup()
+	if serving {
+		startup.Arm(0)
+	}
 	boot, err := profile.Booted(serving || os.Getpid() == 1)
 	if err != nil {
 		return err
@@ -85,18 +107,18 @@ func run(ctx context.Context, args []string) error {
 			dir, picked = sudo, name
 		}
 	}
+	startup.Logs(filepath.Join(dir, "logs"))
 	if len(args) > 0 && (args[0] == "-z" || args[0] == "--oneshot" || strings.HasPrefix(args[0], "--oneshot=") || strings.HasPrefix(args[0], "-z=")) {
 		args = append([]string{"chat"}, args...)
-	}
-	yolo := config.Yes(os.Getenv("ICEBATH_YOLO_MODE"))
-	if i, end := slices.Index(args, "--yolo"), slices.Index(args, "--"); i >= 0 && (end < 0 || i < end) {
-		args = slices.Delete(slices.Clone(args), i, i+1)
-		yolo = true
 	}
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	return kernel.Compose(ctx, cancel, config.New(dir)).Start(kernel.RunOptions{
+	ctx = launch.WithStartup(ctx, startup)
+	// The harness is composed headless. The terminal app attaches as its frontend, for a server and a command too, so the doctor, the
+	// report and the command line keep the facets the terminal app brings
+	prog := kernel.ComposeHeadless(ctx, cancel, config.New(dir))
+	return prog.Start(kernel.RunOptions{
 		Args:     args,
 		Dir:      dir,
 		Serving:  serving,
@@ -104,5 +126,5 @@ func run(ctx context.Context, args []string) error {
 		Picked:   picked,
 		PickedBy: by,
 		Yolo:     yolo,
-	})
+	}, kernelapp.New(prog))
 }

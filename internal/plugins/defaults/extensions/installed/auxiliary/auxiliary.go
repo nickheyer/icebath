@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rs/zerolog/log"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/nickheyer/icebath/v2/internal/auxiliary"
@@ -224,19 +225,24 @@ func (t *tasks) run(ctx context.Context, asker extensions.Asker, request proto.M
 	out := &protocolv1.TaskAnswer{Text: answer.Text, Finish: answer.Finish, Provider: answer.Route.Provider, Model: answer.Route.Model,
 		Usage: &protocolv1.TaskUsage{Input: used.Input, CacheRead: used.CacheRead, CacheWrite: used.CacheWrite, Output: used.Output,
 			Reasoning: used.Reasoning}, FellBack: answer.Failure}
-	row := &sessionsv1.Usage{Input: used.Input, Output: used.Output, CacheRead: used.CacheRead, CacheWrite: used.CacheWrite,
-		Reasoning: used.Reasoning, ApiCalls: 1, CostStatus: "unknown", CostSource: "none"}
+	// The call as the session keeps it: a helper call of the task, on the route that answered, kept off the session's own counters
+	spent := sessions.AuxiliaryCall{Model: answer.Route.Model, Provider: answer.Route.Provider, BaseURL: answer.Route.Shown(),
+		Tokens: sessions.TokenCounts{Input: used.Input, Output: used.Output, CacheRead: used.CacheRead, CacheWrite: used.CacheWrite,
+			Reasoning: used.Reasoning}, Calls: 1, CostStatus: "unknown", CostSource: "none", Profile: asker.Config.Profile()}
 	if catalog := t.models.Host(); catalog != nil && used != (provider.Usage{}) {
 		cost := catalog.Cost(ctx, asker.Config, answer.Route, used)
-		row.EstimatedCost, row.CostStatus, row.CostSource, row.PricingVersion = cost.Amount(), cost.Status, cost.Source, cost.Version
+		spent.Estimated, spent.CostStatus, spent.CostSource = cost.Amount(), cost.Status, cost.Source
 		if cost.USD != nil {
 			out.Cost = new(cost.Amount())
 		}
 	}
 	if session != "" && used != (provider.Usage{}) {
-		if store, err := t.sessions.Of(asker.Config); err == nil {
-			store.RecordUsage(context.WithoutCancel(ctx), session, sessions.Billing{Model: answer.Route.Model, Provider: answer.Route.Provider,
-				BaseURL: answer.Route.Shown()}, name, row)
+		store, err := t.sessions.Of(asker.Config)
+		if err == nil {
+			err = store.AuxiliaryUsage(context.WithoutCancel(ctx), session, name, spent)
+		}
+		if err != nil {
+			log.Debug().Str("session", session).Str("extension", asker.Title()).Str("task", name).Err(err).Msg("Token persistence failed")
 		}
 	}
 	return out, nil

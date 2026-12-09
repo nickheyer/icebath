@@ -450,11 +450,18 @@ func (g *Guest) isStopped() bool {
 	return g.stopped
 }
 
+// Variables the host sets for an extension's program: the extension it runs as, its folder and its own data folder
+const (
+	nameVariable = "ICEBATH_EXTENSION_NAME"
+	dirVariable  = "ICEBATH_EXTENSION_DIR"
+	dataVariable = "ICEBATH_EXTENSION_DATA"
+)
+
 // Environment of an extension's program: what a command of the profile gets, none of its credentials, with what keeps an icebath it runs
 // on its profile and what says which extension it runs as
 func (g *Guest) environ(cfg *config.Config, data string) []string {
-	return proc.Environ(g.host.terminal.ChildEnv(cfg, map[string]string{"ICEBATH_EXTENSION_NAME": g.extension.Name,
-		"ICEBATH_EXTENSION_DIR": g.extension.Dir, "ICEBATH_EXTENSION_DATA": data}))
+	return proc.Environ(g.host.terminal.ChildEnv(cfg, map[string]string{nameVariable: g.extension.Name, dirVariable: g.extension.Dir,
+		dataVariable: data}))
 }
 
 // Lets go of an extension's code that ended, so the next need starts it again

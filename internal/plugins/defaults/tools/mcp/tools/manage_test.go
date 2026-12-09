@@ -22,7 +22,8 @@ func (shipping) Catalog(*config.Config) []mcp.Entry {
 }
 
 // Manager of the servers of a profile whose settings file holds the text, written once as icebath writes it so a write after it changes
-// only what it writes. The manager, the settings and the path of the file
+// only what it writes. The manager, the settings and the path of the file. The manager closes as the test ends, so the following of the
+// settings its pools started ends before the folder goes
 func managed(t *testing.T, text string) (*Manager, *config.Config, string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -34,6 +35,7 @@ func managed(t *testing.T, text string) (*Manager, *config.Config, string) {
 	catalog := &mcp.Registry{}
 	catalog.Register(shipping{})
 	m := newManager(cfg, catalog, Helpers{}, nil)
+	t.Cleanup(func() { m.Close() })
 	cfg.Register(sections{m: m})
 	guard(cfg, m)
 	if err := cfg.Load(); err != nil {

@@ -10,7 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What a preview of a schedule says along the bottom: what it means, its next three runs, and what to know of them
+// previewWords returns the schedule preview shown along the bottom: its meaning, its next three runs and any note about them
 func previewWords(p *cronv1.PreviewResponse) string {
 	words := []string{cmp.Or(p.GetMeaning(), "Runs "+p.GetDisplay()+"."), runsWords(p.GetNext())}
 	if p.GetNote() != "" {

@@ -49,6 +49,20 @@ func fromMembers(members []*roomsv1.Member) []room.Member {
 	return out
 }
 
+// Members an edit of a room seats, as the store takes them: one that names a peer or the icebath it is of is a member of another
+// icebath, as the profile there it names. A member of another icebath the room seats is matched to its seat by the edit
+func fromRoster(members []*roomsv1.Member) []room.Member {
+	out := make([]room.Member, len(members))
+	for i, member := range members {
+		out[i] = room.Member{ID: member.GetId(), Profile: member.GetProfile(), Handle: member.GetHandle(), Name: member.GetName()}
+		if member.GetPeer() != "" || member.GetInstallation() != "" {
+			out[i].Profile, out[i].Peer = "", &room.Peer{Name: member.GetPeer(), Profile: member.GetPeerProfile(),
+				Installation: member.GetInstallation()}
+		}
+	}
+	return out
+}
+
 // A share of a room as the screens show it
 func toShare(share room.Share) *roomsv1.Share {
 	return &roomsv1.Share{Peer: share.Peer, Profile: share.Profile, Pushed: share.Pushed, Removing: share.Removing, Error: share.Error,
@@ -218,6 +232,31 @@ func toEvent(event room.Event) *roomsv1.Event {
 			Promoted: said.Promoted, Reason: said.Reason}}
 	case room.Loss:
 		out.Payload = &roomsv1.Event_Loss{Loss: &roomsv1.Loss{Previous: said.Previous, Authority: said.Authority, Epoch: said.Epoch}}
+	case room.Settings:
+		out.Payload = &roomsv1.Event_Settings{Settings: toSettings(said)}
+	case room.Membership:
+		out.Payload = &roomsv1.Event_Membership{Membership: &roomsv1.MembersChanged{Previous: toSeats(said.Previous),
+			Members: toSeats(said.Members), Revision: said.Revision}}
+	case room.Routed:
+		out.Payload = &roomsv1.Event_Routed{Routed: &roomsv1.Routed{Discussion: said.Discussion, Thread: said.Thread,
+			Members: said.Members, Everyone: said.Everyone, Fallback: said.Fallback}}
+	case room.Assignment:
+		out.Payload = &roomsv1.Event_Assignment{Assignment: &roomsv1.Assignment{Discussion: said.Discussion, Thread: said.Thread,
+			Task: said.Task, Lead: said.Lead, Members: said.Members, Fallback: said.Fallback}}
+	}
+	return out
+}
+
+// The settings of a room as the screens show them
+func toSettings(settings room.Settings) *roomsv1.ContextSet {
+	return &roomsv1.ContextSet{Purpose: settings.Purpose, Notes: settings.Notes, Routing: settings.Routing, Lead: settings.Lead}
+}
+
+// The seats of a roster as an event that lists them shows them, without how the room reaches its members now
+func toSeats(members []room.Member) []*roomsv1.Member {
+	out := make([]*roomsv1.Member, len(members))
+	for i, member := range members {
+		out[i] = toMember(member, nil)
 	}
 	return out
 }

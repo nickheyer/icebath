@@ -13,411 +13,438 @@ import (
 	"sync/atomic"
 	"time"
 
-	"google.golang.org/protobuf/types/known/timestamppb"
-
 	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
+	"github.com/nickheyer/icebath/v2/internal/approvals/detect"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Commands the user kept approving are mined from the sessions into entries the allowlist could hold, never for classes too risky to allow
+// Commands a person approved at the prompt are mined from the sessions into command globs the allowlist could hold. Runs that smart
+// approval, an allowlist entry, a remembered answer or a mode that asks nothing let through are nobody's decision to repeat, and only the
+// kinds of risky action in proposable are ever proposed
 
-// Descriptions of risky classes never proposed, however often they were approved
+// The only kinds of risky action ever proposed, each with the exact shape its glob must have: the program and its subcommand, then
+// anything. Not a glob of any other shape, not the kind itself as an entry, which the check matches against the first finding of a command
+// alone and so lets through whatever is chained after it, and no other kind: one edit of the allowlist by hand costs less than a mistake
+// remembered. An absolute path may anchor the glob only in the system folders root owns, spelled exactly, since a glob anchored where the
+// agent can write approves whatever file is later written there
+var proposable = map[string]*regexp.Regexp{
+	"docker restart/stop/kill (container lifecycle)": regexp.MustCompile(`^` + systemBins + `docker (?:restart|stop|kill) \*$`),
+}
+
+// systemBins is the optional system folder that may anchor a proposed glob
+const systemBins = `(?:/usr/bin/|/bin/|/usr/sbin/|/sbin/|/snap/bin/)?`
+
+// Descriptions of risky kinds never proposed, even when someone adds them to proposable
 var unsafeClass = regexp.MustCompile(`(?i)` + strings.Join([]string{
 	`delete`, `\brm\b`, `destro`, `wipe`, `format`, `\bdisk\b`, `block device`, `\bdd\b`, `fork bomb`, `kill (?:all )?process`, `kill all`,
 	`self-termination`, `shutdown`, `reboot`, `\bsudo\b`, `privilege`, `credential`, `\bssh\b`, `shell.rc`, `system config`, `system file`,
-	`\bsql\b`, `\bchown\b`, `\bchmod\b`, `writable`, `overwrite`, `in-place edit`, `pipe`, `obfuscation`, `remote content`, `remote script`,
-	`heredoc`, `encoded`, `command substitution`, `process substitution`, `hardline`,
+	`\bsql\b`, `\bchown\b`, `\bchmod\b`, `writable`, `overwrite`, `in-place edit`, `registry`, `pipe`, `obfuscation`, `remote content`,
+	`remote script`, `heredoc`, `encoded`, `command substitution`, `process substitution`, `hardline`, `too complex to scan`,
 }, "|"))
 
 // Programs a proposed glob never starts with
 var unsafeRoots = strs.Set("rm", "rmdir", "unlink", "shred", "dd", "fdisk", "parted", "wipefs", "sudo", "doas", "su", "chmod", "chown", "chgrp", "kill",
 	"killall", "pkill", "halt", "shutdown", "reboot", "poweroff", "init", "del", "format", "truncate", "mkswap")
 
-// Text of a tool result saying the command did not run with the user's consent
-var blockMarkers = []string{"BLOCKED (hardline)", "BLOCKED: User denied", "BLOCKED: Action ", "BLOCKED: Command flagged as dangerous",
-	"BLOCKED: approval required", "BLOCKED: Failed to send approval request", "The user has NOT consented", "Asking the user for approval",
-	"approval_required", "BLOCKED by user deny rule"}
+// approvalKey is the key of the result of a tool that runs commands that holds the note the gate gave the run. The store is asked for the
+// results that hold it, and a result counts only when its own JSON object holds a note under it that userApproved matches
+const approvalKey = "approval"
+
+// The note the gate gives a command a person approved at the prompt, there or through a chat app, which the tool records with ", then
+// interrupted" when the run was cut short. The note is matched whole: the output of the command, which the agent controls, never counts
+var userApproved = regexp.MustCompile(`(?s)^Command required approval \(.*\) and was approved (?:by the user|through .+)(?:, then interrupted)?\.$`)
+
+// Most commands a proposal shows of those approved like it, and the most characters each keeps, the last three of them dots when it was cut
+const (
+	exampleLimit = 3
+	exampleChars = 100
+)
 
 // Entry the allowlist could hold, from the commands approved like it
 type Proposal struct {
 	Pattern string
-	// glob for a command pattern, class for a kind of risky action
+	// Always glob: the only entry proposed is a command glob of a shape its kind allows
 	Kind  string
 	Count int
 	// Kinds of risky action the commands were flagged as, sorted
 	Classes []string
-	// Up to three of the commands, shortened
+	// Up to three of the commands, the first ones read, with their secrets masked and each cut to a hundred characters
 	Examples []string
 }
 
-// approvedCommand is a flagged terminal command that ran, in the form a proposal uses.
+// approvedCommand is a flagged command a person approved that ran, in the form a proposal uses.
 type approvedCommand struct {
 	// Kind of risky action it was flagged as
 	description string
-	// Entry the allowlist could hold for it: a glob, or the class it was flagged as
-	pattern, kind string
-	// example is the whole command the user is shown, with secrets masked.
+	// Command glob the allowlist could hold for it
+	pattern string
+	// example is the command the user is shown, with secrets masked and cut to exampleChars.
 	example string
 }
 
-// One terminal command the model ran, with the time of its message, and what it proposes once it is judged
-type minedCall struct {
-	id string
-	at time.Time
-	// The command as it ran, let go once it is judged
-	command string
-	judged  bool
-	// Whether it proposes anything: flagged, not hardline, and of a class that may be allowed
+// What a reader made of one command: whether it proposes anything, flagged, not hardline, read to its end and of a kind that may be allowed
+// with a glob of its shape, and what it proposes. The command is kept as the reader folds it, its secrets not masked: the values held for
+// the profile, which the masking scrubs, change while a verdict is kept, so it is masked each time it is shown
+type verdict struct {
 	proposes bool
-	approved approvedCommand
+	// Kind of risky action it was flagged as
+	description string
+	// Command glob the allowlist could hold for it
+	pattern string
+	// The command with its homes folded to their ~ forms and its whitespace collapsed
+	folded string
 }
 
-// A result of a tool call saying the command did not run with the user's consent, with the time of its message
-type minedBlock struct {
-	id string
-	at time.Time
-}
-
-// What one session's transcript holds for Suggest, as it stood while the session's record bore the stamp, its calls judged by the reader of
-// the key. Once kept it is never changed: judging more of its calls, or reading the messages after the last one read, makes another
-type mined struct {
-	stamp stamp
-	// Id of the last message the session stored as it was read, 0 when the store did not tell it
-	head   int64
-	reader string
-	// Id of the last message read, every call of a tool and result after it not read yet; 0 while none was read
-	last   int64
-	calls  []minedCall
-	blocks []minedBlock
-}
-
-// Marks of a session's record that move as messages are stored in it, taken back or folded away
-type stamp struct {
-	updated, messages, calls, rewinds int64
-}
-
-func stampOf(session *sessionsv1.Session) stamp {
-	return stamp{updated: session.GetUpdated().AsTime().UnixNano(), messages: session.GetMessages(), calls: session.GetToolCalls(),
-		rewinds: session.GetRewinds()}
-}
-
-// Sessions mined for Suggest, by store, the database it read, and profile, and then by session id
+// Verdicts that the readers of key gave the commands Suggest read, so a command read again is not judged again. Never more than minedBudget
+// are kept, and past it only the verdicts of the call that judged last are kept
 type mines struct {
-	mu     sync.Mutex
-	groups map[mineGroup]map[string]*mined
-	// Groups kept, the one asked for longest ago first
-	order []mineGroup
+	mu       sync.Mutex
+	key      string
+	verdicts map[string]verdict
 }
 
-// Store by its name, the database it reads as it names it, empty for a store that names none, and profile
-type mineGroup struct {
-	store, database, profile string
-}
+// Most verdicts kept
+const minedBudget = 1 << 15
 
-// Name of the database the store reads, so what was mined of one database is never answered for another
-func databaseOf(store sessions.Store) string {
-	return store.Database()
-}
-
-// Id of the last message each listed session stores, asked of the store in one call. nil when it failed to tell them, and a session
-// missing from it stores no message
-func headsOf(ctx context.Context, store sessions.Store, list []*sessionsv1.Session) map[string]int64 {
-	if len(list) == 0 {
-		return nil
-	}
-	ids := make([]string, len(list))
-	for i, session := range list {
-		ids[i] = session.GetId()
-	}
-	heads, err := store.Heads(ctx, ids)
-	if err != nil {
-		return nil
-	}
-	return heads
-}
-
-// Most groups of sessions kept, the one asked for longest ago dropped past it, and most each keeps, a session counting one and one more for
-// each of its commands and refusals: one past the budget is read again on the next call
-const (
-	minedGroups = 4
-	minedBudget = 1 << 15
-)
-
-// Sessions of the group as last mined, which are never changed once kept
-func (m *mines) of(group mineGroup) map[string]*mined {
+// The verdict of the readers read makes on each of the commands: those they gave before as they gave them, and the others judged now, a few
+// at once, and kept. Each judge reads with a reader of its own, as a reader remembers what it scanned and is read by one guard pass at a
+// time
+func (m *mines) judged(ctx context.Context, read func() *detect.Reader, commands []string) (map[string]verdict, error) {
+	first := read()
+	key := first.Key()
+	out := make(map[string]verdict, len(commands))
+	var fresh []string
+	pending := map[string]bool{}
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.groups[group]
-}
-
-// Keeps what the sessions of the listing hold over what the group kept, while the budget lasts: the sessions listed first, newest first,
-// then those kept before that the listing left out, such as older ones a shorter window did not reach
-func (m *mines) keep(group mineGroup, list []*sessionsv1.Session, found []*mined) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	kept := map[string]*mined{}
-	budget := minedBudget
-	add := func(id string, f *mined) {
-		if _, taken := kept[id]; taken || f == nil {
-			return
+	known := m.key == key
+	for _, command := range commands {
+		if _, done := out[command]; done || pending[command] {
+			continue
 		}
-		if cost := 1 + len(f.calls) + len(f.blocks); cost <= budget {
-			kept[id] = f
-			budget -= cost
+		if v, ok := m.verdicts[command]; known && ok {
+			out[command] = v
+			continue
 		}
+		pending[command] = true
+		fresh = append(fresh, command)
 	}
-	for i, session := range list {
-		add(session.GetId(), found[i])
+	m.mu.Unlock()
+	if len(fresh) == 0 {
+		return out, nil
 	}
-	for id, f := range m.groups[group] {
-		add(id, f)
-	}
-	if m.groups == nil {
-		m.groups = map[mineGroup]map[string]*mined{}
-	}
-	m.groups[group] = kept
-	m.order = append(slices.DeleteFunc(m.order, func(g mineGroup) bool { return g == group }), group)
-	for len(m.order) > minedGroups {
-		delete(m.groups, m.order[0])
-		m.order = m.order[1:]
-	}
-}
-
-// Sessions read at once by a call that lists n: a few, leaving cores to the rest of icebath
-func readers(n int) int {
-	return max(1, min(n, 4, runtime.GOMAXPROCS(0)/2))
-}
-
-// Flagged terminal commands that ran in the profile's sessions active in the last days, every one when days is 0 or less, as they are
-// proposed: those whose result says the user did not consent, hardline ones and those of classes too risky to allow left out. A session
-// whose record and last message did not move since a call read it is not read again, and those not read yet are read a few at once
-func (a *Approvals) history(ctx context.Context, cfg *config.Config, store sessions.Store, name string, days int) ([]approvedCommand, error) {
-	filter := &sessionsv1.Filter{Profile: cfg.Profile(), IncludeArchived: true, IncludeHidden: true, IncludeChildren: true, IncludeOwned: true,
-		IncludePinned: true}
-	var since time.Time
-	if days > 0 {
-		since = time.Now().Add(-time.Duration(days) * 24 * time.Hour)
-		filter.ActiveAfter = timestamppb.New(since)
-	}
-	list, _, err := sessions.ListBare(ctx, store, filter)
-	if err != nil {
-		return nil, err
-	}
-	r := reading(cfg)
-	key := r.key()
-	group := mineGroup{store: name, database: databaseOf(store), profile: cfg.Profile()}
-	known := a.mines.of(group)
-	heads := headsOf(ctx, store, list)
-	found := make([]*mined, len(list))
-	proposed := make([][]approvedCommand, len(list))
-	errs := make([]error, len(list))
-	// Sessions are taken in the order listed and none past the first that failed, so the error told is the one the first failing session
-	// gave
-	var next, failed atomic.Int64
-	failed.Store(int64(len(list)))
+	given := make([]verdict, len(fresh))
+	var next atomic.Int64
 	var work sync.WaitGroup
-	for range readers(len(list)) {
+	for w := range judges(len(fresh)) {
+		r := first
+		if w > 0 {
+			r = read()
+		}
 		work.Go(func() {
-			for {
+			for ctx.Err() == nil {
 				i := next.Add(1) - 1
-				if i >= failed.Load() {
+				if i >= int64(len(given)) {
 					return
 				}
-				session := list[i]
-				found[i], proposed[i], errs[i] = settle(ctx, store, session, heads[session.GetId()], known[session.GetId()], r, key, since)
-				if errs[i] != nil {
-					lowest(&failed, i)
-				}
+				given[i] = judge(r, fresh[i])
 			}
 		})
 	}
 	work.Wait()
-	// What was read while the store let go of one database and opened another is of neither alone, so it is not kept
-	if databaseOf(store) == group.database {
-		a.mines.keep(group, list, found)
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	var out []approvedCommand
-	for i := range list {
-		if errs[i] != nil {
-			return nil, errs[i]
+	judgedNow := make(map[string]verdict, len(fresh))
+	for i, command := range fresh {
+		out[command], judgedNow[command] = given[i], given[i]
+	}
+	m.keep(key, judgedNow)
+	return out, nil
+}
+
+// Adds the verdicts the reader of key gave to those kept. Verdicts of another reader are thrown away first, and so are all of them when
+// keeping these would pass minedBudget, which then keeps as many of these as it allows
+func (m *mines) keep(key string, given map[string]verdict) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	added := 0
+	for command := range given {
+		if _, ok := m.verdicts[command]; !ok {
+			added++
 		}
-		out = append(out, proposed[i]...)
+	}
+	if m.verdicts == nil || m.key != key || len(m.verdicts)+added > minedBudget {
+		m.key, m.verdicts = key, make(map[string]verdict, min(len(given), minedBudget))
+	}
+	for command, v := range given {
+		// A verdict given again replaces the one kept and adds nothing, so it fits a full budget too
+		if _, held := m.verdicts[command]; !held && len(m.verdicts) >= minedBudget {
+			continue
+		}
+		m.verdicts[command] = v
+	}
+}
+
+// Commands judged at once by a call that judges n: a few, leaving cores to the rest of icebath
+func judges(n int) int {
+	return max(1, min(n, 4, runtime.GOMAXPROCS(0)/2))
+}
+
+// A tool call as the store keeps it, in the shape providers send
+type storedCall struct {
+	ID       string `json:"id"`
+	Function struct {
+		Name      string `json:"name"`
+		Arguments string `json:"arguments"`
+	} `json:"function"`
+}
+
+// One command a tool that runs commands ran, by its session and the id of its call
+type ranCommand struct {
+	session, call, command string
+}
+
+// Flagged commands a person approved at the prompt that ran in the profile's sessions in the last days, every one when days is 0 or less,
+// as they are proposed: hardline ones, those of kinds never proposed and those without a glob of their kind's shape left out. The window
+// is read from the whole store in a few reads: the calls of each tool that runs commands, the results of those tools that hold a note
+// under approvalKey, and, for a window, every call of those tools ever stored. Only the rows of the profile's sessions count. A call counts
+// when a result of its own session with its call id holds the note a person's approval leaves (userApproved). One call stored more than
+// once, as a compaction, a branch and a continuation store it again with the same id and command, counts once, and a call id that two
+// different commands used anywhere in the profile's history never counts, since a result under it could answer either. Each command is
+// judged once by the reader, and a command judged before keeps its verdict
+func (a *Approvals) history(ctx context.Context, cfg *config.Config, store sessions.Store, defs []tools.Def, days int) ([]approvedCommand, error) {
+	runners := commanding(cfg, defs)
+	if len(runners) == 0 {
+		return nil, nil
+	}
+	list, _, err := sessions.ListBare(ctx, store, &sessionsv1.Filter{Profile: cfg.Profile(), IncludeArchived: true, IncludeHidden: true,
+		IncludeChildren: true, IncludeOwned: true, IncludePinned: true})
+	if err != nil {
+		return nil, err
+	}
+	ours := make(map[string]bool, len(list))
+	for _, session := range list {
+		ours[session.GetId()] = true
+	}
+	if len(ours) == 0 {
+		return nil, nil
+	}
+	var since time.Time
+	if days > 0 {
+		since = time.Now().Add(-time.Duration(days) * 24 * time.Hour)
+	}
+	ran, err := ranSince(ctx, store, runners, ours, since)
+	if err != nil || len(ran) == 0 {
+		return nil, err
+	}
+	names := make(map[string]bool, len(runners))
+	for _, def := range runners {
+		names[def.Name] = true
+	}
+	type stop struct{ session, call string }
+	approved := map[stop]bool{}
+	err = store.ResultsHolding(ctx, since, []string{approvalKey}, func(session, call, tool, text string) error {
+		if ours[session] && names[tool] && approvedRun(text) {
+			approved[stop{session, bareID(call)}] = true
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	// The ids are counted over the whole history: an approval wait can carry a result past the start of the window, but not its call
+	every := ran
+	if !since.IsZero() {
+		if every, err = ranSince(ctx, store, runners, ours, time.Time{}); err != nil {
+			return nil, err
+		}
+	}
+	type run struct{ call, command string }
+	uses := map[string]int{}
+	counted := map[run]bool{}
+	for _, r := range every {
+		if !counted[run{r.call, r.command}] {
+			counted[run{r.call, r.command}] = true
+			uses[r.call]++
+		}
+	}
+	seen := map[run]bool{}
+	var commands []string
+	for _, r := range ran {
+		if !approved[stop{r.session, r.call}] || seen[run{r.call, r.command}] || uses[r.call] > 1 {
+			continue
+		}
+		seen[run{r.call, r.command}] = true
+		commands = append(commands, r.command)
+	}
+	verdicts, err := a.mines.judged(ctx, func() *detect.Reader { return a.reader(cfg) }, commands)
+	if err != nil {
+		return nil, err
+	}
+	profile := cfg.Profile()
+	var out []approvedCommand
+	for _, command := range commands {
+		if c, ok := proposed(profile, verdicts[command]); ok {
+			out = append(out, c)
+		}
 	}
 	return out, nil
 }
 
-// Lowers the value to n unless it is as low already
-func lowest(value *atomic.Int64, n int64) {
-	for {
-		current := value.Load()
-		if n >= current || value.CompareAndSwap(current, n) {
-			return
-		}
-	}
-}
-
-// What the session proposes within the window, and what to keep of it: what was mined of it before while the same reader judged it and both
-// its record and its last message, the head, 0 when the store did not tell it, stand as they stood, otherwise what its transcript holds,
-// read from the store. A head the store did not tell leaves the record alone to say so, as it does for a store that never tells one. Each
-// call in the window is judged once, what it proposes kept with it
-func settle(ctx context.Context, store sessions.Store, session *sessionsv1.Session, head int64, kept *mined, r *reader, key string,
-	since time.Time) (*mined, []approvedCommand, error) {
-	m, mark := kept, stampOf(session)
-	// Whether the calls in hand are this call's alone, which it may judge in place
-	owned := false
-	if m == nil || m.reader != key || m.stamp != mark || head != 0 && m.head != head {
-		var err error
-		if m, owned, err = mineAgain(ctx, store, session.GetId(), kept, mark, key); err != nil {
-			return nil, nil, err
-		}
-		m.head = head
-	}
-	blocked := map[string]bool{}
-	for _, b := range m.blocks {
-		if since.IsZero() || !b.at.Before(since) {
-			blocked[b.id] = true
-		}
-	}
-	// What was kept is shared with other calls, so its calls are copied before any of them is judged
-	calls := m.calls
-	var out []approvedCommand
-	for i := range calls {
-		if !since.IsZero() && calls[i].at.Before(since) || blocked[calls[i].id] {
-			continue
-		}
-		if !calls[i].judged {
-			if !owned {
-				calls, owned = slices.Clone(calls), true
+// The commands the runners ran in the sessions of ours since the time, from the start when it is zero, in the order the store gave their
+// calls, each with its session and the id its result pairs by
+func ranSince(ctx context.Context, store sessions.Store, runners []tools.Def, ours map[string]bool, since time.Time) ([]ranCommand, error) {
+	var ran []ranCommand
+	for _, def := range runners {
+		err := store.CallsNaming(ctx, since, def.Name, func(session, calls string) error {
+			if !ours[session] {
+				return nil
 			}
-			calls[i] = judge(r, calls[i])
-		}
-		if calls[i].proposes {
-			out = append(out, calls[i].approved)
-		}
-	}
-	switch {
-	case m != kept:
-		m.calls = calls
-	case owned:
-		m = &mined{stamp: m.stamp, head: m.head, reader: m.reader, last: m.last, calls: calls, blocks: m.blocks}
-	}
-	return m, out, nil
-}
-
-// What the session's transcript holds, read from the store, its record bearing the stamp, and whether its calls are this call's alone. Only
-// the messages after the last one read are read when what was kept of the session still stands: the same reader judged it, no rewind came
-// since, and the last message read is still the session's. Message ids are never given twice and stored messages never change what is read
-// of them, so that message is gone only when the session was deleted, its id perhaps taken again. Anything else is read from the first
-// message, what was kept thrown away
-func mineAgain(ctx context.Context, store sessions.Store, id string, kept *mined, mark stamp, key string) (*mined, bool, error) {
-	if kept != nil && kept.reader == key && kept.last > 0 && kept.stamp.rewinds == mark.rewinds {
-		traffic, err := store.ToolTraffic(ctx, id, kept.last-1)
-		if err != nil {
-			return nil, false, err
-		}
-		if len(traffic) > 0 && traffic[0].GetId() == kept.last {
-			later := mine(traffic[1:], mark, key)
-			m := &mined{stamp: mark, reader: key, last: max(kept.last, later.last), calls: kept.calls, blocks: kept.blocks}
-			owned := false
-			if len(later.calls) > 0 {
-				m.calls, owned = slices.Concat(kept.calls, later.calls), true
+			var stored []storedCall
+			if json.Unmarshal([]byte(calls), &stored) != nil {
+				return nil
 			}
-			if len(later.blocks) > 0 {
-				m.blocks = slices.Concat(kept.blocks, later.blocks)
-			}
-			return m, owned, nil
-		}
-	}
-	traffic, err := store.ToolTraffic(ctx, id, 0)
-	if err != nil {
-		return nil, false, err
-	}
-	return mine(traffic, mark, key), true, nil
-}
-
-// What the messages hold for Suggest: each terminal command the model ran and each result saying a command did not run with the user's
-// consent, with the time of its message, and the id of the last message
-func mine(messages []*sessionsv1.Message, mark stamp, key string) *mined {
-	m := &mined{stamp: mark, reader: key}
-	if len(messages) > 0 {
-		m.last = messages[len(messages)-1].GetId()
-	}
-	for _, message := range messages {
-		switch message.GetRole() {
-		case sessionsv1.Role_ROLE_TOOL:
-			if message.GetToolCallId() != "" && unconsented(message.GetText()) {
-				m.blocks = append(m.blocks, minedBlock{id: message.GetToolCallId(), at: message.GetTime().AsTime()})
-			}
-		case sessionsv1.Role_ROLE_ASSISTANT:
-			for _, tc := range message.GetToolCalls() {
-				if tc.GetName() != "terminal" {
+			for _, call := range stored {
+				if call.Function.Name != def.Name {
 					continue
 				}
-				var args struct {
-					Command string `json:"command"`
-				}
-				if json.Unmarshal([]byte(cmp.Or(tc.GetArguments(), "{}")), &args) == nil && strings.TrimSpace(args.Command) != "" {
-					m.calls = append(m.calls, minedCall{id: tc.GetId(), at: message.GetTime().AsTime(), command: args.Command})
+				if command := commandOf(def, call.Function.Arguments); strings.TrimSpace(command) != "" {
+					ran = append(ran, ranCommand{session: session, call: bareID(call.ID), command: command})
 				}
 			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
 		}
 	}
-	return m
+	return ran, nil
 }
 
-// Whether the text of a tool result says the command did not run with the user's consent
-func unconsented(text string) bool {
-	return slices.ContainsFunc(blockMarkers, func(marker string) bool { return strings.Contains(text, marker) })
+// The tools of the profile that run the commands the model writes, each once and by name, whose calls Suggest reads
+func commanding(cfg *config.Config, defs []tools.Def) []tools.Def {
+	var out []tools.Def
+	for _, def := range defs {
+		if def.Runs != tools.RunsCommands || def.Name == "" || def.Profile != "" && def.Profile != cfg.Profile() ||
+			slices.ContainsFunc(out, func(held tools.Def) bool { return held.Name == def.Name }) {
+			continue
+		}
+		out = append(out, def)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
 }
 
-// judge returns the reader's verdict on the call, with its command released: a hardline command, an unflagged command and one in a class
-// too risky to allow propose nothing, and any other proposes the allowlist entry that could cover it.
-func judge(r *reader, call minedCall) minedCall {
-	command := call.command
-	call.command, call.judged = "", true
-	if r.hardline(command) != "" {
-		return call
+// The command a call of the tool ran: the text of the argument the tool names as what it works on, or for a tool that names none the first
+// argument of the call that is text, as the app shows a call. Empty for arguments that are no JSON object or that hold no such text
+func commandOf(def tools.Def, arguments string) string {
+	decoder := json.NewDecoder(strings.NewReader(cmp.Or(arguments, "{}")))
+	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
+		return ""
 	}
-	description := r.dangerous(command)
-	if description == "" || unsafeClass.MatchString(description) {
-		return call
+	first := ""
+	for decoder.More() {
+		key, err := decoder.Token()
+		if err != nil {
+			break
+		}
+		var value any
+		if decoder.Decode(&value) != nil {
+			break
+		}
+		text, ok := value.(string)
+		switch {
+		case !ok || strings.TrimSpace(text) == "":
+		case def.Subject != "":
+			if key == def.Subject {
+				return text
+			}
+		case first == "":
+			first = text
+		}
 	}
-	raw := r.plain(command)
-	shown := redact.File(raw, true)
-	pattern, kind := derive(raw), "glob"
-	if pattern != "" && derive(shown) != pattern {
-		pattern = ""
-	}
-	if pattern == "" {
-		pattern, kind = description, "class"
-	}
-	call.proposes = true
-	call.approved = approvedCommand{description: description, pattern: pattern, kind: kind, example: strings.TrimSpace(shown)}
-	return call
+	return first
 }
 
-// What the reader reads commands by, the same for two readers that read every command alike: its profile and its folds
-func (r *reader) key() string {
-	parts := []string{r.profile}
-	for _, f := range r.folds {
-		parts = append(parts, f.replacement, f.re.String())
+// The id a call and its result pair by: trimmed and cut at the first |, since a bridge writes the pairing id and the response item id of
+// one call as call|item. The whole trimmed id when nothing comes before the |
+func bareID(id string) string {
+	id = strings.TrimSpace(id)
+	if head, _, _ := strings.Cut(id, "|"); strings.TrimSpace(head) != "" {
+		return strings.TrimSpace(head)
 	}
-	return strings.Join(parts, "\x00")
+	return id
 }
 
-// Command with the homes folded to their ~ forms and whitespace collapsed
-func (r *reader) plain(command string) string {
-	for _, f := range r.folds {
-		tail := f.re.SubexpIndex("tail")
-		command = f.re.ReplaceAllStringFunc(command, func(m string) string {
-			return f.replacement + strings.ReplaceAll(f.re.FindStringSubmatch(m)[tail], `\`, "/")
-		})
+// Whether the text of a result of a tool that runs commands says a person approved the run at the prompt: the JSON object the text starts
+// with holds a note under approvalKey that userApproved matches. Text a later step appended after the object, such as a hint of a
+// folder's guidance, leaves the note as it is, and a note anywhere else, such as in the command's output, never counts
+func approvedRun(text string) bool {
+	if !strings.HasPrefix(text, "{") {
+		return false
 	}
-	return strs.Line(command)
+	var result map[string]any
+	if json.NewDecoder(strings.NewReader(text)).Decode(&result) != nil {
+		return false
+	}
+	note, ok := result[approvalKey].(string)
+	return ok && userApproved.MatchString(note)
+}
+
+// judge returns the reader's verdict on the command: a hardline command or one the hardline scan could not read to its end, an unflagged
+// command, one of a kind never proposed, and one without a glob of its kind's shape that the allowlist check would let approve the command
+// as it was written propose nothing. Any other proposes that glob
+func judge(r *detect.Reader, command string) verdict {
+	if r.Hardline(command) != "" || r.ScanIncomplete(command) {
+		return verdict{}
+	}
+	description := r.Dangerous(command)
+	shape, known := proposable[description]
+	if !known || unsafeClass.MatchString(description) {
+		return verdict{}
+	}
+	folded := strs.Line(r.FoldHomes(command))
+	pattern := derive(folded)
+	if pattern == "" || !shape.MatchString(pattern) || !globAllows(pattern, command) {
+		return verdict{}
+	}
+	return verdict{proposes: true, description: description, pattern: pattern, folded: folded}
+}
+
+// The command a verdict proposes, as the profile shows it: its secrets masked as every approval display masks them, the values held for the
+// profile among them, and anything that could hide part of it made visible. Nothing when the verdict proposes nothing, or when the masking
+// reaches a token the glob keeps, as a masked secret there would be three wildcards in the entry
+func proposed(profile string, v verdict) (approvedCommand, bool) {
+	if !v.proposes {
+		return approvedCommand{}, false
+	}
+	shown := tools.Visible(redact.Text(profile, v.folded, redact.Mode{Force: true}))
+	if derive(shown) != v.pattern {
+		return approvedCommand{}, false
+	}
+	return approvedCommand{description: v.description, pattern: v.pattern, example: example(shown)}, true
+}
+
+// Whether the allowlist check would let the glob approve the command as it was written: it trims the command, refuses a compound one,
+// and compares it with the glob whole or as a glob. A glob made from a command with its home folded to ~ never matches the command as
+// written, and neither does a command of several lines
+func globAllows(glob, command string) bool {
+	command = strings.TrimSpace(command)
+	return command != "" && !compound(command) && (command == glob || tools.Glob(command, glob))
+}
+
+// The command as an example shows it: trimmed, and cut to exampleChars characters, the last three of them dots, when it is longer
+func example(command string) string {
+	short := []rune(strings.TrimSpace(command))
+	if len(short) > exampleChars {
+		return string(short[:exampleChars-3]) + "..."
+	}
+	return string(short)
 }
 
 // Narrow glob for a simple command: the program, or the program and its subcommand, then anything. Empty for a compound or risky one
@@ -443,34 +470,34 @@ func unsafeRoot(word string) bool {
 	return unsafeRoots[name] || strings.HasPrefix(name, "mkfs")
 }
 
-// Suggest returns proposals from the approval history of the profile's sessions active in the last days, the most approved first. It
-// leaves out entries the allowlist already has, written directly or through a variable reference, risky classes, and patterns approved
-// fewer than least times. The store is the named store, and what was read from it is saved under that name.
-func (a *Approvals) Suggest(ctx context.Context, cfg *config.Config, store sessions.Store, name string, days, least, limit int) ([]Proposal, error) {
-	approved, err := a.history(ctx, cfg, store, name, days)
+// Suggest returns proposals from the approvals a person gave at the prompt in the profile's sessions in the last days, the most approved
+// first. It leaves out globs the allowlist already has, written directly or through a variable reference, every kind of risky action but
+// the ones proposable names, and globs approved fewer than least times. The commands are those that the tools of defs that run commands
+// ran, as their calls in the store hold them.
+func (a *Approvals) Suggest(ctx context.Context, cfg *config.Config, store sessions.Store, defs []tools.Def, days, least, limit int) ([]Proposal,
+	error) {
+	approved, err := a.history(ctx, cfg, store, defs, days)
 	if err != nil {
 		return nil, err
 	}
 	held := items(cfg, approvalsconfig.Allowlist)
-	type key struct{ pattern, kind string }
-	byPattern := map[key]*Proposal{}
-	var order []key
+	byPattern := map[string]*Proposal{}
+	var order []string
 	for _, c := range approved {
 		if slices.ContainsFunc(held, func(each config.Item) bool { return each.Is(c.pattern) }) {
 			continue
 		}
-		k := key{c.pattern, c.kind}
-		p := byPattern[k]
+		p := byPattern[c.pattern]
 		if p == nil {
-			p = &Proposal{Pattern: c.pattern, Kind: c.kind}
-			byPattern[k] = p
-			order = append(order, k)
+			p = &Proposal{Pattern: c.pattern, Kind: "glob"}
+			byPattern[c.pattern] = p
+			order = append(order, c.pattern)
 		}
 		p.Count++
 		if !slices.Contains(p.Classes, c.description) {
 			p.Classes = append(p.Classes, c.description)
 		}
-		if !slices.Contains(p.Examples, c.example) {
+		if len(p.Examples) < exampleLimit && !slices.Contains(p.Examples, c.example) {
 			p.Examples = append(p.Examples, c.example)
 		}
 	}

@@ -13,20 +13,21 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 )
 
-// Formats of an export as the form offers them
+// formats lists the export formats in the order the form offers them
 var formats = []cards.Choice{
 	{Value: export.FormatMD, Label: "Markdown", Meaning: "One readable file per session, with a manifest"},
 	{Value: export.FormatJSONL, Label: "JSONL", Meaning: "Every session whole in one file, a backup icebath can bring back"},
 	{Value: export.FormatHTML, Label: "HTML", Meaning: "Web page"},
 	{Value: export.FormatQMD, Label: "Quarto", Meaning: "Markdown for Quarto, one file per session"},
-	{Value: export.FormatTrace, Label: "Trace", Meaning: "Claude Code format for the Hugging Face trace viewer"},
+	{Value: export.FormatTrace, Label: "Trace", Meaning: "Agent trace format for the Hugging Face trace viewer"},
 	{Value: export.FormatTrajectory, Label: "Trajectory", Meaning: "The ShareGPT turns training tools read, a line per session"},
 }
 
-// Columns of the sessions an export would save
+// previewColumns are the table columns for the sessions that an export would save
 var previewColumns = []render.Column{{Title: "Last used"}, {Title: "From"}, {Title: "Title", Flex: 1}}
 
 func (s *storage) saveJobs() []*job {
@@ -34,7 +35,7 @@ func (s *storage) saveJobs() []*job {
 		run: func(*cards.List) tea.Cmd { return s.exportFlow() }}}
 }
 
-// Asks what to export, in which format and where, then writes it on a job page
+// exportFlow asks what to export, in which format and where, then writes the export on a job page
 func (s *storage) exportFlow() tea.Cmd {
 	folder := ""
 	if dir := s.stats.GetExports(); dir != "" {
@@ -84,9 +85,10 @@ func (s *storage) exportFlow() tea.Cmd {
 		}
 		filter, narrowed, err := s.filtered(values)
 		if err != nil {
-			return s.hub.Fail(tui.Reason(err))
+			return s.hub.Fail(lang.Reason(err))
 		}
-		// Sessions a filter picks are backed up whole, pinned and archived ones too, so the export holds what a cleanup of them would take
+		// When a filter narrows the export, it also takes pinned and archived sessions in full, so the export contains every session that a
+		// cleanup with the same filter would delete
 		if narrowed || filter.ActiveBefore != nil {
 			filter.IncludeArchived, filter.IncludePinned = true, true
 			request.Filter = filter
@@ -98,7 +100,8 @@ func (s *storage) exportFlow() tea.Cmd {
 	})
 }
 
-// Sends the trace or the trajectory with the Hugging Face token of the profile, asking for one, and keeping it in the keys file when asked, when it has none
+// withToken sends the trace or the trajectory with the profile Hugging Face token. When the profile has no token, it asks for a token and
+// saves it in the keys file when the user asks
 func (s *storage) withToken(f *tui.Flow, request *sessionsv1.SaveRequest) tea.Cmd {
 	s.hub.Busy("Looking for your Hugging Face token...")
 	return tui.Call(s.hub, func() (bool, error) {
@@ -137,7 +140,8 @@ func (s *storage) withToken(f *tui.Flow, request *sessionsv1.SaveRequest) tea.Cm
 	})
 }
 
-// Writes the export on a job page, its lines as they come and the sessions a preview would save as a table
+// export runs the export on a job page. It shows each output line when it arrives, and shows the sessions that a preview would save in a
+// table
 func (s *storage) export(request *sessionsv1.SaveRequest) tea.Cmd {
 	title := "Exporting"
 	switch {
@@ -146,31 +150,36 @@ func (s *storage) export(request *sessionsv1.SaveRequest) tea.Cmd {
 	case request.GetUpload():
 		title = "Sending to Hugging Face"
 	}
+	return s.kit.Job(s.hub, title, func(out tui.Output) tui.Outcome { return s.save(request, out) }, s.load)
+}
+
+// save runs the export against the service and writes what it says to out: each line as the page draws it, and the sessions that a
+// preview would save in a table. A line of only escape sequences or control characters has nothing to draw and adds no row
+func (s *storage) save(request *sessionsv1.SaveRequest, out tui.Output) tui.Outcome {
+	stream, err := s.service.Save(s.kit.Env.Ctx, request)
+	if err != nil {
+		return tui.Outcome{Err: err}
+	}
+	defer stream.Close()
 	t := s.kit.Env.Theme
-	return s.kit.Job(s.hub, title, func(out tui.Output) tui.Outcome {
-		stream, err := s.service.Save(s.kit.Env.Ctx, request)
-		if err != nil {
-			return tui.Outcome{Err: err}
-		}
-		defer stream.Close()
-		return Through(stream.Receive, func(response *sessionsv1.SaveResponse, outcome *tui.Outcome) {
-			switch {
-			case response.GetFailed():
-				outcome.Err = errors.New(response.GetLine())
-			case len(response.GetMatches()) > 0:
-				matches := response.GetMatches()
-				out.Line(strs.Count(len(matches), "session")+" would be saved.", tui.ToneStep)
-				rows := make([][]string, len(matches))
-				for i, m := range matches {
-					rows[i] = sessionRow(m, t)
-				}
-				out.Table(previewColumns, rows)
-			case response.GetLine() != "":
-				if response.GetTone() == sessionsv1.Tone_TONE_BAD {
-					outcome.Problems = true
-				}
-				out.Line(response.GetLine(), lineTone(response.GetTone()))
+	return Through(stream.Receive, func(response *sessionsv1.SaveResponse, outcome *tui.Outcome) {
+		line := drawable(response.GetLine())
+		switch {
+		case response.GetFailed():
+			outcome.Err = errors.New(line)
+		case len(response.GetMatches()) > 0:
+			matches := response.GetMatches()
+			out.Line(strs.Count(len(matches), "session")+" would be saved.", tui.ToneStep)
+			rows := make([][]string, len(matches))
+			for i, m := range matches {
+				rows[i] = sessionRow(m, t)
 			}
-		})
-	}, s.load)
+			out.Table(previewColumns, rows)
+		case line != "":
+			if response.GetTone() == sessionsv1.Tone_TONE_BAD {
+				outcome.Problems = true
+			}
+			out.Line(line, lineTone(response.GetTone()))
+		}
+	})
 }

@@ -19,8 +19,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Line of an extension's page or of a review: a fact, one of its settings, the row of its advanced settings, something done to it, or a
-// pack the profile installed
+// entry is one line on an extension page or a review: a fact, a setting, the advanced settings row, an action, or a pack that the profile
+// installed
 type entry struct {
 	label, value string
 	about        []string
@@ -30,7 +30,7 @@ type entry struct {
 	pack         *extensionsv1.Pack
 }
 
-// Cells of a line of a page or a review
+// entryCells returns the cells for one line on a page or a review
 func (s *extensions) entryCells(e entry, advanced func() []string) []string {
 	switch {
 	case e.setting != nil:
@@ -143,7 +143,7 @@ func (s *extensions) page(name string) tea.Cmd {
 	return tea.Batch(expanded, s.hub.Push(view))
 }
 
-// Action on the extension with the name, nothing once it is gone
+// on runs act on the extension with the name and does nothing once the extension is gone
 func (s *extensions) on(name string, act func(e *extensionsv1.Extension) tea.Cmd) func(*cards.List, int) tea.Cmd {
 	return func(*cards.List, int) tea.Cmd {
 		if e := s.find(name); e != nil {
@@ -153,10 +153,12 @@ func (s *extensions) on(name string, act func(e *extensionsv1.Extension) tea.Cmd
 	}
 }
 
-// Key of whether the extension with the name loads, which its page has a row of its own for in place of the setting
+// enabledKey returns the setting key that turns the named extension on or off. The extension page shows its own row in place of that
+// setting
 func enabledKey(name string) string { return extensionsconfig.Of(name, extensionsconfig.Enabled) }
 
-// The row that opens the advanced settings an extension declares and the list it opens, false when it declares too few for one
+// advancedOf returns the row that opens the advanced settings that an extension declares and the action that opens their list. It returns
+// false when the extension declares too few advanced settings for a separate row
 func (s *extensions) advancedOf(name string) ([]string, func() tea.Cmd, bool) {
 	e := s.find(name)
 	if e == nil || e.GetSettings() == "" {
@@ -176,7 +178,8 @@ func (s *extensions) heading(name string) []string {
 	return []string{e.GetTitle() + render.Dim(" "+t.Glyphs.Sep+" ", t) + painted(e, s.safe, t)}
 }
 
-// What an extension's code runs as by its runtime, and the lines saying so, empty for one of files only
+// runsAs returns the label and the description lines for an extension runtime. Any other runtime returns itself with no lines, so an
+// extension with only files gets an empty label
 func runsAs(runtime string) (string, []string) {
 	switch runtime {
 	case "program":
@@ -187,7 +190,8 @@ func runsAs(runtime string) (string, []string) {
 	return runtime, nil
 }
 
-// Facts a user decides on about an extension or a review: its license, tags, the extensions it works with and its manifest's format
+// facts returns the entries that help the user decide about an extension or a review: its license, its tags, the related extensions and
+// its manifest format
 func (s *extensions) facts(license string, tags, works []string, portable bool) []entry {
 	var out []entry
 	if license != "" {
@@ -210,7 +214,7 @@ func (s *extensions) facts(license string, tags, works []string, portable bool) 
 	return out
 }
 
-// Label of what an extension adds of one kind, as many as there are
+// kindLabel returns the label for one kind of addition, singular for one item and plural otherwise
 func kindLabel(noun string, n int) string {
 	if n == 1 {
 		return strs.Capital(noun)
@@ -218,7 +222,7 @@ func kindLabel(noun string, n int) string {
 	return strs.Capital(strs.Plural(noun))
 }
 
-// Lines of an extension's page
+// lines returns the lines for an extension page
 func (s *extensions) lines(name string) []entry {
 	e := s.find(name)
 	if e == nil {
@@ -243,10 +247,10 @@ func (s *extensions) lines(name string) []entry {
 		out = append(out, entry{label: "Pack", value: strings.Join(packs, ", "),
 			about: []string{"Named by the pack " + strs.And(packs) + ". Removing the pack offers to remove what only it brought."}})
 	}
-	if at := render.When(e.GetInstalled().AsTime()); at != "" {
+	if at := strs.When(e.GetInstalled().AsTime()); at != "" {
 		out = append(out, entry{label: "Installed", value: at})
 	}
-	if at := render.When(e.GetUpdated().AsTime()); at != "" {
+	if at := strs.When(e.GetUpdated().AsTime()); at != "" {
 		out = append(out, entry{label: "Updated", value: at})
 	}
 	for _, kind := range e.GetAdds() {
@@ -293,7 +297,7 @@ func (s *extensions) lines(name string) []entry {
 	if available := e.GetUpdate(); available != nil {
 		update.title = "Update to " + available.GetTo()
 		about := []string{newer(available)}
-		if checked := render.When(available.GetChecked().AsTime()); checked != "" {
+		if checked := strs.When(available.GetChecked().AsTime()); checked != "" {
 			about = append(about, "Checked "+checked+".")
 		}
 		update.about = strings.Join(append(about, "Shows what changed before anything is installed."), " ")
@@ -306,7 +310,7 @@ func (s *extensions) lines(name string) []entry {
 	return append(out, entry{act: &step{"Remove", "Removes it from this profile.", "remove", func(*cards.List) tea.Cmd { return s.remove(e) }}})
 }
 
-// Installs an extension: one of the catalog picked from its list, or a source typed, the review shown before anything is installed
+// install installs an extension that the user picks from the catalog or a typed source, and shows the review before anything is installed
 func (s *extensions) install(source string) tea.Cmd {
 	f := s.kit.Flow(s.hub, "Install an extension")
 	if source != "" {
@@ -321,7 +325,7 @@ func (s *extensions) install(source string) tea.Cmd {
 	})
 }
 
-// Heading of the row that asks where an extension of one's own is
+// ownGroup is the heading for the row that asks for the location of the user's own extension
 const ownGroup = "Your own"
 
 // catalog shows the catalog as a list to pick from: the row that asks for the location of the user's own extension, then every entry the
@@ -331,8 +335,9 @@ const ownGroup = "Your own"
 func (s *extensions) catalog(f *tui.Flow, response *extensionsv1.CatalogResponse) tea.Cmd {
 	t := s.kit.Env.Theme
 	var offers []*extensionsv1.Entry
-	// What each row is found by and the heading it is under, made as the catalog is read. Its cells made once for each style, the very rows
-	// handed back while the catalog and the style stay the same, so a long catalog is neither made nor compared again as it is drawn
+	// words has the search text and groups has the heading for each row, and take builds both when the catalog is read. The cells are
+	// built once for each style and the same rows are returned while the catalog and the style stay the same, so a long catalog is not
+	// rebuilt or compared again on each draw
 	var words, groups []string
 	var cells [][]string
 	var look theme.ID
@@ -343,7 +348,7 @@ func (s *extensions) catalog(f *tui.Flow, response *extensionsv1.CatalogResponse
 				offers = append(offers, offer)
 			}
 		}
-		// Each shelf in a run of its own, those it can install first, its entries kept in the catalog's order of tier and name
+		// Entries are grouped by shelf with installable entries first, and each shelf keeps the catalog order by tier and name
 		blocked := func(e *extensionsv1.Entry) int {
 			if e.GetProblem() != "" {
 				return 1
@@ -525,7 +530,7 @@ func offerFacts(o *extensionsv1.Entry) []render.Fact {
 		{Label: "Tags", Value: strings.Join(o.GetTags(), ", ")}, {Label: "Page", Value: cmp.Or(o.GetDocs(), o.GetRepo())}}
 }
 
-// Updates an extension: its files fetched again and reviewed before they are installed
+// update fetches the extension files again and shows the review before they are installed
 func (s *extensions) update(name string) tea.Cmd {
 	title := s.title(name)
 	f := s.kit.Flow(s.hub, "Update "+title)
@@ -538,7 +543,7 @@ func (s *extensions) update(name string) tea.Cmd {
 	})
 }
 
-// Fetches a source, at the branch or tag given when one is, and shows its review
+// inspect fetches a source, at the given branch or tag when ref is set, and shows its review
 func (s *extensions) inspect(f *tui.Flow, source, ref string) tea.Cmd {
 	if ref != "" {
 		s.hub.Busy("Fetching " + source + " at " + ref + "...")
@@ -553,7 +558,7 @@ func (s *extensions) inspect(f *tui.Flow, source, ref string) tea.Cmd {
 	})
 }
 
-// Word of what a scan found, in the color of what it means
+// scanned returns the scan result word in the color for that result
 func (s *extensions) scanned(r *extensionsv1.Review) string {
 	t := s.kit.Env.Theme
 	switch {
@@ -622,7 +627,7 @@ func (s *extensions) review(f *tui.Flow, r *extensionsv1.Review) tea.Cmd {
 	rows = append(rows, entry{act: agree}, entry{act: &step{"Cancel", "Nothing is installed.", "cancel", func(*cards.List) tea.Cmd {
 		return tea.Batch(f.End(), s.cancel(token))
 	}}})
-	// What a review says never changes, so its rows are made once and handed back as the very rows
+	// The review content never changes, so its cells are built once and returned unchanged
 	cells := make([][]string, len(rows))
 	for i, e := range rows {
 		cells[i] = s.entryCells(e, nil)
@@ -664,7 +669,7 @@ func (s *extensions) review(f *tui.Flow, r *extensionsv1.Review) tea.Cmd {
 	return tea.Batch(expanded, f.Show(view))
 }
 
-// Lets go of a review the user turned down
+// cancel releases a review that the user declined
 func (s *extensions) cancel(token string) tea.Cmd {
 	delete(s.waiting, token)
 	return tui.Call(s.hub, func() (*extensionsv1.CancelResponse, error) {
@@ -672,7 +677,7 @@ func (s *extensions) cancel(token string) tea.Cmd {
 	}, func(*extensionsv1.CancelResponse) tea.Cmd { return nil })
 }
 
-// Asks the values an extension needs that are not set, then installs it
+// values asks for the missing values that an extension needs, then installs it
 func (s *extensions) values(f *tui.Flow, r *extensionsv1.Review, anyway bool) tea.Cmd {
 	if len(r.GetMissing()) == 0 {
 		return s.put(f, r, nil, anyway)
@@ -694,7 +699,7 @@ func (s *extensions) values(f *tui.Flow, r *extensionsv1.Review, anyway bool) te
 	})
 }
 
-// Installs what the review fetched
+// put installs the extension that the review fetched
 func (s *extensions) put(f *tui.Flow, r *extensionsv1.Review, values map[string]string, anyway bool) tea.Cmd {
 	token := r.GetToken()
 	if r.GetReplaces() {

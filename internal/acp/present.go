@@ -1,6 +1,7 @@
 package acp
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -90,7 +91,7 @@ func (a *ACP) title(call *sessionsv1.ToolCall, args map[string]any) string {
 	}
 	if about == "" {
 		// The arguments are read in the order the model wrote them, which a map does not keep
-		decoder := json.NewDecoder(strings.NewReader(call.GetArguments()))
+		decoder := json.NewDecoder(strings.NewReader(cmp.Or(call.GetShown(), call.GetArguments())))
 		if token, err := decoder.Token(); err == nil && token == json.Delim('{') {
 			for decoder.More() && about == "" {
 				if _, err := decoder.Token(); err != nil {
@@ -150,9 +151,10 @@ func (a *ACP) locations(cfg *config.Config, name string, args map[string]any, cw
 // A call of a tool as an editor is told it starts: what it is called and what kind of work it is, the files it is about, and the
 // arguments the model wrote, which the editor shows until the call ends
 func (a *ACP) started(cfg *config.Config, call *sessionsv1.ToolCall, cwd string, limit int) *acp.ToolCall {
-	args := arguments(call.GetArguments())
+	raw := arguments(call.GetArguments())
+	args := arguments(cmp.Or(call.GetShown(), call.GetArguments()))
 	out := &acp.ToolCall{ToolCallID: call.GetId(), Title: a.title(call, args), Kind: a.kind(call.GetName()), Status: acp.ToolInProgress,
-		Locations: a.locations(cfg, call.GetName(), args, cwd), RawInput: args}
+		Locations: a.locations(cfg, call.GetName(), raw, cwd), RawInput: args}
 	if len(args) > 0 {
 		block := acp.TextBlock(clipped(written(args), limit))
 		out.Content = []acp.ToolCallContent{{Content: &block}}
@@ -360,6 +362,10 @@ func (a *ACP) replay(cfg *config.Config, messages []*sessionsv1.Message, cwd str
 		case sessionsv1.Role_ROLE_USER:
 			if text := message.GetText(); strings.TrimSpace(text) != "" && message.GetDisplay() != hidden {
 				out = append(out, acp.SessionUpdate{UserMessage: chunk(message, text)})
+				// A message whose turn the provider's safety filter refused is followed by the notice of the refusal
+				if notice := strings.TrimSpace(message.GetRefused()); notice != "" {
+					out = append(out, acp.SessionUpdate{AgentMessage: &acp.MessageChunk{Content: acp.TextBlock(notice), MessageID: message.GetUid() + ":refused"}})
+				}
 			}
 		case sessionsv1.Role_ROLE_ASSISTANT:
 			if thought := strings.TrimSpace(message.GetReasoning()); thought != "" {

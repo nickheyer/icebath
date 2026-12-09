@@ -38,6 +38,6 @@ func Register(cfg *config.Config) {
 		Title:    "DingTalk",
 		About:    "Your DingTalk bot",
 		Order:    140,
-		Settings: slices.Concat(settings, access.Settings(Key, Shape)),
+		Settings: gatewayconfig.Private(slices.Concat(settings, access.Settings(Key, Shape))),
 	}})
 }

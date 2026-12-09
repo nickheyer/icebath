@@ -5,54 +5,93 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/ui/brand"
 )
 
-// Kind of thing a picture of the backdrop is, which the app registers its picker under: icebath's, none, or a file
+// Kind for the picker the app registers for a backdrop picture: icebath's picture, no picture, or a file
 const PickPicture = "picture"
 
-// Name the pictures of each size of the backdrop are kept under
-var sizeNames = map[brand.Size]string{brand.Large: "large", brand.Medium: "medium", brand.Small: "small"}
+// Backdrop sizes, picked by the room a window has. Each size has its own art and its own logo
+const (
+	SizeLarge  = "large"
+	SizeMedium = "medium"
+	SizeSmall  = "small"
+)
 
-// Setting that says what a picture of the backdrop is: the art or the logo of a size
-func BackdropKey(slot brand.Slot) string {
-	if slot.Logo {
-		return Theme + "." + sizeNames[slot.Size] + ".logo"
-	}
-	return Theme + "." + sizeNames[slot.Size] + ".art"
+// Values for a backdrop picture setting besides a file path: icebath's picture, or no picture
+const (
+	PictureOwn  = "icebath"
+	PictureNone = ""
+)
+
+// Backdrop is the picture one backdrop setting keeps: the art or the logo for a size
+type Backdrop struct {
+	Size string
+	Logo bool
 }
 
-// The picture of the backdrop each of its settings is of, by the key of the setting
-func Backdrops() map[string]brand.Slot {
-	slots := map[string]brand.Slot{}
-	for _, size := range brand.Sizes() {
-		for _, slot := range []brand.Slot{{Size: size}, {Logo: true, Size: size}} {
-			slots[BackdropKey(slot)] = slot
+// Backdrop sizes from the largest, with the cells across and the rows a window needs for each. The smallest size needs no room
+var sizes = []struct {
+	name       string
+	cols, rows int
+}{{SizeLarge, 112, 21}, {SizeMedium, 72, 14}, {SizeSmall, 0, 0}}
+
+// Sizes returns the backdrop sizes from the largest
+func Sizes() []string {
+	names := make([]string, 0, len(sizes))
+	for _, size := range sizes {
+		names = append(names, size.name)
+	}
+	return names
+}
+
+// BackdropKey returns the setting key for a backdrop picture
+func BackdropKey(picture Backdrop) string {
+	if picture.Logo {
+		return Theme + "." + picture.Size + ".logo"
+	}
+	return Theme + "." + picture.Size + ".art"
+}
+
+// BackdropDefault returns the picture a backdrop setting starts with: icebath's logo at every size, and icebath's art at every size except
+// the smallest, which starts with no art
+func BackdropDefault(picture Backdrop) string {
+	if !picture.Logo && picture.Size == SizeSmall {
+		return PictureNone
+	}
+	return PictureOwn
+}
+
+// Backdrops returns the picture for each backdrop setting, by setting key
+func Backdrops() map[string]Backdrop {
+	pictures := map[string]Backdrop{}
+	for _, size := range sizes {
+		for _, picture := range []Backdrop{{Size: size.name}, {Size: size.name, Logo: true}} {
+			pictures[BackdropKey(picture)] = picture
 		}
 	}
-	return slots
+	return pictures
 }
 
-// Settings of the backdrop, listed on the page of Theme: the art and the logo of each size
+// Returns the backdrop sections, listed on the Theme page: the art and the logo for each size
 func backdrop() config.Sections {
 	var sections config.Sections
-	for i, size := range brand.Sizes() {
-		title := strs.Capital(sizeNames[size])
+	for i, size := range sizes {
+		title := strs.Capital(size.name)
 		when := "Used in smaller windows."
-		if cols, rows := size.Room(); cols > 0 {
-			when = "Used when the window fits " + strconv.Itoa(cols) + " by " + strconv.Itoa(rows) + " cells."
+		if size.cols > 0 {
+			when = "Used when the window fits " + strconv.Itoa(size.cols) + " by " + strconv.Itoa(size.rows) + " cells."
 		}
-		art, logo := brand.Slot{Size: size}, brand.Slot{Logo: true, Size: size}
+		art, logo := Backdrop{Size: size.name}, Backdrop{Size: size.name, Logo: true}
 		sections = append(sections, config.Section{
-			Key:    Theme + "." + sizeNames[size],
+			Key:    Theme + "." + size.name,
 			Parent: Theme,
 			Into:   Theme,
 			Order:  i + 1,
 			Title:  title,
-			About:  "Art and logo for " + sizeNames[size] + " windows",
+			About:  "Art and logo for " + size.name + " windows",
 			Settings: []config.Setting{
-				{Key: BackdropKey(art), Title: title + " art", About: when, Default: brand.Default(art), Empty: true, Picks: PickPicture},
-				{Key: BackdropKey(logo), Title: title + " logo", About: when, Default: brand.Default(logo), Empty: true, Picks: PickPicture},
+				{Key: BackdropKey(art), Title: title + " art", About: when, Default: BackdropDefault(art), Empty: true, Picks: PickPicture},
+				{Key: BackdropKey(logo), Title: title + " logo", About: when, Default: BackdropDefault(logo), Empty: true, Picks: PickPicture},
 			},
 		})
 	}

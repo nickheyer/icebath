@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/rs/zerolog/log"
+
+	"github.com/nickheyer/icebath/v2/internal/config/credential"
 )
 
 // Largest integer a JSON number carries exactly
@@ -138,49 +140,13 @@ func wireKey(key any, path Path) (string, error) {
 	return "", &ValueError{fmt.Sprintf("%s has the name %v, which remote settings can't store unquoted. Put the name in quotes.", shownPath(path), key)}
 }
 
-// What the plane counts as a secret, the same rules it refuses literal secrets by
-var (
-	secretKeys = []string{"api_key", "apikey", "key", "token", "access_token", "refresh_token", "id_token", "secret", "client_secret", "password",
-		"passwd", "authorization", "private_key", "bearer", "jwt"}
-	secretSuffixes    = []string{"_api_key", "_token", "_secret", "_password", "_key", "_access_key"}
-	nonSecretSuffixes = []string{"_url", "_host", "_user", "_id", "_domain", "_scheme"}
-	envKeys           = []string{"VOICE_TOOLS_OPENAI_KEY", "FIRECRAWL_API_URL", "API_SERVER_KEY",
-		"BROWSERBASE_PROJECT_ID", "FAL_KEY", "TERMINAL_SSH_HOST",
-		"TERMINAL_SSH_USER", "TERMINAL_SSH_KEY", "SUDO_PASSWORD"}
-	envSuffixes    = []string{"_API_KEY", "_TOKEN", "_SECRET"}
-	envPrefixes    = []string{"TERMINAL_SSH"}
-	nonSecretPaths = [][]string{{"voice", "record_key"}, {"terminal", "docker_shared_container_key"}, {"browser", "camofox", "session_key"}}
-	// The only value a secret shaped key may hold on the plane: a reference to a variable
-	placeholder = regexp.MustCompile(`^\$\{[A-Za-z_][A-Za-z0-9_]*\}$`)
-)
+// The only value besides nothing that a part holding a secret may have on the plane: a reference to a variable
+var reference = regexp.MustCompile(`^\$\{[A-Za-z_][A-Za-z0-9_]*\}$`)
 
-func hasSuffix(s string, suffixes []string) bool {
-	return slices.ContainsFunc(suffixes, func(x string) bool { return strings.HasSuffix(s, x) })
-}
-
-// Whether a key at the top names a variable of the .env
-func envConfigKey(key string) bool {
-	if strings.Contains(key, ".") {
-		return false
-	}
-	up := strings.ToUpper(key)
-	return slices.Contains(envKeys, up) || hasSuffix(up, envSuffixes) ||
-		slices.ContainsFunc(envPrefixes, func(p string) bool { return strings.HasPrefix(up, p) })
-}
-
-// Whether a key holds a secret by its shape, list positions left out of its segments
-func secretPath(segments []string) bool {
-	for _, p := range nonSecretPaths {
-		if slices.Equal(p, segments) {
-			return false
-		}
-	}
-	last := segments[len(segments)-1]
-	leaf := strings.ReplaceAll(strings.ToLower(last), "-", "_")
-	if len(segments) == 1 && envConfigKey(last) {
-		return !hasSuffix(leaf, nonSecretSuffixes)
-	}
-	return slices.Contains(secretKeys, leaf) || hasSuffix(leaf, secretSuffixes)
+// Whether the part at the path holds a secret by its name alone, as the plane judges a write: credential.Secret of the key its parts spell,
+// so only a key at the top reads as a variable of the .env
+func byName(path []string) bool {
+	return credential.Secret(strings.Join(path, "."))
 }
 
 // Visits the value and everything inside it, items of a list taking the key of their list
@@ -205,20 +171,24 @@ func walk(value any, path Path, visit func(Path, any) bool) bool {
 	return true
 }
 
-// First key at or under the path of a set whose value is a secret itself rather than a reference to one, false when none is
-func secretLiteral(path Path, value any) (Path, bool) {
+// First key at or under the path of a set whose value is a secret itself rather than a reference to one, false when none is. The test says
+// which parts hold a secret, handed the parts of a key with an item of a list under the key of its list; nil judges each part by its name
+func secretLiteral(path Path, value any, secret func(path []string) bool) (Path, bool) {
+	if secret == nil {
+		secret = byName
+	}
 	var found Path
 	walk(value, path, func(p Path, node any) bool {
-		if len(p) == 0 || !secretPath(p) {
-			return true
-		}
 		switch n := node.(type) {
 		case nil, bool, map[string]any, []any:
 			return true
 		case string:
-			if n == "" || placeholder.MatchString(n) {
+			if n == "" || reference.MatchString(n) {
 				return true
 			}
+		}
+		if len(p) == 0 || !secret(slices.Clone(p)) {
+			return true
 		}
 		found = p
 		return false

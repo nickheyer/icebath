@@ -13,6 +13,8 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/install"
 	"github.com/nickheyer/icebath/v2/internal/update"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 // Folder of the archive in the checkout, which raw.githubusercontent.com serves from main as updates.archive names it
@@ -20,9 +22,15 @@ const defaultArchive = "releases"
 
 func main() {
 	if err := publish(); err != nil {
-		fmt.Fprintln(os.Stderr, "archive: "+err.Error())
+		fmt.Fprintln(os.Stderr, failed(err))
 		os.Exit(1)
 	}
+}
+
+// The line the workflow log gets for a failure, which can quote GitHub's answers: one line, so no part of it starts a line of its own that
+// the workflow would read as a command, without escape sequences, control characters and Unicode TAG characters
+func failed(err error) string {
+	return "archive: " + strs.Line(term.StripTags(term.SanitizeDisplay(err.Error())))
 }
 
 // Writes the build of the tag into the archive and prints the path of each file written, one a line

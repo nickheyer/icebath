@@ -2,7 +2,7 @@ package app
 
 import "testing"
 
-// The row of the switch says On or Off, and a switch written as ${NAME} as it is written, never as what its variable holds
+// The switch row shows On or Off, and shows a switch written as ${NAME} unchanged, never the value of that variable
 func TestTheSwitchIsShownAsWritten(t *testing.T) {
 	for value, want := range map[string]string{`"${HIDE_KEYS}"`: "${HIDE_KEYS}", "true": "On", "false": "Off"} {
 		if got := switchShown(value); got != want {

@@ -8,14 +8,15 @@ import (
 	"github.com/charmbracelet/x/term"
 )
 
-// Terminal modes saved before the program changed them, and the same modes as the guard puts them back
+// ttyState keeps the terminal modes from before the program changed them: the saved state for each end, and orig, the same modes in the
+// form that the guard uses to put them back
 type ttyState struct {
 	in, out           *os.File
 	inState, outState *term.State
 	orig              string
 }
 
-// Restores the saved modes of both ends
+// restore puts back the saved modes for the input end and the output end
 func (t *ttyState) restore() error {
 	var err error
 	if t.inState != nil {

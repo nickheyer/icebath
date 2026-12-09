@@ -12,19 +12,20 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// How a value stands: kept by the profile, given by the environment alone, or not set
+// Value states: stored in the profile, supplied only by the environment, or not set
 const (
 	valueKept = iota
 	valueEnvironment
 	valueUnset
 )
 
-// values lists the values that a server's settings read as ${NAME}, set or not. Enter sets or changes a value, and ctrl+d removes a value.
+// Lists the values that a server's settings read as ${NAME}, set or not. Enter sets or changes a value, and ctrl+d removes a value.
 // Values are hidden, so each row shows only whether its value is set
 func (s *servers) values(server *mcpv1.Server) tea.Cmd {
 	name := server.GetName()
@@ -32,15 +33,15 @@ func (s *servers) values(server *mcpv1.Server) tea.Cmd {
 		"No values yet.", false, func() []string { return s.find(name).GetValues() })
 }
 
-// Every value of the profile: those it keeps, a server reading it or not, and those its servers read, so one no server reads any more can
-// still be removed, and one can be set before a server reads it
+// Every value in the profile: the values it stores, whether or not a server reads them, plus every value its servers read. A stored value
+// that no server reads any more can still be removed, and a value can be set before any server reads it
 func (s *servers) allValues() tea.Cmd {
-	// Keyed apart from the page of any server, as no server's name is empty
+	// The key cannot clash with a server values page key, since no server name is empty
 	return s.valueList("Values", Screen+"::values", "Values and keys that your server settings read as ${NAME}.",
 		"No values yet.", true, func() []string { return s.names })
 }
 
-// How the value stands as last read, not set for one the profile neither keeps nor any server reads
+// State of the value as last read, or not set when the profile does not store it and no server reads it
 func (s *servers) valueState(value string) int {
 	if state, ok := s.states[value]; ok {
 		return state
@@ -48,8 +49,8 @@ func (s *servers) valueState(value string) int {
 	return valueUnset
 }
 
-// How the value stands in what was read: kept, otherwise given by the environment when every server that reads it finds it, otherwise not
-// set
+// Works out the state of the value from the last read: stored when the profile stores it, otherwise from the environment when every
+// server that reads it finds it, otherwise not set
 func (s *servers) standing(value string) int {
 	if slices.Contains(s.kept, value) {
 		return valueKept
@@ -69,7 +70,8 @@ func (s *servers) standing(value string) int {
 	return valueUnset
 }
 
-// List of values to set, change and remove, each row saying how it stands, and with add a key that sets a value of a new name
+// Pushes a list of values to set, change and remove, where each row shows the value state. When add is true, a key also sets a value
+// under a new name
 func (s *servers) valueList(title, key, about, empty string, add bool, names func() []string) tea.Cmd {
 	t := s.kit.Env.Theme
 	var shown []string
@@ -100,7 +102,7 @@ func (s *servers) valueList(title, key, about, empty string, add bool, names fun
 				return nil
 			}
 			variable := shown[i]
-			l.Confirm(cards.Question{Text: "Remove the value of " + variable + "? Servers using this value will fail to connect until it is restored.",
+			l.Confirm(cards.Question{Text: "Remove the value of " + plain(variable) + "? Servers using this value will fail to connect until it is restored.",
 				Verb: "Remove", Deletes: true}, func() tea.Cmd { return s.setValue(variable, "") })
 			return nil
 		},
@@ -131,7 +133,7 @@ func (s *servers) valueList(title, key, about, empty string, add bool, names fun
 				case valueEnvironment:
 					mark, state = "", render.Dim("env", t)
 				}
-				rows[i] = []string{value, mark, state}
+				rows[i] = []string{plain(value), mark, state}
 			}
 			return rows
 		},
@@ -139,7 +141,7 @@ func (s *servers) valueList(title, key, about, empty string, add bool, names fun
 			if i < 0 || i >= len(shown) {
 				return nil
 			}
-			return []string{"The text put in place of ${" + shown[i] + "}. Hidden after saving. An environment variable " +
+			return []string{"The text put in place of ${" + plain(shown[i]) + "}. Hidden after saving. An environment variable " +
 				"with the same name overrides it."}
 		},
 		Empty:   func() string { return empty },
@@ -162,16 +164,16 @@ func (s *servers) newValue() tea.Cmd {
 	return s.kit.Ask(s.hub, "Add", field, "Next", func(text string) tea.Cmd { return s.askValue(strings.TrimSpace(text)) })
 }
 
-// What a value's name may be: the name of a variable
+// Allowed value names: the same as variable names
 var valueName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-// Asks the value of a name, hidden as it is typed
+// Asks for the value of a name in a hidden field
 func (s *servers) askValue(variable string) tea.Cmd {
 	field := cards.Field{Label: variable, Kind: cards.FieldSecret, Help: "The text put in place of ${" + variable + "} in the settings."}
 	return s.kit.Ask(s.hub, variable, field, "Save", func(text string) tea.Cmd { return s.setValue(variable, text) })
 }
 
-// Sets a value the settings of servers read, or removes it when empty, through the one function that keeps values
+// Sets a value that server settings read, or removes it when empty, through the one call that stores values
 func (s *servers) setValue(variable, value string) tea.Cmd {
 	s.hub.Busy("Saving...")
 	return tui.Call(s.hub, func() (*mcpv1.SetValueResponse, error) {
@@ -185,10 +187,10 @@ func (s *servers) setValue(variable, value string) tea.Cmd {
 	})
 }
 
-// Tools of a server as a tick list: the server is asked for its tools, and each one, or every one the list shows, turned on or off for new
-// sessions
+// Opens a tick list for a server's tools: it asks the server for its tools, then turns each tool, or all tools the list shows, on or off
+// for new sessions
 func (s *servers) tools(server *mcpv1.Server) tea.Cmd {
-	s.hub.Busy("Asking " + server.GetName() + " for its tools...")
+	s.hub.Busy("Asking " + plain(server.GetName()) + " for its tools...")
 	return tui.Call(s.hub, func() (*mcpv1.ProbeResponse, error) {
 		return s.service.Probe(s.kit.Env.Ctx, &mcpv1.ProbeRequest{Profile: s.profile, Name: server.GetName()})
 	}, func(r *mcpv1.ProbeResponse) tea.Cmd {
@@ -203,15 +205,15 @@ func (s *servers) tools(server *mcpv1.Server) tea.Cmd {
 		}
 		t := s.kit.Env.Theme
 		var list *cards.List
-		// Rows as last made and the look they were made in, handed back as the very rows until a tick or the look changes, so a server of many
-		// tools costs nothing while nothing changes. A change of the ticks drops them
+		// Rows as last built and the theme used to build them. The same rows are returned until a tick or the theme changes, so a server with
+		// many tools costs nothing while nothing changes. Changing a tick drops them
 		var rows [][]string
 		var look theme.ID
-		// Ticks as the server last kept them, and whether a save is on its way with the note of the change after it, so one save runs at a
-		// time and the ticks of the last change are kept
+		// The ticks the server last stored, whether a save is running, and the note for a change made during that save, so one save runs at a
+		// time and the latest ticks are stored last
 		kept := slices.Clone(on)
 		saving, again := false, ""
-		// Keeps the filter the ticks come to, saying what changed. A change that is not kept is taken back on the list
+		// Stores the filter that matches the ticks, saying what changed. A change that fails to store is undone on the list
 		var save func(told string) tea.Cmd
 		save = func(told string) tea.Cmd {
 			if saving {
@@ -246,7 +248,7 @@ func (s *servers) tools(server *mcpv1.Server) tea.Cmd {
 						copy(on, kept)
 						again, rows = "", nil
 						list.Refresh()
-						return s.hub.Fail(tui.Reason(err))
+						return s.hub.Fail(lang.Reason(err))
 					}
 					kept = ticks
 					if next := again; next != "" {
@@ -271,7 +273,7 @@ func (s *servers) tools(server *mcpv1.Server) tea.Cmd {
 			}
 			return save(found[i].GetName() + " is now " + state + ".")
 		}
-		// Ticks or unticks every tool the list shows, those a search found while one is typed
+		// Ticks or unticks every tool the list shows. While a search is typed, that means only the tools it found
 		every := func(state bool) func(*cards.List, int) tea.Cmd {
 			return func(l *cards.List, _ int) tea.Cmd {
 				changed := 0
@@ -302,7 +304,7 @@ func (s *servers) tools(server *mcpv1.Server) tea.Cmd {
 			Primary: "hub.use",
 			Pick:    true,
 			Intro: func() []string {
-				return []string{server.GetName() + " tools that the agent can use in new sessions."}
+				return []string{plain(server.GetName()) + " tools that the agent can use in new sessions."}
 			},
 			Columns: []render.Column{{}, {Rank: render.Stays}, {Flex: 1}},
 			Words:   func(i int) string { return found[i].GetDescription() },
@@ -317,7 +319,8 @@ func (s *servers) tools(server *mcpv1.Server) tea.Cmd {
 					if on[i] {
 						box = "[x]"
 					}
-					rows[i] = []string{box, tool.GetName(), render.Dim(strs.Line(tool.GetDescription()), t)}
+					// The server names and describes its own tools, so both are made safe to draw, as upstream's picker does
+					rows[i] = []string{box, plain(tool.GetName()), render.Dim(plain(tool.GetDescription()), t)}
 				}
 				return rows
 			},
@@ -326,15 +329,12 @@ func (s *servers) tools(server *mcpv1.Server) tea.Cmd {
 					return nil
 				}
 				var desc, sizeLine []string
-				if !list.Shows(2) && found[i].GetDescription() != "" {
-					text := strs.Line(found[i].GetDescription())
+				if text := plain(found[i].GetDescription()); !list.Shows(2) && text != "" {
 					if first, _, ok := strings.Cut(text, ". "); ok && first != "" {
 						text = first
 					}
-					if len(text) > 120 {
-						text = strings.TrimSpace(text[:117]) + "..."
-					}
-					desc = []string{strs.Full(text)}
+					// The cut counts characters, so it never splits a character's bytes and leaves a byte that is not UTF-8 to draw
+					desc = []string{strs.Full(strs.Fit(text, 120, "..."))}
 				}
 				if size := r.GetSchemaChars()[found[i].GetName()]; size > 0 {
 					sizeLine = []string{render.Dim("Schema size: "+strs.Count(int(size), "character")+".", t)}
@@ -359,7 +359,7 @@ func (s *servers) tools(server *mcpv1.Server) tea.Cmd {
 	})
 }
 
-// Whether the server's tool filter lets the agent use the tool, every tool when it names none
+// Whether the server's tool filter lets the agent use the tool. An empty filter allows every tool
 func allowed(server *mcpv1.Server, tool string) bool {
 	if server.GetIncluded() {
 		return slices.ContainsFunc(server.GetInclude(), func(pattern string) bool { return match(pattern, tool) })
@@ -367,9 +367,10 @@ func allowed(server *mcpv1.Server, tool string) bool {
 	return !slices.ContainsFunc(server.GetExclude(), func(pattern string) bool { return match(pattern, tool) })
 }
 
-// A filter list after a tick list change: the patterns it had that still hold, then the tools it names one by one. For an exclude list the
-// named are the tools left off and the others those left on, for an include list the other way round. A pattern that matches a tool of
-// the others no longer holds, since it would keep that tool on the wrong side, so it goes and the tools it covered are named
+// Builds a filter list after a tick list change: the old patterns that are still valid, then every named tool that no kept pattern already
+// matches. For an exclude list the named tools are those left off and the others those left on, and for an include list it is the other
+// way round. A pattern that matches any of the other tools is no longer valid, since it would put that tool on the wrong side, so it is
+// dropped and the tools it covered are listed by name
 func keepGlobs(filter, named, others []string) []string {
 	out := []string{}
 	for _, pattern := range filter {

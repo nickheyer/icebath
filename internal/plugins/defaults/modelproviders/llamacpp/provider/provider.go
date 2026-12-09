@@ -19,11 +19,12 @@ func Register(registry *provider.Registry, e *engine.Engine) {
 	registry.Register(&specs{engine: e})
 }
 
-// The local models: llama.cpp's server icebath runs on this computer, or one a user runs at an address of their own. Chat completions
-// with no key of a user's, each model's window and abilities listed by the plugin's models.Lister from its file
+// The local models: the llama.cpp server icebath runs on this computer, or a server a user runs at an address they choose. Chat
+// completions work without the user's key, and the plugin's models.Lister lists each model's window and abilities from its file
 func (s *specs) Specs() []provider.Spec {
 	return []provider.Spec{{
 		Name:               llamacppconfig.Name,
+		Rank:               8,
 		DisplayName:        llamacppconfig.Title,
 		Description:        "Run by icebath with llama.cpp",
 		BaseURL:            fmt.Sprintf("http://127.0.0.1:%d/v1", llamacppconfig.DefaultPort),
@@ -39,13 +40,13 @@ func (s *specs) Specs() []provider.Spec {
 	}}
 }
 
-// effortField is where llama.cpp hands a chat template the effort asked for, and where a refusal of it is kept.
+// effortField is the field where llama.cpp gives a chat template the requested effort, and where a refusal to take that effort is kept.
 const effortField = "chat_template_kwargs.reasoning_effort"
 
-// shape returns thinking as the model's chat template takes it, through the values llama.cpp hands the template: its switch of thinking,
-// on unless the session turns it off, where the template has one or what it takes is unknown, and the effort asked for held to the
-// efforts the template takes, the least of them when thinking is off and the template can't turn it off. It returns nothing for a session
-// that asks nothing, or a model that does not think.
+// shape returns thinking in the form the model's chat template takes, through the values llama.cpp gives the template. The thinking
+// switch is on unless the session turns it off, where the template has a switch or its inputs are unknown. The requested effort is kept
+// within the efforts the template takes, and is the least effort when thinking is off and the template can't turn it off. It returns
+// nothing when the session asks nothing, or when the model does not think.
 func shape(call *provider.Call) (map[string]any, map[string]any) {
 	reasoning := call.Facts.Reasoning
 	if !call.Ask.Set || reasoning.Known && !reasoning.Takes {
@@ -71,7 +72,7 @@ func shape(call *provider.Call) (map[string]any, map[string]any) {
 	return nil, map[string]any{"chat_template_kwargs": values}
 }
 
-// What a refusal of a llama.cpp server means and what to do about it, beside its own words
+// Explains a llama.cpp server's refusal and what to do about it, beside the server's message
 func hint(status int, _, message string) []string {
 	text := strings.ToLower(message)
 	switch {

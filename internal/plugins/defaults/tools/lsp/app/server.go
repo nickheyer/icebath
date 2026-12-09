@@ -15,15 +15,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Row of a server's page: an act, or one of its options
+// line is a row on a server page: an action, or one of the server options.
 type line struct {
 	act     *act
 	setting *configv1.Setting
 }
 
-// Opens the page of a server over the page of the area: its state as a sentence, then installing it when icebath can, turning it off or
-// on, its command, variables and start options, and for one you added its file types, project files, language name, description and
-// removing it
+// page opens a server page over the area page: the server state in the trailer, then an install row when icebath can install the server,
+// the switch that turns the server off or on, the command, variables and start options, and for a server the user added, the file types,
+// project files, language name, description and a remove row.
 func (p *page) page(id string) tea.Cmd {
 	t := p.kit.Env.Theme
 	var lines []line
@@ -70,7 +70,7 @@ func (p *page) page(id string) tea.Cmd {
 			return p.options.Facts(lines[i].setting)
 		},
 		Empty: func() string { return "There is no language server " + id + " now." },
-		// Back in view, it reads its server again and goes on following it
+		// When the page returns to the top, it reads the server again and continues to watch it.
 		OnFocus: func(*cards.List) tea.Cmd { return tea.Batch(p.load(), p.watch()) },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(lines) {
@@ -117,7 +117,7 @@ func stateWords(srv *lspv1.Server) string {
 	return "Not installed"
 }
 
-// Rows of a server's page as it stands now
+// lines returns the rows for a server page in the current server state.
 func (p *page) lines(id string) []line {
 	srv := p.server(id)
 	if srv == nil {
@@ -133,8 +133,8 @@ func (p *page) lines(id string) []line {
 		toggle = &act{"Enable", "Start on the next edit to a supported file.", "enable", func(*cards.List) tea.Cmd { return p.turn(srv, true) }}
 	}
 	out = append(out, line{act: toggle})
-	// Its options are the fields of its entry as the one declaration of them gives them, but for whether it is off, which the row above
-	// changes. Each is read as the settings list it, a variable's value masked
+	// The options are the fields that lspconfig.Fields declares for the server entry, except the off switch, which the row above changes.
+	// The page shows each option the same way the settings list does, and variable values stay masked.
 	for _, field := range lspconfig.Fields(lspconfig.Servers+"."+id, srv.GetAdded()) {
 		if field.Custom {
 			continue
@@ -150,7 +150,7 @@ func (p *page) lines(id string) []line {
 	return out
 }
 
-// Turns a server off or on
+// turn turns a server off or on.
 func (p *page) turn(srv *lspv1.Server, on bool) tea.Cmd {
 	p.hub.Busy("Saving...")
 	return tui.Call(p.hub, func() (*lspv1.TurnResponse, error) {

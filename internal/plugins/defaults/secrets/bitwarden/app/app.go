@@ -1,5 +1,5 @@
-// Bitwarden on the page of Secret stores: setting it up as a job in steps, its access token, its region and a project picked from those the
-// token sees, replacing its token, and its offline copy
+// The Bitwarden store on the Secret stores page: a setup job that asks for the access token, the region and a project that the token can
+// see, a step that replaces the token, and the offline copy section
 package app
 
 import (
@@ -19,13 +19,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 )
 
-// Address of the Bitwarden cloud in the European Union
+// eu is the Bitwarden cloud address in the European Union
 const eu = "https://vault.bitwarden.eu"
 
-// Where an access token is made
-const tokenHelp = "The access token of a machine account, made in the Bitwarden web app under Secrets Manager › Machine accounts › Access tokens."
+// tokenHelp describes the access token and where the user creates it
+const tokenHelp = "A machine account access token, made in the Bitwarden web app under Secrets Manager › Machine accounts › Access tokens."
 
-// Ids of the regions, as the step that asks it holds them
+// us and own are the region IDs that the region step uses for the US cloud and for a self-hosted server
 const (
 	us  = "us"
 	own = "own"
@@ -47,7 +47,7 @@ type bitwarden struct {
 	service bitwardenv1connect.BitwardenServiceClient
 }
 
-// Region a server address is in, as the step that asks it holds it
+// region returns the region ID for a server address: us for an empty address, eu for the EU cloud and own for any other address
 func region(server string) string {
 	switch server {
 	case "":
@@ -58,8 +58,9 @@ func region(server string) string {
 	return own
 }
 
-// Why the text typed for the address of a server can't be one, empty when it can: an address starts with https:// or http://, and text
-// that names a variable as ${NAME} is left for Bitwarden to read as a fetch reads it, once it is kept as it was typed
+// addressCheck returns why the typed server address is not valid, or an empty string when it is valid. A valid address starts with https://
+// or http://. Text that refers to a variable as ${NAME} also passes, because icebath saves the text verbatim and expands the variable on
+// each fetch
 func addressCheck(typed string) string {
 	typed = strings.TrimSpace(typed)
 	if !strings.HasPrefix(typed, "https://") && !strings.HasPrefix(typed, "http://") && !config.Referencing(typed) {
@@ -68,8 +69,9 @@ func addressCheck(typed string) string {
 	return ""
 }
 
-// Sets Bitwarden up in steps: the access token, the region, the address of a server of your own, then a project picked from those the
-// token sees, the region and the project in use first in hand. Its secrets are fetched once before anything is kept
+// setup reads the Bitwarden state, then sets Bitwarden up in steps: the access token, the region, the address for a self-hosted server,
+// and then a project that the token can see. The region and project pickers start on the values in use. icebath fetches the project
+// secrets once before it saves anything
 func (b *bitwarden) setup(p *secretsapp.Page, source *secretsv1.Source) tea.Cmd {
 	// The steps open over the view that asked for them, unless the user left that view while Bitwarden was read
 	asking := p.Hub.Top()
@@ -87,7 +89,8 @@ func (b *bitwarden) setup(p *secretsapp.Page, source *secretsv1.Source) tea.Cmd 
 	})
 }
 
-// The steps of the setup over what Bitwarden holds now
+// steps runs the setup steps from the current Bitwarden state: the token, the region, a self-hosted server address when needed, and the
+// project
 func (b *bitwarden) steps(p *secretsapp.Page, source *secretsv1.Source, state *bitwardenv1.StateResponse) tea.Cmd {
 	f := p.Kit.Flow(p.Hub, "Set up Bitwarden")
 	field := cards.Field{ID: "token", Label: "Token", Kind: cards.FieldSecret, Required: !source.GetTokenSet(),
@@ -107,9 +110,9 @@ func (b *bitwarden) steps(p *secretsapp.Page, source *secretsv1.Source, state *b
 			case "eu":
 				return b.projects(p, f, state, token, eu)
 			}
-			// The address in use is offered as it is written
+			// The field starts with the self-hosted address in use, verbatim from the settings
 			address := cards.Field{ID: "server", Label: "Address", Required: true,
-				Help:  "The address of your Bitwarden server, or ${NAME} for a variable that holds it.",
+				Help:  "Your Bitwarden server address, or ${NAME} for a variable with the address.",
 				Check: addressCheck}
 			if current == own {
 				address.Value = state.GetServerUrl()
@@ -121,9 +124,10 @@ func (b *bitwarden) steps(p *secretsapp.Page, source *secretsv1.Source, state *b
 	})
 }
 
-// Asks Bitwarden which projects the token sees on the server, then which one is loaded. A refusal is said and the job stays on its step
+// projects asks Bitwarden which projects the token can see on the server, then asks the user which project to load. When Bitwarden refuses,
+// the job shows the error and stays on its step
 func (b *bitwarden) projects(p *secretsapp.Page, f *tui.Flow, state *bitwardenv1.StateResponse, token, server string) tea.Cmd {
-	// The projects come as the next step of the job, unless the user left the job while Bitwarden was asked
+	// The project list opens as the next job step, unless the user left the job while Bitwarden answered
 	asking := p.Hub.Top()
 	p.Hub.Busy("Asking Bitwarden which projects the token sees...")
 	return tui.Call(p.Hub, func() (*bitwardenv1.ProjectsResponse, error) {
@@ -131,11 +135,11 @@ func (b *bitwarden) projects(p *secretsapp.Page, f *tui.Flow, state *bitwardenv1
 	}, func(listed *bitwardenv1.ProjectsResponse) tea.Cmd {
 		switch failure := listed.GetFailure(); {
 		case failure != nil && failure.GetCause() == "region":
-			return p.Hub.Fail(strs.Full(failure.GetText()) + " The token may be of another region.")
+			return p.Hub.Fail(strs.Full(failure.GetText()) + " The token may belong to another region.")
 		case failure != nil:
 			return p.Hub.Fail(strs.Full(failure.GetText()))
 		case len(listed.GetProjects()) == 0:
-			return p.Hub.Fail("This token sees no project. Give its machine account a project in the Bitwarden web app.")
+			return p.Hub.Fail("This token cannot see any project. Give its machine account a project in the Bitwarden web app.")
 		}
 		if p.Hub.Waiting() {
 			p.Hub.Quiet()

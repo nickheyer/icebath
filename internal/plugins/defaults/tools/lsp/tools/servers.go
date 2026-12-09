@@ -220,7 +220,7 @@ func (b *build) binary(id string, names []string, recipe string) (string, error)
 	if found := b.s.m.which(b.s.cfg, names...); found != "" || recipe == "" {
 		return found, nil
 	}
-	return b.s.m.install(b.s.m.ctx, b.s.cfg, recipe, b.s.settings.auto, false)
+	return b.s.m.install(b.s.m.ctx, b.s.cfg, recipe, b.s.installs(), false)
 }
 
 // Spec of a command with the settings' initialization options over the base ones, their variables and the package manager's Node

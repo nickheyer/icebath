@@ -22,7 +22,7 @@ func Register(host *status.Status, tl *tools.Tools) {
 }
 
 // The agent's tools in the full report: how many there are and how many the profile turned off, by group, whether the secrets in what they
-// read are masked, and how edits of files are approved
+// read are masked and the phone numbers in replies and chat messages, and how edits of files are approved
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	if ask.Depth == status.Brief {
 		return nil
@@ -67,7 +67,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 			edits.Value = option.Title + ": " + strs.Lower(option.About)
 		}
 	}
-	rows := []status.Row{row, redaction, edits, r.searching(cfg), r.toolsets(cfg), r.places(cfg)}
+	rows := []status.Row{row, redaction, phones(cfg), edits, r.searching(cfg), r.toolsets(cfg), r.places(cfg)}
 	if held, ok := r.held(cfg); ok {
 		rows = append(rows, held)
 	}
@@ -80,6 +80,16 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		rows = append(rows, row)
 	}
 	return []status.Section{{Name: status.Tools, Rows: rows}}
+}
+
+// Whether phone numbers in the model's replies and in text sent to chat apps are masked. Every other secret stays masked when they are
+// shown, and logs and tool output mask them whatever the setting says
+func phones(cfg *config.Config) status.Row {
+	if cfg.GetBool(toolsconfig.RedactPhones) {
+		return status.Row{Label: "Phone numbers in replies", Value: "Masked", Mark: status.Good}
+	}
+	return status.Row{Label: "Phone numbers in replies", Value: "Shown in replies and chat messages", Mark: status.Warn,
+		Notes: []string{"Every other secret stays masked, and logs and tool output still mask phone numbers."}}
 }
 
 // The toolsets of the profile: how many there are, how many are made of others and how many are the user's own, each composite with what

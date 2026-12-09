@@ -21,6 +21,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/config/credential"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
@@ -445,7 +446,7 @@ func (s *service) Put(ctx context.Context, request *configv1.PutRequest) (*confi
 	}
 	if s.envKey(cfg, key) {
 		name := strings.ToUpper(key)
-		value, warning := config.NonASCII(name, strings.NewReplacer("\r", "", "\n", "").Replace(text))
+		value, warning := credential.EnvValue(name, strings.NewReplacer("\r", "", "\n", "").Replace(text), false)
 		old := cfg.Dotenv()[name]
 		if err := cfg.SaveEnv(name, value); err != nil {
 			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())

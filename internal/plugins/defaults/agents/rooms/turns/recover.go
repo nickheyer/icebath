@@ -41,7 +41,8 @@ func (r *Runtime) record(profile, origin string) (runner.Record, bool) {
 }
 
 // Leaves nothing behind of a run this worker did not follow to its end: the files handed to its reply removed, and the session it
-// was in noted for its member where the room does not have it yet, so the member answers there next and the session ends with the room
+// was in noted for its member where the room does not have it yet, so the member answers there next and the session ends with the room.
+// The session is bound to the member's seat first, and one that serves another seat is not noted
 func (w *worker) tidy(ctx context.Context, found room.Room, member room.Member, task room.Task, session string) {
 	r := w.runtime
 	if err := files.Clear(r.config, task); err != nil {
@@ -52,7 +53,14 @@ func (w *worker) tidy(ctx context.Context, found room.Room, member room.Member, 
 	}
 	seated, err := r.store.Session(ctx, found.ID, member.ID)
 	if err == nil && seated != session {
-		err = r.store.Seat(ctx, found.ID, member.ID, session)
+		if err = r.bind(ctx, found, member, session); errors.Is(err, room.ErrOwner) {
+			log.Warn().Str("room", found.ID).Str("member", member.ID).Str("session", session).
+				Msg("The session a member of a room answered in serves another seat, so it was not noted for the member")
+			return
+		}
+		if err == nil {
+			err = r.store.Seat(ctx, found.ID, member.ID, session)
+		}
 	}
 	if err != nil && !w.fenced(err) {
 		r.troubled(ctx, err, "The session a member of a room answered in could not be noted")
@@ -61,7 +69,9 @@ func (w *worker) tidy(ctx context.Context, found room.Room, member room.Member, 
 
 // Finishes the stops asked of the replies of the room: the run of each is asked to stop wherever it goes on, a few times, and once
 // none goes on any more the reply is cancelled, or settled all the same when its run ended by itself before the stop reached it. A
-// run that still goes on leaves the room blocked for the next look. Whether a reply was moved
+// run that still goes on leaves the room blocked for the next look, and so does a reply with no run and no record of one while a home
+// that may run its try lives and the grace for a record of its run is not over, as that home may be about to start the run. Whether a
+// reply was moved
 func (w *worker) stops(ctx context.Context, found room.Room) bool {
 	r := w.runtime
 	stopping, err := r.store.Tasks(ctx, found.ID, room.Stopping)
@@ -95,6 +105,12 @@ func (w *worker) stops(ctx context.Context, found room.Room) bool {
 			continue
 		}
 		record, kept := r.record(member.Profile, origin)
+		if !kept && time.Since(task.Updated) < r.grace {
+			if _, alive := r.reachable(ctx, found.ID, task.Work.Member, task); alive {
+				w.blocked = true
+				continue
+			}
+		}
 		how := room.Cancelled
 		move := func() error {
 			_, err := r.store.CompleteStop(ctx, task.Identity, task.Cancel, task.Cancels)
@@ -131,7 +147,8 @@ func (w *worker) stops(ctx context.Context, found room.Room) bool {
 
 // Looks for the replies of the room that were lost, each by the run of its try: one that still goes on somewhere leaves the room
 // blocked. One that ended is ended by what its run says, back in the queue when it was cut off. And one no run is found of is put
-// off once the grace for a record of it to show is over. Whether a reply was moved
+// off once the grace for a record of it to show is over, or at once when homes that may run its try are known and none of them lives
+// any more, as no record can show then. Whether a reply was moved
 func (w *worker) finds(ctx context.Context, found room.Room) bool {
 	r := w.runtime
 	lost, err := r.store.Tasks(ctx, found.ID, room.Indeterminate)
@@ -176,8 +193,10 @@ func (w *worker) finds(ctx context.Context, found room.Room) bool {
 			}
 			how, session, move = w.ruling(ctx, task, record, ruled)
 		case time.Since(cmp.Or(task.Lost, task.Updated)) < r.grace:
-			w.blocked = true
-			continue
+			if known, alive := r.reachable(ctx, found.ID, task.Work.Member, task); !known || alive {
+				w.blocked = true
+				continue
+			}
 		}
 		if !w.moves(ctx, found, task, how, move) {
 			continue
@@ -190,8 +209,8 @@ func (w *worker) finds(ctx context.Context, found room.Room) bool {
 
 // Ends the replies that stand as running under this very lease while no worker follows a run of them: a reply whose end could not be
 // written before its worker went on, which no later holder would find, as the lease it ran under still holds. One whose run still
-// goes on leaves the room blocked. One whose run ended is ended by what the run says. Any other goes back to the queue. Whether a
-// reply was moved
+// goes on leaves the room blocked. One whose run ended is ended by what the run says, put off when the run was cut off time after time
+// or the member check refused its member. Any other goes back to the queue. Whether a reply was moved
 func (w *worker) strays(ctx context.Context, found room.Room) bool {
 	r := w.runtime
 	running, err := r.store.Tasks(ctx, found.ID, room.Running)
@@ -238,7 +257,14 @@ func (w *worker) strays(ctx context.Context, found room.Room) bool {
 				continue
 			}
 			session = record.Session
-			if !ruled.again {
+			switch {
+			case ruled.off != "":
+				how = room.Deferred
+				move = func() error {
+					_, err := r.store.DeferRunning(ctx, try, ruled.off)
+					return err
+				}
+			case !ruled.again:
 				how = ruled.outcome
 				move = func() error {
 					_, err := r.store.Settle(ctx, try, "resolve:"+record.ID, ruled.outcome, ruled.result)

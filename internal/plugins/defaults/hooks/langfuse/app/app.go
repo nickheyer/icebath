@@ -20,16 +20,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen of the traces sent to Langfuse
+// Langfuse traces screen ID
 const Screen = "langfuse"
 
 const pageContext = "langfuse"
 
-// How often the page reads how the traces stand while it is shown
+// How often the page reads the trace status while it is shown
 const refresh = 3 * time.Second
 
 var pageKeys = []keys.Action{
@@ -64,15 +65,15 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// The page of one profile's traces, read again while it is shown
+// Trace status page for one profile, read again while it is shown
 type page struct {
 	kit     *tui.Kit
 	service langfusev1connect.LangfuseServiceClient
-	// Profile the page was opened on, the one in use when empty
+	// Profile shown on the page, or the profile in use when empty
 	profile string
 	hub     *cards.Hub
 	card    *cards.Page
-	// standing is the trace status as last read, and err is the last read's failure
+	// Trace status from the last good read, and the last read error
 	standing *langfusev1.Standing
 	err      error
 	loaded   bool
@@ -106,7 +107,7 @@ func (p *page) open() tea.Cmd {
 	return tea.Batch(cmd, p.load(), p.watch())
 }
 
-// Time of a stamp, zero for none
+// Converts a stamp to a time, giving the zero time for a nil stamp
 func timeOf(at *timestamppb.Timestamp) time.Time {
 	if at == nil {
 		return time.Time{}
@@ -122,9 +123,9 @@ func yes(on bool) string {
 	return "No"
 }
 
-// lines returns the page's lines at width w: the sending state on one line, what leaves and its destination, the settings, the sending
-// counts and what keeps sending from working, each a block of text or kit facts. The page is blank while the hub's foot shows the first
-// read's spinner, and shows the kit's static failed text when no read has succeeded.
+// Page lines at width w: the sending state on one line, what leaves and its destination, the settings, the sending counts and what keeps
+// sending from working, each a block of text or kit facts. The page is blank while the hub's foot shows the first read's spinner, and
+// shows the kit's static failed text when no read has succeeded
 func (p *page) lines(w int) []string {
 	t := p.kit.Env.Theme
 	switch {
@@ -169,7 +170,7 @@ func (p *page) lines(w int) []string {
 		{Label: "Environment", Value: s.GetEnvironment()}, {Label: "Release", Value: s.GetRelease()}}, w, t)
 	last, waiting, spooled := "", "", ""
 	if at := timeOf(s.GetLast()); !at.IsZero() {
-		last = render.Relative(at)
+		last = strs.Relative(at)
 	}
 	if n := s.GetWaiting() + s.GetRetrying(); n > 0 {
 		waiting = strs.Count(int(n), "observation")
@@ -198,8 +199,8 @@ func (p *page) lines(w int) []string {
 	return render.Blocks(lines, []string{leaves}, settings, counts, trouble)
 }
 
-// load reads the trace status. A failed read raises its reason as a toast on the first read and on the first failure after a good read,
-// so the watch's reads do not repeat it.
+// Reads the trace status. A failed read raises its reason as a toast on the first read and on the first failure after a good read, so
+// the watch's reads do not repeat it
 func (p *page) load() tea.Cmd {
 	return tui.AsyncTo(p.hub, func() func() tea.Cmd {
 		got, err := p.service.Status(p.kit.Env.Ctx, &langfusev1.ProfileRequest{Profile: p.profile})
@@ -213,14 +214,14 @@ func (p *page) load() tea.Cmd {
 				p.standing = got.GetStanding()
 			}
 			if told {
-				return p.hub.Fail(tui.Reason(err))
+				return p.hub.Fail(lang.Reason(err))
 			}
 			return nil
 		}
 	})
 }
 
-// Reads how the traces stand every little while, while the page is in view
+// Reads the trace status every three seconds while the page is shown
 func (p *page) watch() tea.Cmd {
 	if p.watching {
 		return nil
@@ -270,7 +271,7 @@ func (p *page) toggle(card *cards.Page) tea.Cmd {
 	return nil
 }
 
-// test sends a test trace and reports the outcome in a toast.
+// Sends a test trace and reports the outcome in a toast
 func (p *page) test(*cards.Page) tea.Cmd {
 	p.hub.Busy("Sending a test trace...")
 	return tui.Call(p.hub, func() (*langfusev1.TestResponse, error) {
@@ -297,7 +298,7 @@ func (p *page) flush(*cards.Page) tea.Cmd {
 	})
 }
 
-// Opens the settings of Langfuse for the profile of the page
+// Opens the Langfuse settings for the page profile
 func (p *page) settings() tea.Cmd {
 	return tea.Batch(p.hub.Leave(), p.kit.Open(configapp.Settings, profile.Join(p.profile, langfuseconfig.Key)))
 }

@@ -7,6 +7,7 @@ import (
 
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -51,6 +52,8 @@ func (g *Gateway) threaded(ctx context.Context, link *Link, message Message) (Ch
 	if title == "" {
 		title = "Chat with " + strs.Filled(message.From.Name, message.From.ID, "someone")
 	}
+	// The name is text the chat is shown, so a secret the message quotes is masked in it
+	title = terminal.RedactChat(link.Config, title)
 	thread, err := threader.Thread(ctx, chat, message.ID, title)
 	if err != nil || thread.Thread == "" {
 		if err != nil {
@@ -69,7 +72,8 @@ func (g *Gateway) threaded(ctx context.Context, link *Link, message Message) (Ch
 // thread of a chat of one person, where each thread is a talk of its own. Each title is given once, and a connection leaves a thread
 // alone that a user named
 func (g *Gateway) retitle(ctx context.Context, link *Link, r *route, session *sessionsv1.Session) {
-	title := strs.Line(session.GetTitle())
+	// The name is text the chat is shown, so a secret the title quotes is masked in it
+	title := terminal.RedactChat(link.Config, strs.Line(session.GetTitle()))
 	if title == "" || sessions.TitleRank(cmp.Or(session.GetTitleSource(), sessions.TitleUser)) <= sessions.TitleRank(sessions.TitleDerived) {
 		return
 	}
@@ -111,7 +115,7 @@ func (g *Gateway) named(ctx context.Context, link *Link, chat Chat) (Chat, error
 		return chat, err
 	}
 	if topical, ok := conn.(Topical); ok {
-		return topical.Topic(ctx, chat, chat.Thread)
+		return topical.Topic(ctx, chat, terminal.RedactChat(link.Config, chat.Thread))
 	}
 	return chat, nil
 }

@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/nickheyer/icebath/v2/pkg/display"
 	"github.com/nickheyer/icebath/v2/pkg/ui/tty"
 )
 
@@ -19,16 +20,9 @@ const (
 	WaitsOnYou  = "waiting"
 )
 
-// Values of Notifications: none, only as the agent waits on the user, or as a reply ends too
-const (
-	NotifyOff     = "off"
-	NotifyWaiting = "waiting"
-	NotifyAll     = "all"
-)
-
-// Something that happened, as the one rule of what deserves the user's attention weighs it: its kind, whether the bell of its kind is on,
-// whether the user stopped the reply themselves, and what a notification of the desktop says of it: the title of the session with what
-// looks like a secret masked, one line, and for Warp the session and the folder and project it works in
+// Attention is an event that Weigh judges for the user's attention: its kind, whether the bell for its kind is on, whether the user
+// stopped the reply, and the desktop notification text: the session title with text that looks like a secret masked, one line, and the
+// session, its working folder and its project for Warp
 type Attention struct {
 	Kind    string
 	Bell    bool
@@ -38,36 +32,38 @@ type Attention struct {
 	Session string
 	Folder  string
 	Project string
-	// How long the reply that ended ran, and the shortest whose end rings the bell, 0 for every one. A wait on the user rings whatever
-	// they are
+	// Took is how long the reply ran, and After is the minimum reply length that rings the bell. When After is zero, every reply rings
+	// the bell. A wait on the user rings the bell regardless of both durations
 	Took, After time.Duration
-	// The user is typing in the window it happened in: it is in front, the terminal has the focus, and its prompt changed a moment ago
+	// Typing reports whether the user is typing in the window where the event happened: the window is frontmost, the terminal has the
+	// focus, and its prompt changed a moment ago
 	Typing bool
 }
 
-// What the one rule says of something that happened: whether the terminal's bell rings, and whether a notification of the desktop goes
+// Heed is the Weigh verdict for an event: whether the terminal bell rings, and whether a desktop notification goes out
 type Heed struct {
 	Bell, Notify bool
 }
 
-// The one rule of what deserves the user's attention: nothing for a reply the user stopped, nor while they type in the window it
-// happened in. The bell where its setting for the kind says so, for a reply that ended or failed only once it ran at least as long as the
-// bell asks. A notification where Notifications covers the kind, the terminal shows them, and the user is not looking at the terminal,
-// as far as it reports its focus, a terminal that reports none told every time since it can't be known
+// Weigh is the single rule for what deserves the user's attention. A reply that the user stopped gets nothing, and so does any event
+// while the user types in its window. The bell rings when its setting for the kind is on, and for a reply that ended or failed only after
+// the reply ran at least as long as the bell setting asks. A notification goes out when Notifications covers the kind, the terminal shows
+// notifications and the user is not looking at the terminal, as far as the terminal reports its focus. A terminal that does not report
+// focus gets every notification, because the focus is unknown there
 func Weigh(a Attention, notify string, ignores, blurred, reported bool) Heed {
 	if a.Stopped || a.Typing {
 		return Heed{}
 	}
 	long := a.Kind == WaitsOnYou || a.Took >= a.After
-	covered := notify == NotifyAll || notify == NotifyWaiting && a.Kind == WaitsOnYou
+	covered := notify == display.NotifyAll || notify == display.NotifyWaiting && a.Kind == WaitsOnYou
 	return Heed{Bell: a.Bell && long, Notify: covered && !ignores && (blurred || !reported)}
 }
 
-// Tells the user of what happened as Weigh says, through the kit's writer to the terminal: the bell, then the notification in the form
-// the terminal takes it, wrapped for tmux or screen where one stands between
+// Attend alerts the user to an event according to Weigh, through the kit writer to the terminal: the bell, then the notification in the
+// terminal's own format, wrapped for tmux or screen when one of them runs in between
 func (k *Kit) Attend(a Attention) tea.Cmd {
 	terminal := k.Notifier()
-	heed := Weigh(a, cmp.Or(k.notify, NotifyAll), terminal.Ignores(), k.WM.Blurred(), k.WM.FocusReported())
+	heed := Weigh(a, cmp.Or(k.notify, display.NotifyAll), terminal.Ignores(), k.WM.Blurred(), k.WM.FocusReported())
 	sequence := ""
 	if heed.Bell {
 		sequence = "\a"
@@ -87,10 +83,10 @@ func (k *Kit) Attend(a Attention) tea.Cmd {
 	return tea.Raw(sequence)
 }
 
-// Sets what sends a notification of the desktop, as Notifications says: off, waiting or all
+// Notifying sets the desktop notification mode from the Notifications setting: off, waiting or all
 func (k *Kit) Notifying(mode string) { k.notify = mode }
 
-// The terminal this window runs in as its notifications go, read off the environment of the process once
+// Notifier returns the notifier for the terminal that runs this window, read once from the process environment
 func (k *Kit) Notifier() tty.Notifier {
 	if k.notifying == nil {
 		terminal := tty.NotifierOf(os.Getenv)

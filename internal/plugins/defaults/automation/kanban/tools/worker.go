@@ -227,7 +227,7 @@ func (r registrant) complete(ctx context.Context, c *call) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	metadata, err := c.metadata(false)
+	metadata, err := c.metadata()
 	if err != nil {
 		return "", err
 	}
@@ -445,7 +445,7 @@ func (r registrant) review(ctx context.Context, c *call) (string, error) {
 	if summary == "" {
 		return "", refused("summary is required: describe what was implemented and how it was verified so the reviewer has context")
 	}
-	metadata, err := c.metadata(true)
+	metadata, err := c.metadata()
 	if err != nil {
 		return "", err
 	}

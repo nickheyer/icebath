@@ -6,12 +6,12 @@ import (
 	"database/sql"
 	"fmt"
 	"math"
-	"path/filepath"
 	"strconv"
 	"strings"
 
 	_ "modernc.org/sqlite"
 
+	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -34,11 +34,11 @@ func sqlite(ctx context.Context, data []byte, using Using) (string, error) {
 		return "", err
 	}
 	defer remove()
-	abs, err := filepath.Abs(file)
+	uri, err := sqlitex.URI(file, "mode=ro&immutable=1")
 	if err != nil {
 		return "", err
 	}
-	db, err := sql.Open("sqlite", "file://"+uriPath(abs)+"?mode=ro&immutable=1")
+	db, err := sql.Open("sqlite", uri)
 	if err != nil {
 		return "", err
 	}
@@ -54,24 +54,6 @@ func sqlite(ctx context.Context, data []byte, using Using) (string, error) {
 		return "", fail("SQLite read failed: %s", err.Error())
 	}
 	return out, nil
-}
-
-// Path of a file URI, everything but unreserved characters, slashes and a drive's colon percent encoded
-func uriPath(p string) string {
-	p = filepath.ToSlash(p)
-	if !strings.HasPrefix(p, "/") {
-		p = "/" + p
-	}
-	var b strings.Builder
-	for i := 0; i < len(p); i++ {
-		switch c := p[i]; {
-		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', strings.IndexByte("/_.-~:", c) >= 0:
-			b.WriteByte(c)
-		default:
-			fmt.Fprintf(&b, "%%%02X", c)
-		}
-	}
-	return b.String()
 }
 
 func quoteIdent(name string) string {

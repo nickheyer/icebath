@@ -14,20 +14,19 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/skills"
 	"github.com/nickheyer/icebath/v2/internal/slash"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 )
 
-// What /curator takes in a chat app
+// usage lists the /curator arguments in a chat app
 const usage = "[status|run|preview|stop|pause|resume|runs|undo <run>|changes [skill]|revert <change>|" +
 	"<pin|unpin|lock|unlock|adopt|archive|restore> <skill>|prune <days>|purge <days>|snapshots|backup [reason]|rollback [snapshot] [folder]]"
 
-// What /curator says when asked what it takes
+// guide is the /curator help text for a chat app
 const guide = "/curator maintains agent-written skills: it marks idle skills as stale, archives unused skills and optionally merges overlapping skills. With no arguments, it shows status.\n" +
 	"Use run to start cleanup or preview to see planned changes. stop, pause and resume control the curator. runs shows run history, undo <run> reverses a run, changes [skill] shows edits, and revert <change> reverses one edit.\n" +
 	"pin, unpin, lock, unlock, adopt, archive and restore each act on one skill. prune <days> archives skills unused for that many days; purge <days> deletes skills archived that long ago.\n" +
 	"snapshots lists backups taken before runs. backup [reason] creates a backup. rollback [snapshot] [folder] restores all skills or a selected skill folder, using the latest snapshot by default."
 
-// Runs and changes the lists of the command show, newest first
+// shown is the number of runs and changes that each list in the command shows, newest first
 const shown = 10
 
 type commands struct {
@@ -42,7 +41,7 @@ func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{{Name: "curator", Usage: usage, Help: "Tidy up the skills the agent wrote", Run: c.curate}}
 }
 
-// /curator in a chat app: how the curator stands, its runs, the changes to skills and the snapshots, and what changes them
+// curate answers /curator in a chat app: the curator state, its runs, the skill changes and the snapshots, and the commands that change them
 func (c commands) curate(ctx context.Context, call *slash.Call) (string, error) {
 	return slash.Answered(c.answer(ctx, call))
 }
@@ -137,7 +136,7 @@ func (c commands) answer(ctx context.Context, call *slash.Call) (string, error) 
 	return "", slash.Wrong("curator", usage, fmt.Sprintf("/curator has no %s. ", strs.Typed(verb))+guide)
 }
 
-// How the curator stands: on, paused or running, when it last ran, and what its last run did
+// status returns the curator state: on, paused or running, when it last ran, and what its last run did
 func (c commands) status(cfg *config.Config) (string, error) {
 	paused, running, last, runs, history := c.curator.State(cfg)
 	state := "It runs on its own while you are away."
@@ -149,7 +148,7 @@ func (c commands) status(cfg *config.Config) (string, error) {
 	}
 	lines := []string{"**Skill curator.** " + state}
 	if !last.IsZero() {
-		lines = append(lines, "Last ran "+render.Relative(last)+", "+strs.Count(runs, "run")+" in all.")
+		lines = append(lines, "Last ran "+strs.Relative(last)+", "+strs.Count(runs, "run")+" in all.")
 	} else {
 		lines = append(lines, "It never ran yet.")
 	}
@@ -157,7 +156,7 @@ func (c commands) status(cfg *config.Config) (string, error) {
 		lines = append(lines, "The latest: "+strs.Sentence(history[0].Summary()))
 	}
 	if snaps, err := c.curator.Snapshots(cfg); err == nil && len(snaps) > 0 {
-		lines = append(lines, strs.Count(len(snaps), "snapshot")+" of the skills kept, the newest "+render.Relative(snaps[0].Created)+".")
+		lines = append(lines, strs.Count(len(snaps), "snapshot")+" of the skills kept, the newest "+strs.Relative(snaps[0].Created)+".")
 	}
 	return strings.Join(append(lines, "", "/curator help says what it takes."), "\n"), nil
 }
@@ -209,7 +208,7 @@ func (c commands) preview(ctx context.Context, cfg *config.Config) (string, erro
 	return strings.Join(lines, "\n"), nil
 }
 
-// The runs of the curator, newest first, each with its id and what it did
+// runs lists the curator runs, newest first, each with its id and what it did
 func (c commands) runs(cfg *config.Config) string {
 	_, _, _, _, history := c.curator.State(cfg)
 	if len(history) == 0 {
@@ -224,7 +223,7 @@ func (c commands) runs(cfg *config.Config) string {
 		case run.Undone:
 			kind = "Restore"
 		}
-		lines = append(lines, fmt.Sprintf("- `%s` %s, %s: %s", run.ID, kind, render.Relative(run.Started), run.Summary()))
+		lines = append(lines, fmt.Sprintf("- `%s` %s, %s: %s", run.ID, kind, strs.Relative(run.Started), run.Summary()))
 	}
 	return strings.Join(append(lines, "", "/curator undo <run> reverts every change a run made."), "\n")
 }
@@ -242,7 +241,7 @@ func (c commands) changes(cfg *config.Config, skill string) (string, error) {
 	for _, entry := range entries {
 		when := entry.TS
 		if at, err := time.Parse(time.RFC3339Nano, entry.TS); err == nil {
-			when = render.Relative(at)
+			when = strs.Relative(at)
 		}
 		who := strs.Capital(entry.Actor)
 		if entry.Actor == skills.ActorUser {
@@ -269,7 +268,7 @@ func (c commands) act(ctx context.Context, cfg *config.Config, verb, name string
 	return c.curator.Restore(ctx, cfg, name)
 }
 
-// The snapshots of the skills, newest first, each with its id, what it was taken for and what it holds
+// snapshots lists the skill snapshots, newest first, each with its id, its reason, its skill count and its size
 func (c commands) snapshots(cfg *config.Config) (string, error) {
 	snaps, err := c.curator.Snapshots(cfg)
 	if err != nil {
@@ -280,14 +279,15 @@ func (c commands) snapshots(cfg *config.Config) (string, error) {
 	}
 	lines := []string{"**Skill snapshots, newest first:**"}
 	for _, snap := range snaps {
-		lines = append(lines, fmt.Sprintf("- `%s` %s: %s, %s in %s.", snap.ID, render.Relative(snap.Created), cmp.Or(snap.Reason, "Taken by hand"),
-			strs.Count(snap.SkillFiles, "skill"), render.Bytes(snap.Bytes)))
+		lines = append(lines, fmt.Sprintf("- `%s` %s: %s, %s in %s.", snap.ID, strs.Relative(snap.Created), cmp.Or(snap.Reason, "Taken by hand"),
+			strs.Count(snap.SkillFiles, "skill"), strs.Bytes(snap.Bytes)))
 	}
 	return strings.Join(append(lines, "", "/curator rollback <snapshot> [folder] restores every skill, or only the skill in that folder."),
 		"\n"), nil
 }
 
-// Puts the skills back as the snapshot named holds them, the newest when none is, or the one skill of the folder
+// rollback restores the skills from the given snapshot, or from the newest snapshot when none is given. With a folder, it restores only the
+// skill in that folder
 func (c commands) rollback(ctx context.Context, cfg *config.Config, given slash.Given) (string, error) {
 	if len(given.Words) > 2 {
 		return "", given.Wrong("Give the snapshot, and a skill's folder to restore only that skill.")

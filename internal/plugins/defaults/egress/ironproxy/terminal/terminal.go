@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -41,6 +42,18 @@ func (e *Egress) Docker(cfg *config.Config) string {
 }
 
 func (registrant) Backends() []terminal.Backend { return nil }
+
+// Variables of every provider key the proxy swaps on the wire and the other names each key goes by, sorted and each once: whether the
+// proxy is on or off, no command of the profile gets such a key as itself, and a sandbox the proxy covers gets the proxy's token under
+// the name instead
+func (registrant) Withholds(*config.Config) []string {
+	var names []string
+	for _, p := range slices.Concat(bearers, headered) {
+		names = append(append(names, p.env), p.aliases...)
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
+}
 
 // Stops the daemon of the deleted profile, whose folder goes with it
 func (r registrant) Delete(name string) error {

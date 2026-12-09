@@ -8,17 +8,18 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Row of the page of updates: the one that updates, or one thing an update changes under its heading
+// updateRow is a row on the updates page: the row that applies the update, or one change that the update makes, under its heading
 type updateRow struct {
 	update bool
 	group  string
 	cells  []string
 }
 
-// What an update of everything does, as a clause for each part, the programs whose newest version could not be found left out
+// changes returns one clause per part of a full update. It skips each program with a failed version lookup
 func changes(plan *packagesv1.UpdatesResponse) []string {
 	var moves, clauses []string
 	for _, newer := range plan.GetPrograms() {
@@ -41,7 +42,7 @@ func changes(plan *packagesv1.UpdatesResponse) []string {
 	return clauses
 }
 
-// Rows of the page of updates as the plan reads
+// updateRows builds the updates page rows from the plan
 func updateRows(plan *packagesv1.UpdatesResponse) []updateRow {
 	var rows []updateRow
 	if len(changes(plan)) > 0 {
@@ -73,8 +74,8 @@ func updateRows(plan *packagesv1.UpdatesResponse) []updateRow {
 	return rows
 }
 
-// Page of what an update of everything would change, looked up with a spinner as it opens and again once the update ends, with the row that
-// makes the change after asking
+// updatesPage opens the page with everything a full update would change. It looks the changes up with a spinner when the page opens and
+// again after the update ends, and has the row that applies the update after confirmation
 func (p *page) updatesPage() tea.Cmd {
 	var plan *packagesv1.UpdatesResponse
 	var rows []updateRow
@@ -90,7 +91,7 @@ func (p *page) updatesPage() tea.Cmd {
 				loaded, failure, plan = true, err, reply
 				view.Refresh()
 				if err != nil {
-					return p.hub.Fail(tui.Reason(err))
+					return p.hub.Fail(lang.Reason(err))
 				}
 				return nil
 			}

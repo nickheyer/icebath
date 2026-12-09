@@ -17,9 +17,9 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/rpcerr"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/term"
-	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
 type commands struct{}
@@ -55,13 +55,19 @@ func (u usage) exit(c *cli.Console) error {
 	return cli.Exit(1)
 }
 
-// Prints why a call failed on standard error, marked as a failure, and ends the command with status 1
+// Prints why a call failed on standard error, in the command's language and marked as a failure, and ends the command with status 1
 func refused(cmd *cobra.Command, err error) error {
-	fmt.Fprintln(cmd.ErrOrStderr(), "✗ "+tui.Reason(err))
+	fmt.Fprintln(cmd.ErrOrStderr(), "✗ "+strs.Sentence(safe(rpcerr.Reason(cmd.Context(), err))))
 	return cli.Exit(1)
 }
 
-// Commands of config, as an unknown one lists them
+// What the server said, as a terminal shows it safely: without escape sequences, without control characters but tabs and line breaks,
+// and without Unicode TAG characters, which a terminal shows as nothing and which a remote settings server can put in what it says
+func safe(text string) string {
+	return term.StripTags(term.SanitizeDisplay(text))
+}
+
+// Config commands, printed when an unknown command is given
 const usageText = `Available commands:
   icebath config                     Show every setting and where the files are
   icebath config edit                Open the settings file in your editor
@@ -72,8 +78,8 @@ const usageText = `Available commands:
   icebath config path                Print where the settings file is
   icebath config env-path            Print where the keys file is`
 
-// Whether a package manager keeps the settings, which it then says on standard error. The command ends without failing, as the install
-// is not broken
+// Whether a package manager keeps the settings, which it then says on standard error. The command ends without failing, because the
+// install is not broken
 func managed(cmd *cobra.Command, service configv1connect.ConfigServiceClient, profile string) (bool, error) {
 	files, err := service.Files(cmd.Context(), &configv1.FilesRequest{Profile: profile})
 	if err != nil {
@@ -90,7 +96,7 @@ func managed(cmd *cobra.Command, service configv1connect.ConfigServiceClient, pr
 
 func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	service := configv1connect.NewConfigServiceClient(conn)
-	// The commands name no profile: the server answers each on the profile of the window it comes from, the one -p picked
+	// The commands leave the profile empty, so the server answers each on the window's profile, which -p picks when given
 	const profile = ""
 	show := func(cmd *cobra.Command, _ []string) error { return showConfig(cmd, service, profile) }
 	root := &cobra.Command{
@@ -128,7 +134,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 				fmt.Fprintln(cmd.ErrOrStderr(), "✗ "+args[0]+" has no value.")
 				return cli.Exit(1)
 			}
-			if note := response.GetNote(); note != "" {
+			if note := safe(response.GetNote()); note != "" {
 				fmt.Fprintln(cmd.ErrOrStderr(), note)
 			}
 			if asJSON {
@@ -194,7 +200,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 				if err != nil {
 					return refused(cmd, err)
 				}
-				if warning := response.GetWarning(); warning != "" {
+				if warning := safe(response.GetWarning()); warning != "" {
 					fmt.Fprintln(cmd.OutOrStdout(), warning)
 				}
 				fmt.Fprintf(cmd.OutOrStdout(), "✓ Saved in %s.\n", response.GetDestination())
@@ -268,7 +274,7 @@ func checkConfig(cmd *cobra.Command, service configv1connect.ConfigServiceClient
 	heading("Saved settings")
 	if diagnostics := response.GetDiagnostics(); len(diagnostics) > 0 {
 		for _, line := range diagnostics {
-			c.Warning(line)
+			c.Warning(safe(line))
 		}
 	} else {
 		c.Success("No problems found.")
@@ -310,7 +316,7 @@ func checkConfig(cmd *cobra.Command, service configv1connect.ConfigServiceClient
 	return nil
 }
 
-// Variable with what it is for after its name, when the server says
+// Name of the variable, then its purpose when the server knows it
 func named(variable *configv1.Variable) string {
 	if about := variable.GetAbout(); about != "" {
 		return variable.GetName() + ", " + about
@@ -318,7 +324,7 @@ func named(variable *configv1.Variable) string {
 	return variable.GetName()
 }
 
-// Runs the editor on the file at the terminal. An editor that ends with a status of its own is not a failure of the command
+// Runs the editor on the file at the terminal. An editor that exits with a failing status does not fail the command
 func runEditor(ctx context.Context, editor, path string) error {
 	run := term.EditorCommand(ctx, editor, path)
 	run.Stdin, run.Stdout, run.Stderr = os.Stdin, os.Stdout, os.Stderr
@@ -330,8 +336,8 @@ func runEditor(ctx context.Context, editor, path string) error {
 	return nil
 }
 
-// Opens the profile's config.yaml, or the shared one, in an editor: in place when it is on this machine, otherwise a copy whose edit is
-// saved back through the server. The settings are read again after
+// Opens the profile's config.yaml, or the shared one, in an editor: in place when it is on this machine, otherwise a copy that is saved
+// back through the server once edited. The settings are read again after
 func editConfig(cmd *cobra.Command, service configv1connect.ConfigServiceClient, profile string, shared bool) error {
 	ctx := cmd.Context()
 	files, err := service.Files(ctx, &configv1.FilesRequest{Profile: profile})
@@ -409,7 +415,7 @@ func editConfig(cmd *cobra.Command, service configv1connect.ConfigServiceClient,
 	if err != nil {
 		return refused(cmd, err)
 	}
-	if problem := written.GetProblem(); problem != "" {
+	if problem := safe(written.GetProblem()); problem != "" {
 		c := cli.NewConsole(cmd)
 		c.Warning(fmt.Sprintf("%s has a formatting error: %s. Until it is fixed, icebath uses the last settings that worked. Run `icebath config "+
 			"check` once you have fixed it.", target, problem))

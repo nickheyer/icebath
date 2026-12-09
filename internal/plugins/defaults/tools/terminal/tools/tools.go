@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/approvals"
+	"github.com/nickheyer/icebath/v2/internal/approvals/detect"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	"github.com/nickheyer/icebath/v2/internal/skills"
@@ -56,7 +57,7 @@ func (r *registrant) Tools() []tools.Def {
 			Group:          group,
 			Icon:           tools.IconShell,
 			Subject:        "command",
-			Risks:          approvals.Kinds(),
+			Risks:          detect.Kinds(),
 			Schema:         r.terminalSchema(r.config),
 			Dynamic:        r.sessionSchema,
 			Handler:        r.terminal,
@@ -69,6 +70,9 @@ func (r *registrant) Tools() []tools.Def {
 			Search:   tools.Listed,
 			// The door to running what the agent writes: tools that run code are offered only beside it
 			Runs: tools.RunsCommands,
+			// A command's output is long text: a cut keeps the result's JSON object with the output cut short and the exit code and status
+			Preview: tools.Preview{Long: true, Bodies: []string{"output", "stdout", "stderr"},
+				Scalars: []string{"exit_code", "success", "ok", "status", "duration_s", "duration_seconds"}},
 		},
 		{
 			Name:    Process,

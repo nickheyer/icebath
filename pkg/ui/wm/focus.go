@@ -1,7 +1,8 @@
 package wm
 
-// Whether the terminal said it lost the focus of the desktop, the user looking at another window
+// Blurred reports whether the terminal reported that it lost the desktop focus because the user is looking at another window.
 func (m *Model) Blurred() bool { return m.blurred }
 
-// Whether the terminal has said anything of its focus yet, which a terminal that reports focus does as it gains or loses it
+// FocusReported reports whether the terminal has sent any focus event. A terminal that reports focus sends an event when it gains or loses
+// the focus.
 func (m *Model) FocusReported() bool { return m.focusSeen }

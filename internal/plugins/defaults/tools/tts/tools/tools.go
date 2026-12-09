@@ -47,6 +47,8 @@ func (r *registrant) Tools() []tools.Def {
 		Effect:    tools.Mutates,
 		Unfocused: true,
 		Search:    tools.Listed,
+		// The results draw a card of the audio made and hold the MEDIA: tag the chat apps deliver it by, so they are never cut
+		Preview: tools.Preview{Whole: true},
 	}}
 }
 

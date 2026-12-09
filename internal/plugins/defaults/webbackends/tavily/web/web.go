@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/mcp"
 	tavilyconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/tavily/config"
 	"github.com/nickheyer/icebath/v2/internal/web"
 )
@@ -67,7 +68,8 @@ func auth(cfg *config.Config, action string) (string, string) {
 }
 
 // post posts to Tavily and reads the JSON answer into v. Tavily's message with a failing status is the failure, which the model
-// receives directly. The error is any other problem.
+// receives directly, so it goes on one line, cut to 300 characters and with every credential and hidden character masked (mcp.BodyHead).
+// The error is any other problem.
 func post(ctx context.Context, cfg *config.Config, endpoint, key string, payload, v any) (string, error) {
 	header := map[string]string{"X-Client-Name": clientName}
 	if key != "" {
@@ -82,7 +84,7 @@ func post(ctx context.Context, cfg *config.Config, endpoint, key string, payload
 		return "", err
 	}
 	if response.Status >= 400 {
-		return response.Detail(), nil
+		return mcp.BodyHead(response.Detail()), nil
 	}
 	return "", response.Decode(v)
 }
@@ -150,8 +152,9 @@ func extract(ctx context.Context, cfg *config.Config, urls []string, _ string) (
 	for _, row := range answer.Results {
 		pages = append(pages, web.Document(row.URL.String(), row.Title.String(), cmp.Or(row.RawContent, row.Content).String()))
 	}
+	// Tavily's reason for a page reaches the model in the form a failed answer does
 	for _, row := range answer.FailedResults {
-		pages = append(pages, web.Unread(row.URL.String(), cmp.Or(row.Error.String(), "extraction failed")))
+		pages = append(pages, web.Unread(row.URL.String(), cmp.Or(mcp.BodyHead(row.Error.String()), "extraction failed")))
 	}
 	for _, url := range answer.FailedURLs {
 		pages = append(pages, web.Unread(url.String(), "extraction failed"))

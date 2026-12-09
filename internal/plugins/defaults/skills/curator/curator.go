@@ -1,10 +1,9 @@
-// The skill curator: it tends the skills the agent wrote, marking idle ones stale, archiving those nobody used and, when the profile lets
-// a model, merging those that overlap. Every run is kept with what it did and can be put back
+// The skill curator tends the skills the agent wrote. It marks idle skills stale, archives skills nobody used and, when the profile allows
+// a model, merges skills that overlap. Every run is recorded with its changes and can be undone
 package curator
 
 import (
 	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/curator/app"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/curator/cli"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/curator/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/curator/doctor"
@@ -24,7 +23,6 @@ func Register(registries *plugins.Registries) {
 	doctor.Register(registries.Doctor, registries.Skills)
 	slash.Register(registries.Slash, curator)
 	cli.Register(registries.CLI)
-	app.Register(registries.App)
 	registerBackup(registries.Backup)
 	registerPause(registries.Pause)
 }

@@ -182,10 +182,13 @@ func enhancerList(cfg *config.Config, kind generation.Kind) generation.Listing {
 }
 
 // models returns the document's POST operations filed under any of the tags, each a model with the request schema, the facts and the
-// price the document states.
+// price the document states. A path that endpoint refuses is left out, so no picker lists it and no setting falls back to it.
 func (d *document) models(kind generation.Kind, tags []string) []generation.Model {
 	var out []generation.Model
 	for _, path := range d.order {
+		if _, ok := endpoint(kreaconfig.BaseURL, path); !ok {
+			continue
+		}
 		operation := generation.Object(generation.Object(d.paths[path])["post"])
 		if operation == nil || !slices.ContainsFunc(texts(operation["tags"]), func(tag string) bool { return slices.Contains(tags, tag) }) {
 			continue

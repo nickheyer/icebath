@@ -18,6 +18,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -39,32 +40,69 @@ type scope struct {
 	stamp   string
 	settled bool
 	marked  string
-	// Values the stores supplied as the last fetch or sync left them, read without waiting on a fetch under way
+	// Values the stores supplied as the last fetch or sync left them, which tell whether the next one changed them
 	held atomic.Pointer[map[string]string]
+	// Set when the stores are to be fetched again on the next read, the report of before kept until then, so what a store that fails in
+	// that fetch set stays
+	stale atomic.Bool
 }
 
-// Keeps the values the stores supplied for reading without the lock, and tells the settings, before anything reads them, when they are
-// other values than before. Called under the lock of the scope
-func (s *scope) keep(c *config.Config) {
+// Keeps the values the stores supplied, has every scrub mask them as the profile's secret source values, and tells the settings, before
+// anything reads them, when they are other values than before. What is masked is each value as a program of the profile gets it: a
+// credential without the characters outside ASCII that clean takes out, and for a variable a store supplied that env, the variables the
+// profile has without its stores, held already, the value env holds. Called under the lock of the scope
+func (s *scope) keep(c *config.Config, env map[string]string) {
 	values := maps.Clone(s.report.Values)
 	was := s.held.Swap(&values)
+	masked := map[string]string{}
+	for _, source := range s.report.Sources {
+		for _, name := range source.Existing {
+			if value := env[name]; value != "" {
+				masked[name] = readable(name, value)
+			}
+		}
+	}
+	for name, value := range values {
+		masked[name] = readable(name, value)
+	}
+	// Published before the settings are told, so the logs and every scrub mask the values before anything reads them
+	redact.Publish(c.Profile(), redact.SourcesOrigin, masked, redact.Least)
 	if was == nil && len(values) > 0 || was != nil && !maps.Equal(*was, values) {
 		c.Freshened(c.Profile())
 	}
 }
 
-// Values the stores supplied the profile in this process as they stand, fetching nothing and waiting on no fetch: what masks them in a log
-func (h *Secrets) Supplied(c *config.Config) map[string]string {
-	h.mu.Lock()
-	s := h.scopes[c.Profile()]
-	h.mu.Unlock()
-	if s == nil {
-		return nil
+// The value of the variable as a program of the profile gets it: a credential without the characters outside ASCII, which clean takes out
+func readable(name, value string) string {
+	if !config.Credential(name) {
+		return value
 	}
-	if held := s.held.Load(); held != nil {
-		return maps.Clone(*held)
+	return strings.Map(func(r rune) rune {
+		if r > unicode.MaxASCII {
+			return -1
+		}
+		return r
+	}, value)
+}
+
+// The report of a fetch with what each store that failed in it set the time before kept, as an outage of a store is no revocation of what
+// it set. A variable a store set in this fetch keeps that store's value, and a store no longer enabled, which is in no report of the fetch,
+// keeps nothing of before
+func carried(before, now Report) Report {
+	failed := map[string]bool{}
+	for _, source := range now.Sources {
+		if !source.Result.OK() {
+			failed[source.Name] = true
+		}
 	}
-	return nil
+	for name, applied := range before.Applied {
+		if _, set := now.Applied[name]; set || !failed[applied.Source] {
+			continue
+		}
+		now.Values[name] = before.Values[name]
+		now.Applied[name] = applied
+	}
+	return now
 }
 
 // File in the profile's folder that every process rewrites as it fetches the profile's stores again or a sync sets their values, so the
@@ -126,9 +164,10 @@ func (h *Secrets) scoped(c *config.Config) (Report, map[string]string) {
 	h.mu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	// Another process fetched the stores again or a sync set their values since: this one fetches them again too
+	// Another process fetched the stores again or a sync set their values since, or this one was asked to: this one fetches them again
+	stale := s.stale.Swap(false)
 	path := stampPath(c)
-	if stamp, _ := fsx.Settled(path); s.ready && (stamp != s.stamp || !s.settled && markOf(path) != s.marked) {
+	if stamp, _ := fsx.Settled(path); s.ready && (stale || stamp != s.stamp || !s.settled && markOf(path) != s.marked) {
 		s.ready = false
 	}
 	if !s.ready {
@@ -136,9 +175,10 @@ func (h *Secrets) scoped(c *config.Config) (Report, map[string]string) {
 		s.stamp, s.settled = fsx.Settled(path)
 		s.marked = markOf(path)
 		s.fills = gaps(plain)
-		s.report = h.apply(context.Background(), plain, h.unscoped(plain, s.fills), false)
+		env := h.unscoped(plain, s.fills)
+		s.report = carried(s.report, h.apply(context.Background(), plain, env, false))
 		s.ready = true
-		s.keep(c)
+		s.keep(c, env)
 		h.say(plain, s.report)
 	}
 	return s.report, s.fills
@@ -248,11 +288,12 @@ func (h *Secrets) Serve(teller Teller) {
 	}
 }
 
-// Forgets what the stores supplied the deleted profile and what it was told
+// Forgets what the stores supplied the deleted profile, so no scrub masks those values for it any more, and what it was told
 func (h *Secrets) Delete(profile string) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	delete(h.scopes, profile)
+	redact.Publish(profile, redact.SourcesOrigin, map[string]string{}, redact.Least)
 	delete(h.told, profile)
 	maps.DeleteFunc(h.warned, func(key string, _ bool) bool { return strings.HasPrefix(key, profile+"/") })
 	return nil
@@ -284,12 +325,13 @@ func (h *Secrets) Export(c *config.Config, source string, values map[string]stri
 	}
 	// The other processes fetch the stores again, which now hold what the sync set
 	stamp := mark(c)
+	env := h.unscoped(c.Plain(), gaps)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	s := &scope{ready: true, report: pinned, fills: gaps, stamp: stamp, marked: markOf(stampPath(c))}
 	h.scopes[c.Profile()] = s
 	// Told while no reader can reach the scope yet, so the logs mask the values before anything reads them
-	s.keep(c)
+	s.keep(c, env)
 }
 
 // Credential with the characters outside ASCII taken out, which a header can't carry, the user on the profile told once for each

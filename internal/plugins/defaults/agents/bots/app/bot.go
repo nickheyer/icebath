@@ -12,20 +12,22 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Messages of a bot its page reads
+// How many messages a bot page reads
 const pageMessages = 100
 
-// The page of one bot over the roster: what it is, its Bot Session with its newest message and how its messages stand above, its messages
-// to it and from it below, each with its reply or why it got none, read again every second while the page is the view on top
+// A bot page over the roster: the title shows the bot name, the frame trailer shows the bot status, and the rows list messages to and from
+// the bot. The detail pane shows the selected message with its reply or its error. The page is read again every second while it is the
+// view on top
 type page struct {
 	d    *desk
 	hub  *cards.Hub
 	list *cards.List
-	// The bot as it was named, its handle once read
+	// Bot reference given when the page opened. Reads switch to the bot handle once the bot loads
 	named    string
 	bot      *botsv1.Bot
 	messages []*botsv1.Message
@@ -37,12 +39,12 @@ type page struct {
 	rows     [][]string
 }
 
-// Opens the page of the bot the words name over the hub
+// Opens a page over the hub for the named bot
 func (d *desk) page(hub *cards.Hub, named string) tea.Cmd {
 	p := &page{d: d, hub: hub, named: named}
 	t := d.kit.Env.Theme
 	p.list = cards.NewList(d.kit.Env, cards.ListSpec{
-		Title:   "@" + strings.TrimPrefix(named, "@"),
+		Title:   "@" + plain(strings.TrimPrefix(named, "@")),
 		Glyph:   t.Glyphs.Agent,
 		Key:     Screen + ":bot",
 		Context: cards.HubContext,
@@ -94,7 +96,7 @@ func (d *desk) page(hub *cards.Hub, named string) tea.Cmd {
 	return tea.Batch(hub.Push(p.list), p.load(), p.watch())
 }
 
-// Message of row i, nil for no row
+// Returns the message on row i, or nil when i is out of range
 func (p *page) message(i int) *botsv1.Message {
 	if i < 0 || i >= len(p.messages) {
 		return nil
@@ -102,7 +104,7 @@ func (p *page) message(i int) *botsv1.Message {
 	return p.messages[i]
 }
 
-// Action on the bot of the page, said to wait while it is still being read
+// Wraps an action on the page's bot. While the bot is still loading, the action fails with a message to wait
 func (p *page) with(do func(bot *botsv1.Bot) tea.Cmd) func(*cards.List, int) tea.Cmd {
 	return func(*cards.List, int) tea.Cmd {
 		if p.bot == nil {
@@ -112,36 +114,38 @@ func (p *page) with(do func(bot *botsv1.Bot) tea.Cmd) func(*cards.List, int) tea
 	}
 }
 
-// detail returns the lines under the messages about one: its sender, recipient and time, its text, and its reply or failure.
+// Detail pane lines for one message: a heading with the sender, recipient, status, age and ID, then the text, then the reply or error
 func (p *page) detail(message *botsv1.Message) []string {
 	if message == nil {
 		return nil
 	}
 	t := p.d.kit.Env.Theme
-	lines := []string{render.Heading(message.GetFrom()+" → @"+message.GetTo(), t) + render.Dim(" · "+standing(message)+", sent "+
-		ago(message.GetCreated())+" ago, "+message.GetId(), t)}
-	lines = append(lines, strings.Split(render.Untab(strings.TrimSpace(message.GetText())), "\n")...)
+	lines := []string{render.Heading(plain(message.GetFrom())+" → @"+plain(message.GetTo()), t) + render.Dim(" · "+standing(message)+
+		", sent "+ago(message.GetCreated())+" ago, "+plain(message.GetId()), t)}
+	lines = append(lines, strings.Split(render.Untab(strings.TrimSpace(drawable(message.GetText()))), "\n")...)
+	reply, failure := strings.TrimSpace(drawable(message.GetReply())), plain(message.GetError())
 	switch {
-	case message.GetReply() != "":
-		return render.Blocks(lines, render.Section("Reply", strings.Split(render.Untab(strings.TrimSpace(message.GetReply())), "\n"), t))
-	case message.GetError() != "":
-		return render.Blocks(lines, []string{render.Bad(message.GetError(), t)})
+	case reply != "":
+		return render.Blocks(lines, render.Section("Reply", strings.Split(render.Untab(reply), "\n"), t))
+	case failure != "":
+		return render.Blocks(lines, []string{render.Bad(failure, t)})
 	}
 	return lines
 }
 
-// Cells of every message: the mark of how it stands, how long ago it was sent, who sent it, how it stands and what it said
+// Row cells for every message: status mark, age, sender and recipient, status in words and the text on one line
 func (p *page) made() [][]string {
 	t := p.d.kit.Env.Theme
 	rows := make([][]string, len(p.messages))
 	for i, message := range p.messages {
-		rows[i] = []string{messageMark(message, t), render.Dim(ago(message.GetCreated()), t), message.GetFrom() + " → @" + message.GetTo(),
-			render.Dim(standing(message), t), strs.Line(message.GetText())}
+		rows[i] = []string{messageMark(message, t), render.Dim(ago(message.GetCreated()), t), plain(message.GetFrom()) + " → @" +
+			plain(message.GetTo()), render.Dim(standing(message), t), plain(message.GetText())}
 	}
 	return rows
 }
 
-// Reads the bot and its messages again, the cursor kept on the message it was on. A read that answers after a read asked later is dropped
+// Reads the bot and its messages again and keeps the cursor on the same message. The answer to a read older than the newest answer already
+// shown is dropped
 func (p *page) load() tea.Cmd {
 	p.asked++
 	at, before := p.asked, p.messages
@@ -168,12 +172,12 @@ func (p *page) load() tea.Cmd {
 				// The first read's failure and the first failure after a good read raise the reason as a toast, so the watch's reads do not
 				// repeat it
 				if first || was == nil {
-					return p.hub.Fail(tui.Reason(err))
+					return p.hub.Fail(lang.Reason(err))
 				}
 				return nil
 			}
 			p.bot = read.GetBot()
-			p.list.Retitle(p.bot.GetName() + " @" + p.bot.GetHandle())
+			p.list.Retitle(plain(p.bot.GetName()) + " @" + plain(p.bot.GetHandle()))
 			if !same || first {
 				held := p.message(p.list.Index()).GetId()
 				p.messages = read.GetMessages()

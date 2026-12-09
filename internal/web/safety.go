@@ -25,10 +25,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Cloud metadata host names, refused whatever the settings say
+// metadataHosts lists cloud metadata host names. They are refused even when the settings allow private addresses
 var metadataHosts = []string{"metadata.google.internal", "metadata.goog"}
 
-// Cloud metadata addresses, refused whatever the settings say, wrapped in IPv6 or not
+// metadataAddresses lists the cloud metadata addresses: each IPv4 address, the same address mapped into IPv6, and one IPv6 address. They
+// are refused even when the settings allow private addresses
 var metadataAddresses = func() []netip.Addr {
 	var addresses []netip.Addr
 	for _, ip := range []string{"169.254.169.254", "169.254.170.2", "169.254.169.253", "100.100.100.200"} {
@@ -48,7 +49,7 @@ const maxConnectIPs = 8
 var (
 	translated = netip.MustParsePrefix("::ffff:0:0:0/96")
 	nat64      = netip.MustParsePrefix("64:ff9b::/96")
-	// IPv6 protocol assignments, refused whole, the globally reachable assignments inside it included
+	// The IPv6 block for protocol assignments, refused in full together with the globally reachable assignments inside it
 	protocolAssignments = netip.MustParsePrefix("2001::/23")
 )
 
@@ -75,7 +76,8 @@ func within(ip netip.Addr, blocks []netip.Prefix) bool {
 	return slices.ContainsFunc(blocks, func(block netip.Prefix) bool { return block.Contains(ip) })
 }
 
-// IPv4 address an IPv6 wrapper reaches: mapped, or in the IPv4-translated or NAT64 well-known prefix whose low 32 bits a translator dials
+// reached returns the IPv4 address that an IPv6 wrapper reaches: an IPv4-mapped address, or an address in the IPv4-translated or NAT64
+// well-known prefix, where a translator dials the low 32 bits
 func reached(ip netip.Addr) netip.Addr {
 	ip = ip.Unmap().WithZone("")
 	if ip.Is6() && (translated.Contains(ip) || nat64.Contains(ip)) {
@@ -85,7 +87,8 @@ func reached(ip netip.Addr) netip.Addr {
 	return ip
 }
 
-// Whether the address is in a block that is not globally reachable, for a service that sends no key to a server of this machine or network
+// Private reports whether the address is in a block that is not globally reachable, such as this machine and its local network. A
+// service that must never send its key to a local server checks it
 func Private(ip netip.Addr) bool { return private(ip) }
 
 // Whether the address is in a block that is not globally reachable: private, loopback, link local, this network, documentation,
@@ -133,7 +136,8 @@ func shared(ip netip.Addr) bool {
 	return a[0] == 100 && a[1]&0xc0 == 64
 }
 
-// Whether the address is a cloud metadata address or link local, refused whatever the settings say
+// metadata reports whether the address is a cloud metadata address or a link-local address. Both are refused even when the settings
+// allow private addresses
 func metadata(ip netip.Addr) bool {
 	ip = reached(ip)
 	return slices.Contains(metadataAddresses, ip) || within(ip, linkLocal)
@@ -168,7 +172,7 @@ func fakeRanges(cfg *config.Config) []netip.Prefix {
 	return ranges
 }
 
-// Why a resolved address may not be dialed, empty when it may
+// refusal returns the reason that a resolved address may not be dialed, or an empty string when the address is allowed
 func refusal(cfg *config.Config, ip netip.Addr, allowPrivate bool) string {
 	if metadata(ip) {
 		return "cloud metadata address"
@@ -184,7 +188,7 @@ func trusted(hostname, scheme string) bool {
 	return scheme == "https" && slices.Contains(trustedPrivate, hostname)
 }
 
-// Every address of the host name
+// lookup resolves the host name to all its addresses
 func lookup(ctx context.Context, hostname string) ([]netip.Addr, error) {
 	addresses, err := net.DefaultResolver.LookupIPAddr(ctx, hostname)
 	if err != nil {
@@ -203,14 +207,16 @@ func httpScheme(scheme string) bool {
 	return scheme == "http" || scheme == "https"
 }
 
-// Components of a URL cut at its delimiters the way RFC 3986 appendix B reads any text, nothing decoded and the scheme lower cased
+// parts has the scheme, authority, path, query and fragment that RFC 3986 appendix B cuts from any text. The parts stay undecoded, and
+// the scheme is in lower case
 type parts struct {
 	scheme, authority, path, query, fragment string
 }
 
 var errHost = errors.New("invalid host")
 
-// Cuts a URL after dropping leading controls and spaces and every tab, CR and LF. The error of an authority whose host cannot be read
+// split cuts a URL into parts after it drops the leading controls and spaces and every tab, CR and LF. It returns an error when the
+// authority has a host that cannot be read
 func split(ref string) (parts, error) {
 	ref = strings.Map(func(r rune) rune {
 		if r == '\t' || r == '\r' || r == '\n' {
@@ -276,7 +282,8 @@ func normalized(authority string) error {
 	return nil
 }
 
-// Host and port text of an authority, user info dropped and the brackets of an IP literal removed
+// hostPort returns the host text and the port text in an authority. It drops the user info and removes the brackets around an IP
+// literal
 func hostPort(authority string) (string, string, error) {
 	info := authority[strings.LastIndexByte(authority, '@')+1:]
 	if !strings.HasPrefix(info, "[") {
@@ -323,7 +330,7 @@ func (p parts) hostname() string {
 	return strings.ToLower(host)
 }
 
-// Whether the authority names a port that is no decimal number up to 65535
+// badPort reports whether the authority has port text that is not a decimal number up to 65535
 func (p parts) badPort() bool {
 	_, port, err := hostPort(p.authority)
 	if err != nil {
@@ -349,7 +356,7 @@ const edges = " \t\n\r\x0b\x0c"
 // Dots IDNA maps to a period, for a name IDNA cannot encode
 var dots = strings.NewReplacer("。", ".", "．", ".", "｡", ".")
 
-// Host a client dials for the URL, in ASCII and lower case without trailing dots
+// hostOf returns the host that a client dials for the URL, in ASCII and lower case without trailing dots
 func hostOf(raw string) (string, error) {
 	p, err := split(strings.Trim(raw, edges))
 	if err != nil {
@@ -370,8 +377,8 @@ func bare(host string) string {
 	return strings.TrimRight(strings.ToLower(strings.TrimSpace(host)), ".")
 }
 
-// Why another client could read a different host or port from an http URL, empty when none could. The floor checks only what moves the
-// host
+// ambiguity returns the reason that another client could read a different host or port from an http URL, or an empty string when no
+// other reading exists. With floor set, it checks only what moves the host
 func ambiguity(raw string, floor bool) (string, error) {
 	raw = strings.Trim(raw, edges)
 	p, err := split(raw)
@@ -401,7 +408,7 @@ func ambiguity(raw string, floor bool) (string, error) {
 	return "", nil
 }
 
-// IP address a host name spells, false for a name
+// literal returns the IP address that a host name spells, and false when the host is a name
 func literal(hostname string) (netip.Addr, bool) {
 	ip, err := netip.ParseAddr(strings.TrimSuffix(strings.TrimPrefix(hostname, "["), "]"))
 	if err != nil {
@@ -417,7 +424,8 @@ func SafeURL(cfg *config.Config, raw string) bool {
 	return SafeFor(cfg, raw, cfg.GetBool(webconfig.PrivateURLs))
 }
 
-// SafeURL with private and internal addresses allowed by the caller's own switch, such as the one of the browser
+// SafeFor checks the URL the way SafeURL does, with private and internal addresses allowed by the caller's own switch, such as the
+// browser switch
 func SafeFor(cfg *config.Config, raw string, private bool) bool {
 	p, err := split(raw)
 	if err != nil || !httpScheme(p.scheme) {
@@ -446,17 +454,17 @@ func SafeFor(cfg *config.Config, raw string, private bool) bool {
 	return !slices.ContainsFunc(addresses, func(ip netip.Addr) bool { return refusal(cfg, ip, allow) != "" })
 }
 
-// Why a URL whose host is private or internal is not read
+// BlockedPrivate is the refusal for a URL with a private or internal host
 const BlockedPrivate = "Blocked: URL targets a private or internal network address"
 
-// Refusal of a connection to a private or internal address
+// BlockedError refuses a connection to a private or internal address
 type BlockedError struct {
 	Message string
 }
 
 func (e *BlockedError) Error() string { return e.Message }
 
-// Addresses of the host checked when a connection is made, so a name that resolves differently after SafeURL is still refused
+// connectIPs checks the host addresses when a connection is made, so a name that resolves differently after SafeURL is still refused
 func connectIPs(ctx context.Context, cfg *config.Config, host, scheme string) ([]string, error) {
 	hostname := bare(host)
 	switch {
@@ -491,9 +499,10 @@ func connectIPs(ctx context.Context, cfg *config.Config, host, scheme string) ([
 	return safe, nil
 }
 
-// HTTP client that checks every address it connects to against the same rules as SafeURL, dialing a checked address with the host name
-// kept for TLS, and every redirect target before following it. A proxy the profile's environment sets is dialed as it is, and the
-// authorities it trusts are those of its environment
+// Client returns an HTTP client that checks every address it connects to against the SafeURL rules, and dials a checked address with
+// the host name kept for TLS. With follow set, the client follows redirects under Redirected, which stops after 10 redirects and keeps
+// the first request's credentials and body on its origin, and it refuses each redirect target that SafeURL refuses. The client dials a
+// proxy that the profile environment sets without a check, and it trusts the authorities that the profile environment gives
 func Client(cfg *config.Config, timeout time.Duration, follow bool) *http.Client {
 	dial := httpx.Dialing(&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second})
 	var mu sync.Mutex
@@ -506,7 +515,7 @@ func Client(cfg *config.Config, timeout time.Duration, follow bool) *http.Client
 				return nil, nil
 			}
 			mu.Lock()
-			proxies[strings.ToLower(via.Host)] = true
+			proxies[proxyAddress(via)] = true
 			mu.Unlock()
 			return via, nil
 		},
@@ -534,7 +543,7 @@ func Client(cfg *config.Config, timeout time.Duration, follow bool) *http.Client
 		if err != nil {
 			return nil, err
 		}
-		// The checked addresses are dialed as they are, so where the process prefers IPv4 those of IPv4 alone are, while there are any
+		// The checked addresses are dialed directly. While the process prefers IPv4, only the IPv4 addresses are dialed when any exist
 		if httpx.IPv4() {
 			four := slices.DeleteFunc(slices.Clone(ips), func(ip string) bool { return strings.Contains(ip, ":") })
 			if len(four) > 0 {
@@ -552,20 +561,68 @@ func Client(cfg *config.Config, timeout time.Duration, follow bool) *http.Client
 		return nil, last
 	}
 	return &http.Client{Transport: transport, Timeout: timeout, CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		switch {
-		case !follow:
+		if !follow {
 			return http.ErrUseLastResponse
-		case len(via) >= 10:
-			return errors.New("stopped after 10 redirects")
-		case !SafeURL(cfg, req.URL.String()):
-			return &BlockedError{"Blocked redirect to private/internal address: " + req.URL.String()}
+		}
+		// SafeURL reads the target the server sent, before Redirected drops the user info and the credentials in it. Redirected runs
+		// first, so a hop past the redirect limit or a body bound for another origin stops with no address lookup
+		target := req.URL.String()
+		if err := Redirected(req, via); err != nil {
+			return err
+		}
+		if !SafeURL(cfg, target) {
+			return &BlockedError{"Blocked redirect to private/internal address: " + shownURL(req.URL)}
 		}
 		return nil
 	}}
 }
 
-// URL as a request sends it: the host in IDNA ASCII and text outside ASCII in the path, query and fragment percent encoded. Anything but an
-// http URL comes back trimmed and otherwise as it was
+// proxyAddress returns the address that the transport dials for the proxy, in lower case and formed the way Go's transport forms it: the
+// host in IDNA ASCII when it holds letters outside ASCII, joined with the port, or with the default port of the proxy scheme when the
+// proxy address names none, such as a proxy written as http://proxy.example
+func proxyAddress(via *url.URL) string {
+	host, port := via.Hostname(), via.Port()
+	if port == "" {
+		switch via.Scheme {
+		case "http":
+			port = "80"
+		case "https":
+			port = "443"
+		case "socks5", "socks5h":
+			port = "1080"
+		}
+	}
+	if strings.IndexFunc(host, func(r rune) bool { return r >= utf8.RuneSelf }) >= 0 {
+		if ascii, err := idna.Lookup.ToASCII(host); err == nil {
+			host = ascii
+		}
+	}
+	return strings.ToLower(net.JoinHostPort(host, port))
+}
+
+// errBodyElsewhere stops a redirect that would send the request body again to an address with another origin
+var errBodyElsewhere = errors.New("The address redirected the request to another origin, so icebath did not send the request body again.")
+
+// Redirected is the redirect rule for the web clients, and their CheckRedirect calls it. It applies httpx.Redirect, and a hop off the
+// first address's origin that would send the request body again returns errBodyElsewhere, so the web tools get an error in place of the
+// redirect answer
+func Redirected(next *http.Request, via []*http.Request) error {
+	if err := httpx.Redirect(next, via); !errors.Is(err, http.ErrUseLastResponse) {
+		return err
+	}
+	return errBodyElsewhere
+}
+
+// shownURL returns the address without its user info, query and fragment, so a refusal that shows the address never shows a credential
+// in it
+func shownURL(u *url.URL) string {
+	shown := *u
+	shown.User, shown.RawQuery, shown.ForceQuery, shown.Fragment, shown.RawFragment = nil, "", false, "", ""
+	return shown.String()
+}
+
+// NormalizeURL returns the URL in the form a request sends: the host in IDNA ASCII, and the text outside ASCII in the path, query and
+// fragment percent encoded. A URL with a scheme other than http or https comes back trimmed and otherwise unchanged
 func NormalizeURL(raw string) string {
 	raw = schemeSpace.ReplaceAllString(strings.TrimSpace(raw), "$1")
 	if raw == "" {
@@ -599,7 +656,7 @@ var schemeSpace = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9+.\-]*://)\s+`)
 
 var schemeChars = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.\-]*$`)
 
-// Scheme, authority, path, query and fragment of a URL, the scheme as written
+// cut splits a URL into its scheme, authority, path, query and fragment, and keeps the scheme in its written case
 func cut(raw string) (scheme, netloc, path, query, fragment string) {
 	rest := raw
 	if i := strings.Index(rest, ":"); i > 0 && schemeChars.MatchString(rest[:i]) {
@@ -617,7 +674,7 @@ func cut(raw string) (scheme, netloc, path, query, fragment string) {
 	return scheme, netloc, path, query, fragment
 }
 
-// Host of an authority, lower cased, user info and port dropped and an IPv6 literal unbracketed
+// netlocHost returns the host in an authority in lower case, without the user info, the port and the brackets around an IPv6 literal
 func netlocHost(netloc string) string {
 	host := netloc[strings.LastIndex(netloc, "@")+1:]
 	if strings.HasPrefix(host, "[") {
@@ -632,7 +689,7 @@ func netlocHost(netloc string) string {
 	return strings.ToLower(host)
 }
 
-// Percent encodes every byte outside the unreserved set and the safe set
+// quote percent encodes every byte outside the unreserved set and the safe set
 func quote(s, safe string) string {
 	var b strings.Builder
 	for i := range len(s) {

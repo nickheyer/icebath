@@ -26,7 +26,8 @@ type ReviewRequest struct {
 // Hands a ready or running task to review, given to the reviewer named, otherwise to the one whose review last sent it back. The files it
 // names inside its scratch workspace are kept as attachments first, which it gives back. It never counts toward a block loop
 func (s *Store) RequestReview(ctx context.Context, id string, request ReviewRequest) (Landed, []Attachment, error) {
-	summary, metadata := strings.TrimSpace(redact.File(request.Summary, false)), scrubbed(request.Metadata)
+	summary, metadata := strings.TrimSpace(redact.Text("", request.Summary, redact.Mode{Force: true, Read: true, Secret: true})),
+		scrubbed(request.Metadata)
 	// A profile is named in lower case, so a review given to Coder is one of coder
 	reviewer := strings.ToLower(strings.TrimSpace(request.Reviewer))
 	seen, err := s.Task(ctx, id)
@@ -146,7 +147,7 @@ func (s *Store) RequestReview(ctx context.Context, id string, request ReviewRequ
 // Sends a task a review runs back to its implementer with the changes to make, to ready or to todo while a parent is open, never counting
 // toward a block loop. The implementer
 func (s *Store) RequestChanges(ctx context.Context, id string, run int64, reason, actor string) (Landed, string, error) {
-	reason = strings.TrimSpace(redact.File(reason, false))
+	reason = strings.TrimSpace(redact.Text("", reason, redact.Mode{Force: true, Read: true, Secret: true}))
 	if reason == "" {
 		return Landed{}, "", errors.New("Say what has to change before the task goes back to its implementer.")
 	}
@@ -221,7 +222,7 @@ func (s *Store) RequestChanges(ctx context.Context, id string, run int64, reason
 
 // Sends a task waiting for review back to its implementer for changes, to ready or to todo while a parent is open
 func (s *Store) ReopenReview(ctx context.Context, id, reason, actor string) (Landed, error) {
-	reason = strings.TrimSpace(redact.File(reason, false))
+	reason = strings.TrimSpace(redact.Text("", reason, redact.Mode{Force: true, Read: true, Secret: true}))
 	var landed Landed
 	err := s.write(ctx, func(t *tx) error {
 		landed = Landed{}

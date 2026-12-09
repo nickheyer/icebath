@@ -263,3 +263,49 @@ func of(sets map[string]*Set, session string) *Set {
 	}
 	return sets[session]
 }
+
+// waiting reports whether a wakeup of the set runs, which its loop or its heartbeat waits to hear the end of
+func (s *Set) waiting() bool {
+	return (s.Loop != nil && s.Loop.Awaiting) || (s.Heartbeat != nil && s.Heartbeat.Awaiting)
+}
+
+// follow moves the loop and the heartbeat of a session onto the session a compression continued it in, each unless the continuation has
+// one of its own, which then stays where it was set. A set left with nothing is dropped when the change is written
+func follow(sets map[string]*Set, from, to string) {
+	set, next := sets[from], of(sets, to)
+	if set == nil {
+		return
+	}
+	if set.Loop != nil && next.Loop == nil {
+		next.Loop, set.Loop = set.Loop, nil
+	}
+	if set.Heartbeat != nil && next.Heartbeat == nil {
+		next.Heartbeat, set.Heartbeat = set.Heartbeat, nil
+	}
+}
+
+// superseded ends what a session a compression continued still has after follow: a loop or a heartbeat the continuation has one of its
+// own in place of, set there since. No turn runs in the session again, so neither ever wakes it, and neither is told as going on
+func superseded(set *Set) {
+	if set == nil {
+		return
+	}
+	if loop := set.Loop; loop != nil && loop.Status != done {
+		loop.Status, loop.Reason = done, "Its session went on in a new session after a summary, which has a loop of its own."
+	}
+	if beat := set.Heartbeat; beat != nil && beat.Status != done {
+		beat.Status = done
+	}
+}
+
+// adopt hands the loops and the heartbeats of the sessions a compression continued into the session on to it, the nearest of them first,
+// as the scan of the loops does, so a command in the continuation finds what the conversation set before the summary. An earlier session
+// whose wakeup runs keeps its own until the wakeup ended, and the scan hands it on then
+func adopt(sets map[string]*Set, session string, earlier []string) {
+	for _, from := range earlier {
+		if set := sets[from]; set != nil && !set.waiting() {
+			follow(sets, from, session)
+			superseded(set)
+		}
+	}
+}

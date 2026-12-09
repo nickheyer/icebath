@@ -20,6 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
@@ -27,13 +28,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// What the empty message box of a room says, and what it says once the room takes no more messages
+// Hint in an empty room message box, and the hint once the room takes no more messages
 const (
 	messageHint = "Message the room · @handle asks one member"
 	closedHint  = "This room takes no more messages"
 )
 
-// Words of a log that is gone with its disbanded room
+// Message for a log removed with its disbanded room
 const logGone = "That room was disbanded and its log is gone."
 
 // bandRows is the number of rows the band between the log and the message box shows at most, the rest scrolled into view beside the band's
@@ -45,25 +46,25 @@ const bandRows = 8
 type room struct {
 	d  *desk
 	id string
-	// Name the room had as its window opened, until the first read names it
+	// Room name given when the window opened, used until the first read returns the real name
 	name string
-	// The room as last read with how its work stands, nil before the first read
+	// The room and its work status from the last read, nil before the first read
 	found *roomsv1.Room
-	// Events of the log read so far, oldest first, the seq of the newest, and the count of the times they changed
+	// Log events read so far, oldest first, the newest seq, and a count of changes to them
 	events []*roomsv1.Event
 	cursor int64
 	ver    int
-	// Files the messages of the events read so far carry
+	// Count of files attached to the messages read so far
 	filed int
-	// Count of the changes of the members, so the log is drawn again with the names they have now
+	// Count of member changes, so the log is drawn again with the current member names
 	cast int
-	// Count of the changes of what the room shows, which its page follows
+	// Count of changes to what the room shows, which the room page tracks
 	gen    int
 	loaded bool
 	// Why the last read failed, nil once one went through, and why the room can no longer be read, empty while it can
 	err  error
 	gone string
-	// A read of the room and of its newest events is under way, and one of the events before those read
+	// Reads in progress: one for the room and its newest events, and one for earlier events
 	reading, older bool
 	// The chain that reads the room every second runs, and the window closed, which ends it
 	ticking, closed bool
@@ -72,8 +73,8 @@ type room struct {
 	attached  []*roomsv1.File
 	attaching []string
 	sending   int
-	// The log as last drawn, the first of its lines in view, the rows they take, the row the message box starts at, whether the view
-	// follows the newest line, and where it is held while earlier events come in above it
+	// The log from the last draw, the first visible line, the rows the lines take, the row where the message box starts, whether the view
+	// follows the newest line, and the anchor the view keeps while earlier events arrive above it
 	drawn  painting
 	top    int
 	rows   int
@@ -97,20 +98,20 @@ type room struct {
 	// banded is the band under the log as last laid out, and bandScroll scrolls it beside its own scrollbar while it runs past its rows.
 	banded     bandShot
 	bandScroll toolsapp.Scroller
-	// A reply came while the window was not in hand
+	// A reply came while the window was not focused
 	unseen bool
-	// What the bar was last told of the window, which it is asked again for only once that changed
+	// Window summary last reported to the bar. The bar is asked to read the windows again only when the summary changes
 	barred string
-	// When the spinners of the window began to turn, and their frame as last drawn
+	// When the window spinners began to turn, and their frame from the last draw
 	since time.Time
 	spun  int
-	// Page of the room open over the window, nil while none is
+	// Room page open over the window, nil while no page is open
 	sheet *sheet
 }
 
-// The log as last drawn and what it was drawn for: the width, the look, the day its times are told from, the events and the members; its
-// lines, the event each line is part of, the first line of each event, the lines that start a message of the user, and the lines of each
-// event as drawn at that width
+// The log from the last draw and its inputs: the width, the theme, the day used as the base for times, the event and member change counts,
+// whether earlier events exist and whether they are being read. Then its lines, the owning event for each line, the first line for each
+// event, the lines that start a user message, and the drawn lines for each event at that width
 type painting struct {
 	ok          bool
 	w           int
@@ -125,7 +126,7 @@ type painting struct {
 	each        map[int64][]string
 }
 
-// Line of the log the view is held on while earlier events come in above it: the event it is part of and its place from the first line of
+// Log line the view keeps while earlier events arrive above it: the event that owns the line and the line offset from the first line in
 // that event
 type anchor struct {
 	seq int64
@@ -141,12 +142,12 @@ func newRoom(d *desk, id, name string) *room {
 	r.composer.History = kit.History
 	r.composer.Hint = messageHint
 	r.composer.Apply = r.take
-	// The message box reads what the kit holds of its settings, such as whether the message put aside comes back after a send
+	// The message box reads its settings from the kit, like whether a stashed draft comes back after a send
 	r.composer.Settings = kit.Env.Settings
 	return r
 }
 
-func (r *room) Title() string       { return cmp.Or(r.found.GetName(), r.name, "Room") }
+func (r *room) Title() string       { return cmp.Or(plain(r.found.GetName()), plain(r.name), "Room") }
 func (r *room) Key() string         { return roomKey(r.id) }
 func (r *room) Kind() string        { return "Room" }
 func (r *room) Glyph() string       { return r.d.kit.Env.Theme.Glyphs.Agent }
@@ -170,12 +171,12 @@ func (r *room) shut() string {
 	return "This room was disbanded, so it takes no more messages."
 }
 
-// How many things wait on the user in the room: approvals, and replies or the preparation of the room to try again or let go
+// Count of things in the room that wait on the user: approvals, and replies or a room preparation to retry or discard
 func (r *room) waiting() int {
 	return int(r.found.GetStatus().GetWaiting())
 }
 
-// What the bar shows of the window: the room waits on the user, it stalled, it holds a reply the user has not read, or it works
+// Window signal for the bar: the room waits on the user, it stalled, it has a reply the user has not read, or it works
 func (r *room) signal() wm.Signal {
 	status := r.found.GetStatus()
 	switch {
@@ -193,7 +194,7 @@ func (r *room) signal() wm.Signal {
 	return wm.Idle
 }
 
-// What the first thing that waits on the user in the room says
+// Describes the first thing in the room that waits on the user
 func (r *room) asking() string {
 	status := r.found.GetStatus()
 	if asks := status.GetApprovals(); len(asks) > 0 {
@@ -205,14 +206,15 @@ func (r *room) asking() string {
 	return strs.Count(r.waiting(), "thing") + " waiting"
 }
 
-// The discussion that paused may be let go on: it paused, and it was let go on fewer times than it may be
+// Whether the paused discussion can continue: the room is live, the discussion paused, and it was continued fewer times than the limit
+// allows
 func (r *room) resumable() bool {
 	pause := r.found.GetStatus().GetPause()
 	return r.live() && pause.GetPaused() && pause.GetGrants() < pause.GetMost()
 }
 
-// Reads the room and the events of its log after the newest read so far, the newest page of the log at the first read, then shows what
-// came. A read asked while one is under way, once the window closed or once the room can no longer be read asks nothing
+// Reads the room and its log events after the last event read so far, or the newest log page on the first read, then shows the result.
+// A read asked while another is running, after the window closed or once the room can no longer be read does nothing
 func (r *room) load() tea.Cmd {
 	if r.reading || r.closed || r.gone != "" {
 		return nil
@@ -247,8 +249,8 @@ func (r *room) load() tea.Cmd {
 	})
 }
 
-// Takes in what a read of the room found: the room as it stands, the events after those read so far, or why it could not be read. The
-// page of the room shows it as it is now. A reply that came while the window was not in hand is marked unread
+// Applies a room read result: the current room, the events after those read so far, or the read error. The room page is updated to
+// match. A reply that came while the window was not focused is marked unread
 func (r *room) took(found *roomsv1.Room, fresh []*roomsv1.Event, err error) tea.Cmd {
 	was, first, failed := r.found, !r.loaded, r.err
 	changed := first || (err == nil) != (r.err == nil)
@@ -261,7 +263,7 @@ func (r *room) took(found *roomsv1.Room, fresh []*roomsv1.Event, err error) tea.
 		r.found, changed = found, true
 	}
 	if err != nil && found == nil && connect.CodeOf(err) == connect.CodeNotFound {
-		r.gone, r.err = tui.Reason(err), nil
+		r.gone, r.err = plain(lang.Reason(err)), nil
 		if was.GetDisbanded() != nil {
 			r.gone = logGone
 		}
@@ -275,12 +277,12 @@ func (r *room) took(found *roomsv1.Room, fresh []*roomsv1.Event, err error) tea.
 	var cmds []tea.Cmd
 	// The room's page raises the first failure after a good read as a toast, so the reads every second do not repeat it
 	if r.sheet != nil && r.err != nil && failed == nil {
-		cmds = append(cmds, r.sheet.hub.Fail(tui.Reason(r.err)))
+		cmds = append(cmds, r.sheet.hub.Fail(lang.Reason(r.err)))
 	}
 	if !first && !focused && slices.ContainsFunc(added, func(e *roomsv1.Event) bool { return e.GetKind() == kindReply }) {
 		r.unseen = true
 	}
-	// The window glows while the room stalled or waits on the user and the window is not in hand, which the field of the bar goes to
+	// The window glows while the room is stalled or waits on the user and the window is not focused, so the bar notice action can go to it
 	status := r.found.GetStatus()
 	urgency := r.d.kit.WM.UrgencyOf(r)
 	switch {
@@ -300,8 +302,8 @@ func (r *room) took(found *roomsv1.Room, fresh []*roomsv1.Event, err error) tea.
 	return tea.Batch(cmds...)
 }
 
-// Has the bar ask again what the windows of the rooms show on it once what this one shows changed: its signal, what waits in it, its name
-// and whether it is in hand
+// Asks the bar to read the room windows again when this window summary changes: its signal, its waiting count and first request, its name
+// and whether it is focused
 func (r *room) restate() {
 	now := strconv.Itoa(int(r.signal())) + " " + strconv.Itoa(r.waiting()) + " " + strconv.FormatBool(r.d.kit.Focused() == wm.Card(r)) + " " +
 		r.Title() + " " + r.asking()
@@ -311,7 +313,7 @@ func (r *room) restate() {
 	}
 }
 
-// Keeps the events read after those read so far, oldest first, and hands back those it kept
+// Appends the new events after those read so far, oldest first, and returns the appended events
 func (r *room) keep(fresh []*roomsv1.Event) []*roomsv1.Event {
 	var added []*roomsv1.Event
 	for _, e := range fresh {
@@ -328,8 +330,8 @@ func (r *room) keep(fresh []*roomsv1.Event) []*roomsv1.Event {
 	return added
 }
 
-// Reads the events before the oldest read so far, a page of them, kept above them with the view held on the line it showed. Events that
-// came short of the oldest read are dropped, so the log never shows a gap. A read that failed is said
+// Reads one page of events before the first event read so far and adds them above the log, holding the view on the line it showed. A page
+// that does not reach up to that first event is dropped, so the log never shows a gap. A failed read is reported
 func (r *room) earlier() tea.Cmd {
 	if r.older || r.closed || len(r.events) == 0 || r.events[0].GetSeq() <= 1 {
 		return nil
@@ -384,7 +386,7 @@ func (r *room) prepend(got []*roomsv1.Event, err error) tea.Cmd {
 		}
 	}
 	if err != nil {
-		return wm.Notify("Earlier messages in "+r.Title()+" could not be read. "+strs.Full(tui.Reason(err)), wm.Error)
+		return wm.Notify("Earlier messages in "+r.Title()+" could not be read. "+strs.Full(lang.Reason(err)), wm.Error)
 	}
 	return nil
 }
@@ -450,7 +452,7 @@ func (r *room) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 		r.complete()
 		return r, cmd
 	case cards.ComposerMsg:
-		// What the message box read off the UI loop, such as the clipboard, which it takes when it is its own
+		// Results the message box read off the UI loop, like the clipboard, which it applies when they belong to it
 		return r, r.composer.Update(msg)
 	case cards.SubmitMsg:
 		if msg.Session == r.Key() {
@@ -553,20 +555,25 @@ func (r *room) CopySelection() (tea.Cmd, bool) { return r.composer.CopySelection
 // SelectAll selects the whole message box.
 func (r *room) SelectAll() { r.composer.SelectAll() }
 
-// Keymap contexts of the window: the suggestions while they show, the keys of the room, then those of a message box and of text
+// Keymap contexts for the window: the stash panel, the suggestions or the message box's vi mode while they have the keys, then the room
+// keys, the message box keys and the text keys
 func (r *room) Contexts() []string {
-	// The panel of the messages put aside takes its keys ahead of the room's while it is open
+	// The stash panel keys come before the room keys while the panel is open
 	if r.composer.Stashing() {
 		return []string{keys.Stash, roomContext, keys.Session, keys.Text}
 	}
 	if r.composer.Completing() {
 		return []string{keys.Complete, roomContext, keys.Session, keys.Text}
 	}
+	// With vi keys on, the message box's mode takes its keys ahead of the room keys, so Esc leaves insert mode before it does anything else
+	if ctx := r.composer.ViContext(); ctx != "" {
+		return []string{ctx, roomContext, keys.Session, keys.Text}
+	}
 	return []string{roomContext, keys.Session, keys.Text}
 }
 
-// Actions of the keys of a session window the room has a use for: the message box, the suggestions, the text and the scrolling of the log,
-// never what only a session with the agent does, such as folding the output of tools
+// Reports which session window key actions the room uses: the message box, the suggestions, the text and log scrolling, never actions
+// that only an agent session has, like folding tool output
 func (r *room) Answers(id string) bool {
 	switch {
 	case id == "session.stop", strings.HasPrefix(id, "session.scroll."), strings.HasPrefix(id, "complete."):
@@ -621,8 +628,8 @@ func (r *room) Hover(x, y int) bool {
 	return r.bandScroll.Hover(x, y) || changed
 }
 
-// Buttons of the window: send and attach while the room takes messages, its page, named for answering while something waits on the user,
-// the files of the log while it holds some, and Continue and Stop while they apply
+// Window buttons: send and attach while the room takes messages, drop files while files are attached, the room page, labelled answer
+// while something waits on the user, the log files while the log has some, and Continue and Stop while they apply
 func (r *room) Hints() []wm.Hint {
 	page := wm.Hint{Action: "rooms.room.page", Label: "room"}
 	if r.waiting() > 0 {
@@ -651,8 +658,8 @@ func (r *room) Hints() []wm.Hint {
 	return hints
 }
 
-// Trailer of the window: how the work of the room stands, the messages on their way, the files attached to the next one and where the
-// message box is in its history
+// Window trailer: the room glance words, the messages being sent, the files attached to the next message and the message box history
+// position
 func (r *room) Status() string {
 	parts := glance(r.found)
 	if r.sending > 0 {
@@ -667,7 +674,7 @@ func (r *room) Status() string {
 	return strings.Join(parts, " · ")
 }
 
-// Turns the spinners of the window, drawing it again only for a frame that moved them
+// Advances the window spinners, and redraws the window only when the spinner frame changed
 func (r *room) Animate(float64) bool {
 	if !r.spinning() {
 		return false
@@ -738,7 +745,7 @@ func (r *room) action(id string) tea.Cmd {
 	case "composer.send":
 		// Files attached with nothing typed go on their own, which the box itself would not send
 		if strings.TrimSpace(r.composer.Value()) == "" && len(r.attached) > 0 && !r.composer.Searching() && !r.composer.Completing() {
-			return r.send("")
+			return r.alone(id)
 		}
 	}
 	before := r.composer.Value()
@@ -749,8 +756,23 @@ func (r *room) action(id string) tea.Cmd {
 	return cmd
 }
 
-// Offers the handles of the members for a word after @ at the end of what is typed, and @all, which every member answers. Nothing is
-// offered while the cursor stands before the end, as taking an offer puts it at the end
+// alone sends the attached files on their own for the send key on an empty message box. With vi keys on, the box takes the key first, so
+// it goes back to insert mode as it does after any send, and a search typed on the line above the box runs in place of the send. That
+// search is the one case that takes the box from a vi insert context to normal mode, and then the files stay for the next send
+func (r *room) alone(id string) tea.Cmd {
+	mode := r.composer.ViContext()
+	if mode == "" {
+		return r.send("")
+	}
+	cmd := r.composer.Action(id)
+	if mode == keys.ViInsert && r.composer.ViContext() == keys.ViNormal {
+		return cmd
+	}
+	return tea.Batch(cmd, r.send(""))
+}
+
+// Offers member handles for a word after @ at the end of the typed text, and @all, which every member answers. Nothing is offered while
+// the cursor sits before the end, since taking an offer moves it to the end
 func (r *room) complete() {
 	value := r.composer.Value()
 	if r.composer.Searching() || r.composer.Offset() != utf8.RuneCountInString(value) {
@@ -769,7 +791,7 @@ func (r *room) complete() {
 	typed = strings.ToLower(typed)
 	var offers []cards.Offer
 	for _, member := range r.found.GetMembers() {
-		if handle := member.GetHandle(); strings.HasPrefix(strings.ToLower(handle), typed) {
+		if handle := plain(member.GetHandle()); strings.HasPrefix(strings.ToLower(handle), typed) {
 			offers = append(offers, cards.Offer{Text: "@" + handle + " ", Display: "@" + handle, Meta: label(member)})
 		}
 	}
@@ -779,8 +801,8 @@ func (r *room) complete() {
 	r.composer.Offer(value, offers, utf8.RuneCountInString(value[:start]))
 }
 
-// What a line of the room starting with a slash runs, ranked as the slash list ranks commands: /attach, then the screens a slash opens,
-// each name once, an alias found said with the command it stands for
+// Builds the slash offers for a room line, ranked the same way the slash list ranks commands: /attach, then the screens that open by
+// slash, each name once, with an alias match described as the same as its command
 func (r *room) commands(typed string) []cards.Offer {
 	items := []slashmatch.Item{{Name: "attach", About: "Attach a file to your next message, or pick one"}}
 	seen := map[string]bool{"attach": true}
@@ -801,13 +823,13 @@ func (r *room) commands(typed string) []cards.Offer {
 	return offers
 }
 
-// Puts an offer taken in place of the word it was offered for
+// Replaces the word being completed with the taken offer
 func (r *room) take(text string, replace int) tea.Cmd {
 	typed := []rune(r.composer.Value())
 	return r.composer.SetValue(string(typed[:min(replace, len(typed))]) + text)
 }
 
-// Adds @handle of a member to the end of what is typed
+// Adds a member @handle to the end of the typed text
 func (r *room) mention(handle string) tea.Cmd {
 	value := r.composer.Value()
 	if value != "" && !strings.HasSuffix(value, " ") && !strings.HasSuffix(value, "\n") {
@@ -816,7 +838,8 @@ func (r *room) mention(handle string) tea.Cmd {
 	return r.composer.SetValue(value + "@" + handle + " ")
 }
 
-// Takes a line sent from the message box: /attach with a path attaches the file, words of a screen open it, anything else goes to the room
+// Handles a line sent from the message box: /attach with a path attaches the file and /attach alone asks for one, a screen slash command
+// opens that screen, and anything else goes to the room as a message
 func (r *room) submit(text string) tea.Cmd {
 	r.follow = true
 	if rest, ok := strings.CutPrefix(text, "/attach"); ok && (rest == "" || rest[0] == ' ' || rest[0] == '\t') {
@@ -833,8 +856,8 @@ func (r *room) submit(text string) tea.Cmd {
 	return r.send(text)
 }
 
-// Sends a message to the room with the files attached to it, which then belong to it. A message that did not go is put back in the empty
-// message box with its files attached again, and why is said
+// Sends a message to the room with the attached files, which then belong to the message. A message that failed to send goes back into the
+// message box when the box is empty, with its files attached again, and a toast gives the reason
 func (r *room) send(text string) tea.Cmd {
 	if !r.live() {
 		back, _ := r.restore(text)
@@ -857,7 +880,7 @@ func (r *room) send(text string) tea.Cmd {
 			r.attached = append(files, r.attached...)
 			r.gen++
 			r.show()
-			said := "Your message was not sent. " + strs.Full(tui.Reason(err))
+			said := "Your message was not sent. " + strs.Full(lang.Reason(err))
 			back, put := r.restore(text)
 			if put {
 				said += " It is back in the message box."
@@ -867,7 +890,8 @@ func (r *room) send(text string) tea.Cmd {
 	})
 }
 
-// Puts text that was not sent back in the message box while it is empty, and whether it did: not while the box holds text, nor for none
+// Puts unsent text back in the message box while the box is empty, and reports whether it did. It does nothing for empty text or when the
+// box already has text
 func (r *room) restore(text string) (tea.Cmd, bool) {
 	if text == "" || strings.TrimSpace(r.composer.Value()) != "" {
 		return nil, false
@@ -875,14 +899,14 @@ func (r *room) restore(text string) (tea.Cmd, bool) {
 	return r.composer.SetValue(text), true
 }
 
-// Shows what changed on the page of the room while it is open
+// Refreshes the room page while it is open
 func (r *room) show() {
 	if r.sheet != nil {
 		r.sheet.show()
 	}
 }
 
-// Lets the discussion that paused go on, saying what came of it on the hub, or as a toast for none
+// Resumes the paused discussion and reports the outcome on the hub, or as a toast when there is no hub
 func (r *room) resume(hub *cards.Hub) tea.Cmd {
 	pause := r.found.GetStatus().GetPause()
 	switch {
@@ -897,7 +921,8 @@ func (r *room) resume(hub *cards.Hub) tea.Cmd {
 	return r.d.resume(hub, r.id, pause.GetDiscussion(), r.load)
 }
 
-// Row of the page the cursor lands on: what waits on the user first, otherwise the first row
+// Key prefix for the page row where the cursor lands: the waiting items while something waits on the user or the discussion can continue,
+// otherwise the first row
 func (r *room) landing() string {
 	if r.waiting() > 0 || r.resumable() {
 		return "wait:"
@@ -909,8 +934,8 @@ func (r *room) scroll(rows int) tea.Cmd {
 	return r.scrollTo(r.top + rows)
 }
 
-// Shows the log from the line, following its end once that is the last line it can start at. The first line reads the events before
-// those read so far, when there are some
+// Shows the log from the line, and follows the end when the line is the last possible top line. Scrolling to the first line reads the
+// events before those read so far, when there are some
 func (r *room) scrollTo(top int) tea.Cmd {
 	last := max(len(r.drawn.lines)-r.rows, 0)
 	r.top = min(max(top, 0), last)
@@ -1007,7 +1032,7 @@ func (r *room) onPopup(y int) bool {
 	return r.popShown > 0 && y >= r.popAt && y < r.popAt+r.popShown
 }
 
-// What the log says while it shows no event
+// Message for the log area while it has no lines
 func (r *room) empty() string {
 	switch {
 	case r.gone != "":
@@ -1128,7 +1153,7 @@ func (r *room) band(w int) (status, own []string) {
 	t := r.d.kit.Env.Theme
 	key := bandKey{ok: true, w: w, gen: r.gen, cast: r.cast, look: t.ID(), gone: r.gone, loaded: r.loaded, closed: !r.live()}
 	if r.err != nil {
-		key.reason = tui.Reason(r.err)
+		key.reason = lang.Reason(r.err)
 	}
 	if r.spinning() {
 		key.frame = cards.SpinFrame(r.since)
@@ -1157,12 +1182,16 @@ func (r *room) drawBand(w int) (active, own []string) {
 	spinner := render.Cool(render.Spinner(cards.SpinFrame(r.since), t), t)
 	var lines [][]string
 	if len(r.attaching) > 0 {
-		own = append(own, markRows(spinner, "Attaching "+strs.And(r.attaching)+"...", w, paint(render.Dim))...)
+		names := make([]string, len(r.attaching))
+		for i, name := range r.attaching {
+			names[i] = plain(name)
+		}
+		own = append(own, markRows(spinner, "Attaching "+strs.And(names)+"...", w, paint(render.Dim))...)
 	}
 	if len(r.attached) > 0 {
 		names := make([]string, len(r.attached))
 		for i, file := range r.attached {
-			names[i] = file.GetName() + " · " + render.Bytes(file.GetSize())
+			names[i] = plain(file.GetName()) + " · " + strs.Bytes(file.GetSize())
 		}
 		own = append(own, markRows(render.Warm(t.Glyphs.Attach, t), strings.Join(names, ", "), w, paint(render.Warm))...)
 	}
@@ -1173,18 +1202,18 @@ func (r *room) drawBand(w int) (active, own []string) {
 	case !r.loaded:
 		lines = append(lines, markRows(spinner, "Reading the room...", w, paint(render.Dim)))
 	case r.err != nil && r.found == nil:
-		lines = append(lines, markRows("", "The room could not be read. "+strs.Full(tui.Reason(r.err))+" It is read again every second.", w,
-			paint(render.Warm)))
+		lines = append(lines, markRows("", "The room could not be read. "+strs.Full(plain(lang.Reason(r.err)))+" It is read again every second.",
+			w, paint(render.Warm)))
 	case r.err != nil:
-		lines = append(lines, markRows("", "The room could not be read again, so it shows what it had before. "+strs.Full(tui.Reason(r.err)), w,
-			paint(render.Warm)))
+		lines = append(lines, markRows("", "The room could not be read again, so it shows what it had before. "+
+			strs.Full(plain(lang.Reason(r.err))), w, paint(render.Warm)))
 	}
 	if r.found.GetDisbanded() != nil && r.gone == "" {
 		lines = append(lines, markRows("", "This room is permanently closed. Its log remains available temporarily.", w, paint(render.Dim)))
 	}
 	if status.GetStalled() {
 		text := "The members could not be given their replies"
-		if why := strs.Line(status.GetError()); why != "" {
+		if why := plain(status.GetError()); why != "" {
 			text += ": " + why
 		}
 		lines = append(lines, markRows("", text, w, paint(render.Bad)))

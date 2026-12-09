@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -19,11 +20,21 @@ func Write(path string, data []byte, perm os.FileMode) error {
 	return write(path, data, perm, perm)
 }
 
-// Write that leaves an existing file its permission bits, perm going to a new one
+// Write that leaves an existing file its permission bits and its setgid bit, perm going to a new one
 func Replace(path string, data []byte, perm os.FileMode) error {
+	return Keep(path, data, perm, true)
+}
+
+// Write that leaves an existing file its mode: its permission bits and its setgid bit, which a home shared by a group sets, without the
+// bits for others unless others keeps them, as a settings file of an install whose modes an administrator or a container decides keeps
+// them. A new file gets perm. On Windows a mode holds only whether the file may be written
+func Keep(path string, data []byte, perm os.FileMode, others bool) error {
 	mode := perm
 	if info, err := os.Stat(path); err == nil {
-		mode = info.Mode().Perm()
+		mode = info.Mode() & (fs.ModePerm | fs.ModeSetgid)
+		if !others {
+			mode &^= 0o007
+		}
 	}
 	return write(path, data, mode, perm)
 }
@@ -50,7 +61,10 @@ func write(path string, data []byte, perm, folder os.FileMode) error {
 		return err
 	}
 	if err := os.Chmod(f.Name(), perm); err != nil && runtime.GOOS != "windows" {
-		return err
+		// The BSDs refuse setgid to a file of a group the writer is not in, where Linux drops the bit and keeps the rest
+		if perm&fs.ModeSetgid == 0 || os.Chmod(f.Name(), perm&^fs.ModeSetgid) != nil {
+			return err
+		}
 	}
 	if err := Retry(func() error { return os.Rename(f.Name(), path) }); err != nil {
 		return err
@@ -110,6 +124,89 @@ func Exists(path string) bool {
 func Lexists(path string) bool {
 	_, err := os.Lstat(path)
 	return err == nil
+}
+
+// Most links the way to what a path names may pass, as Go's own resolver counts them
+const mostLinks = 255
+
+// Whether the path is a link whose chain comes back to itself or runs past 255 links. The links of the path and of the folders on its way
+// are followed one by one with os.Readlink, as the system follows them, so no error code of one system tells it: a .. after a link leads
+// out of the folder the link led to, and a link counts each time the way passes it. Windows reads the .. of the path given by its text, as
+// it reads every path it is given. A link to something there, a link to nothing and a path that is no link do not loop
+func Loops(path string) bool {
+	switch {
+	case runtime.GOOS == "windows":
+		abs, err := filepath.Abs(path)
+		if err != nil {
+			return false
+		}
+		path = abs
+	case !filepath.IsAbs(path):
+		// The working folder is put before a relative path as it is, never cleaned, so its .. is walked as the system walks it
+		wd, err := os.Getwd()
+		if err != nil {
+			return false
+		}
+		path = wd + string(filepath.Separator) + path
+	}
+	separators := "/" + string(filepath.Separator)
+	volume := filepath.VolumeName(path)
+	// done is the part of the way walked, each link in it followed, and rest the names still to walk from it
+	done, rest := volume+string(filepath.Separator), path[len(volume):]
+	for links := 0; ; {
+		if rest = strings.TrimLeft(rest, separators); rest == "" {
+			return false
+		}
+		name := rest
+		if at := strings.IndexAny(rest, separators); at >= 0 {
+			name, rest = rest[:at], rest[at:]
+		} else {
+			rest = ""
+		}
+		switch name {
+		case ".":
+			continue
+		case "..":
+			done = filepath.Dir(done)
+			continue
+		}
+		next := filepath.Join(done, name)
+		info, err := os.Lstat(next)
+		if err != nil {
+			return false
+		}
+		if info.Mode()&(fs.ModeSymlink|fs.ModeIrregular) == 0 {
+			done = next
+			continue
+		}
+		// A link, or a junction of Windows, which reads as irregular and which os.Readlink reads as a link
+		target, err := os.Readlink(next)
+		switch {
+		case err != nil && info.Mode()&fs.ModeSymlink == 0:
+			done = next
+			continue
+		case err != nil:
+			return false
+		}
+		if links++; links > mostLinks {
+			return true
+		}
+		if filepath.VolumeName(target) != "" && !filepath.IsAbs(target) {
+			// A drive with a path from its working folder, which only Windows writes
+			if target, err = filepath.Abs(target); err != nil {
+				return false
+			}
+		}
+		switch {
+		case filepath.IsAbs(target):
+			root := filepath.VolumeName(target)
+			done, target = root+string(filepath.Separator), target[len(root):]
+		case target != "" && os.IsPathSeparator(target[0]):
+			// A path from the root of the volume the link is on, which only Windows writes
+			done = filepath.VolumeName(done) + string(filepath.Separator)
+		}
+		rest = target + string(filepath.Separator) + rest
+	}
 }
 
 // Whether the path is a folder, through links

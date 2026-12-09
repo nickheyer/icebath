@@ -26,16 +26,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen of the bot that sits in Google Meet calls
+// Screen ID for the bot that sits in Google Meet calls
 const Screen = "meet"
 
 const pageContext = "meet"
 
-// How often the page reads how the call stands while it is shown
+// How often the page reads the call status while it is shown
 const refresh = 2 * time.Second
 
 // Lines of what was said the page shows
@@ -79,18 +80,19 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// The page of one profile's bot, read again while it is shown
+// The bot page for one profile, read again while it is shown
 type page struct {
 	kit     *tui.Kit
 	service googlemeetv1connect.MeetServiceClient
 	values  configv1connect.ConfigServiceClient
-	// Profile the page was opened on, the one in use when empty
+	// The profile this page shows, or the profile in use when the field is empty
 	profile string
-	// Peer the call the page follows runs on, as a join or /meet @peer named it, this computer when empty
+	// The peer that runs the call the page follows, as named by a join or by /meet @peer, or this computer when the field is empty
 	node string
 	hub  *cards.Hub
 	card *cards.Page
-	// How the call and the bot stood as last read, the last lines said, why they could not be read, and when the first read was asked
+	// The call and bot status as last read, the last lines said, why they could not be read, whether the first read has finished, and
+	// whether the page reads the status on a timer
 	status   *googlemeetv1.StatusResponse
 	lines    []string
 	err      error
@@ -127,7 +129,7 @@ func (p *page) open(line string) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// The call as last read, nil for none
+// The call as last read, or nil when there is no call
 func (p *page) call() *googlemeetv1.Call {
 	return p.status.GetCall()
 }
@@ -138,7 +140,7 @@ func (p *page) live() bool {
 	return call != nil && call.GetState() != "left"
 }
 
-// Buttons of the page, as the call and the sign-in stand
+// The page buttons for the current call and sign-in state
 func (p *page) hints(*cards.Page) []wm.Hint {
 	var out []wm.Hint
 	if p.live() {
@@ -165,7 +167,7 @@ func (p *page) hints(*cards.Page) []wm.Hint {
 	return append(out, wm.Hint{Action: "meet.settings", Label: "settings"})
 }
 
-// Time of a stamp, zero for none
+// The time in a stamp, or zero when the stamp is nil
 func timeOf(at *timestamppb.Timestamp) time.Time {
 	if at == nil {
 		return time.Time{}
@@ -173,7 +175,7 @@ func timeOf(at *timestamppb.Timestamp) time.Time {
 	return at.AsTime()
 }
 
-// How a call stands, in words a user reads
+// The call state, in words a user reads
 func stateOf(call *googlemeetv1.Call) string {
 	switch call.GetState() {
 	case "waiting":
@@ -240,7 +242,7 @@ func (p *page) view(w int) []string {
 			}
 			mode += ", " + strs.Count(int(call.GetSpoken()), "thing") + " said so far"
 			if last := timeOf(call.GetLastSpoke()); !last.IsZero() {
-				mode += ", the last " + render.Relative(last)
+				mode += ", the last " + strs.Relative(last)
 			}
 			if call.GetState() == "in_call" && !call.GetSpeakReady() {
 				mode += ", voice not ready yet"
@@ -248,7 +250,7 @@ func (p *page) view(w int) []string {
 		}
 		facts = append(facts, render.Fact{Label: "Mode", Value: mode})
 		if joined := timeOf(call.GetJoined()); !joined.IsZero() && call.GetState() == "in_call" {
-			facts = append(facts, render.Fact{Label: "Admitted", Value: render.Relative(joined)})
+			facts = append(facts, render.Fact{Label: "Admitted", Value: strs.Relative(joined)})
 		}
 		// After admission the bot turns on the captions it transcribes, and introduces itself in the call's chat
 		if call.GetState() == "in_call" {
@@ -267,16 +269,16 @@ func (p *page) view(w int) []string {
 		}
 		facts = append(facts, render.Fact{Label: "Transcribed", Value: strs.Count(int(call.GetLines()), "line")})
 		if last := timeOf(call.GetLastCaption()); !last.IsZero() {
-			facts = append(facts, render.Fact{Label: "Last caption", Value: render.Relative(last)})
+			facts = append(facts, render.Fact{Label: "Last caption", Value: strs.Relative(last)})
 		}
 		if cut := timeOf(call.GetBargedIn()); !cut.IsZero() {
-			facts = append(facts, render.Fact{Label: "Cut short", Value: "By a person speaking over it, " + render.Relative(cut)})
+			facts = append(facts, render.Fact{Label: "Cut short", Value: "By a person speaking over it, " + strs.Relative(cut)})
 		}
 		if call.GetResumed() > 0 {
 			facts = append(facts, render.Fact{Label: "Taken over", Value: "By another icebath " + strs.Count(int(call.GetResumed()), "time")})
 		}
 		if ended := timeOf(call.GetEnded()); !ended.IsZero() && call.GetState() == "left" {
-			facts = append(facts, render.Fact{Label: "Ended", Value: render.Relative(ended)})
+			facts = append(facts, render.Fact{Label: "Ended", Value: strs.Relative(ended)})
 		}
 		if call.GetReason() != "" {
 			facts = append(facts, render.Fact{Label: "End reason", Value: strs.Capital(words.Reason(call.GetReason()))})
@@ -306,7 +308,7 @@ func (p *page) view(w int) []string {
 		identity = "Signed in to Google, and set to join as a guest"
 	}
 	if at := timeOf(standing.GetSignedAt()); standing.GetSignedIn() && !standing.GetSigning() && !at.IsZero() {
-		identity += ", signed in " + render.Relative(at)
+		identity += ", signed in " + strs.Relative(at)
 	}
 	speaking := "A virtual microphone is ready"
 	if standing.GetDeviceMissing() != "" {
@@ -361,14 +363,14 @@ func (p *page) load() tea.Cmd {
 				}
 			}
 			if told {
-				return p.hub.Fail(tui.Reason(err))
+				return p.hub.Fail(lang.Reason(err))
 			}
 			return nil
 		}
 	})
 }
 
-// Reads how the call stands every little while, while the page is in view
+// Reads the call status at the refresh interval while the page is shown
 func (p *page) watch() tea.Cmd {
 	if p.watching {
 		return nil
@@ -393,8 +395,8 @@ func (p *page) tick() tea.Cmd {
 	})
 }
 
-// Runs words typed after /meet on the screen: a short answer along the bottom, a longer one on a page of its own. Words that name a peer
-// first have the page follow the bot there
+// Runs words typed after /meet on the screen: a short answer along the bottom, a longer one on a separate page. Words that name a peer
+// first make the page follow the bot there
 func (p *page) command(line string) tea.Cmd {
 	return tui.Call(p.hub, func() (*googlemeetv1.CommandResponse, error) {
 		return p.service.Command(p.kit.Env.Ctx, &googlemeetv1.CommandRequest{Profile: p.profile, Line: line})
@@ -502,7 +504,7 @@ func send[R any](hub *cards.Hub, form *cards.Form, call func() (R, error), then 
 		return func() tea.Cmd {
 			form.SetBusy(false)
 			if err != nil {
-				return hub.Fail(tui.Reason(err))
+				return hub.Fail(lang.Reason(err))
 			}
 			return then(result)
 		}
@@ -530,7 +532,7 @@ func (p *page) say() tea.Cmd {
 	return p.hub.Push(form)
 }
 
-// Has the bot leave its call, asking first
+// Makes the bot leave its call, asking first
 func (p *page) leave(card *cards.Page) tea.Cmd {
 	if !p.live() {
 		return p.hub.Fail("The bot isn't in a call.")
@@ -542,7 +544,7 @@ func (p *page) leave(card *cards.Page) tea.Cmd {
 			return p.service.Leave(p.kit.Env.Ctx, request)
 		}, func(left *googlemeetv1.CallResponse) tea.Cmd {
 			said := "The bot leaves the call within a few seconds."
-			// A call nothing ran yet is called off at once, as /meet leave says of it
+			// A call that no icebath ran yet is called off at once, matching what /meet leave reports
 			if left.GetCall().GetState() == "left" {
 				said = "The bot is no longer running in that call, so the call was ended."
 			}
@@ -552,7 +554,7 @@ func (p *page) leave(card *cards.Page) tea.Cmd {
 	return nil
 }
 
-// Shows all that was said in the call
+// Shows the full call transcript
 func (p *page) transcript() tea.Cmd {
 	call := p.call()
 	if call == nil {
@@ -570,7 +572,7 @@ func (p *page) transcript() tea.Cmd {
 	})
 }
 
-// Lists the calls kept where the call the page follows runs, each that ended with why, as /meet calls lists them
+// Lists the calls kept on the peer the page follows, with the end reason for each call that ended, matching the list from /meet calls
 func (p *page) calls() tea.Cmd {
 	request := &googlemeetv1.NodeRequest{Profile: p.profile, Node: p.node}
 	return tui.Call(p.hub, func() (*googlemeetv1.CallsResponse, error) {
@@ -644,7 +646,7 @@ func (p *page) signout(card *cards.Page) tea.Cmd {
 	return nil
 }
 
-// Opens the settings of Google Meet for the profile of the page
+// Opens the Google Meet settings for the page profile
 func (p *page) settings() tea.Cmd {
 	return tea.Batch(p.hub.Leave(), p.kit.Open(configapp.Settings, profile.Join(p.profile, meetconfig.Key)))
 }

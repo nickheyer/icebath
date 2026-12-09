@@ -51,8 +51,8 @@ func TestFreeOnlyBlocksPaidMainModelInAutoAndExplicitFallbacks(t *testing.T) {
 
 	providers := &provider.Registry{}
 	providers.Register(testSpecs{specs: []provider.Spec{
-		{Name: "openai", DisplayName: "OpenAI"},
-		{Name: "ollama", DisplayName: "Ollama", Local: true},
+		{Name: "kind-paid", DisplayName: "Paid kind"},
+		{Name: "kind-local", DisplayName: "Local kind", Local: true},
 	}})
 	tasks := &Registry{}
 	task := Task{Name: "title_generation"}
@@ -62,12 +62,12 @@ func TestFreeOnlyBlocksPaidMainModelInAutoAndExplicitFallbacks(t *testing.T) {
 		Tasks:     tasks,
 		Config:    cfg,
 		Providers: providers,
-		Main:      provider.Route{Provider: "openai", Spec: "openai", Model: "gpt-5"},
+		Main:      provider.Route{Provider: "kind-paid", Spec: "kind-paid", Model: "model-a"},
 	}
 	if got := paidClient.auto(ctx, task, ""); len(got) != 0 {
 		t.Fatalf("auto() with FreeOnly=true returned paid main model: %+v", got)
 	}
-	if got := paidClient.fallbacks(ctx, task, settings{provider: "openrouter"}, true, ""); len(got) != 0 {
+	if got := paidClient.fallbacks(ctx, task, settings{provider: "kind-other"}, true, ""); len(got) != 0 {
 		t.Fatalf("explicit fallbacks() with FreeOnly=true returned paid main model: %+v", got)
 	}
 
@@ -75,12 +75,12 @@ func TestFreeOnlyBlocksPaidMainModelInAutoAndExplicitFallbacks(t *testing.T) {
 		Tasks:     tasks,
 		Config:    cfg,
 		Providers: providers,
-		Main:      provider.Route{Provider: "ollama", Spec: "ollama", Model: "qwen2.5"},
+		Main:      provider.Route{Provider: "kind-local", Spec: "kind-local", Model: "model-b"},
 	}
-	if got := localClient.auto(ctx, task, ""); len(got) != 1 || got[0].route.Model != "qwen2.5" {
+	if got := localClient.auto(ctx, task, ""); len(got) != 1 || got[0].route.Model != "model-b" {
 		t.Fatalf("auto() with FreeOnly=true should still allow local main model, got %+v", got)
 	}
-	if got := localClient.fallbacks(ctx, task, settings{provider: "openrouter"}, true, ""); len(got) != 1 || got[0].route.Model != "qwen2.5" {
+	if got := localClient.fallbacks(ctx, task, settings{provider: "kind-other"}, true, ""); len(got) != 1 || got[0].route.Model != "model-b" {
 		t.Fatalf("explicit fallbacks() with FreeOnly=true should still allow local main model, got %+v", got)
 	}
 }

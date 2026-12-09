@@ -17,6 +17,7 @@ func (specs) Specs() []provider.Spec {
 	base := anthropicconfig.BaseURL
 	return []provider.Spec{{
 		Name:               anthropicconfig.Name,
+		Rank:               1,
 		SignIn:             true,
 		DisplayName:        anthropicconfig.Title,
 		Description:        "Anthropic's models, with an API key or your subscription",
@@ -26,6 +27,7 @@ func (specs) Specs() []provider.Spec {
 		Mode:               provider.ModeAnthropicMessages,
 		Auth:               provider.AuthAPIKey,
 		KeyEnv:             []string{anthropicconfig.APIKeyEnv, anthropicconfig.TokenEnv, anthropicconfig.OAuthTokenEnv},
+		UserEnv:            []string{anthropicconfig.OAuthTokenEnv},
 		Aliases:            []string{"claude", "claude-oauth", "claude-code"},
 		VisionToolMessages: true,
 		ModelsDevID:        anthropicconfig.Name,

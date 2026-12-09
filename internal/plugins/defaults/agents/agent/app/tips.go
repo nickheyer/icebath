@@ -9,26 +9,27 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/app"
 	setupconfig "github.com/nickheyer/icebath/v2/internal/setup/config"
+	"github.com/nickheyer/icebath/v2/pkg/display"
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
-	"github.com/nickheyer/icebath/v2/pkg/ui/toggle"
 )
 
-// Least a tool call runs before the window tips that /verbose gives fewer tool lines, alpha's half minute
+// longTool is the minimum tool call duration before the window shows the tip that /verbose gives fewer tool lines, the same half minute
+// that alpha uses
 const longTool = 30 * time.Second
 
-// The tip of a long tool, said once in the profile
+// progressTip is the long tool tip, which the window shows once for each profile
 const progressTip = "To show fewer tool calls, use /verbose new. To hide them, use /verbose off."
 
-// Tells the tip of a long tool once in the profile, as alpha's session window does: as a tool call that ran half a minute or more ends while every
-// tool call gets a line, a line under it says /verbose gives fewer. Kept as told in Tips told before it shows, so no other window or terminal
-// tells it again
+// tipLongTool shows the long tool tip once in the profile, like the alpha session window: when a tool call that ran for half a minute or
+// more ends while every tool call gets a line, a note under it says that /verbose gives fewer lines. The tip is first recorded in the Shown
+// tips setting, so no other window or terminal shows it again
 func (c *chat) tipLongTool(response *agentv1.WatchResponse, replay bool) tea.Cmd {
 	message := response.GetMessage()
 	if replay || c.desk.tipping || message.GetRole() != sessionsv1.Role_ROLE_TOOL || message.GetTime() == nil ||
-		c.toolLines() != toggle.ProgressAll {
+		c.toolLines() != display.ProgressAll {
 		return nil
 	}
 	began, ok := c.called(message.GetToolCallId())
@@ -60,7 +61,8 @@ func (c *chat) tipLongTool(response *agentv1.WatchResponse, replay bool) tea.Cmd
 	})
 }
 
-// When the call of the id was made, by the message of the agent that made it, the newest first. false while the transcript has none
+// called returns when the call with the id was made, from the time on the agent message that made it, searching from the newest message.
+// It returns false when the transcript has no such call
 func (c *chat) called(id string) (time.Time, bool) {
 	for i := len(c.log.entries) - 1; i >= 0; i-- {
 		message := c.log.entries[i].message

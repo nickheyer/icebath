@@ -121,6 +121,8 @@ message Setting {
   bool invalid = 42;
   // An empty input stores null, which differs from 0
   bool nullable = 43;
+  // An empty Number or Duration whose zero means no limit
+  bool unlimited = 44;
 }
 
 // What a setting's text names on this computer, and whether it must be there when the value is saved

@@ -9,15 +9,18 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 )
 
-// Marks a value of a reference may be quoted between, in the order one is picked
+// quoteMarks lists the marks that can quote a reference value, in the order that referenceTo tries them
 const quoteMarks = "`\"'"
 
-// A line range at the end of a bare value of a reference, which @file reads as the lines to attach rather than as part of the path
+// lineRange matches a line range at the end of a bare reference value. @file reads that range as the lines to attach, not as part of the
+// path
 var lineRange = regexp.MustCompile(`:[0-9]+(-[0-9]+)?$`)
 
-// The @ reference that attaches the file, or the listing of the folder, at the path dropped on the terminal as the message is sent, as the
-// turn reads @file and @folder: bare when the path holds no space, no quote mark, no line range and no end a sentence puts after a value,
-// else between the first quote mark the path holds none of
+// referenceTo returns the @ reference that attaches the file, or the folder listing, at a path dropped on the terminal, in the form that
+// the turn reads for @file and @folder when the message is sent. The path stays bare when it has no space, no quote mark and no line
+// range, and does not end in punctuation that a sentence could put after a value, such as a period, a comma or a closing bracket.
+// A path that does not qualify goes between the first quote mark that it does not contain, and when it contains every quote mark, a
+// backslash escapes each space. It returns an empty string when the path is empty
 func referenceTo(path string, folder bool) string {
 	prefix := "@file:"
 	if folder {
@@ -46,7 +49,8 @@ func (d *drawer) images(message *sessionsv1.Message) {
 	}
 }
 
-// The images of the line sent from the prompt, as the message carries them to the model
+// mediaOf returns the image attachments from the prompt line as session media for the message to the model. It skips attachments that are
+// not images or have no data
 func mediaOf(files []cards.Attachment) []*sessionsv1.Media {
 	var out []*sessionsv1.Media
 	for _, file := range files {

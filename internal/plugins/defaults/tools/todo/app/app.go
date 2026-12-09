@@ -21,13 +21,14 @@ func Register(registry *toolsapp.Registry) {
 	registry.Register(views{})
 }
 
-// The task list shows as a checklist, once for each reply, its newest. Each call says what it did to the list and how many of its tasks
-// are done
+// Views shows the task list as a checklist, once for each reply, using the latest call in the reply. Each call line reports what the call
+// did to the list and how many tasks in the list are done.
 func (views) Views() []toolsapp.View {
 	return []toolsapp.View{{Tool: todotools.Name, Line: line, Result: checklist, Latest: true, Tasks: tasks}}
 }
 
-// How many tasks of the list a call leaves done, of how many. false for a call whose result tells none
+// tasks returns how many tasks in the list are done after the call and the total task count. It returns false when the call failed or
+// when its result is unreadable or has no tasks.
 func tasks(call toolsapp.Call) (int, int, bool) {
 	var result todotools.Result
 	if call.Failed || !call.Decode(&result) || result.Summary.Total == 0 {
@@ -41,7 +42,7 @@ type arguments struct {
 	Merge bool            `json:"merge"`
 }
 
-// Whether the call wrote the list, whether it merged into it, and how many items it gave
+// written reports whether the call wrote the list, whether it merged into the list, and how many items it sent
 func (a arguments) written() (bool, bool, int) {
 	var todos []json.RawMessage
 	if len(a.Todos) == 0 || string(a.Todos) == "null" {
@@ -51,7 +52,7 @@ func (a arguments) written() (bool, bool, int) {
 	return true, a.Merge, len(todos)
 }
 
-// What the call does or did to the list, with the items done of all once it is known
+// line describes what the call does or did to the list, and adds the done and total task counts after the result arrives
 func line(call toolsapp.Call) string {
 	var args arguments
 	call.Args(&args)
@@ -84,8 +85,8 @@ func line(call toolsapp.Call) string {
 	return strs.Count(count, "task")
 }
 
-// The list as a checklist under a head counting the items still open, folded once every item is settled and the reply is over. A reply
-// that ended with items open says so
+// checklist shows the list as a checklist under a head that counts the open items. It folds the checklist after every item is settled and
+// the reply is over. When a reply ended with open items, the head reports how many tasks the reply left undone.
 func checklist(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	var result todotools.Result
 	if !call.Decode(&result) {
@@ -142,7 +143,8 @@ type node struct {
 	depth int
 }
 
-// Items depth first, each parent before its subtasks. An item whose parent is missing, itself or in a loop at the top
+// tree orders the items depth first, with each parent before its subtasks. An item with a missing parent, with itself as the parent, or in
+// a parent loop goes at the top level.
 func tree(items []todotools.Item) []node {
 	ids := map[string]bool{}
 	for _, item := range items {

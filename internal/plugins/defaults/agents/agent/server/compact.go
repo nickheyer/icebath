@@ -221,7 +221,7 @@ func (a *Agent) compactNow(ctx context.Context, r *run, job *compactJob) error {
 		if ctx.Err() != nil {
 			return err
 		}
-		return errors.New("The summary failed, so nothing changed. " + strs.Full(maskedFailure(err.Error())))
+		return errors.New("The summary failed, so nothing changed. " + strs.Full(maskedFailure(settings.Profile(), err.Error())))
 	}
 	switch done.reason {
 	case "lock":
@@ -238,12 +238,12 @@ func (a *Agent) compactNow(ctx context.Context, r *run, job *compactJob) error {
 	}
 	after := requestTokens(r.counted(), nil, sent(done.after), nil)
 	a.settle(r, settings)
-	a.tell(r, a.feedback(done, before, after, job.focus))
+	a.tell(r, a.feedback(settings.Profile(), done, before, after, job.focus))
 	return nil
 }
 
 // Headline, size and notes shown after a compression the user asked for
-func (a *Agent) feedback(done compressed, before, after int, focus string) string {
+func (a *Agent) feedback(profile string, done compressed, before, after int, focus string) string {
 	result := done.result
 	if result == nil {
 		result = &contexts.Result{}
@@ -282,7 +282,7 @@ func (a *Agent) feedback(done compressed, before, after int, focus string) strin
 		lines = append(lines, note)
 	}
 	if failure := strings.TrimSpace(result.Failure); failure != "" && (result.Aborted || result.Fallback) {
-		lines = append(lines, "Reason: "+strs.Full(maskedFailure(failure)))
+		lines = append(lines, "Reason: "+strs.Full(maskedFailure(profile, failure)))
 	}
 	switch {
 	case result.Aborted:
@@ -291,7 +291,7 @@ func (a *Agent) feedback(done compressed, before, after int, focus string) strin
 		lines = append(lines, fmt.Sprintf("⚠ The summary model `%s` failed, so your main model made the summary and nothing was lost. Check its model "+
 			"with /settings summaries.", result.AuxModel))
 		if result.AuxFailure != "" {
-			lines = append(lines, "Reason: "+strs.Full(maskedFailure(result.AuxFailure)))
+			lines = append(lines, "Reason: "+strs.Full(maskedFailure(profile, result.AuxFailure)))
 		}
 	}
 	return strings.Join(lines, "\n")

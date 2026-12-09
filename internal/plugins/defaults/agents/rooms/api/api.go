@@ -19,14 +19,15 @@ import (
 )
 
 // Register adds the rooms routes to the HTTP API. Programs list rooms, create a room, read a room's status and log, post a message and
-// stop a room's work, each answered in JSON, and run any /rooms command, answered with the /rooms text. Other icebaths use these routes
-// too: they seat this icebath's profiles in their rooms, have those profiles answer there, and sync shared rooms
+// stop a room's work, read and save a room's settings and change its members, each answered in JSON, and run any /rooms command,
+// answered with the /rooms text. Other icebaths use these routes too: they seat this icebath's profiles in their rooms, have those
+// profiles answer there, and sync shared rooms
 func Register(registry *api.Registry, verbs *server.Verbs, seated *seats.Seats) {
 	registry.Register(served{verbs: verbs})
 	registry.Register(reached{seats: seated, verbs: verbs})
 }
 
-// The verbs of the rooms as what answers their routes
+// served answers the user routes with the rooms verbs
 type served struct {
 	verbs *server.Verbs
 }
@@ -39,11 +40,14 @@ func (s served) Routes() []api.Route {
 		{Name: "rooms_log", Method: http.MethodGet, Path: "/api/rooms/{room_id}/log", Handle: s.answer(s.logging)},
 		{Name: "rooms_send", Method: http.MethodPost, Path: "/api/rooms/{room_id}/messages", Handle: s.answer(s.sending)},
 		{Name: "rooms_stop", Method: http.MethodPost, Path: "/api/rooms/{room_id}/stop", Handle: s.answer(s.stopping)},
+		{Name: "rooms_settings", Method: http.MethodGet, Path: "/api/rooms/{room_id}/settings", Handle: s.answer(s.settling)},
+		{Name: "rooms_configure", Method: http.MethodPost, Path: "/api/rooms/{room_id}/settings", Handle: s.answer(s.configuring)},
+		{Name: "rooms_members", Method: http.MethodPost, Path: "/api/rooms/{room_id}/members", Handle: s.answer(s.reseating)},
 		{Name: "rooms_command", Method: http.MethodPost, Path: "/api/rooms/command", Handle: s.answer(s.commanding)},
 	}
 }
 
-// What a request of the rooms was refused for, which a program is told in plain words with the status of its kind
+// refusal is a refused rooms request: the HTTP status for the answer and the plain words that a program reads
 type refusal struct {
 	status  int
 	message string
@@ -55,33 +59,53 @@ func refused(status int, message string, args ...any) *refusal {
 	return &refusal{status: status, message: fmt.Sprintf(message, args...)}
 }
 
-// Status each kind of refusal of the rooms is answered with, a narrower kind before the wider one it is part of
+// statuses maps each rooms store refusal, and the busy store error, to the HTTP status for the answer. Each narrower refusal comes
+// before its wider refusal, because status takes the first match
 var statuses = []struct {
-	kind   *room.Refusal
+	kind   error
 	status int
 }{
+	{room.ErrBusy, http.StatusServiceUnavailable},
 	{room.ErrClosed, http.StatusServiceUnavailable},
+	{room.ErrProbe, http.StatusServiceUnavailable},
+	{room.ErrOwner, http.StatusForbidden},
+	{room.ErrReauthorize, http.StatusForbidden},
+	{room.ErrGrant, http.StatusForbidden},
+	{room.ErrGap, http.StatusConflict},
+	{room.ErrRegression, http.StatusConflict},
+	{room.ErrNoShare, http.StatusNotFound},
+	{room.ErrReplica, http.StatusConflict},
 	{room.ErrNoFile, http.StatusNotFound},
 	{room.ErrFileTaken, http.StatusConflict},
 	{room.ErrQuota, http.StatusInsufficientStorage},
+	{room.ErrDamaged, http.StatusInternalServerError},
+	{room.ErrExpired, http.StatusGone},
 	{room.ErrNoRoom, http.StatusNotFound},
 	{room.ErrNoTask, http.StatusNotFound},
 	{room.ErrNoAsk, http.StatusNotFound},
 	{room.ErrRoomTaken, http.StatusConflict},
 	{room.ErrEventTaken, http.StatusConflict},
 	{room.ErrTaskTaken, http.StatusConflict},
+	{room.ErrFiles, http.StatusConflict},
+	{room.ErrMembersChanged, http.StatusConflict},
 	{room.ErrChanged, http.StatusConflict},
 	{room.ErrStaleTask, http.StatusConflict},
 	{room.ErrTransition, http.StatusConflict},
+	{room.ErrHeldGrants, http.StatusConflict},
+	{room.ErrMembersBusy, http.StatusConflict},
+	{room.ErrMemberLead, http.StatusConflict},
 	{room.ErrAuthority, http.StatusConflict},
 	{room.ErrLeaseHeld, http.StatusConflict},
 	{room.ErrStaleLease, http.StatusConflict},
+	{room.ErrOwedFull, http.StatusInsufficientStorage},
 	{room.ErrFull, http.StatusInsufficientStorage},
+	{room.ErrMemberIdentity, http.StatusBadRequest},
+	{room.ErrMemberPeer, http.StatusBadRequest},
 	{room.ErrInvalid, http.StatusBadRequest},
 	{room.ErrFile, http.StatusBadRequest},
 }
 
-// Status the error is answered with when it is a refusal of the rooms, false for any other
+// status returns the HTTP status for a rooms refusal, or false when the error is not a rooms refusal
 func status(err error) (int, bool) {
 	for _, coded := range statuses {
 		if errors.Is(err, coded.kind) {
@@ -91,8 +115,8 @@ func status(err error) (int, bool) {
 	return 0, false
 }
 
-// What the verbs failed for as a program is told it: a refusal of the rooms under the status of its kind, in its own words. Anything else
-// as every route of the API answers it
+// plain turns a rooms refusal from the verbs into a refusal with the status from statuses and the refusal words. It returns any other
+// error unchanged, and the API answers that error the way it answers every route
 func plain(err error) error {
 	if code, ok := status(err); ok {
 		return refused(code, "%s", err.Error())
@@ -100,8 +124,8 @@ func plain(err error) error {
 	return err
 }
 
-// Runs a handler of the routes of the rooms as the profile the request names, and answers what it was refused for in plain words, as
-// programs that reach the rooms read them. Anything else it failed for is answered as every route of the API answers it
+// answer runs a rooms route handler for the profile that the request sets. A refusal goes back in plain words with its status, in the
+// shape that programs read from the rooms routes, and the API answers any other failure the way it answers every route
 func (s served) answer(handle func(w http.ResponseWriter, r *http.Request, from server.From) error) api.Handler {
 	return func(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 		err := handle(w, r, server.From{Profile: cfg.Profile()})
@@ -113,7 +137,7 @@ func (s served) answer(handle func(w http.ResponseWriter, r *http.Request, from 
 	}
 }
 
-// Whole number the query gives under the name, 0 when it gives none
+// number reads the named query value as a whole number, and returns 0 when the query has no such value
 func number(query url.Values, name string) (int64, error) {
 	text := strings.TrimSpace(query.Get(name))
 	if text == "" {
@@ -126,7 +150,7 @@ func number(query url.Values, name string) (int64, error) {
 	return n, nil
 }
 
-// Seconds since 1970 of a time the rooms keep, nil for none
+// seconds returns a stored room time in seconds since 1970, or nil when the time is zero
 func seconds(at time.Time) any {
 	if at.IsZero() {
 		return nil
@@ -134,8 +158,9 @@ func seconds(at time.Time) any {
 	return float64(at.UnixMilli()) / 1000
 }
 
-// A room as programs are told it: its members, its host and when it was made and changed, and how its work stands, with the replies not
-// over, the approvals they wait on, what waits on the user and the discussion that paused when it is read whole
+// roomOf returns the room for programs: its members, its host, when it was made and last changed, and its work state. With whole set,
+// it also lists the replies that are not over, the approvals that block those replies, the items that wait on the user and the paused
+// discussion
 func roomOf(state server.State, whole bool) map[string]any {
 	found := state.Room
 	counts := make(map[string]int, len(state.Standing.Counts))
@@ -186,7 +211,8 @@ func roomOf(state server.State, whole bool) map[string]any {
 	return out
 }
 
-// A reply not over as programs are told it, with what Retry and Discard of the Rooms screen are fenced on
+// taskOf returns a reply that is not over for programs, with the generation and cancel count that fence Retry and Discard on the Rooms
+// screen
 func taskOf(task room.Task) map[string]any {
 	reason, failure, retryable := "", "", false
 	if task.Result != nil {
@@ -199,14 +225,15 @@ func taskOf(task room.Task) map[string]any {
 		"error": strs.Nullable(failure), "retryable": retryable}
 }
 
-// An event of a log as programs are told it, what it holds in the shape the log keeps it in
+// eventOf returns a log event for programs, with its payload in the stored shape
 func eventOf(event room.Event) map[string]any {
 	return map[string]any{"room": event.Room, "seq": event.Seq, "id": event.ID, "kind": event.Kind(), "actor": event.Actor,
 		"epoch": event.Epoch, "at": seconds(event.At), "payload": event.Payload}
 }
 
-// Lists the rooms, the one that changed last first, each with how its work stands at a glance: as many as the request's limit names, as
-// many as one list gives for none, after as many as its offset names, the disbanded ones whose logs are kept too when it asks
+// listing lists the rooms with their work summary, the most recently changed room first. The limit query value caps the count, and zero
+// means the largest page. The offset value skips that many rooms first, and disbanded set to true adds the disbanded rooms with kept
+// logs
 func (s served) listing(w http.ResponseWriter, r *http.Request, from server.From) error {
 	query := r.URL.Query()
 	limit, err := number(query, "limit")
@@ -229,8 +256,9 @@ func (s served) listing(w http.ResponseWriter, r *http.Request, from server.From
 	return nil
 }
 
-// Makes a room of the name the request gives that seats the members it lists, each a profile by its name or an object with its profile
-// and, where the request chooses them, its id, handle and name. The room that is there already when the request names it by its id
+// making creates a room with the requested name and members. Each member is a profile name, a peer/profile name for a remote profile, or
+// an object with the profile and, where the request sets them, the id, handle and name. When the request gives an existing room id,
+// making returns that room
 func (s served) making(w http.ResponseWriter, r *http.Request, from server.From) error {
 	var body struct {
 		ID      string            `json:"id"`
@@ -245,7 +273,8 @@ func (s served) making(w http.ResponseWriter, r *http.Request, from server.From)
 		var profile string
 		if json.Unmarshal(raw, &profile) == nil {
 			members[i] = room.Member{Profile: profile}
-			// A name with a slash is a profile of a peer, the peer's own where nothing follows the slash
+			// A name with a slash is a remote profile, written peer/profile. An empty part after the slash means the default profile at
+			// that peer
 			if peer, there, remote := strings.Cut(strings.TrimSpace(profile), "/"); remote {
 				members[i] = room.Member{Peer: &room.Peer{Name: peer, Profile: there}}
 			}
@@ -268,7 +297,7 @@ func (s served) making(w http.ResponseWriter, r *http.Request, from server.From)
 	return nil
 }
 
-// Tells how the room stands whole, a disbanded one whose log is kept too when the request asks
+// reading returns the full room state. With disbanded set to true, it also reads a disbanded room with a kept log
 func (s served) reading(w http.ResponseWriter, r *http.Request, from server.From) error {
 	state, err := s.verbs.State(r.Context(), from, r.PathValue("room_id"), api.Flag(r.URL.Query().Get("disbanded"), false))
 	if err != nil {
@@ -278,8 +307,8 @@ func (s served) reading(w http.ResponseWriter, r *http.Request, from server.From
 	return nil
 }
 
-// Tells events of the log of the room after the seq the request's after names, or its newest ones when it asks: as many as its limit
-// names, as many as one read gives for none, of a disbanded room whose log is kept too when it asks
+// logging returns room log events after the seq in the after query value, or the newest events when newest is true. The limit value
+// caps the count, and zero means the largest page. With disbanded set to true, it also reads a disbanded room with a kept log
 func (s served) logging(w http.ResponseWriter, r *http.Request, from server.From) error {
 	query := r.URL.Query()
 	after, err := number(query, "after")
@@ -304,8 +333,8 @@ func (s served) logging(w http.ResponseWriter, r *http.Request, from server.From
 	return nil
 }
 
-// Posts a message of the user to the room, which its members answer in turn: under the id the request gives it, so sending it again
-// gives the message sent the first time, on the thread it names, called by the name it gives
+// sending posts a user message to the room for its members to answer in turn. The message uses the request id, so a repeat with that id
+// returns the message sent the first time. The request also sets the thread and the author name
 func (s served) sending(w http.ResponseWriter, r *http.Request, from server.From) error {
 	var body struct {
 		ID     string      `json:"id"`
@@ -344,7 +373,69 @@ func (s served) stopping(w http.ResponseWriter, r *http.Request, from server.Fro
 	return nil
 }
 
-// Runs the words of /rooms the request sends: what they answered, or what they were refused for, the words not understood among them
+// settingsOf returns the room settings for programs, with no lead as null
+func settingsOf(settings room.Settings) map[string]any {
+	return map[string]any{"purpose": settings.Purpose, "notes": settings.Notes, "routing": settings.Routing,
+		"lead": strs.Nullable(settings.Lead)}
+}
+
+// settling returns the room settings, the default ones for a room that never saved any
+func (s served) settling(w http.ResponseWriter, r *http.Request, from server.From) error {
+	settings, err := s.verbs.Settings(r.Context(), from, r.PathValue("room_id"))
+	if err != nil {
+		return plain(err)
+	}
+	api.Write(w, http.StatusOK, map[string]any{"settings": settingsOf(settings)})
+	return nil
+}
+
+// configuring saves the room settings under the request id, so a repeat with that id returns the settings saved the first time. A
+// routing or a lead the request leaves out keeps the value the room has, and an empty purpose or empty notes clear them
+func (s served) configuring(w http.ResponseWriter, r *http.Request, from server.From) error {
+	var body struct {
+		ID      string  `json:"id"`
+		Purpose string  `json:"purpose"`
+		Notes   string  `json:"notes"`
+		Routing *string `json:"routing"`
+		Lead    *string `json:"lead"`
+	}
+	if err := api.Decode(w, r, &body); err != nil {
+		return err
+	}
+	saved, event, replayed, err := s.verbs.Configure(r.Context(), from, r.PathValue("room_id"), body.ID, body.Purpose, body.Notes,
+		body.Routing, body.Lead)
+	if err != nil {
+		return plain(err)
+	}
+	api.Write(w, http.StatusOK, map[string]any{"settings": settingsOf(saved), "event": eventOf(event), "existed": replayed})
+	return nil
+}
+
+// reseating replaces the room members under the request id, against the room revision the request was made from, while no work goes
+// on in the room. Each member is an object in the shape the room lists it in, and a repeat with that id returns the room as it is
+func (s served) reseating(w http.ResponseWriter, r *http.Request, from server.From) error {
+	var body struct {
+		ID       string        `json:"id"`
+		Revision int64         `json:"revision"`
+		Members  []room.Member `json:"members"`
+	}
+	if err := api.Decode(w, r, &body); err != nil {
+		return err
+	}
+	edited, replayed, err := s.verbs.EditMembers(r.Context(), from, r.PathValue("room_id"), body.ID, body.Revision, body.Members)
+	if err != nil {
+		return plain(err)
+	}
+	state, err := s.verbs.State(r.Context(), from, edited.ID, true)
+	if err != nil {
+		return plain(err)
+	}
+	api.Write(w, http.StatusOK, map[string]any{"room": roomOf(state, false), "existed": replayed})
+	return nil
+}
+
+// commanding runs the /rooms words in the request and returns their output. A refusal, and words that /rooms does not understand, come
+// back as a refused request
 func (s served) commanding(w http.ResponseWriter, r *http.Request, from server.From) error {
 	var body struct {
 		Words string `json:"words"`

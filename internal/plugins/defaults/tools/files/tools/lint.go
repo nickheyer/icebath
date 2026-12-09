@@ -22,6 +22,7 @@ import (
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 	"github.com/nickheyer/icebath/v2/internal/tools/diff"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/term"
@@ -319,17 +320,24 @@ func (o *ops) lint(path string, content *string) *lintResult {
 		result = o.exec(strings.ReplaceAll(command, "{file}", o.nativeArg(path)), "", 30*time.Second)
 	}
 	if result.code != 0 && unusableLinter(program, result.output) {
-		cleaned := strings.TrimSpace(term.StripANSI(result.output))
-		line := cleaned
-		for _, l := range diff.Split(cleaned) {
-			if t := strings.TrimSpace(l); t != "" {
-				line = t
-				break
-			}
-		}
-		return &lintResult{ok: true, skipped: true, message: program + " not usable: " + line}
+		return &lintResult{ok: true, skipped: true, message: notUsable(program, result.output)}
 	}
-	return &lintResult{ok: result.code == 0, output: strings.TrimSpace(result.output)}
+	return &lintResult{ok: result.code == 0, output: jsonx.PyStrip(result.output)}
+}
+
+// notUsable returns the message for a linter that could not run: its program and the first output line that is not blank, without escape
+// sequences and cut to 200 characters. A package runner prints a banner of many lines before the error. The output and each line lose
+// the whitespace that Python's str.strip() trims, the separators U+001C to U+001F included.
+func notUsable(program, output string) string {
+	cleaned := jsonx.PyStrip(term.StripANSI(output))
+	line := cleaned
+	for _, l := range diff.Split(cleaned) {
+		if t := jsonx.PyStrip(l); t != "" {
+			line = t
+			break
+		}
+	}
+	return program + " not usable: " + strs.Head(line, 200)
 }
 
 // Runs a check on this machine under the package manager's Node, never installing it. false when that Node is not installed
@@ -399,22 +407,29 @@ func (o *ops) lintDelta(path string, before, after *string) *lintResult {
 	if pre.ok || pre.skipped || pre.output == "" {
 		return post
 	}
-	old := map[string]bool{}
-	for _, line := range diff.Split(pre.output) {
-		if t := strings.TrimSpace(line); t != "" {
-			old[t] = true
-		}
-	}
-	var added []string
-	for _, line := range diff.Split(post.output) {
-		if t := strings.TrimSpace(line); t != "" && !old[t] {
-			added = append(added, line)
-		}
-	}
+	added := introduced(pre.output, post.output)
 	if len(added) == 0 {
 		return &lintResult{output: post.output, message: "Pre-existing lint errors: this edit didn't introduce new ones, but the file is still broken."}
 	}
 	return &lintResult{output: "New lint errors introduced by this edit (pre-existing errors filtered out):\n" + strings.Join(added, "\n")}
+}
+
+// introduced returns the lines in the lint output after a write that are missing from the output before it, in their order after the
+// write. Lines compare without the whitespace that Python's str.strip() trims from both ends, and blank lines never count.
+func introduced(before, after string) []string {
+	old := map[string]bool{}
+	for _, line := range diff.Split(before) {
+		if t := jsonx.PyStrip(line); t != "" {
+			old[t] = true
+		}
+	}
+	var added []string
+	for _, line := range diff.Split(after) {
+		if t := jsonx.PyStrip(line); t != "" && !old[t] {
+			added = append(added, line)
+		}
+	}
+	return added
 }
 
 // working returns the user's working folders that vouch for a workspace: the session's folder, unless its surface does not vouch for

@@ -15,8 +15,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/prompt"
 	promptv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/prompt/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/prompt/v1/promptv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/rpcerr"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
 type commands struct{}
@@ -39,17 +39,19 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			out := cmd.OutOrStdout()
 			directory, err := os.Getwd()
-			if err == nil {
-				var response *promptv1.SizeResponse
-				if response, err = service.Size(cmd.Context(), &promptv1.SizeRequest{Directory: directory, Platform: platform}); err == nil {
-					if sizeJSON {
-						return breakdownJSON(out, response)
-					}
-					_, err = fmt.Fprintln(out, breakdown(response))
-					return err
-				}
+			if err != nil {
+				fmt.Fprintln(out, "✗ The size of the system prompt could not be worked out. The current folder can't be read.")
+				return cli.Exit(1)
 			}
-			_, err = fmt.Fprintln(out, "✗ The size of the system prompt could not be worked out. "+tui.Reason(err))
+			response, err := service.Size(cmd.Context(), &promptv1.SizeRequest{Directory: directory, Platform: platform})
+			if err != nil {
+				fmt.Fprintln(out, "✗ The size of the system prompt could not be worked out. "+strs.Full(rpcerr.Reason(cmd.Context(), err)))
+				return cli.Exit(1)
+			}
+			if sizeJSON {
+				return breakdownJSON(out, response)
+			}
+			_, err = fmt.Fprintln(out, breakdown(response))
 			return err
 		},
 	}

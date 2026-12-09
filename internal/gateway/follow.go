@@ -9,16 +9,19 @@ import (
 
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // How often a chat is told that the agent is writing while a reply runs, which apps stop showing after a few seconds
 const typingEvery = 4 * time.Second
 
-// Least and most a chat waits to be brought up to its session again after a send to it failed
+// The first wait before a chat is brought up to its session again after a send to it failed, and the last of the waits, each twice the
+// one before
 const (
 	firstBehind = 10 * time.Second
-	lastBehind  = 10 * time.Minute
+	lastBehind  = firstBehind << (authority.ObligationMaxAttempts - 1)
 )
 
 // A session followed for its chat: what the agent tells of it goes to the chat as it happens
@@ -55,8 +58,12 @@ func (g *Gateway) followed(link *Link, r *route, hold bool) {
 		return
 	}
 	r.mu.Lock()
-	session := r.Session
+	session, moved := r.Session, r.moved
 	r.mu.Unlock()
+	// A chat forgotten as its session moved to another profile follows it no more
+	if moved != "" {
+		return
+	}
 	g.mu.Lock()
 	if _, following := g.follows[session]; following || link.ctx.Err() != nil {
 		g.mu.Unlock()
@@ -66,6 +73,19 @@ func (g *Gateway) followed(link *Link, r *route, hold bool) {
 	f := &follow{link: link, route: r, cancel: cancel}
 	g.follows[session] = f
 	g.mu.Unlock()
+	// A move that forgot the chat after the mark was read and looked for its follower before the follower was in place leaves it here
+	r.mu.Lock()
+	moved = r.moved
+	r.mu.Unlock()
+	if moved != "" {
+		cancel()
+		g.mu.Lock()
+		if g.follows[session] == f {
+			delete(g.follows, session)
+		}
+		g.mu.Unlock()
+		return
+	}
 	events, err := agent.Follow(ctx, session, hold)
 	if err != nil || events == nil {
 		cancel()
@@ -426,17 +446,19 @@ func (g *Gateway) moved(ctx context.Context, f *follow, session string) {
 }
 
 // Sends the chat a message its session wrote, once: one the chat was sent already is left out, and one the app could not take now is
-// sent when the chat is next brought up to its session. What the agent wrote on the way to its answer makes no sound where the profile
-// keeps the sounds for what matters, and a message that is the word for staying silent posts nothing where the chat may be left so. Above
-// and below are what an answer is posted with beside its text, such as the model's thinking, which is never read aloud. A post that goes
-// on where it stopped keeps those it began with
-func (g *Gateway) deliver(ctx context.Context, link *Link, r *route, id int64, text string, interim bool, above, below string) {
+// sent when the chat is next brought up to its session. An answer is owed to the chat from before its first send where the profile keeps
+// answers as owed, and from then on the ledger sends it again, never the chat's catching up (obligations.go). What the agent wrote on the
+// way to its answer makes no sound where the profile keeps the sounds for what matters, and a message that is the word for staying silent
+// posts nothing where the chat may be left so. Above and below are what an answer is posted with beside its text, such as the model's
+// thinking, which is never read aloud. A post that goes on where it stopped keeps those it began with. It returns false when the post
+// failed and the chat is to be brought up to the message again, and true when the chat has the message or is never sent it from here
+func (g *Gateway) deliver(ctx context.Context, link *Link, r *route, id int64, text string, interim bool, above, below string) bool {
 	r.posting.Lock()
 	defer r.posting.Unlock()
 	r.mu.Lock()
 	if id <= r.Sent {
 		r.mu.Unlock()
-		return
+		return true
 	}
 	chat, asked, session := r.Chat, r.Asked, r.Session
 	// A post that failed partway goes on where it stopped
@@ -447,6 +469,16 @@ func (g *Gateway) deliver(ctx context.Context, link *Link, r *route, id int64, t
 	}
 	from.Above, from.Below = above, below
 	r.mu.Unlock()
+	// An answer cut off by the stop of the icebath that wrote it is sent by the boot sweep with its marker, never plainly from here
+	if !interim && link.crashedAt(r) == id {
+		r.mu.Lock()
+		r.Asked, r.behind, r.waited = "", time.Time{}, 0
+		r.unpart(id)
+		r.mu.Unlock()
+		g.caughtUp(ctx, link, r, id)
+		return true
+	}
+	stored := text
 	if text = r.voiced(text, interim); strings.TrimSpace(text) != "" {
 		// The files the reply names are had from the sandbox the session's commands run in, where they run in one, and an answer sends
 		// those it names bare in its text too
@@ -456,37 +488,58 @@ func (g *Gateway) deliver(ctx context.Context, link *Link, r *route, id int64, t
 		}
 		quiet := interim && link.Config.GetString(gatewayconfig.Notifications(link.Platform.Name)) == gatewayconfig.NotifyImportant
 		// A chat that has the reply read aloud gets it as a voice message too
-		spoken := g.aloud(ctx, link, r, chat, text, interim)
+		// The voice message says the reply with every secret in it masked, as the text the chat is sent has
+		spoken := g.aloud(ctx, link, r, chat, terminal.RedactChat(link.Config, text), interim)
 		defer discard(spoken)
 		role := Answer
 		if interim {
 			role = Interim
 		}
 		how := sending{reply: asked, quiet: quiet, role: role, from: from}
-		sent, made, err := g.posts(ctx, link, chat, above+text+below, how, spoken...)
+		markdown := above + text + below
+		owed := ""
+		if !interim {
+			// The answer is owed to the chat before its first send, and the chat counts as sent it from then on: a stop during the send
+			// leaves it to the boot sweep, which sends it with a marker, rather than to the chat's catching up, which would send it plainly
+			if owed = g.owe(ctx, link, r, chat, id, stored, markdown); owed != "" {
+				g.caughtUp(ctx, link, r, id)
+			}
+		}
+		sent, made, err := g.posts(ctx, link, chat, markdown, how, spoken...)
+		g.paid(ctx, link, owed, err)
 		if err != nil {
 			var refused *Refusal
 			if !errors.As(err, &refused) {
 				r.mu.Lock()
 				r.Partly = &made
+				if owed != "" {
+					// The ledger sends the answer again, going on from where this post stopped
+					r.Asked = ""
+				}
 				r.mu.Unlock()
-				link.late(r)
+				if owed == "" {
+					link.late(r)
+				}
 				if err := g.save(ctx, link.Config, r); err != nil {
 					link.Log().Warn().Str("chat", chat.ID).Err(err).Msg("How far a reply reached its chat could not be kept")
 				}
+				if owed != "" {
+					link.Log().Warn().Str("chat", chat.ID).Err(err).Msg("A reply did not reach its chat, and the ledger sends it again later")
+					return true
+				}
 				link.Log().Warn().Str("chat", chat.ID).Err(err).Msg("A reply did not reach its chat and the rest of it is sent again later")
-				return
+				return false
 			}
 			link.Log().Warn().Str("chat", chat.ID).Err(err).Msg("A reply was refused by the chat app for good")
 		} else {
 			// The other sessions of a chat of several people are shown what the bot said there
-			shown, _ := g.media(link.Config, text)
+			shown, _ := g.media(link.Config, terminal.RedactChat(link.Config, text))
 			g.posted(ctx, link, r, chat, sent.IDs, shown)
-			// A reaction a user puts on the reply later is known as one on a reply
+			// A reaction a user puts on the reply later is stored on the reply's row
 			r.mu.Lock()
-			for _, id := range sent.IDs {
-				if id != "" {
-					r.Replied = append(r.Replied, id)
+			for _, posted := range sent.IDs {
+				if posted != "" {
+					r.Replied = append(r.Replied, replyPost{ID: posted, Message: id})
 				}
 			}
 			if over := len(r.Replied) - takenKept; over > 0 {
@@ -500,23 +553,50 @@ func (g *Gateway) deliver(ctx context.Context, link *Link, r *route, id int64, t
 		g.access.Engage(ctx, link.Config, link.Platform.Name, chat.ID, chat.Thread)
 	}
 	r.mu.Lock()
+	// Only the first message of a reply answers the user's
+	r.Asked, r.behind, r.waited = "", time.Time{}, 0
+	r.unpart(id)
+	r.mu.Unlock()
+	g.caughtUp(ctx, link, r, id)
+	return true
+}
+
+// unpart lets go of the progress the route keeps of a post once the message reached the chat or was let go: the progress of that
+// message, and that of an earlier one the chat goes on without. The progress of an answer the ledger sends again, which the chat counts
+// as sent already, stays for that send. Called while r.mu is held
+func (r *route) unpart(id int64) {
+	if r.Partly != nil && (r.Partly.Message == id || r.Partly.Message > r.Sent) {
+		r.Partly = nil
+	}
+}
+
+// caughtUp counts the message of the session as sent to the chat, so the chat is never brought up to it again, and keeps that. Called
+// while the chat's posting is held
+func (g *Gateway) caughtUp(ctx context.Context, link *Link, r *route, id int64) {
+	r.mu.Lock()
 	if id > r.Sent {
 		r.Sent = id
 	}
-	// Only the first message of a reply answers the user's
-	r.Asked, r.behind, r.waited, r.Partly = "", time.Time{}, 0, nil
+	chat := r.Chat
 	r.mu.Unlock()
 	if err := g.save(ctx, link.Config, r); err != nil {
 		link.Log().Warn().Str("chat", chat.ID).Err(err).Msg("How far a chat was sent could not be kept")
 	}
 }
 
-// Has the chat brought up to its session again once a wait is over, as a send to it failed: each wait twice the one before
-func (r *route) late() {
+// Has the chat brought up to its session again once a wait is over, as a send to it failed: each wait twice the one before, and no more
+// than authority.ObligationMaxAttempts waits in a row. It reports whether a wait was set. Past them the chat waits for the next change of
+// its session or the next connection, which bring it up again, so a chat the app keeps refusing is not tried for ever
+func (r *route) late() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.waited = min(max(2*r.waited, firstBehind), lastBehind)
+	if r.waited >= lastBehind {
+		r.behind = time.Time{}
+		return false
+	}
+	r.waited = max(2*r.waited, firstBehind)
 	r.behind = time.Now().Add(r.waited)
+	return true
 }
 
 // Brings the chat up to its session: every message the agent wrote there that the chat was not sent yet goes to it, oldest first
@@ -548,11 +628,8 @@ func (g *Gateway) catchUp(ctx context.Context, link *Link, r *route) {
 		if strings.TrimSpace(message.GetText()) == "" {
 			continue
 		}
-		g.deliver(ctx, link, r, message.GetId(), message.GetText(), len(message.GetToolCalls()) > 0, "", "")
-		r.mu.Lock()
-		failed := !r.behind.IsZero()
-		r.mu.Unlock()
-		if failed {
+		// What comes after a message whose post failed waits for it, so the chat has the messages in the order the session wrote them
+		if !g.deliver(ctx, link, r, message.GetId(), message.GetText(), len(message.GetToolCalls()) > 0, "", "") {
 			return
 		}
 	}
@@ -560,7 +637,8 @@ func (g *Gateway) catchUp(ctx context.Context, link *Link, r *route) {
 
 // Once the connection is made, reads the chats the profile has on the app, brings each up to its session and follows those the agent
 // works in. Then does so again whenever the profile's sessions change, so what was written with no connection, or by another icebath,
-// still reaches its chat
+// still reaches its chat. An answer that a reply cut off by the stop of icebath left at the end of a chat's session is kept as owed
+// first, which the boot sweep of the connection sends with its marker (obligations.go)
 func (g *Gateway) resume(link *Link) {
 	routes, err := g.load(link.ctx, link)
 	if err != nil {
@@ -568,6 +646,7 @@ func (g *Gateway) resume(link *Link) {
 	}
 	for _, r := range routes {
 		g.interrupted(link.ctx, link, r)
+		g.crashLeft(link.ctx, link, r)
 		g.catchUp(link.ctx, link, r)
 		g.followed(link, r, false)
 	}

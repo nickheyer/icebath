@@ -460,6 +460,7 @@ func (m *shapes) shape(setting config.Setting, place string, options bool) (*for
 		Env:          setting.Env,
 		Empty:        setting.Empty,
 		Nullable:     setting.Nullable,
+		Unlimited:    setting.Unlimited,
 		Counts:       setting.Counts,
 		Skill:        setting.Skill,
 		Need:         setting.Need,

@@ -1,4 +1,4 @@
-// Package clip puts text on the clipboard of the user at the terminal and asks the terminal for what its clipboard holds
+// Package clip copies text to the clipboard for the user at the terminal and asks the terminal for its clipboard contents
 package clip
 
 import (
@@ -15,42 +15,44 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Longest a clipboard tool or the tmux buffer load may take before a copy goes on without it
+// toolTimeout limits how long a clipboard tool or the tmux buffer load may run before a copy continues without it
 const toolTimeout = 2 * time.Second
 
-// Clipboard query of the terminal, answered with the clipboard sequence holding the text
+// querySequence asks the terminal for its clipboard. The terminal answers with a clipboard sequence that contains the text
 const querySequence = "\x1b]52;c;?\x07"
 
-// Whether copies write the terminal's clipboard sequence whatever the connection, as the window's settings say. nil leaves it to the
-// connection
+// forcedSequence is the window setting that makes copies write, or skip, the terminal clipboard sequence regardless of the connection.
+// When it is nil, the connection decides
 var forcedSequence atomic.Pointer[bool]
 
-// Sets whether copies write the terminal's clipboard sequence whatever the connection, nil leaving that to the connection
+// ForceSequence sets whether copies write the terminal clipboard sequence regardless of the connection. A nil value lets the connection
+// decide
 func ForceSequence(on *bool) { forcedSequence.Store(on) }
 
-// Terminals whose own clipboard sequence is reliable, where a clipboard tool beside it races the terminal's write
+// sequenceCapable lists terminals with a reliable clipboard sequence. On these terminals, a clipboard tool running beside the sequence
+// races the terminal write
 var sequenceCapable = map[string]bool{"ghostty": true, "kitty": true, "WezTerm": true, "windows-terminal": true, "vscode": true}
 
-// One clipboard write command, fed the text on stdin or through a PowerShell script argument
+// WriteCmd is one clipboard write command. It gets the text on stdin or through a PowerShell script argument
 type WriteCmd struct {
 	Cmd   string
 	Args  []string
 	Stdin bool
 }
 
-// Runs a command with optional stdin and reports a zero exit, the clipboard write seam
+// Start runs a command with optional stdin and reports whether it exited with status zero. Clipboard writes go through it
 type Start func(ctx context.Context, cmd string, args []string, stdin *string) bool
 
-// Environment lookup of the shape of os.LookupEnv
+// Lookup reads an environment variable, with the same signature as os.LookupEnv
 type Lookup func(string) (string, bool)
 
-// Variables of this machine's desktop a clipboard writer reaches it through, beside those every helper gets, and those that tell tmux the
-// server and pane the buffer is loaded into, a server on a socket of its own included
+// desktop lists the variables that a clipboard writer needs to reach this machine's desktop, in addition to the variables every helper
+// gets. It also lists the variables that tell tmux the server and pane for the buffer load, including a tmux server on a custom socket
 var desktop = []string{"DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "WSL_INTEROP", "WSL_DISTRO_NAME",
 	"WSLENV", "TMUX", "TMUX_PANE", "TMUX_TMPDIR"}
 
-// Runs a clipboard writer with the variables of this machine and its desktop alone, piping the text to its stdin when given, true on a
-// zero exit
+// StartCommand runs a clipboard writer with only the variables for this machine and its desktop, pipes stdin to the writer when stdin is
+// not nil, and reports whether the writer exited with status zero
 func StartCommand(ctx context.Context, cmd string, args []string, stdin *string) bool {
 	c := proc.Helper(ctx, desktop, append([]string{cmd}, args...)...)
 	if stdin != nil {
@@ -59,12 +61,12 @@ func StartCommand(ctx context.Context, cmd string, args []string, stdin *string)
 	return c.Run() == nil
 }
 
-// PowerShell command that sets the clipboard from base64 text
+// PowershellWriteScript returns a PowerShell command that sets the clipboard from the base64 text in b64
 func PowershellWriteScript(b64 string) string {
 	return "Set-Clipboard -Value ([System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('" + b64 + "')))"
 }
 
-// Write commands to try in order for a platform and environment
+// WriteCommands returns the clipboard write commands to try, in order, for platform and env
 func WriteCommands(platform string, env func(string) string) []WriteCmd {
 	switch platform {
 	case "darwin":
@@ -84,7 +86,7 @@ func WriteCommands(platform string, env func(string) string) []WriteCmd {
 		WriteCmd{Cmd: "xsel", Args: []string{"--clipboard", "--input"}, Stdin: true})
 }
 
-// Writes text through the first clipboard backend that succeeds, false when none did
+// WriteTextWith writes text through the first clipboard command that succeeds, and returns false when every command fails
 func WriteTextWith(ctx context.Context, text, platform string, start Start, env func(string) string) bool {
 	for _, c := range WriteCommands(platform, env) {
 		args := append([]string(nil), c.Args...)
@@ -102,21 +104,21 @@ func WriteTextWith(ctx context.Context, text, platform string, start Start, env 
 	return false
 }
 
-// Writes text to the host clipboard, giving up on the clipboard tools once they took as long as a copy waits for one, so a tool that never
-// returns leaves nothing waiting on it
+// WriteText writes text to the host clipboard. It gives up on the clipboard tools after toolTimeout, so a tool that never returns leaves
+// nothing waiting on it
 func WriteText(ctx context.Context, text string) bool {
 	ctx, cancel := context.WithTimeout(ctx, toolTimeout)
 	defer cancel()
 	return WriteTextWith(ctx, text, runtime.GOOS, StartCommand, os.Getenv)
 }
 
-// Value of a variable, empty when it is not set
+// get returns the value for the variable name, or an empty string when it is not set
 func (l Lookup) get(name string) string {
 	v, _ := l(name)
 	return v
 }
 
-// Name of the terminal the process runs in, empty when nothing names it
+// terminalName identifies the terminal that runs this process from the environment, and falls back to TERM, which may be empty
 func terminalName(env Lookup) string {
 	term := env.get("TERM")
 	switch {
@@ -140,7 +142,8 @@ func terminalName(env Lookup) string {
 	return term
 }
 
-// Whether a copy writes the terminal's clipboard sequence: always over SSH, never inside a multiplexer on this machine, unless the settings say otherwise
+// emitsSequence reports whether a copy writes the terminal clipboard sequence: always over SSH, and never inside a multiplexer on this
+// machine, unless the settings force a choice
 func emitsSequence(env Lookup) bool {
 	if on := forcedSequence.Load(); on != nil {
 		return *on
@@ -148,7 +151,9 @@ func emitsSequence(env Lookup) bool {
 	return env.get("SSH_CONNECTION") != "" || (env.get("TMUX") == "" && env.get("STY") == "")
 }
 
-// Whether a copy also runs the clipboard tool of this machine, never over SSH where the tool would fill the far machine's clipboard
+// usesTool reports whether a copy also runs the local clipboard tool. Over SSH it never does, because the tool would fill the clipboard on
+// the SSH host instead of the user's machine. Inside a multiplexer or without the clipboard sequence it always does, and otherwise only for
+// a terminal outside sequenceCapable
 func usesTool(env Lookup) bool {
 	switch {
 	case env.get("SSH_CONNECTION") != "":
@@ -161,7 +166,8 @@ func usesTool(env Lookup) bool {
 	return !sequenceCapable[terminalName(env)]
 }
 
-// Whether a clipboard tool can reach a clipboard here, a Linux without a display server having none
+// toolReachable reports whether a clipboard tool can reach a clipboard here. On Linux without a display server or WSL, no clipboard is
+// reachable
 func toolReachable(platform string, env Lookup) bool {
 	if platform == "darwin" || platform == "windows" {
 		return true
@@ -169,7 +175,8 @@ func toolReachable(platform string, env Lookup) bool {
 	return env.get("DISPLAY") != "" || env.get("WAYLAND_DISPLAY") != "" || env.get("WSL_INTEROP") != "" || env.get("WSL_DISTRO_NAME") != ""
 }
 
-// Loads text into the tmux paste buffer, tmux passing it on to the terminal it is attached to where its own clipboard option allows
+// tmuxLoad loads text into the tmux paste buffer. tmux passes the buffer on to its attached terminal when the tmux clipboard option allows
+// it
 func tmuxLoad(ctx context.Context, text string, env Lookup, start Start) bool {
 	if env.get("TMUX") == "" {
 		return false
@@ -183,12 +190,12 @@ func tmuxLoad(ctx context.Context, text string, env Lookup, start Start) bool {
 	return start(ctx, "tmux", args, &text)
 }
 
-// Sequence wrapped for tmux to pass to the terminal under it, escapes doubled
+// tmuxPassthrough wraps seq so tmux passes it to the outer terminal, and doubles each escape in seq
 func tmuxPassthrough(seq string) string {
 	return "\x1bPtmux;" + strings.ReplaceAll(seq, "\x1b", "\x1b\x1b") + "\x1b\\"
 }
 
-// Sequence wrapped for the multiplexer the process runs in, unchanged outside tmux and screen
+// wrapForMultiplexer wraps seq for the multiplexer around this process, and returns seq unchanged outside tmux and screen
 func wrapForMultiplexer(seq string, env Lookup) string {
 	switch {
 	case env.get("TMUX") != "":
@@ -199,7 +206,8 @@ func wrapForMultiplexer(seq string, env Lookup) string {
 	return seq
 }
 
-// Runs every path of a copy this environment has and returns the bytes to write to the terminal, empty when the sequence is not sent
+// copyWith runs every copy path that this environment supports and returns the bytes to write to the terminal, or an empty string when the
+// clipboard sequence is not sent
 func copyWith(ctx context.Context, text, platform string, env Lookup, start Start) string {
 	b64 := base64.StdEncoding.EncodeToString([]byte(text))
 	if usesTool(env) && toolReachable(platform, env) {
@@ -221,8 +229,8 @@ func copyWith(ctx context.Context, text, platform string, env Lookup, start Star
 	return "\x1b]52;c;" + b64 + "\x07"
 }
 
-// Copies text for the user at the terminal: the clipboard tool of this machine where it is theirs, the tmux buffer inside tmux, and the
-// terminal's clipboard sequence
+// Copy copies text for the user at the terminal. It uses the local clipboard tool when that clipboard belongs to the user, the tmux buffer
+// inside tmux, and the terminal clipboard sequence
 func Copy(text string) tea.Cmd {
 	return func() tea.Msg {
 		seq := copyWith(context.Background(), text, runtime.GOOS, os.LookupEnv, StartCommand)
@@ -233,12 +241,12 @@ func Copy(text string) tea.Cmd {
 	}
 }
 
-// Sends text to the clipboard of the terminal alone, through the multiplexer when the process runs in one
+// Send sends text only to the terminal clipboard, through the multiplexer when the process runs inside tmux or screen
 func Send(text string) tea.Cmd {
 	return tea.Raw(wrapForMultiplexer("\x1b]52;c;"+base64.StdEncoding.EncodeToString([]byte(text))+"\x07", os.LookupEnv))
 }
 
-// Asks the terminal for its clipboard, the answer arriving as a clipboard message
+// Query asks the terminal for its clipboard. The answer arrives as a clipboard message
 func Query() tea.Cmd {
 	return tea.Raw(wrapForMultiplexer(querySequence, os.LookupEnv))
 }

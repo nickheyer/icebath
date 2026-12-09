@@ -1,5 +1,5 @@
-// How the window shows execute_code: the script's first line and its length beside the title, then how it ended, how long it took, the tools
-// it called and what it printed
+// How the window shows execute_code: the script's first line and its length beside the title, then how it ended, how long it took, the
+// tools it called and what it printed
 package app
 
 import (
@@ -15,7 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// Rows of output a run shows unfolded
+// outputOpen is the maximum row count for run output that shows unfolded.
 const outputOpen = 10
 
 func Register(registry *toolsapp.Registry) {
@@ -28,7 +28,7 @@ func (views) Views() []toolsapp.View {
 	return []toolsapp.View{{Tool: codeexectools.Name, Line: line, Result: result, Fails: true}}
 }
 
-// The script's first line that is not blank, with how many lines it has when it has more
+// line shows the first script line that is not blank, followed by the script line count when the script has more than one line.
 func line(call toolsapp.Call) string {
 	var args struct {
 		Code string `json:"code"`
@@ -47,7 +47,7 @@ func line(call toolsapp.Call) string {
 	return first
 }
 
-// What one run comes to, as far as the window shows it
+// ran has the execute_code result fields that the window shows.
 type ran struct {
 	Status   string  `json:"status"`
 	Output   string  `json:"output"`
@@ -121,7 +121,8 @@ func result(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	return shown
 }
 
-// Last row that is not blank, trimmed, such as what a run printed last, found from the end. Empty when every row is blank
+// lastRow searches from the end and returns the last row that is not blank, trimmed, such as the final line that a run printed. It returns
+// an empty string when every row is blank.
 func lastRow(rows []string) string {
 	for _, row := range slices.Backward(rows) {
 		if row = strings.TrimSpace(row); row != "" {
@@ -131,7 +132,7 @@ func lastRow(rows []string) string {
 	return ""
 }
 
-// What a Python traceback comes to: its last line, the exception raised. Any other text as it is
+// raised returns the final line from a Python traceback, which gives the raised exception, and returns any other text unchanged.
 func raised(text string) string {
 	if !strings.HasPrefix(strings.TrimSpace(text), "Traceback") {
 		return text
@@ -139,7 +140,7 @@ func raised(text string) string {
 	return strs.Last(text)
 }
 
-// First sentence of the first line of a text, the fallback when it is blank
+// sentence returns the opening sentence from the first line in text, or fallback when that line is blank.
 func sentence(text, fallback string) string {
 	first, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
 	if first = strs.Opening(first); first == "" {

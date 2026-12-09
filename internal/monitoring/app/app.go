@@ -17,20 +17,21 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/clip"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen of monitoring
+// Screen is the app ID for the Monitoring screen
 const Screen = "monitoring"
 
-// Keymap context of the rows of monitoring
+// monitoringContext is the keymap context for the monitoring rows
 const monitoringContext = "monitoring"
 
-// How often what monitoring shows is read again while it is in view
+// refresh is the interval between monitoring reads while the page is on screen
 const refresh = 5 * time.Second
 
-// Events shown, the newest first
+// eventsShown is the maximum number of events the page shows, newest first
 const eventsShown = 100
 
 var monitoringKeys = []keys.Action{
@@ -38,7 +39,7 @@ var monitoringKeys = []keys.Action{
 		Default: []string{"t"}},
 	{ID: "monitoring.token", Context: monitoringContext, Label: "token", Doc: "Copy the /metrics token, creating one if needed",
 		Default: []string{"c"}},
-	{ID: "monitoring.settings", Context: monitoringContext, Label: "settings", Doc: "Open the settings of monitoring",
+	{ID: "monitoring.settings", Context: monitoringContext, Label: "settings", Doc: "Open the monitoring settings",
 		Default: []string{"s"}},
 	{ID: "monitoring.details", Context: monitoringContext, Label: "show all", Doc: "Show or hide individual metrics and recent events",
 		Default: []string{"tab"}},
@@ -68,7 +69,8 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// One row of the page: the group it sits under, its cells, the lines shown under the list while it is in hand, and the words a filter reads
+// line is one page row: its group heading, its cells, the detail lines and facts shown under the list while the row is current, and the
+// words that the filter searches
 type line struct {
 	group  string
 	cells  []string
@@ -77,17 +79,17 @@ type line struct {
 	words  string
 }
 
-// Monitoring as the page shows it: the export and how each signal went, the scrape, the ids and labels that leave this computer, the
-// measures as they stand and the events told lately, read again while in view
+// page is the Monitoring page: the export and the result for each signal, the scrape address, the IDs and labels that leave this
+// computer, the current measures and the recent events. It reads them again while the page is on screen
 type page struct {
 	kit     *tui.Kit
 	service monitoringv1connect.MonitoringServiceClient
-	// What the page was opened on: measures or events puts the cursor there
+	// start is the opening argument. The word measures or events puts the cursor on that group
 	start    string
 	detailed bool
 	hub      *cards.Hub
-	list  *cards.List
-	// What was read last
+	list     *cards.List
+	// overview, measures and events come from the last read
 	overview *monitoringv1.OverviewResponse
 	measures []*monitoringv1.Measure
 	events   []*monitoringv1.Event
@@ -241,7 +243,7 @@ func (p *page) load() tea.Cmd {
 			}
 			p.heard = at
 			p.hub.Over(p.reading)
-			fresh := err != nil && (p.err == nil || tui.Reason(err) != tui.Reason(p.err))
+			fresh := err != nil && (p.err == nil || lang.Reason(err) != lang.Reason(p.err))
 			p.loaded, p.err = true, err
 			if err == nil {
 				p.overview, p.measures, p.events = overview, measures.GetMeasures(), events.GetEvents()
@@ -249,14 +251,14 @@ func (p *page) load() tea.Cmd {
 			}
 			p.list.Refresh()
 			if fresh || (err != nil && noted) {
-				return p.hub.Fail(tui.Reason(err))
+				return p.hub.Fail(lang.Reason(err))
 			}
 			return nil
 		}
 	})
 }
 
-// Reads again every little while, while the page is in view
+// watch reads monitoring again every few seconds while the page is on screen
 func (p *page) watch() tea.Cmd {
 	if p.watching {
 		return nil
@@ -307,7 +309,7 @@ func (p *page) test() tea.Cmd {
 	})
 }
 
-// Copies the token /metrics takes, made when there is none
+// token copies the /metrics token, and the server creates the token first when it is missing
 func (p *page) token() tea.Cmd {
 	p.hub.Busy("Reading the token...")
 	return tui.Call(p.hub, func() (*monitoringv1.TokenResponse, error) {
@@ -333,7 +335,7 @@ func (p *page) made() {
 		case signal.GetFailure() != "":
 			state = render.Bad("Failing: "+signal.GetFailure(), t)
 		case signal.GetLast() != nil:
-			state = render.Good("Taken "+render.Relative(signal.GetLast().AsTime()), t)
+			state = render.Good("Taken "+strs.Relative(signal.GetLast().AsTime()), t)
 		case !o.GetOn():
 			state = render.Dim("Not sent, the export is off", t)
 		default:
@@ -347,7 +349,7 @@ func (p *page) made() {
 			{Label: "Compression", Value: compressed(signal.GetCompression())}, {Label: "Headers", Value: strs.And(signal.GetHeaders())}}
 		if signal.GetTried() != nil {
 			// The counts run from this process's start
-			facts = append(facts, render.Fact{Label: "Last tried", Value: render.Relative(signal.GetTried().AsTime())},
+			facts = append(facts, render.Fact{Label: "Last tried", Value: strs.Relative(signal.GetTried().AsTime())},
 				render.Fact{Label: "Taken", Value: strs.Number(float64(signal.GetTaken()))},
 				render.Fact{Label: "Refused", Value: strs.Number(float64(signal.GetRefused()))},
 				render.Fact{Label: "Lost in failed sends", Value: strs.Number(float64(signal.GetLost()))},
@@ -445,7 +447,8 @@ func (p *page) made() {
 	}
 }
 
-// Labels of a point or an event as a user reads them, each value as it is here, the one it leaves as beside it when that differs
+// labels returns the labels for a point or an event in a form the user reads: each local value, with the sent value beside it when the
+// two values differ
 func labels(given []*monitoringv1.Label) string {
 	if len(given) == 0 {
 		return ""
@@ -460,7 +463,7 @@ func labels(given []*monitoringv1.Label) string {
 	return " {" + strings.Join(parts, ", ") + "}"
 }
 
-// A value of a measure in the words of its unit
+// valued returns a measure value in words for its unit
 func valued(value float64, unit string) string {
 	switch unit {
 	case "By":
@@ -473,7 +476,7 @@ func valued(value float64, unit string) string {
 	return strs.Number(value) + " " + strings.Trim(unit, "{}")
 }
 
-// A protocol as a user reads it
+// protocol returns the protocol name in words for the user
 func protocol(name string) string {
 	switch name {
 	case monitoringconfig.JSON:
@@ -511,7 +514,7 @@ func access(given string) string {
 	return "token required"
 }
 
-// What a scrape job carries, in words
+// tokenWords returns the words for the token that a scrape job sends, or an empty string when /metrics is open
 func tokenWords(given string, set bool) string {
 	switch {
 	case given == monitoringconfig.Open:

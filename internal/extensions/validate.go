@@ -30,23 +30,23 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
+	"github.com/nickheyer/icebath/v2/pkg/stylefile"
 )
 
-// Module of icebath a Go extension requires for the extensionsdk
+// The icebath module that a Go extension requires for the extensionsdk
 const sdkModule = "github.com/nickheyer/icebath/v2"
 
-// What a validation of an extension's folder or of a pack found, for the user writing it
+// Report lists the findings from validating an extension folder or a pack, for the user writing it
 type Report struct {
-	// What was validated, named whole, and whether it is a pack
+	// The absolute path that was validated, and whether it is a pack
 	Path string
 	Pack bool
-	// Name and title of the extension or of the pack, empty where its manifest gives none
+	// The name and title from the manifest. Empty when the manifest leaves them out
 	Name, Title string
-	// What it may do as its install shows it, none for a pack
+	// The grants an install shows for the extension. Empty when a pack was validated
 	Allows []string
-	// What its code registered as a trial ran it, the names of each kind by what a user calls the kind. None when it runs no code or did
-	// not load
+	// The names the code registered during a trial run, keyed by the word a user calls each kind. Empty when the extension brings only
+	// files, or when its code did not load
 	Registered map[string][]string
 	Findings   []manifests.Finding
 }
@@ -56,15 +56,17 @@ func (r *Report) Refused() bool {
 	return slices.ContainsFunc(r.Findings, func(f manifests.Finding) bool { return f.Level == manifests.Refused })
 }
 
-// Has the validation tell an extension's slash commands taken by others from the commands of the profile
+// Commanding gives the validation a way to list the slash commands in a profile, so it can warn when an extension takes a command name
+// that another command has
 func (h *Extensions) Commanding(commands func(cfg *config.Config) []slash.Command) {
 	h.commands = commands
 }
 
-// Validates an extension's folder or a pack's file for the user writing it, against everything an install refuses or warns of: a
-// folder's manifest key by key at its lines, its code found and of the right form, its source's SDK, what the host's examiners say of it,
-// its scan, the names it takes, and a trial run of its code whose registrations are held against what it declares and is granted; a
-// pack's every key, pin and seed. The path is named whole or under ~
+// Validate checks an extension folder or a pack file for the user writing it, against everything an install refuses or warns about.
+// For a folder it checks the manifest key by key at the lines they are on, that the code is there and in the right form, the SDK the
+// source uses, the notes from examiners, the style files, the scan, the names the extension takes, and a trial run that checks what the
+// code registers against what the manifest declares and grants. For a pack it checks every key, pin and seed. The path is absolute or
+// under ~
 func (h *Extensions) Validate(ctx context.Context, cfg *config.Config, path string) (*Report, error) {
 	path = strings.TrimSpace(path)
 	if path == "" {
@@ -89,7 +91,8 @@ func (h *Extensions) Validate(ctx context.Context, cfg *config.Config, path stri
 	return h.validateFolder(ctx, cfg, whole)
 }
 
-// The shape of a manifest as the host reads it, off the type it reads it into, the types that read themselves given their own
+// manifestShape gives the manifest shape the host reads, built from the Manifest type, with the shapes for the types that read themselves
+// given separately
 func manifestShape() *manifests.Shape {
 	scalar := &manifests.Shape{Text: true}
 	return manifests.ShapeOf(reflect.TypeFor[Manifest](), map[reflect.Type]*manifests.Shape{
@@ -97,13 +100,13 @@ func manifestShape() *manifests.Shape {
 		reflect.TypeFor[person](): {Text: true, Keys: map[string]*manifests.Shape{"name": scalar, "email": scalar, "url": scalar}},
 		reflect.TypeFor[choice](): {Text: true, Keys: map[string]*manifests.Shape{"value": scalar, "title": scalar, "about": scalar}},
 		reflect.TypeFor[EnvSpec](): {Text: true, Keys: map[string]*manifests.Shape{"name": scalar, "about": scalar, "url": scalar,
-			"secret": scalar}},
+			"secret": scalar, "private": scalar}},
 		reflect.TypeFor[yaml.Node](): nil,
 	})
 }
 
-// The rules of a manifest that this build knows: the format it reads, the forms of code it runs, the kinds of slots, the words its kinds
-// and answers are granted by, the words under an extension's section it keeps, and the folders a path of a grant may start with
+// manifestRules gives the manifest rules this build knows: the format it reads, the forms of code it runs, the slot kinds, the grant words
+// for its kinds and answers, the words it keeps for itself under an extension section, and the folders where a grant path may start
 func (h *Extensions) manifestRules() manifests.Rules {
 	var kinds, requests []string
 	for _, kind := range h.Kinds() {
@@ -147,12 +150,21 @@ func (h *Extensions) validateFolder(ctx context.Context, cfg *config.Config, dir
 			"so it adds nothing.")
 	}
 	for _, file := range m.Styles {
-		data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(file)))
-		if err == nil {
-			_, err = theme.Parse(styleName(file), data)
-		}
+		style, err := readStyle(dir, file)
 		if err != nil {
-			add(file, 0, manifests.Refused, "The style %s can't be used: %s", file, strs.Full(err.Error()))
+			line := 0
+			if refusal, ok := errors.AsType[*stylefile.Error](err); ok {
+				line = refusal.Line
+			}
+			add(file, line, manifests.Refused, "The style %s can't be used. %s", file, strs.Full(err.Error()))
+			continue
+		}
+		for _, unread := range style.Unread {
+			said := fmt.Sprintf("The style %s sets %s, which style files do not have, so it is left out.", file, unread.Key)
+			if near := manifests.Nearest(unread.Key, unread.Known); near != "" {
+				said += " Did you mean " + near + "?"
+			}
+			add(file, unread.Line, manifests.Warned, "%s", said)
 		}
 	}
 	for _, folder := range m.Skills {
@@ -182,8 +194,8 @@ func (h *Extensions) validateFolder(ctx context.Context, cfg *config.Config, dir
 	return r, nil
 }
 
-// What a manifest of the Agent Plugins format holds that an install reads otherwise than its writer may mean: JSON that does not read, at
-// its line, the keys icebath reads of it, and MCP servers of SSE, which the format leaves out
+// portableFindings reports where an Agent Plugins manifest may install differently from what its writer means: JSON that can't be parsed,
+// at its line, the keys icebath reads, and MCP servers over SSE, which the format leaves out
 func (h *Extensions) portableFindings(dir string, add func(file string, line int, level manifests.Level, format string, args ...any)) {
 	for _, file := range []string{portableFile, ".claude-plugin/" + portableFile} {
 		data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(file)))
@@ -217,8 +229,8 @@ func (h *Extensions) portableFindings(dir string, add func(file string, line int
 	add(ManifestFile, 0, manifests.Refused, "The folder has no %s or %s, so it is not an extension.", ManifestFile, portableFile)
 }
 
-// Whether the code of the extension is there and of the form its runtime starts, and what its source requires of icebath's SDK;
-// whether it is built from its Go source as it installs
+// codeFindings checks that the extension code is there and in the form its runtime starts, and what the source requires from the icebath
+// SDK. It returns whether an install builds the code from Go source
 func (h *Extensions) codeFindings(dir string, m *Manifest, add func(file string, line int, level manifests.Level, format string,
 	args ...any)) bool {
 	if !m.Code() {
@@ -248,8 +260,8 @@ func (h *Extensions) codeFindings(dir string, m *Manifest, add func(file string,
 	return builds
 }
 
-// Why the file is none the form of code starts, a sentence that follows its name. Empty when it is one. A module of WebAssembly for wasm;
-// for a program, a program of this system or a script that names what runs it
+// entryForm says why the file can't start in the given form, in a sentence that follows the file name. Empty when it can. The form wasm
+// takes a WebAssembly module, and the form program takes a program built for this system or a script that says what runs it
 func entryForm(path, form string) string {
 	file, err := os.Open(path)
 	if err != nil {
@@ -276,7 +288,7 @@ func entryForm(path, form string) string {
 	return ""
 }
 
-// Whether the first bytes of a file are those of a program of macOS, of one architecture or of several
+// machO says whether the first bytes in a file start a macOS program, built for one architecture or for several
 func machO(head []byte) bool {
 	for _, magic := range [][]byte{{0xfe, 0xed, 0xfa, 0xce}, {0xfe, 0xed, 0xfa, 0xcf}, {0xce, 0xfa, 0xed, 0xfe}, {0xcf, 0xfa, 0xed, 0xfe},
 		{0xca, 0xfe, 0xba, 0xbe}} {
@@ -287,16 +299,16 @@ func machO(head []byte) bool {
 	return false
 }
 
-// A requirement of a go.mod, alone on its line or inside a require block, and a replace of a module
+// A go.mod requirement, alone on its line or inside a require block, and a module replace
 var (
 	goRequire = regexp.MustCompile(`^\s*(?:require\s+)?([A-Za-z0-9][^\s]*)\s+(v[0-9][^\s]*)`)
 	goReplace = regexp.MustCompile(`^\s*(?:replace\s+)?([A-Za-z0-9][^\s]*)(?:\s+v[^\s]*)?\s+=>\s+([^\s]+)`)
-	// A version of a module made of a commit, such as v0.0.0-20250101000000-abcdef012345
+	// A module version made from a commit, such as v0.0.0-20250101000000-abcdef012345
 	pseudoVersion = regexp.MustCompile(`-[0-9]{14}-[0-9a-f]{12}$`)
 )
 
-// What a Go extension's go.mod requires of icebath's module, the extensionsdk: none at all, a version newer than this icebath, a commit,
-// or a copy of this computer in its place
+// sdkFindings notes what a Go extension's go.mod requires from the icebath module, which carries the extensionsdk: nothing at all, a
+// version newer than this icebath, a commit, or a local copy in place of the module
 func sdkFindings(path string, add func(file string, line int, level manifests.Level, format string, args ...any)) {
 	file, err := os.Open(path)
 	if err != nil {
@@ -330,7 +342,7 @@ func sdkFindings(path string, add func(file string, line int, level manifests.Le
 	}
 }
 
-// The scan of installs over the folder, as an install runs it on a source of the community
+// scanFindings runs the install scan over the folder the way an install runs it on a community source
 func (h *Extensions) scanFindings(ctx context.Context, cfg *config.Config, dir string, m *Manifest,
 	add func(file string, line int, level manifests.Level, format string, args ...any)) {
 	verdict, scanned, err := h.skills.Scan(ctx, cfg, dir, "community")
@@ -355,8 +367,9 @@ func (h *Extensions) scanFindings(ctx context.Context, cfg *config.Config, dir s
 	}
 }
 
-// Names the extension takes that others have: tools of icebath's own or of other extensions, and slash commands of the profile. The
-// commands its code registered count when given. An installed extension of its name is not counted against itself
+// takenFindings warns when the extension takes a name that another tool or command has: tools from icebath or from other extensions, and
+// slash commands in the profile. The commands its code registered count when given. An installed extension with the same name does not
+// count against itself
 func (h *Extensions) takenFindings(cfg *config.Config, m *Manifest, registered []string,
 	add func(file string, line int, level manifests.Level, format string, args ...any)) {
 	for _, tool := range m.Adds.Tools {
@@ -380,7 +393,7 @@ func (h *Extensions) takenFindings(cfg *config.Config, m *Manifest, registered [
 	}
 	taken := map[string]bool{}
 	for _, command := range h.commands(cfg) {
-		// A command of a project yields its name to every other, so it takes none from the extension
+		// A project command yields its name to every other command, so the extension keeps the name
 		if len(command.Folders) > 0 {
 			continue
 		}
@@ -402,10 +415,11 @@ func (h *Extensions) takenFindings(cfg *config.Config, m *Manifest, registered [
 	}
 }
 
-// Runs the code of a staged copy of the folder through the real runtime and reads what it registers as it loads, the copy built from its
-// Go source first when it must be: nothing it asks reaches the network, files outside its folder and data, the profile's variables,
-// settings kept or icebath's features, each said. Its registrations are held against the kinds this build takes, the kinds of trust its
-// grants name, keys taken twice, and the tools and hooks its manifest says it adds. What it registered, by kind
+// tryOut runs a staged copy of the folder through the real runtime and reads what the code registers while it loads, building the copy
+// from Go source first when it needs building. No request from the code reaches the network, files outside its folder and data, the
+// profile's variables, saved settings or icebath features, and each request is noted. The registrations are checked against the kinds this
+// build takes, the trust kinds its grants list, keys registered twice, and the tools and hooks the manifest says it adds. It returns the
+// names registered, by kind
 func (h *Extensions) tryOut(ctx context.Context, cfg *config.Config, dir string, m *Manifest, builds bool,
 	add func(file string, line int, level manifests.Level, format string, args ...any)) map[string][]string {
 	base := filepath.Join(cacheFolder(cfg, "trials"), strs.Random(12))
@@ -445,8 +459,9 @@ func (h *Extensions) tryOut(ctx context.Context, cfg *config.Config, dir string,
 	return registered
 }
 
-// What the code offered to register, held against the kinds this build takes, the grants of its manifest, the keys of each kind and what
-// the manifest says it adds. What it registered by the noun of each kind, and the names of the commands it registered
+// offeredFindings checks what the code offered to register against the kinds this build takes, the manifest grants, the keys within each
+// kind and what the manifest says it adds. It returns the names registered by the noun for each kind, and the names of the commands
+// registered
 func (h *Extensions) offeredFindings(e *Extension, offered []*protocolv1.Registration,
 	add func(file string, line int, level manifests.Level, format string, args ...any)) (map[string][]string, []string) {
 	m := e.Manifest
@@ -527,8 +542,8 @@ func (h *Extensions) offeredFindings(e *Extension, offered []*protocolv1.Registr
 	return registered, commands
 }
 
-// What the code of an extension that ran offered to register held against what it declares and is granted, a sentence each, none when
-// they agree: alpha's Plugin Doctor for an extension installed
+// Declared checks the registrations a running extension offered against what its manifest declares and grants, giving a sentence for
+// each mismatch and none when they agree. It is the Plugin Doctor in alpha for an installed extension
 func (h *Extensions) Declared(e *Extension) []string {
 	if e.Manifest == nil || !e.Manifest.Code() {
 		return nil
@@ -547,7 +562,7 @@ func PulledFrom(removed []Removed, e *Extension) (Removed, bool) {
 	return pulled(removed, cmp.Or(e.Record.Entry, e.Name), e.Record.URL)
 }
 
-// Sentences saying an extension of the title was pulled from the catalog, on the day the document gives, and why
+// Told says in sentences that an extension with the title was pulled from the catalog, on the day the document gives, and why
 func (r Removed) Told(title string) string {
 	return r.told(title)
 }

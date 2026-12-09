@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -23,27 +22,28 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Folder of the profile what the services make is kept in, under the caches a sandbox is handed
+// Generated is the profile folder for the files that the generation services make. It sits under the cache folder that a sandbox gets
 const Generated = "cache/generated"
 
-// Most redirects one download follows
+// maxRedirects is the maximum number of redirects that one download follows
 const maxRedirects = 5
 
-// How the files of a kind are kept and fetched
+// store sets how the cache keeps and fetches the files for one kind
 type store struct {
 	folder string
-	// types maps each accepted content type to its file extension, and extensions lists the URL endings that set the extension when the
-	// content type is unknown
+	// types maps each accepted content type to its file extension, and extensions lists the address endings that set the extension when
+	// the content type is unknown
 	types      map[string]string
 	extensions []string
 	fallback   string
 	label      string
-	// Text of a download that brought nothing, {url} standing for the address
+	// empty is the failure text for a download with no bytes. The text has {url} where the address goes
 	empty   string
 	timeout time.Duration
 	max     int64
 }
 
+// stores maps each kind to its cache settings
 var stores = map[Kind]store{
 	Image: {folder: "images", types: map[string]string{"image/png": "png", "image/jpeg": "jpg", "image/jpg": "jpg", "image/webp": "webp", "image/gif": "gif"},
 		extensions: []string{"png", "jpg", "jpeg", "webp", "gif"}, fallback: "png", label: "Image", empty: "Image at {url} returned 0 bytes, so it was not cached.",
@@ -53,7 +53,7 @@ var stores = map[Kind]store{
 		timeout: 180 * time.Second, max: 200 << 20},
 }
 
-// Folder the profile keeps what was made of the kind in, made when missing
+// Dir returns the profile folder that keeps the generated files for the kind, and creates the folder when it is missing
 func Dir(cfg *config.Config, kind Kind) (string, error) {
 	dir := filepath.Join(cfg.ProfileDir(cfg.Profile()), filepath.FromSlash(Generated), stores[kind].folder)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -62,7 +62,7 @@ func Dir(cfg *config.Config, kind Kind) (string, error) {
 	return dir, nil
 }
 
-// New file of the cache of the kind, named for what made it and when
+// path returns a new cache file path for the kind. The file name has the prefix, the time and a random suffix
 func (j *Job) path(kind Kind, prefix, extension string) (string, error) {
 	dir, err := Dir(j.Config, kind)
 	if err != nil {
@@ -71,7 +71,8 @@ func (j *Job) path(kind Kind, prefix, extension string) (string, error) {
 	return filepath.Join(dir, fmt.Sprintf("%s_%s_%s.%s", safe(prefix), time.Now().Format("20060102_150405"), strs.Random(4), extension)), nil
 }
 
-// Prefix fit for a file name: letters, digits, dashes, dots and underscores, anything else an underscore
+// safe returns the prefix with each character other than a letter, a digit, a dash, a dot or an underscore turned into an underscore. A
+// prefix that is empty or has only dots and underscores becomes media
 func safe(prefix string) string {
 	prefix = strings.Map(func(r rune) rune {
 		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '-' || r == '_' || r == '.' {
@@ -85,7 +86,7 @@ func safe(prefix string) string {
 	return prefix
 }
 
-// Saves the bytes into the cache of the kind, answering the path
+// Save writes the bytes to a new cache file for the kind and returns the file path
 func (j *Job) Save(kind Kind, data []byte, prefix, extension string) (string, error) {
 	path, err := j.path(kind, prefix, extension)
 	if err != nil {
@@ -97,7 +98,7 @@ func (j *Job) Save(kind Kind, data []byte, prefix, extension string) (string, er
 	return path, nil
 }
 
-// Saves base64 data into the cache of the kind, answering the path
+// Unpack decodes the base64 data and saves the bytes with Save
 func (j *Job) Unpack(kind Kind, b64, prefix, extension string) (string, error) {
 	data, err := Base64(b64)
 	if err != nil {
@@ -106,7 +107,7 @@ func (j *Job) Unpack(kind Kind, b64, prefix, extension string) (string, error) {
 	return j.Save(kind, data, prefix, extension)
 }
 
-// Bytes of base64 in either alphabet, padded or not, whitespace ignored
+// Base64 decodes base64 text in the standard or the URL-safe alphabet, with or without padding, and skips white space
 func Base64(text string) ([]byte, error) {
 	text = strings.Map(func(r rune) rune {
 		switch {
@@ -122,8 +123,10 @@ func Base64(text string) ([]byte, error) {
 	return base64.RawStdEncoding.DecodeString(strings.TrimRight(text, "="))
 }
 
-// Picture an images API answered with kept in the cache: its base64, otherwise its URL downloaded, the URL itself when the download fails;
-// a failure of the call when it carried neither or the base64 could not be saved. Label names the service in what the model reads
+// Picture keeps a picture from an images API reply in the cache and returns the file path. It saves the base64 data when the reply has
+// it, and otherwise downloads the address with Download, returning the address itself when the download fails. It returns a call failure
+// when the base64 data or a data URL address cannot be saved, or when the reply has neither field. label is the service name that the
+// model reads, and origin is the API address that Fetch.Origin takes
 func (j *Job) Picture(ctx context.Context, call Call, b64, address, prefix, label, origin string) (string, *Result) {
 	switch {
 	case b64 != "":
@@ -149,22 +152,29 @@ func (j *Job) Picture(ctx context.Context, call Call, b64, address, prefix, labe
 	return "", &failure
 }
 
-// How one download goes, zero values taking the defaults of the kind
+// Fetch sets how one download runs. A zero Timeout or Max takes the store default for the kind
 type Fetch struct {
+	// Prefix starts the cache file name. An empty Prefix uses the kind
 	Prefix  string
 	Timeout time.Duration
 	Max     int64
-	// Headers sent on the hops to the service's own endpoint, nowhere else
+	// Headers go with the first request only, and only when its address has the same origin as Origin. A redirect target never gets
+	// them, on that origin or off it
 	Headers map[string]string
-	// Refuses a reply whose content type is not one of the kind
+	// Strict refuses a reply with a content type that the kind does not accept
 	Strict bool
-	// Address of the API the service was called on: a download from that very endpoint skips the private address checks, only cloud
-	// metadata staying refused, and is the only place the headers go
+	// Origin is the API base address for the call. A request to an address with the same origin (httpx.SameBaseOrigin: the scheme, the
+	// host and the effective port) skips the private address checks and keeps only the cloud metadata check, because icebath calls that
+	// service there already
 	Origin string
 }
 
-// Streams a URL a service answered with into the cache of the kind, no partial file left behind, every hop checked against the private
-// address rules except one on the service's own endpoint. A data URL is decoded into it
+// Download streams an address from a service reply into a new cache file for the kind and returns the file path. It decodes a data URL
+// into the file. Download follows up to 5 redirects itself, because it checks each hop before it connects, and its clients never follow
+// a redirect. A hop with the same origin as f.Origin passes the cloud metadata check, and every other hop passes web.SafeURL, which
+// refuses private addresses unless the settings allow them. Only the first request gets f.Headers, and only when its address has the
+// same origin as f.Origin. Each later hop gets the httpx.Redirect rule for the first address, so once the chain leaves the first origin,
+// every hop loses the first address's user info and credential query parameters. A failed download removes its partial file
 func (j *Job) Download(ctx context.Context, kind Kind, raw string, f Fetch) (string, error) {
 	s := stores[kind]
 	if f.Prefix == "" {
@@ -190,10 +200,11 @@ func (j *Job) Download(ctx context.Context, kind Kind, raw string, f Fetch) (str
 		}
 		return j.Save(kind, data, f.Prefix, extension)
 	}
-	current, headers := raw, f.Headers
+	current := raw
+	var via []*http.Request
 	for range maxRedirects + 1 {
 		var client *http.Client
-		own := sameOrigin(current, f.Origin)
+		own := httpx.SameBaseOrigin(f.Origin, current)
 		if own {
 			if web.AlwaysBlocked(current) {
 				return "", fmt.Errorf("%s URL targets an always-blocked address: %s", s.label, current)
@@ -210,11 +221,19 @@ func (j *Job) Download(ctx context.Context, kind Kind, raw string, f Fetch) (str
 		if err != nil {
 			return "", err
 		}
-		if own {
-			for name, value := range headers {
+		// Only the first request gets the headers. Each later hop gets the shared redirect rule for the first address, which removes the
+		// first address's user info and credential query parameters from every hop after the chain leaves the first origin
+		switch {
+		case len(via) > 0:
+			if err := httpx.Redirect(request, via); err != nil {
+				return "", err
+			}
+		case own:
+			for name, value := range f.Headers {
 				request.Header.Set(name, value)
 			}
 		}
+		via = append(via, request)
 		response, err := client.Do(request)
 		if err != nil {
 			return "", err
@@ -230,17 +249,19 @@ func (j *Job) Download(ctx context.Context, kind Kind, raw string, f Fetch) (str
 			if err != nil {
 				return "", err
 			}
-			current, headers = next.String(), nil
+			current = next.String()
 			continue
 		}
-		path, err := j.keep(kind, s, f, raw, current, response)
+		path, err := j.keep(kind, s, f, raw, response.Request.URL.String(), response)
 		response.Body.Close()
 		return path, err
 	}
 	return "", fmt.Errorf("%s download exceeded %d redirects: %s", s.label, maxRedirects, raw)
 }
 
-// Writes the body of a reply into the cache, its extension from the content type otherwise the URL's ending, under the size cap
+// keep writes the reply body to a new cache file for the kind under the size cap and returns the file path. The content type sets the
+// file extension, and the address ending sets it when the content type is unknown. A failed status, an oversized body and an empty body
+// are errors, and keep removes the partial file for them
 func (j *Job) keep(kind Kind, s store, f Fetch, original, current string, response *http.Response) (string, error) {
 	if response.StatusCode < 200 || response.StatusCode > 299 {
 		io.Copy(io.Discard, response.Body)
@@ -288,7 +309,8 @@ func (j *Job) keep(kind Kind, s store, f Fetch, original, current string, respon
 	return path, nil
 }
 
-// Failed status of a reply, in the words of the requests library the model knows
+// Status returns the error for a failed reply status, worded like the Python requests library that the model knows. The error shows the
+// address without its password
 func Status(code int, address string) error {
 	class := "unexpected status"
 	switch code / 100 {
@@ -303,42 +325,4 @@ func Status(code int, address string) error {
 		address = u.Redacted()
 	}
 	return fmt.Errorf("%s %d %s for %s", class, code, http.StatusText(code), address)
-}
-
-// Whether the URL is served from the very scheme, host and port of the API at base, its authority plain enough that no client reads
-// another host from it
-func sameOrigin(raw, base string) bool {
-	a, ok := origin(base)
-	if !ok {
-		return false
-	}
-	b, ok := origin(raw)
-	return ok && a == b
-}
-
-// Scheme, host and port of an http URL, the scheme's own port filled in. false for any other URL or an authority with user info, escapes,
-// backslashes, spaces or controls in it
-func origin(raw string) (string, bool) {
-	raw = strings.TrimSpace(raw)
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" || u.User != nil {
-		return "", false
-	}
-	_, authority, _ := strings.Cut(raw, "://")
-	if end := strings.IndexAny(authority, "/?#"); end >= 0 {
-		authority = authority[:end]
-	}
-	if strings.ContainsAny(authority, `@%\`) || strings.ContainsFunc(authority, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
-		return "", false
-	}
-	scheme, port := strings.ToLower(u.Scheme), u.Port()
-	switch {
-	case scheme != "http" && scheme != "https":
-		return "", false
-	case port == "" && scheme == "http":
-		port = "80"
-	case port == "":
-		port = "443"
-	}
-	return scheme + "://" + net.JoinHostPort(strings.ToLower(u.Hostname()), port), true
 }

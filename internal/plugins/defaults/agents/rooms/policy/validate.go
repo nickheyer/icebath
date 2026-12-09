@@ -1,37 +1,71 @@
 package policy
 
 import (
+	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Who writes the events of each kind, as the store has them written
+// authors maps each event kind to the actor kind that writes it in a room log, matching the authors that the store enforces on every
+// write
 var authors = map[string]string{room.KindMessage: room.ActorUser, room.KindReply: room.ActorMember, room.KindStart: room.ActorHost,
 	room.KindSettlement: room.ActorHost, room.KindFailure: room.ActorHost, room.KindCancellation: room.ActorHost,
 	room.KindDeferral: room.ActorHost, room.KindHalt: room.ActorHost, room.KindActivity: room.ActorHost,
-	room.KindContinuation: room.ActorHost, room.KindOutage: room.ActorHost, room.KindCreation: room.ActorSystem,
-	room.KindRenaming: room.ActorSystem, room.KindDisbanding: room.ActorSystem, room.KindClaim: room.ActorSystem,
-	room.KindLoss: room.ActorSystem}
+	room.KindContinuation: room.ActorHost, room.KindRouted: room.ActorHost, room.KindAssignment: room.ActorHost,
+	room.KindOutage: room.ActorHost, room.KindCreation: room.ActorSystem, room.KindRenaming: room.ActorSystem,
+	room.KindDisbanding: room.ActorSystem, room.KindSettings: room.ActorSystem, room.KindMembers: room.ActorSystem,
+	room.KindClaim: room.ActorSystem, room.KindLoss: room.ActorSystem}
 
-// seats refuses a room that can't hold a discussion. A room needs two to six members, each with a unique handle regardless of case, and
-// no handle may address everyone
-func seats(found room.Room) error {
-	if n := len(found.Members); n < MinMembers || n > MaxMembers {
-		return broken("The room seats %d members, and a discussion is held among %d to %d.", n, MinMembers, MaxMembers)
+// seats refuses a roster that can't hold a discussion, with the given subject at the start of the refusal. A discussion needs two to
+// six members, and no two members may share an id, a handle or a profile regardless of case. Every handle is shaped like an id and
+// addresses its own member, so no member takes @all or @everyone
+func seats(roster []room.Member, subject string) error {
+	if n := len(roster); n < MinMembers || n > MaxMembers {
+		return broken("%s seats %s, and a discussion is held among %d to %d.", subject, strs.Count(n, "member"), MinMembers, MaxMembers)
 	}
-	handles := map[string]bool{}
-	for _, member := range found.Members {
-		handle := strings.ToLower(member.Handle)
-		if !shaped(member.Handle) || everyone[handle] || handles[handle] {
-			return broken("The room member %s has no handle.", member.ID)
+	ids, handles, profiles := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	for _, member := range roster {
+		id, handle, profile := strings.ToLower(member.ID), strings.ToLower(member.Handle), strings.ToLower(member.Profile)
+		if member.Peer != nil {
+			profile = strings.ToLower(member.Peer.Installation + "/" + member.Peer.Profile)
 		}
-		handles[handle] = true
+		switch {
+		case !shaped(member.Handle):
+			return broken("%s seats the member %s without a valid handle.", subject, member.ID)
+		case everyone[handle]:
+			return broken("%s seats the member %s as @%s, which addresses every member at once.", subject, member.ID, member.Handle)
+		case handles[handle]:
+			return broken("%s seats two members with the handle @%s.", subject, member.Handle)
+		case ids[id]:
+			return broken("%s seats two members with the id %s.", subject, member.ID)
+		case profiles[profile]:
+			return broken("%s seats the profile %s twice.", subject, member.Answers())
+		}
+		ids[id], handles[handle], profiles[profile] = true, true, true
 	}
 	return nil
 }
 
-// Where a reply stands, for the payload of an event of a reply. false for any other
+// same reports whether two rosters are one slice. Store.Rosters gives every event written under one roster the same slice, so follow
+// checks each roster once
+func same(a, b []room.Member) bool {
+	return len(a) == len(b) && (len(a) == 0 || &a[0] == &b[0])
+}
+
+// seatOf returns the seat with the id on the roster, and false when the id is missing from the roster
+func seatOf(roster []room.Member, id string) (room.Member, bool) {
+	at := slices.IndexFunc(roster, func(member room.Member) bool { return member.ID == id })
+	if at < 0 {
+		return room.Member{}, false
+	}
+	return roster[at], true
+}
+
+// coordinatesOf returns the reply coordinates that a reply event or a reply outcome event carries, and false when the payload is another
+// kind
 func coordinatesOf(payload room.Payload) (room.Coordinates, bool) {
 	switch said := payload.(type) {
 	case room.Reply:
@@ -50,7 +84,7 @@ func coordinatesOf(payload room.Payload) (room.Coordinates, bool) {
 	return room.Coordinates{}, false
 }
 
-// Thread an event is on, false for an event of no thread
+// threadOf returns the thread for a message, continue, rest, pick or reply event, and false when the event is on no thread
 func threadOf(event room.Event) (string, bool) {
 	switch said := event.Payload.(type) {
 	case room.Message:
@@ -59,6 +93,10 @@ func threadOf(event room.Event) (string, bool) {
 		return said.Thread, true
 	case room.Activity:
 		return said.Thread, true
+	case room.Routed:
+		return said.Thread, true
+	case room.Assignment:
+		return said.Thread, true
 	}
 	if at, ok := coordinatesOf(event.Payload); ok {
 		return at.Thread, true
@@ -66,12 +104,12 @@ func threadOf(event room.Event) (string, bool) {
 	return "", false
 }
 
-// What the turn of a reply says of it, refused unless the reply is of a member the room seats, under the ids the policy makes, and at
-// the round and the place its turn names
-func placed(found room.Room, at room.Coordinates) (turn, error) {
-	member, ok := found.Member(at.Member)
+// placed returns the turn that the reply coordinates name. It refuses a member missing from the roster, reply ids that the policy never
+// makes, and a turn that puts the reply at another round or place
+func placed(roster []room.Member, at room.Coordinates) (turn, error) {
+	member, ok := seatOf(roster, at.Member)
 	if !ok {
-		return turn{}, broken("The log has a reply from %s, who is not seated in the room.", at.Member)
+		return turn{}, broken("The log has a reply from %s, who was not seated in the room when the reply was written.", at.Member)
 	}
 	parsed, ok := parseTurn(at.Turn)
 	switch {
@@ -84,53 +122,74 @@ func placed(found room.Room, at room.Coordinates) (turn, error) {
 	return parsed, nil
 }
 
-// follow refuses an event log that can't support a decision. Each event must come from the room, follow the previous event, have a
-// unique id, come from the writer for its kind, and be well formed by the policy. A settled reply must match its own turn, and no reply
-// may report its outcome twice
-func follow(found room.Room, events []room.Event) error {
+// follow refuses an event log that can't support a decision, and returns by seq the roster the room seated when each event was written.
+// The rosters give one roster per event in event order, the way Store.Rosters reads them, and Store.Rosters gives an empty list, never
+// nil, when the log is empty. Nil is refused with every log, and a roster list with another length is refused too, so a caller that
+// skips Store.Rosters gets a refusal and never a judgment under the wrong roster. Each event must come from the room, follow the previous
+// event, have a unique id, come from the actor kind that writes its kind, and be well formed under its own roster.
+// That roster must be able to hold a discussion. A settled reply must match its own turn, and no reply may report its outcome twice. A
+// reply from a member who left the room stays valid history this way
+func follow(found room.Room, events []room.Event, rosters [][]room.Member) (map[int64][]room.Member, error) {
+	if rosters == nil {
+		return nil, broken("The log came with no rosters for %s.", strs.Count(len(events), "event"))
+	}
+	if len(rosters) != len(events) {
+		return nil, broken("The log came with %s for %s.", strs.Count(len(rosters), "roster"), strs.Count(len(events), "event"))
+	}
+	seated := make(map[int64][]room.Member, len(events))
 	written := map[string]room.Event{}
 	outcomes := map[string]room.Event{}
 	var last int64
-	for _, event := range events {
+	var checked []room.Member
+	for i, event := range events {
 		switch {
 		case event.Payload == nil:
-			return broken("The log holds the event %s, which says nothing.", event.ID)
+			return nil, broken("The log holds the event %s, which says nothing.", event.ID)
 		case event.Room != found.ID:
-			return broken("The given log has an event from the room %s, not from %s.", event.Room, found.ID)
+			return nil, broken("The given log has an event from the room %s, not from %s.", event.Room, found.ID)
 		case event.Seq <= last:
-			return broken("The given log is out of order at the event %d.", event.Seq)
+			return nil, broken("The given log is out of order at the event %d.", event.Seq)
 		case event.Epoch < 1 || event.Epoch > found.Epoch:
-			return broken("The log has the event %d from an epoch with no host.", event.Seq)
+			return nil, broken("The log has the event %d from an epoch with no host.", event.Seq)
 		}
 		if _, twice := written[event.ID]; twice {
-			return broken("The log has two events with the id %s.", event.ID)
+			return nil, broken("The log has two events with the id %s.", event.ID)
 		}
 		last = event.Seq
 		kind := event.Kind()
 		author, known := authors[kind]
 		switch {
 		case !known:
-			return broken("The log has an event with the unknown kind %s.", kind)
+			return nil, broken("The log has an event with the unknown kind %s.", kind)
 		case event.Actor.Kind != author:
-			return broken("The log has a %s event written by a %s.", kind, event.Actor.Kind)
+			return nil, broken("The log has a %s event written by a %s.", kind, event.Actor.Kind)
 		case author == room.ActorHost && event.Epoch == found.Epoch && event.Actor.ID != found.Authority:
-			return broken("The log holds the event %d, written by another icebath than the one that hosts the room.", event.Seq)
+			return nil, broken("The log holds the event %d, written by another icebath than the one that hosts the room.", event.Seq)
 		}
-		if err := formed(found, event, written); err != nil {
-			return err
+		roster := rosters[i]
+		if i == 0 || !same(roster, checked) {
+			if err := seats(roster, fmt.Sprintf("The roster for the event %d", event.Seq)); err != nil {
+				return nil, err
+			}
+			checked = roster
+		}
+		if err := formed(roster, event, written); err != nil {
+			return nil, err
 		}
 		if err := told(event, outcomes); err != nil {
-			return err
+			return nil, err
 		}
 		written[event.ID] = event
+		seated[event.Seq] = roster
 	}
-	return nil
+	return seated, nil
 }
 
-// Refusal of an event that is not as the policy and the user write its kind. Written holds the events before it
-func formed(found room.Room, event room.Event, written map[string]room.Event) error {
+// formed refuses an event that is not in the form the policy or the user writes for its kind, judged under the roster that the room
+// seated when the event was written. The written map keeps every earlier event by id
+func formed(roster []room.Member, event room.Event, written map[string]room.Event) error {
 	if at, ok := coordinatesOf(event.Payload); ok {
-		parsed, err := placed(found, at)
+		parsed, err := placed(roster, at)
 		if err != nil {
 			return err
 		}
@@ -149,7 +208,7 @@ func formed(found room.Room, event room.Event, written map[string]room.Event) er
 			return broken("The log has a user message over the message size limit.")
 		}
 	case room.Reply:
-		member, _ := found.Member(said.Member)
+		member, _ := seatOf(roster, said.Member)
 		switch {
 		case event.Actor.ID != said.Member:
 			return broken("The log holds a reply of @%s written by someone else.", member.Handle)
@@ -161,8 +220,9 @@ func formed(found room.Room, event room.Event, written map[string]room.Event) er
 			return broken("The log has a reply from @%s over the reply size limit.", member.Handle)
 		}
 		for _, to := range said.To {
-			if _, ok := found.Member(to); !ok {
-				return broken("The log holds a reply of @%s that shares files with %s, whom the room does not seat.", member.Handle, to)
+			if _, ok := seatOf(roster, to); !ok {
+				return broken("The log holds a reply of @%s that shares files with %s, who was not seated in the room when the reply was "+
+					"written.", member.Handle, to)
 			}
 		}
 	case room.Settlement:
@@ -172,7 +232,7 @@ func formed(found room.Room, event room.Event, written map[string]room.Event) er
 		reply, ok := written[said.Reply]
 		posted, isReply := reply.Payload.(room.Reply)
 		if !ok || !isReply || posted.Coordinates != said.Coordinates {
-			member, _ := found.Member(said.Member)
+			member, _ := seatOf(roster, said.Member)
 			return broken("The log tells that the reply of @%s settled with a reply it does not hold before.", member.Handle)
 		}
 	case room.Failure:
@@ -187,12 +247,16 @@ func formed(found room.Room, event room.Event, written map[string]room.Event) er
 		if !messageShape.MatchString(said.Discussion) {
 			return broken("The log settles a discussion that is not in the room.")
 		}
+	case room.Routed:
+		return routedFormed(roster, event, said)
+	case room.Assignment:
+		return assignedFormed(roster, event, said)
 	}
 	return nil
 }
 
-// Refusal of an event of a reply that is not where its turn says: what the member had read when it ended, and the id of the event that
-// tells how it ended or that it was put off
+// matches refuses a reply outcome event that does not match its turn: the seq that the member had read when the reply ended, and the
+// event id for the outcome or the deferral
 func matches(event room.Event, at room.Coordinates, parsed turn) error {
 	var seen int64
 	var id string
@@ -214,8 +278,8 @@ func matches(event room.Event, at room.Coordinates, parsed turn) error {
 	return nil
 }
 
-// Refusal of an event that tells how a reply ended when the log told so before: once at most for good, after any number of times it was
-// put off, each at a later try than the one before. outcomes holds the last such event of each task so far
+// told refuses an outcome event for a task that already ended in the log. A task ends once at most, after any number of deferrals, and
+// each deferral comes at a later try than the deferral before it. The outcomes map keeps the newest outcome event for each task so far
 func told(event room.Event, outcomes map[string]room.Event) error {
 	at, ok := coordinatesOf(event.Payload)
 	if !ok {

@@ -14,7 +14,7 @@ func Register(registry *providerapp.Registry) {
 	registry.Register(connectors{})
 }
 
-// The GitHub device code sign-in of a Copilot account
+// Connectors returns the GitHub device code sign-in for a Copilot account
 func (connectors) Connectors(conn *connect.Client) []providerapp.Connector {
 	return []providerapp.Connector{providerapp.SignIns(conn, githubcopilotconfig.CopilotName, copilotcredentials.SignIn)}
 }

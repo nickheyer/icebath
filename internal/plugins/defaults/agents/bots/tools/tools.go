@@ -66,6 +66,8 @@ func (r registrant) Tools() []tools.Def {
 			return "It is available in a bot's Bot Session when Teammate rules is on, under Bots in /settings."
 		},
 		Effect: tools.Mutates,
+		// The answer is the record of a message handed to another bot, its delivery id and status, so it is never cut
+		Preview: tools.Preview{Whole: true},
 	}}
 }
 
@@ -92,6 +94,11 @@ func (r registrant) send(ctx context.Context, call *tools.Call, in input) (strin
 	cfg := call.Env.Config
 	me, ok := r.bots.Here(cfg.Profile())
 	if !ok || !cfg.GetBool(botsconfig.Chat) {
+		return refused(roster.Tool+" is only available in a bot's Bot Session, and this session is not one. Do not retry.", "not_bot_chat",
+			nil, nil), nil
+	}
+	// Only the session that holds the Bot Session title speaks for the bot, whatever settings a clone or an archived one carries
+	if chat, err := r.relay.Chat(ctx, cfg.Profile(), false); err == nil && (chat == nil || chat.GetId() != call.SessionID) {
 		return refused(roster.Tool+" is only available in a bot's Bot Session, and this session is not one. Do not retry.", "not_bot_chat",
 			nil, nil), nil
 	}

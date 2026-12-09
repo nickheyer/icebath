@@ -2,7 +2,8 @@ package gfx
 
 import "strconv"
 
-// Encoder over a fixed color cube sized to the registers, ordered dither so no frame waits on a palette
+// sixelEncoder encodes sixel images with a fixed color cube sized to the color registers. It uses an ordered dither, so no frame
+// waits for a palette.
 type sixelEncoder struct {
 	registers int
 	levels    [3]int
@@ -17,7 +18,7 @@ type sixelEncoder struct {
 	xs        []int
 }
 
-// Threshold order of the 8 by 8 Bayer dither
+// bayer8 is the threshold matrix for an 8 by 8 Bayer dither
 var bayer8 = [8][8]uint8{
 	{0, 32, 8, 40, 2, 34, 10, 42},
 	{48, 16, 56, 24, 50, 18, 58, 26},
@@ -29,7 +30,8 @@ var bayer8 = [8][8]uint8{
 	{63, 31, 55, 23, 61, 29, 53, 21},
 }
 
-// Levels per channel of the largest even cube the registers hold, green gaining levels in small palettes
+// cube returns the levels per channel for the biggest even color cube that fits in the registers. Below 64 registers, green gets
+// extra levels. Below 8 registers, the cube is a gray ramp.
 func cube(registers int) (levels [3]int, gray bool) {
 	if registers < 8 {
 		return [3]int{max(registers, 2), 1, 1}, true
@@ -48,13 +50,14 @@ func cube(registers int) (levels [3]int, gray bool) {
 	return [3]int{a, g, a}, false
 }
 
-// Level of a channel value among the levels, dithered by the Bayer threshold
+// level maps the channel value v to one of levels steps and dithers the result with the Bayer threshold
 func level(v, levels, threshold int) int {
 	f := float64(v)*float64(levels-1)/255 + (float64(threshold)+0.5)/64
 	return min(int(f), levels-1)
 }
 
-// Builds the lookup tables and palette for the registers, unknown registers taken as 256
+// configure builds the lookup tables and the palette for the registers. A count of zero or below means 256 registers, and a higher
+// count is capped at 256.
 func (e *sixelEncoder) configure(registers int) {
 	if registers <= 0 {
 		registers = 256
@@ -94,7 +97,7 @@ func (e *sixelEncoder) configure(registers int) {
 	e.bits, e.lo, e.hi = nil, nil, nil
 }
 
-// Share in percent of a level among the levels, rounded
+// percent returns level i as a rounded percentage of the top level. It returns 0 when there is only one level.
 func percent(i, levels int) int {
 	if levels <= 1 {
 		return 0
@@ -102,7 +105,8 @@ func percent(i, levels int) int {
 	return (i*100 + (levels-1)/2) / (levels - 1)
 }
 
-// Sixel tiles covering cols by rows cells at the native cell size, each within the largest image the terminal takes
+// encode returns sixel tiles that cover cols by rows cells at the native cell size. Each tile stays within maxW by maxH pixels,
+// the terminal image size limit. A zero maxW or maxH removes that limit.
 func (e *sixelEncoder) encode(raw []byte, w, h, cols, rows, cw, ch, registers, maxW, maxH int) []tile {
 	e.configure(registers)
 	W, H := cols*cw, rows*ch
@@ -130,7 +134,7 @@ func (e *sixelEncoder) encode(raw []byte, w, h, cols, rows, cw, ch, registers, m
 	return tiles
 }
 
-// Appends one sixel image of native pixels X0 to X1 across and Y0 to Y1 down, sampled from the frame
+// tile appends one sixel image for native pixels X0 to X1 across and Y0 to Y1 down. It samples those pixels from the RGB frame in raw.
 func (e *sixelEncoder) tile(out, raw []byte, w, h, H, X0, Y0, X1, Y1 int) []byte {
 	tw, th := X1-X0, Y1-Y0
 	if len(e.bits) < e.colors*tw {
@@ -206,7 +210,7 @@ func (e *sixelEncoder) tile(out, raw []byte, w, h, H, X0, Y0, X1, Y1 int) []byte
 	return append(out, "\x1b\\"...)
 }
 
-// Appends n sixels of the bits, run length packed past three
+// appendRun appends n sixels for bits and packs a run longer than three sixels into a repeat sequence
 func appendRun(out []byte, bits byte, n int) []byte {
 	if n <= 0 {
 		return out

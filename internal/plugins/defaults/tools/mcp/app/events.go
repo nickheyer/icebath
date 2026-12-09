@@ -4,7 +4,6 @@ import (
 	"context"
 	"slices"
 	"strconv"
-	"strings"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -14,18 +13,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen of the subscriptions to events of MCP servers
+// Screen listing the event subscriptions on MCP servers
 const eventsScreen = Screen + ".events"
 
-// The page of the event subscriptions of one profile
+// Page listing the event subscriptions in one profile
 type subscriptions struct {
 	kit     *tui.Kit
 	service mcpv1connect.McpServiceClient
-	// Profile the page was opened on, the one in use when empty
+	// Profile chosen when the page opened. An empty value means the profile in use
 	profile string
 	hub     *cards.Hub
 	list    *cards.List
@@ -48,10 +48,11 @@ func (s *subscriptions) open() tea.Cmd {
 		Rows: func() [][]string {
 			var rows [][]string
 			for _, sub := range s.events.GetSubscriptions() {
-				rows = append(rows, []string{sub.GetEvent() + " · " + sub.GetServer(), "", stateOf(sub, s.kit)})
+				rows = append(rows, []string{plain(sub.GetEvent()) + " · " + plain(sub.GetServer()), "", stateOf(sub, s.kit)})
 			}
 			for _, grant := range s.lone() {
-				rows = append(rows, []string{grant.GetEvent() + " · " + grant.GetServer(), "", render.Warm("Allowed for good", s.kit.Env.Theme)})
+				rows = append(rows, []string{plain(grant.GetEvent()) + " · " + plain(grant.GetServer()), "",
+					render.Warm("Allowed for good", s.kit.Env.Theme)})
 			}
 			return rows
 		},
@@ -102,7 +103,7 @@ func (s *subscriptions) open() tea.Cmd {
 				if sub == nil {
 					return nil
 				}
-				l.Confirm(cards.Question{Text: "Unsubscribe from " + sub.GetEvent() + " on " + sub.GetServer() + "? Icebath stops this subscription's runs " +
+				l.Confirm(cards.Question{Text: "Unsubscribe from " + plain(sub.GetEvent()) + " on " + plain(sub.GetServer()) + "? Icebath stops this subscription's runs " +
 					"and asks the server to cancel the subscription.", Verb: "Remove", Deletes: true}, func() tea.Cmd { return s.act(sub, "remove") })
 				return nil
 			},
@@ -123,7 +124,7 @@ func (s *subscriptions) open() tea.Cmd {
 	return tea.Batch(cmd, s.load())
 }
 
-// Subscription of the row, nil for none
+// Subscription shown on row i, or nil when that row is not a subscription
 func (s *subscriptions) at(i int) *mcpv1.EventSubscription {
 	subs := s.events.GetSubscriptions()
 	if i < 0 || i >= len(subs) {
@@ -132,8 +133,8 @@ func (s *subscriptions) at(i int) *mcpv1.EventSubscription {
 	return subs[i]
 }
 
-// What the user allowed for good that no subscription shows, such as an event whose subscription was removed since: the rows after
-// those of the subscriptions
+// Approvals for good that no listed subscription covers, for example one kept after its subscription was removed. They fill the rows after
+// the subscriptions
 func (s *subscriptions) lone() []*mcpv1.EventGrant {
 	var out []*mcpv1.EventGrant
 	for _, grant := range s.events.GetGrants() {
@@ -147,7 +148,7 @@ func (s *subscriptions) lone() []*mcpv1.EventGrant {
 	return out
 }
 
-// Approval for good of the row that no subscription shows, nil for none
+// Lone approval for good shown on row i, or nil when the row is a subscription or out of range
 func (s *subscriptions) grantAt(i int) *mcpv1.EventGrant {
 	i -= len(s.events.GetSubscriptions())
 	grants := s.lone()
@@ -157,8 +158,8 @@ func (s *subscriptions) grantAt(i int) *mcpv1.EventGrant {
 	return grants[i]
 }
 
-// load reads the subscriptions again. A failed read raises its reason as a toast on the first failure after a good read, so the reads on
-// focus do not repeat it.
+// Reads the subscriptions again. A failed read raises its reason as a toast on the first failure after a good read, so the reads on focus
+// do not repeat it
 func (s *subscriptions) load() tea.Cmd {
 	return tui.Async(func() func() tea.Cmd {
 		events, err := s.service.Events(s.kit.Env.Ctx, &mcpv1.EventsRequest{Profile: s.profile})
@@ -170,19 +171,19 @@ func (s *subscriptions) load() tea.Cmd {
 			}
 			s.list.Refresh()
 			if told {
-				return s.hub.Fail(tui.Reason(err))
+				return s.hub.Fail(lang.Reason(err))
 			}
 			return nil
 		}
 	})
 }
 
-// Pauses, resumes, removes or asks again of the subscription, and shows the subscriptions it answers with
+// Pauses, resumes or removes a subscription, or forgets its approval so the agent asks again, then shows the subscriptions in the answer
 func (s *subscriptions) act(sub *mcpv1.EventSubscription, action string) tea.Cmd {
 	return s.send(&mcpv1.EventActionRequest{Profile: s.profile, Route: sub.GetRoute(), Action: action})
 }
 
-// Sends the change of a subscription or of an approval for good, and shows the subscriptions it answers with
+// Sends a change to a subscription or to an approval for good, then shows the subscriptions in the answer
 func (s *subscriptions) send(request *mcpv1.EventActionRequest) tea.Cmd {
 	s.hub.Busy("Saving...")
 	return tui.Call(s.hub, func() (*mcpv1.EventActionResponse, error) {
@@ -194,50 +195,53 @@ func (s *subscriptions) send(request *mcpv1.EventActionRequest) tea.Cmd {
 	})
 }
 
-// State of a subscription in its words, in the colour of what it means
+// Subscription state text, coloured to match what it means
 func stateOf(sub *mcpv1.EventSubscription, kit *tui.Kit) string {
 	t := kit.Env.Theme
-	switch sub.GetState() {
+	word := plain(sub.GetState())
+	switch word {
 	case "Subscribed":
-		return render.Good(sub.GetState(), t)
+		return render.Good(word, t)
 	case "Paused", "Waiting for the server":
-		return render.Dim(sub.GetState(), t)
+		return render.Dim(word, t)
 	}
-	return render.Bad(sub.GetState(), t)
+	return render.Bad(word, t)
 }
 
-// What the list says of a subscription under the rows: what each run does, where its result goes, when it was made, its last delivery, the
-// refreshes that fail with when the next is tried, and what is wrong
+// Detail lines for a subscription below the rows: what each run does, where the results go, when the agent subscribed, the last delivery,
+// when the server grant expires, runs and refreshes that failed in a row with the next retry time, any problem, and whether the event is
+// always allowed
 func (s *subscriptions) facts(sub *mcpv1.EventSubscription) []string {
 	t := s.kit.Env.Theme
-	lines := []string{"Each time, a run follows: " + strs.Full(strs.Filled(sub.GetInstructions(), "Summarize what happened.")),
-		"Its results go to " + sub.GetDeliver() + ". Arguments: " + sub.GetArguments() + "."}
+	// The agent wrote the instructions and the arguments, and the server words its problem, so each is made safe to draw
+	lines := []string{"Each time, a run follows: " + strs.Full(strs.Filled(plain(sub.GetInstructions()), "Summarize what happened.")),
+		"Its results go to " + plain(sub.GetDeliver()) + ". Arguments: " + plain(sub.GetArguments()) + "."}
 	if at := sub.GetCreated(); at != nil {
-		lines = append(lines, strs.Line("The agent subscribed "+render.On(at.AsTime()))+".")
+		lines = append(lines, strs.Line("The agent subscribed "+strs.On(at.AsTime()))+".")
 	}
 	if at := sub.GetLastDelivery(); at != nil {
-		lines = append(lines, strs.Line("Last delivered "+render.On(at.AsTime()))+", "+strs.Count(int(sub.GetDeliveries()), "delivery")+" in all.")
+		lines = append(lines, strs.Line("Last delivered "+strs.On(at.AsTime()))+", "+strs.Count(int(sub.GetDeliveries()), "delivery")+" in all.")
 	} else {
 		lines = append(lines, "Nothing delivered yet.")
 	}
 	// A grant the server gives for a time, which the refresh loop renews before it runs out
 	if at := sub.GetRefreshBefore(); at != nil {
-		lines = append(lines, render.Dim(strs.Line("The server's grant expires "+render.On(at.AsTime()))+", and icebath renews it before then.", t))
+		lines = append(lines, render.Dim(strs.Line("The server's grant expires "+strs.On(at.AsTime()))+", and icebath renews it before then.", t))
 	}
 	if n := sub.GetFailures(); n > 0 {
 		lines = append(lines, render.Warm("Its last "+strconv.Itoa(int(n))+" runs failed in a row.", t))
 	}
-	if problem := strings.TrimSpace(sub.GetProblem()); problem != "" {
+	if problem := plain(sub.GetProblem()); problem != "" {
 		lines = append(lines, render.Bad(strs.Full(problem), t))
 	}
-	// Refreshes of the server's grant that failed in a row, which go on at longer and longer waits
+	// Server grant refreshes that failed in a row. The refresh loop retries after longer and longer waits
 	if n := sub.GetTries(); n > 0 {
 		tried := "Its last refresh failed"
 		if n > 1 {
 			tried = "Its last " + strconv.Itoa(int(n)) + " refreshes failed in a row"
 		}
 		if at := sub.GetRetryAt(); at != nil {
-			tried += ", and icebath tries again " + render.On(at.AsTime())
+			tried += ", and icebath tries again " + strs.On(at.AsTime())
 		}
 		lines = append(lines, render.Warm(strs.Line(tried)+".", t))
 	}
@@ -247,14 +251,14 @@ func (s *subscriptions) facts(sub *mcpv1.EventSubscription) []string {
 	return lines
 }
 
-// What the list says of an approval for good no subscription shows: when it was given, where the results of the runs would go, and that
-// the agent subscribes again without asking
+// Detail lines for an approval for good that no listed subscription covers: when it was given, where run results would go, and that the
+// agent can subscribe again without asking
 func (s *subscriptions) allowed(grant *mcpv1.EventGrant) []string {
 	t := s.kit.Env.Theme
 	given := "This event is always allowed"
 	if at := grant.GetApprovedAt(); at != nil {
-		given += " " + render.On(at.AsTime())
+		given += " " + strs.On(at.AsTime())
 	}
-	return []string{strs.Line(given) + ", with results delivered to " + grant.GetDeliver() + ".",
+	return []string{strs.Line(given) + ", with results delivered to " + plain(grant.GetDeliver()) + ".",
 		render.Warm("No active subscription. The agent can subscribe again without asking.", t)}
 }

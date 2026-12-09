@@ -7,6 +7,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 const (
@@ -41,7 +42,7 @@ const (
 	LargerWindow   = "larger_window"
 )
 
-// Ways of signing in to ChatGPT.
+// LoginFlow values for signing in to ChatGPT.
 const (
 	DeviceCode = "device_code"
 	Browser    = "browser"
@@ -62,7 +63,7 @@ var Headers = []provider.HeaderSource{
 // IsAPIHost reports whether base points at OpenAI's API-key host (api.openai.com),
 // which does not accept ChatGPT OAuth tokens.
 func IsAPIHost(base string) bool {
-	return provider.BaseHostMatches(base, Host)
+	return httpx.BaseHostMatches(base, Host)
 }
 
 // CodexBase resolves a Codex backend base URL for an OpenAI OAuth route.

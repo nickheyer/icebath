@@ -14,6 +14,7 @@ func Register(registry *provider.Registry) {
 func (specs) Specs() []provider.Spec {
 	return []provider.Spec{{
 		Name:                       deepseekconfig.Name,
+		Rank:                       7,
 		Shape:                      shape,
 		EchoesReasoning:            true,
 		DisplayName:                deepseekconfig.Title,

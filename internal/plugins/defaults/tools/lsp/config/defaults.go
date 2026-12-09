@@ -19,7 +19,7 @@ func Register(cfg *config.Config) {
 		Settings: []config.Setting{
 			{Key: Enabled, Title: "Checks", About: "Check the files the agent edits for problems, using language servers.", Default: true},
 			{Key: InstallWhenNeeded, Title: "Autoinstall", About: "Install a missing language server the first time a file needs it.",
-				Help: "When off, the agent offers to install it in /lsp.", Default: false},
+				Help: "When off, the agent offers to install it in /lsp.", Default: true},
 			{Key: WaitMode, Title: "Wait", About: "How much diagnostic information to wait for after an edit.", Default: WaitDocument,
 				Options: config.Options(
 					config.Option{Value: WaitDocument, Title: WaitDocumentTitle, About: "Wait for diagnostics for the edited file"},

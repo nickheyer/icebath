@@ -1,0 +1,16 @@
+# Russian words of the agent server: refused messages, the answers of /continue and the notice of a filtered message
+"A reply in this session was cut off when icebath stopped, so the session waits for you. Send /continue to pick the reply up where it stopped, or /discard to drop it.": "Ответ в этом чате оборвался, когда icebath остановился, поэтому чат ждёт вас. Отправьте /continue, чтобы продолжить ответ с того места, где он оборвался, или /discard, чтобы отбросить его."
+"%s Send it again once the session catches up.": "%s Отправьте его снова, когда чат разберёт очередь."
+"This session already has %d message waiting for its turn, so this one was not queued. ⟨plural⟩ This session already has %d messages waiting for their turns, so this one was not queued.":
+  one: "В очереди этого чата уже стоит %d сообщение, поэтому это сообщение в неё не попало."
+  few: "В очереди этого чата уже стоят %d сообщения, поэтому это сообщение в неё не попало."
+  many: "В очереди этого чата уже стоят %d сообщений, поэтому это сообщение в неё не попало."
+  other: "В очереди этого чата уже стоят %d сообщения, поэтому это сообщение в неё не попало."
+"The session is busy with another turn or a summary, so this message did not run. Send it again once that finishes.": "Чат занят другим ответом или сводкой, поэтому это сообщение не обработано. Отправьте его снова, когда это закончится."
+"Couldn't resume the interrupted reply: %w": "Не удалось продолжить прерванный ответ: %w"
+"The interrupted reply is already resuming.": "Прерванный ответ уже продолжается."
+"This session has no interrupted reply to resume.": "В этом чате нет прерванного ответа, который можно продолжить."
+"Resuming the interrupted reply.": "Прерванный ответ продолжается."
+"The room refused this message: %s.": "Комната отклонила это сообщение: %s."
+"The room could not check that its member may still answer, so the message did not run. %s": "Комната не смогла проверить, может ли её участник ещё отвечать, поэтому сообщение не обработано. %s"
+"notice:content_refused:text": "Фильтр безопасности провайдера отклонил это сообщение, поэтому модель его больше не видит. Попробуйте другой запрос."

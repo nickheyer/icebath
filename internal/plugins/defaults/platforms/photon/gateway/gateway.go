@@ -37,7 +37,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The Node program that talks to Photon, as it is compiled into icebath
+// sidecar is the Node program that talks to Photon, compiled into icebath
 //
 //go:embed sidecar/*
 var sidecar embed.FS
@@ -45,13 +45,13 @@ var sidecar embed.FS
 // messageLimit is the most characters icebath puts in one iMessage. The host splits a longer reply into several messages.
 const messageLimit = 8000
 
-// Longest line of what the program writes that is kept for the log
+// lineLimit is the length limit, in bytes, for one program output line that the log keeps
 const lineLimit = 1 << 20
 
-// How long the program has to start, how long one call of it may take, how long its packages may take to install and the mend of
-// Photon's library to run, how often it is asked how it is doing, how much longer than a check of Photon the question for one may take,
-// how long it gets to end on its own before its whole tree is killed, and how long what is left of its output gets to be read once it
-// ended
+// The bridge time limits: readyLimit for the program to start, callLimit for one program call, installLimit for the package install,
+// patchLimit for the Photon library patch, healthEvery between two health checks, probeMargin for a probe answer beyond the Photon
+// check timeout, grace for the program to exit before icebath kills its process tree, and drain for reading the rest of the program
+// output after the program exits
 const (
 	readyLimit   = 15 * time.Second
 	callLimit    = 30 * time.Second
@@ -63,19 +63,19 @@ const (
 	drain        = 3 * time.Second
 )
 
-// What the program and the steps that set it up are recorded as in the ledger of the processes icebath started
+// purpose and setupPurpose label the program and its setup steps in the ledger for processes that icebath started
 const (
 	purpose      = "photon-sidecar"
 	setupPurpose = "photon-setup"
 )
 
-// What every call of the program carries to show it comes from icebath
+// tokenHeader is the header that carries the program token on every program call, so the program knows the call comes from icebath
 const tokenHeader = "X-Icebath-Sidecar-Token"
 
-// The code the program ends with when its connection to Photon stayed broken, which a new program mends
+// degradedExit is the exit code for a program with a broken Photon connection, which a new program mends
 const degradedExit = 75
 
-// What the agent is told of writing over iMessage
+// hint is the guidance the agent gets for writing over iMessage
 const hint = "You are texting via iMessage (Photon). Write like a person texting: short and conversational, answer first, no preamble or " +
 	"recap. Markdown mostly does not survive here: any message containing a link is sent as plain text with all formatting stripped, " +
 	"headings flatten to bold, tables to pipe-separated lines, and backtick or code-block text turns into Unicode look-alike glyphs that " +
@@ -93,7 +93,7 @@ func Register(registry *gateway.Registry, manager *packages.Packages, commands *
 		Limit:   messageLimit,
 		Buttons: true,
 		Hint:    hint,
-		// The id of a chat is a phone number or what iMessage names a group by, whole
+		// A chat ID is the full trimmed address: a phone number, or the group identifier from iMessage
 		Address: func(address string) gateway.Chat { return gateway.Chat{ID: strings.TrimSpace(address)} },
 		Access:  photonconfig.Shape,
 		// A project is made by signing in once the app is turned on, and a program the user runs themselves is reached at the port and
@@ -108,10 +108,11 @@ func Register(registry *gateway.Registry, manager *packages.Packages, commands *
 	})
 }
 
-// A program that talks to Photon: where it listens and the token its calls carry
+// running is a program that talks to Photon: its address and the token that its calls carry
 type running struct {
 	base, token string
-	// Its process tree and the input it ends with, nil for a program the user runs themselves
+	// tree and in are the process tree and the input pipe for a program that icebath started, and closing in ends that program. Both are
+	// nil when the user runs the program and icebath only connects to it
 	tree *terminal.HostProc
 	in   *os.File
 	// Closed once it ended, with the code it ended with
@@ -121,12 +122,12 @@ type running struct {
 	once sync.Once
 }
 
-// Starts the program for a project and waits until it answers
+// launch starts the program for a project and waits until the program answers
 var launch = (*bridge).start
 
-// A profile's connection to iMessage through Photon. Photon speaks only through its own library for Node, so a small Node program runs
-// beside icebath: icebath starts it, hands it the profile's project, reads what arrives from it and has it send. A profile without a
-// project signs in to Photon once, which makes the project and the line people text
+// bridge is a profile connection to iMessage through Photon. Photon offers only its own Node library, so a small Node program runs
+// beside icebath. icebath starts the program, gives it the profile project, reads the messages that arrive from it and asks it to
+// send. A profile without a project signs in to Photon once, which creates the project and the line that people text
 type bridge struct {
 	link     *gateway.Link
 	packages *packages.Packages
@@ -138,17 +139,18 @@ type bridge struct {
 
 	mu      sync.Mutex
 	program *running
-	// Messages icebath sent, oldest first, and what each said, so an answer or a mark on one is known as being on its own and what it
-	// answers is told
+	// sent lists the IDs for messages that icebath sent, oldest first, and wrote maps each ID to the message text. With them, a reply or
+	// a mark on an icebath message counts as aimed at icebath, and a reply carries the text it answers
 	sent  []string
 	wrote map[string]string
-	// The last message of each chat, which a mark without a message named goes on, and when a link was last sent or seen there
+	// last maps each chat to the latest message in it, which a mark without a named message targets, and links maps each chat to the
+	// time a link was last sent or seen there
 	last  map[string]string
 	links map[string]time.Time
 	// Choices offered in each chat that wait to be picked, by what each is called
 	choices map[string]map[string]string
-	// What a placeholder of iMessage waits on in each chat: the file it stands for
-	placeholders map[string]*time.Timer
+	// The timer in each chat that waits for the file after iMessage wrote the object replacement character for it
+	awaiting map[string]*time.Timer
 	// Marks the profile put on messages, by chat and message
 	marks  map[string]string
 	typing map[string]time.Time
@@ -164,23 +166,25 @@ type bridge struct {
 
 func connect(ctx context.Context, link *gateway.Link, manager *packages.Packages, commands *terminal.Terminal) (gateway.Connection, error) {
 	cfg := link.Config
-	// Calls of the program stay on this computer, so no proxy stands between
+	// Program calls stay on this computer, so the client connects without a proxy. A program call never needs a redirect, so the client
+	// refuses every redirect and returns the redirect answer to the caller, and the program token never follows a redirect to any address
 	b := &bridge{
-		link:         link,
-		packages:     manager,
-		terminal:     commands,
-		client:       &http.Client{Transport: &http.Transport{Proxy: nil, DialContext: httpx.Dial}},
-		markdown:     cfg.GetBool(photonconfig.Markdown),
-		project:      strings.TrimSpace(cfg.GetString(photonconfig.ProjectID)),
-		secret:       strings.TrimSpace(cfg.GetString(photonconfig.ProjectSecret)),
-		wrote:        map[string]string{},
-		last:         map[string]string{},
-		links:        map[string]time.Time{},
-		choices:      map[string]map[string]string{},
-		placeholders: map[string]*time.Timer{},
-		marks:        map[string]string{},
-		typing:       map[string]time.Time{},
-		done:         make(chan struct{}),
+		link:     link,
+		packages: manager,
+		terminal: commands,
+		client: &http.Client{Transport: &http.Transport{Proxy: nil, DialContext: httpx.Dial},
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		markdown: cfg.GetBool(photonconfig.Markdown),
+		project:  strings.TrimSpace(cfg.GetString(photonconfig.ProjectID)),
+		secret:   strings.TrimSpace(cfg.GetString(photonconfig.ProjectSecret)),
+		wrote:    map[string]string{},
+		last:     map[string]string{},
+		links:    map[string]time.Time{},
+		choices:  map[string]map[string]string{},
+		awaiting: map[string]*time.Timer{},
+		marks:    map[string]string{},
+		typing:   map[string]time.Time{},
+		done:     make(chan struct{}),
 	}
 	held := b.kept()
 	if b.project == "" || b.secret == "" {
@@ -192,7 +196,7 @@ func connect(ctx context.Context, link *gateway.Link, manager *packages.Packages
 	b.stop = stop
 	var code deviceCode
 	if b.project == "" || b.secret == "" {
-		// The user signs in to Photon first, which is told where to do so and waited on beside the connection
+		// The user signs in to Photon first. signIn shows the user where to sign in, and setUp waits for the sign-in beside the connection
 		var err error
 		if code, err = b.signIn(ctx); err != nil {
 			stop()
@@ -216,7 +220,7 @@ func connect(ctx context.Context, link *gateway.Link, manager *packages.Packages
 	return b, nil
 }
 
-// The account is the line people text, as far as Photon told it
+// Identity returns the account: the line that people text, from the latest Photon report
 func (b *bridge) Identity() gateway.Person {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -230,7 +234,7 @@ func (b *bridge) Close() error {
 	case <-time.After(10 * time.Second):
 	}
 	b.mu.Lock()
-	for _, waiting := range b.placeholders {
+	for _, waiting := range b.awaiting {
 		waiting.Stop()
 	}
 	b.mu.Unlock()
@@ -238,13 +242,13 @@ func (b *bridge) Close() error {
 	return nil
 }
 
-// Folder the program is kept in for the profile, with the packages it needs
+// dir returns the profile folder for the program and the packages it needs
 func (b *bridge) dir() string {
 	return filepath.Join(b.link.Folder(), "sidecar")
 }
 
-// Writes the program as it is compiled into icebath into the profile's folder, each file only when it changed, so the packages that
-// were installed beside it stay
+// unpack writes the embedded program into the profile folder. It writes each file only when the file changed, so the packages installed
+// beside the program stay
 func (b *bridge) unpack() error {
 	dir := b.dir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -270,8 +274,9 @@ func (b *bridge) unpack() error {
 	return nil
 }
 
-// Node and the environment the programs of it run with: the one the settings name, otherwise icebath's own, set up when it is not there
-// yet. The environment is the one the profile's commands get, with what icebath's Node needs over it
+// node returns the Node program and the environment for Node programs. It uses the program that the settings set, otherwise the copy
+// that icebath installs, which it sets up when the copy is missing. The environment is the profile command environment plus the
+// variables that the icebath copy needs
 func (b *bridge) node(ctx context.Context) (string, map[string]string, error) {
 	cfg := b.link.Config
 	env := b.terminal.ChildEnv(cfg, nil)
@@ -298,7 +303,8 @@ func (b *bridge) consenting(ctx context.Context) context.Context {
 	})
 }
 
-// Whether the program came with other packages than those installed beside it: its lock was written since npm last installed them
+// stale reports whether the program came with other packages than the installed packages: its lock changed after npm last installed
+// them
 func stale(dir string) bool {
 	lock, err := os.Stat(filepath.Join(dir, "package-lock.json"))
 	if err != nil {
@@ -308,9 +314,9 @@ func stale(dir string) bool {
 	return err == nil && lock.ModTime().After(installed.ModTime())
 }
 
-// Installs the packages the program needs, Photon's library among them, the first time, whenever they are gone and whenever the program
-// came with other ones: npm ci, and npm install where that fails. Those installed before stay in use when they could not be brought up
-// to date
+// install sets up the packages that the program needs, the Photon library among them, the first time, whenever they are gone and
+// whenever the program came with other packages. It runs npm ci, then npm install when npm ci fails. The packages installed before stay
+// in use when the update fails
 func (b *bridge) install(ctx context.Context, base map[string]string) error {
 	dir := b.dir()
 	present := fsx.IsDir(filepath.Join(dir, "node_modules", "spectrum-ts"))
@@ -345,8 +351,8 @@ func (b *bridge) install(ctx context.Context, base map[string]string) error {
 	return errors.New("What iMessage through Photon needs could not be installed. npm said: " + strs.Full(strs.Filled(last, "nothing")))
 }
 
-// Runs one step of setting the program up in a process tree of its own that dies with icebath, its whole tree killed once the limit
-// passes or the context ends: what it wrote
+// step runs one setup step for the program in its own process tree, which dies with icebath. It kills the whole tree once the limit
+// passes or the context ends, and returns the step output
 func (b *bridge) step(ctx context.Context, limit time.Duration, dir string, env map[string]string, program string,
 	args ...string) (string, error) {
 	command := exec.Command(packages.Lookup(program, env), args...)
@@ -386,7 +392,7 @@ func (b *bridge) step(ctx context.Context, limit time.Duration, dir string, env 
 	}
 }
 
-// Mends Photon's library, which loses the words of a message that also carries files. The program still runs without the mend
+// patch mends the Photon library, which loses the text in a message that also carries files. The program still runs without the mend
 func (b *bridge) patch(ctx context.Context, node string, env map[string]string) {
 	dir := b.dir()
 	if out, err := b.step(ctx, patchLimit, dir, env, node, filepath.Join(dir, "patch-spectrum-mixed-attachments.mjs"), dir); err != nil {
@@ -395,10 +401,10 @@ func (b *bridge) patch(ctx context.Context, node string, env map[string]string) 
 	}
 }
 
-// What the program writes once it listens, which ends in the port it took
+// listening matches the line that the program writes once it listens, which ends with the port it took
 var listening = regexp.MustCompile(`photon-sidecar: listening on \S+:(\d+)\s*$`)
 
-// Starts the program, or reaches the one the user runs themselves, and waits until it answers
+// start launches the program, or connects to the program that the user runs, and waits until the program answers
 func (b *bridge) start(ctx context.Context) (*running, error) {
 	cfg := b.link.Config
 	if err := b.unpack(); err != nil {
@@ -436,8 +442,8 @@ func (b *bridge) start(ctx context.Context) (*running, error) {
 	}
 	b.patch(ctx, node, env)
 	token = strs.Filled(token, strs.Random(48))
-	// What the program is handed: the project, where it listens and the token every call carries, that it ends with its input, what it
-	// shares with Photon and tells people, how long a check of Photon waits, and the largest file of a message it reads for icebath
+	// The program gets the project, its listen address, the token that every call carries, the order to exit when its input ends,
+	// whether it sends telemetry to Photon and read receipts to people, the Photon check timeout, and the byte limit for an inline file
 	env = maps.Clone(env)
 	env["PHOTON_PROJECT_ID"], env["PHOTON_PROJECT_SECRET"] = b.project, b.secret
 	env["PHOTON_SIDECAR_PORT"], env["PHOTON_SIDECAR_BIND"], env["PHOTON_SIDECAR_TOKEN"] = strconv.Itoa(port), "127.0.0.1", token
@@ -458,7 +464,7 @@ func (b *bridge) start(ctx context.Context) (*running, error) {
 		fsx.CloseAll(inR, inW)
 		return nil, err
 	}
-	// The program ends when what it reads from ends, so it never outlives icebath. What it writes and its errors come on one pipe
+	// The program ends when its input ends, so it never outlives icebath. Its output and its errors share one pipe
 	command.Stdin, command.Stdout, command.Stderr = inR, outW, outW
 	terminal.NewSession(command)
 	err = command.Start()
@@ -473,7 +479,7 @@ func (b *bridge) start(ctx context.Context) (*running, error) {
 	program := &running{token: token, tree: tree, in: inW, done: make(chan struct{})}
 	late := time.NewTimer(readyLimit)
 	defer late.Stop()
-	// Its lines go to the log, and the one that names the port it listens on is waited for
+	// Each program line goes to the log, and start waits for the line that reports the program port
 	logger, bound := b.link.Log(), make(chan int, 1)
 	go func() {
 		written := bufio.NewReaderSize(outR, 64<<10)
@@ -497,8 +503,8 @@ func (b *bridge) start(ctx context.Context) (*running, error) {
 			if err == nil {
 				continue
 			}
-			// What it writes ends with it, and the pipe is closed here once it ended: only another failure leaves a program running that
-			// nothing reads anymore, which is ended by closing its input, and stopped when it does not end on that
+			// The output ends with the program, and the pipe closes after the program exits. Any other failure leaves a running program
+			// with unread output, so the reader closes the program input to end it and kills its tree when it keeps running
 			if !errors.Is(err, io.EOF) && !errors.Is(err, os.ErrClosed) {
 				logger.Error().Err(err).Msg("The Photon program's output could not be read, so the program was ended")
 				program.in.Close()
@@ -511,7 +517,7 @@ func (b *bridge) start(ctx context.Context) (*running, error) {
 			return
 		}
 	}()
-	// Once it ended, what it started is ended with it, and the pipes are let go of once what is left of them had its time to be read
+	// After the program exits, its whole tree ends too, and the pipes close once the rest of the output had time to be read
 	go func() {
 		program.code, _ = tree.Wait(0)
 		tree.KillTree()
@@ -539,7 +545,7 @@ func (b *bridge) start(ctx context.Context) (*running, error) {
 	return program, nil
 }
 
-// Waits until the program answers being asked how it is doing, as long as late lets it
+// answers waits until the program answers a health check, or until late fires
 func (b *bridge) answers(ctx context.Context, program *running, late <-chan time.Time) error {
 	for {
 		asking, cancel := context.WithTimeout(ctx, 2*time.Second)
@@ -560,13 +566,13 @@ func (b *bridge) answers(ctx context.Context, program *running, late <-chan time
 	}
 }
 
-// Why a program ended as it started
+// ended returns the error for a program that exited during startup
 func ended(program *running) error {
 	return fmt.Errorf("The program that talks to Photon ended as it started, with code %d. Its lines are in the log.", program.code)
 }
 
-// Ends a program icebath started: its input closed, which it ends with, and asked to shut down, then its whole tree killed once the
-// grace runs out. A program the user runs themselves is left running
+// end stops a program that icebath started. It closes the program input, which ends the program, asks the program to shut down, and
+// kills the whole tree once the grace period runs out. A program that the user runs keeps running
 func (b *bridge) end(program *running) {
 	if program.tree == nil {
 		return
@@ -588,7 +594,7 @@ func (b *bridge) end(program *running) {
 	})
 }
 
-// The program said a call failed: what it said, the kind of failure it named, whether a later try may pass, and the status it answered
+// refusal is a failed program call: the program message, the failure class, whether a later try may pass, and the HTTP status
 type refusal struct {
 	said, class string
 	later       bool
@@ -597,7 +603,7 @@ type refusal struct {
 
 func (r *refusal) Error() string { return r.said }
 
-// Calls the program and reads what it answers
+// call posts the body to a program path and reads the answer into out
 func (b *bridge) call(ctx context.Context, program *running, path string, body, out any) error {
 	if program == nil {
 		return gateway.ErrOffline
@@ -644,15 +650,15 @@ func (b *bridge) call(ctx context.Context, program *running, path string, body, 
 	return nil
 }
 
-// The program that runs now
+// current returns the running program, or nil when no program runs
 func (b *bridge) current() *running {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.program
 }
 
-// Keeps the program running until the connection ends: it is started, what arrives from it is read, it is asked how it is doing, and one
-// that ended or lost Photon for good is started again after a wait. A program that could not be started five times in a row loses the
+// run keeps the program running until the connection ends. It starts the program, reads the messages that arrive from it, checks its
+// health, and starts a new program after a wait when the program exits or loses Photon for good. Five failed starts in a row lose the
 // connection
 func (b *bridge) run(ctx context.Context) {
 	cfg := b.link.Config
@@ -705,8 +711,8 @@ func (b *bridge) run(ctx context.Context) {
 	}
 }
 
-// Asks the program whether Photon still answers it: alive when it does, hung when the question got no answer in time, and unsure when
-// it failed any other way, as it does without a network
+// probe asks the program whether Photon still answers. It returns alive when Photon answers, hung when the check times out, and unsure
+// on any other failure, such as a missing network
 func (b *bridge) probe(ctx context.Context, program *running) string {
 	asking, cancel := context.WithTimeout(ctx, b.link.Config.GetDuration(photonconfig.ProbeTimeout)+probeMargin)
 	defer cancel()
@@ -737,13 +743,13 @@ func (b *bridge) probe(ctx context.Context, program *running) string {
 	return "unsure"
 }
 
-// Watches the program until it has to be started again, and says why: it ended, its connection to Photon broke, or Photon stopped
-// answering it. Photon is only asked whether it still answers after nothing arrived for as long as the settings say, since a line may be
-// quiet for hours, and only by a program icebath started, which it can start again
+// watch follows the program until it needs a restart and returns the reason: the program exited, its Photon connection broke, or
+// Photon stopped answering it. A Photon check runs only after a quiet period as long as the probe interval setting, because a line may
+// stay quiet for hours, and only for a program that icebath started and can start again
 func (b *bridge) watch(ctx context.Context, program *running, probeEvery time.Duration, mostHung int) string {
 	health := time.NewTicker(healthEvery)
 	defer health.Stop()
-	// The checks of Photon come when the timer fires, which nothing hears where there are none
+	// The Photon checks run when the timer fires. Without checks, probing stays nil and the loop never reads the timer
 	probe := time.NewTimer(max(probeEvery, time.Second))
 	defer probe.Stop()
 	var probing <-chan time.Time
@@ -818,7 +824,7 @@ func (b *bridge) watch(ctx context.Context, program *running, probeEvery time.Du
 	}
 }
 
-// Reads what arrives from the program, a message to a line, until the program is gone
+// read follows the inbound program stream, one message on each line, until the program is gone
 func (b *bridge) read(ctx context.Context, program *running) {
 	for tries := 1; ctx.Err() == nil; tries++ {
 		request, err := http.NewRequestWithContext(ctx, http.MethodGet, program.base+"/inbound", nil)
@@ -860,7 +866,8 @@ func (b *bridge) read(ctx context.Context, program *running) {
 	}
 }
 
-// The text as iMessage shows it: bold and italic kept where the profile sends formatting and the text has no link, plain otherwise
+// worded returns the text for iMessage and its format: markdown with bold and italic when the profile sends formatting and the text has
+// no link, plain text otherwise
 func (b *bridge) worded(markdown string) (string, string) {
 	if b.markdown && !linked.MatchString(markdown) {
 		return markdown, "markdown"

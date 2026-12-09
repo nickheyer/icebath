@@ -13,8 +13,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
-	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 )
 
 // rangeTakes refuses a range typed wrong with the forms a range takes.
@@ -31,11 +31,12 @@ var endings = []cards.Choice{
 	{Value: sessions.EndDaily, Label: "Daily", Meaning: "Started over for the day in a chat app"},
 	{Value: sessions.EndSuspended, Label: "Suspended", Meaning: "Suspended in a chat app"},
 	{Value: sessions.EndResumeExpired, Label: "Expired", Meaning: "Waited too long to be resumed"},
+	{Value: sessions.EndDisbanded, Label: "Disbanded", Meaning: "Its room was disbanded"},
 	{Value: sessions.EndImported, Label: "Imported", Meaning: "Brought in from another agent"},
 }
 
-// Fields of the conditions that pick sessions, the idle one starting at the days given: the everyday ones first and the rest behind the
-// more row, as Delete, Archive and Export ask them
+// conditions returns the condition fields for the Delete, Archive and Export filters. The idle field starts with the value in idle.
+// The common fields come first and the rest sit behind the more row.
 func conditions(idle string) []cards.Field {
 	return []cards.Field{
 		{ID: "idle", Label: "Idle", Value: idle, Help: "Sessions last active before this date or idle for longer than this duration."},
@@ -60,8 +61,8 @@ func conditions(idle string) []cards.Field {
 	}
 }
 
-// The filter the condition fields name, and whether it names any condition besides how long sessions sat idle. An error says which value
-// names no time, or which times can match no session
+// filtered builds the filter from the condition field values and reports whether it sets any condition besides the idle time. The error
+// identifies the value that is not a time, or the times that no session can match.
 func (s *storage) filtered(values map[string]string) (*sessionsv1.Filter, bool, error) {
 	text := func(id string) string { return strings.TrimSpace(values[id]) }
 	filter := &sessionsv1.Filter{Profile: s.profile, Title: text("title"), Source: text("source"), Directory: s.path(values["folder"]),
@@ -84,11 +85,11 @@ func (s *storage) filtered(values map[string]string) (*sessionsv1.Filter, bool, 
 	}
 	if after, before := filter.StartedAfter.AsTime(), filter.StartedBefore.AsTime(); filter.StartedAfter != nil && filter.StartedBefore != nil &&
 		!after.Before(before) {
-		return nil, false, errors.New("After (" + render.When(after) + ") must be earlier than Before (" + render.When(before) + ").")
+		return nil, false, errors.New("After (" + strs.When(after) + ") must be earlier than Before (" + strs.When(before) + ").")
 	}
 	if since, before := filter.ActiveAfter.AsTime(), filter.ActiveBefore.AsTime(); filter.ActiveAfter != nil && filter.ActiveBefore != nil &&
 		!since.Before(before) {
-		return nil, false, errors.New("Recent (" + render.When(since) + ") must be earlier than the Idle cutoff (" + render.When(before) + ").")
+		return nil, false, errors.New("Recent (" + strs.When(since) + ") must be earlier than the Idle cutoff (" + strs.When(before) + ").")
 	}
 	for _, counted := range []struct {
 		id        string
@@ -107,8 +108,9 @@ func (s *storage) filtered(values map[string]string) (*sessionsv1.Filter, bool, 
 	return filter, narrowed, nil
 }
 
-// Bounds a range names: 10-200 between two numbers, 10+ or 10- at least one, -200 at most one, a number alone exactly it. nil for a bound
-// it leaves open, false for text that names no range
+// span parses a range into its low and high bounds. 10-200 means between the two numbers, 10+ or 10- means at least 10, -200 means at
+// most 200, and a single number means exactly that number. An open bound is nil, and the third result is false when the text is not a
+// range.
 func span(text string) (*float64, *float64, bool) {
 	text = strings.ReplaceAll(strings.TrimSpace(text), " ", "")
 	if text == "" {
@@ -141,7 +143,8 @@ func span(text string) (*float64, *float64, bool) {
 	return low, high, true
 }
 
-// Why the text is no range of whole numbers, empty when it is one or empty
+// whole returns the accepted range forms when the text is not a range of whole numbers, and an empty string when the text is empty or a
+// valid range.
 func whole(text string) string {
 	low, high, ok := span(text)
 	for _, bound := range []*float64{low, high} {
@@ -155,7 +158,8 @@ func whole(text string) string {
 	return ""
 }
 
-// Why the text is no range of dollars, empty when it is one or empty
+// spent returns the accepted range forms when the text is not a dollar range, and an empty string when the text is empty or a valid
+// range.
 func spent(text string) string {
 	if _, _, ok := span(text); !ok {
 		return rangeTakes
@@ -163,7 +167,7 @@ func spent(text string) string {
 	return ""
 }
 
-// Whole number of a bound, nil for one left open
+// wholeOf returns the bound as a whole number, or nil when the bound is open.
 func wholeOf(bound *float64) *int64 {
 	if bound == nil {
 		return nil
@@ -172,8 +176,8 @@ func wholeOf(bound *float64) *int64 {
 	return &n
 }
 
-// Full path of what the user typed: ~ for the home folder, and a path that is not full inside the folder the window works in. A folder
-// typed with its separator after it keeps it
+// path returns the full path for the text the user typed. It expands ~ to the home folder and resolves a relative path against the
+// window working folder. A trailing separator on a typed folder stays on the result.
 func (s *storage) path(text string) string {
 	text = strings.TrimSpace(text)
 	path := fsx.ExpandHome(text)

@@ -14,7 +14,7 @@ import (
 // the fold. The open fold shows every line.
 const DiffShown = 80
 
-// Lines a diff adds and removes, as +3 -1 in their tones
+// Changed counts the lines that a diff adds and removes, and returns the counts as +3 -1 with each count in its tone.
 func Changed(text string, look theme.Theme) string {
 	added, removed := 0, 0
 	for _, file := range diff.Parse(text) {

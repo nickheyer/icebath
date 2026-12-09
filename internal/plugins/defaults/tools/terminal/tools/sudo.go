@@ -35,6 +35,10 @@ func (r *registrant) sudo(ctx context.Context, call *tools.Call, lease *terminal
 	if password == "" {
 		return command, nil
 	}
+	// Published for the profile's exact masking before the line reaches stdin, so no output of this command carries it unmasked: sudo -S
+	// reads its line only when it authenticates, and a later reader of stdin prints a line left there. A configured password and a typed
+	// one are both published, each under an origin of its own that is never withdrawn
+	terminal.PublishSudo(cfg.Profile(), password)
 	stdin := strings.Repeat(password+"\n", count)
 	return rewritten, &stdin
 }
@@ -55,16 +59,19 @@ func askSudo(ctx context.Context, env *tools.Env, command string) string {
 	return reply.Answers["sudo"][0]
 }
 
-// Output with what to do about a failed sudo, and whether sudo turned the password down and the session's one was forgotten for it
-func (r *registrant) sudoNotes(call *tools.Call, command, output string) (string, bool, bool) {
+// Output with what to do about a failed sudo, and whether sudo turned the password down and the session's one was forgotten for it.
+// Sudo's messages are looked for in the output and in the signals, the messages the capture saw in the raw output before it masked a
+// password that can be one of their words. The output returned stays the masked one
+func (r *registrant) sudoNotes(call *tools.Call, command, output string, signals []string) (string, bool, bool) {
 	cfg := call.Env.Config
-	if call.Env.Clarify == nil && terminal.SudoHeadless(output) {
+	evidence := strings.Join(append([]string{output}, signals...), "\n")
+	if call.Env.Clarify == nil && terminal.SudoHeadless(evidence) {
 		output += "\n\n💡 Tip: This session can't ask for a sudo password, and no icebath terminal provided one. Set Sudo in " +
 			"/sandbox (or SUDO_PASSWORD in the environment icebath runs in), or run the command without sudo."
 	}
-	failed := terminal.SudoWrongPassword(output)
+	failed := terminal.SudoWrongPassword(evidence)
 	_, sudos := terminal.RewriteSudo(command)
-	cleared := sudos > 0 && r.host.SudoRefused(cfg, call.SessionID, output)
+	cleared := sudos > 0 && r.host.SudoRefused(cfg, call.SessionID, evidence)
 	if cleared {
 		output += "\n\n⚠️ Sudo authentication failed, so the cached password was cleared. You will be asked again on the next sudo command."
 	}

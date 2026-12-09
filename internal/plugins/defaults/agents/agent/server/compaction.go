@@ -85,12 +85,12 @@ func blockedWarning(tokens, threshold int, reason string) string {
 		"to start a new session."
 }
 
-// Why summarizing is held off, to follow "held off": a pause after a failure, a longer one after summaries that made little room, or a
-// stop after summaries that made none
+// Why summarizing is held off, to follow "held off": a pause after a failure, a longer one after summaries that made little room, a stop
+// after summaries that made none, or the rest of a reply that spent its attempts. Any other reason is the summary engine's own
 func heldOff(reason string) string {
-	kind, seconds, _ := strings.Cut(reason, ":")
+	kind, value, _ := strings.Cut(reason, ":")
 	left := ""
-	if n, err := strconv.ParseFloat(seconds, 64); err == nil && n > 0 {
+	if n, err := strconv.ParseFloat(value, 64); err == nil && n > 0 {
 		left = " for " + strs.About(time.Duration(n*float64(time.Second)))
 	}
 	switch kind {
@@ -100,8 +100,13 @@ func heldOff(reason string) string {
 		return left + " because the last summaries made little room"
 	case "ineffective":
 		return "because the last summaries made no room"
+	case "attempts_exhausted":
+		if n, err := strconv.Atoi(value); err == nil && n > 0 {
+			return "for the rest of this reply after " + strs.Count(n, "attempt")
+		}
+		return "for the rest of this reply"
 	}
-	return "for now"
+	return "by the summary engine"
 }
 
 // How one session's context is kept within its model's window, beside its engine: what the turn spent on it and what it was told
@@ -416,8 +421,9 @@ func another(before, after, threshold int) bool {
 	return after >= threshold && before > 0 && float64(after) < float64(before)*0.95
 }
 
-// Deletes the saved tool results of the profile older than its sessions are kept, and at least a day, that no transcript names any more:
-// once for each profile a turn runs on in this process
+// Once for each profile a turn runs on in this process, collects the saved tool results that removed sessions pointed at and no message
+// names any more, which a collection after a delete left when it could not finish, then deletes the saved tool results of the profile
+// older than its sessions are kept, and at least a day, that no message of any session, profile or visibility names
 func (a *Agent) sweep(settings *config.Config) {
 	profile := settings.Profile()
 	a.mu.Lock()
@@ -438,9 +444,7 @@ func (a *Agent) sweep(settings *config.Config) {
 	a.working.Add(1)
 	go func() {
 		defer a.working.Done()
-		tools.Sweep(settings, retention, func(name string) (bool, error) {
-			hits, err := store.Search(a.ctx, &sessionsv1.SearchRequest{Query: `"` + name + `"`, Profile: profile, Limit: 1})
-			return len(hits) > 0, err
-		})
+		tools.CollectSpill(a.ctx, settings, store)
+		tools.Sweep(a.ctx, settings, retention, store)
 	}()
 }

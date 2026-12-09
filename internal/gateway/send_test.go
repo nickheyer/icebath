@@ -1,6 +1,11 @@
 package gateway
 
 import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -87,5 +92,59 @@ func TestKindOfFile(t *testing.T) {
 		if got := KindOf(name); got != want {
 			t.Errorf("KindOf(%q) = %q, want %q", name, got, want)
 		}
+	}
+}
+
+// An access token a reply and an app's failure quote
+const postedToken = "ghp_" + "Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx"
+
+// A connection that takes text and refuses every file, saying why in words that quote a credential
+type fileless struct {
+	wire
+}
+
+func (f *fileless) Send(ctx context.Context, chat Chat, message Outgoing) (Sent, error) {
+	if len(message.Files) > 0 {
+		return Sent{}, Refuse(errors.New("the upload was refused for the account token " + postedToken))
+	}
+	return f.wire.Send(ctx, chat, message)
+}
+
+// Every post has every secret in it masked before it leaves for the chat: a reply the session wrote, a notice a command gives, a result
+// sent to a chat, and the notice of a file the app refused, whose reason quotes a credential. The rest of each stays as written
+func TestPostsMaskTheSecretsTheyHold(t *testing.T) {
+	g, link, agent, _, _ := routed(t)
+	conn := &fileless{}
+	link.conn = conn
+	direct := Chat{ID: "u1", Kind: Direct}
+	// A reply of the session
+	agent.mu.Lock()
+	agent.answer = "The deploy key is " + postedToken + ", keep it safe."
+	agent.mu.Unlock()
+	asked := wrote(direct, "u1", "where is the deploy key?")
+	talk(t, g, link, asked)
+	g.catchUp(g.ctx, link, kept(t, g, link, asked))
+	if last := conn.last(); !strings.Contains(last, "The deploy key is ") || !strings.HasSuffix(last, ", keep it safe.") {
+		t.Fatalf("the reply was posted as %q", last)
+	}
+	// A notice, and a result with a file the app refuses
+	g.tell(g.ctx, link, kept(t, g, link, asked), "Saved the token "+postedToken+" to the vault.")
+	report := filepath.Join(t.TempDir(), "report.txt")
+	if err := os.WriteFile(report, []byte("all good"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.post(g.ctx, link, Chat{ID: "c1"}, "Rotated "+postedToken+".\nMEDIA:"+report, "", false); err != nil {
+		t.Fatal(err)
+	}
+	conn.mu.Lock()
+	posted := slices.Clone(conn.posted)
+	conn.mu.Unlock()
+	refused := slices.IndexFunc(posted, func(text string) bool { return strings.Contains(text, "could not be sent here") })
+	if refused < 0 || !slices.ContainsFunc(posted, func(text string) bool { return strings.Contains(text, "Saved the token ") }) ||
+		!slices.ContainsFunc(posted, func(text string) bool { return strings.HasPrefix(text, "c1 Rotated ") }) {
+		t.Fatalf("posted %q", posted)
+	}
+	if raw := rawRuns(posted, postedToken[len("ghp_"):]); len(raw) > 0 {
+		t.Fatalf("the chat was shown %q of the token: %q", raw, posted)
 	}
 }

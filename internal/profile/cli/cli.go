@@ -17,8 +17,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	profilev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/profile/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/profile/v1/profilev1connect"
+	"github.com/nickheyer/icebath/v2/pkg/rpcerr"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
 type commands struct{}
@@ -27,8 +27,8 @@ func Register(host *cli.CLI) {
 	host.Register(commands{})
 }
 
-// Profile -p or --profile picks for this run, taken out of the arguments before the command parses them. A value that is no profile name
-// given before the command is told on w and ends the run with status 2
+// Profile that -p or --profile picks for this run, taken out of the arguments before the command parses them. A value that can't be a
+// profile name, given before the command, is reported on w in English, since no language is known yet, and ends the run with status 2
 func Pick(args []string, w io.Writer) (string, []string, error) {
 	command := false
 	for i := 0; i < len(args); i++ {
@@ -57,9 +57,9 @@ func Pick(args []string, w io.Writer) (string, []string, error) {
 	return "", args, nil
 }
 
-// Prints why with the mark of a failure and ends the command with status 1
-func fail(w io.Writer, err error) error {
-	fmt.Fprintln(w, "✗ "+strs.Sentence(tui.Reason(err)))
+// Prints why in the command's language, marked as a failure, and ends the command with status 1
+func fail(cmd *cobra.Command, err error) error {
+	fmt.Fprintln(cmd.OutOrStdout(), "✗ "+strs.Sentence(rpcerr.Reason(cmd.Context(), err)))
 	return cli.Exit(1)
 }
 
@@ -156,7 +156,7 @@ type commandSet struct {
 func (c *commandSet) status(cmd *cobra.Command, _ []string) error {
 	listed, err := c.service.List(cmd.Context(), &profilev1.ListRequest{})
 	if err != nil {
-		return fail(cmd.OutOrStdout(), err)
+		return fail(cmd, err)
 	}
 	out := cmd.OutOrStdout()
 	for _, p := range listed.GetProfiles() {
@@ -182,11 +182,11 @@ func (c *commandSet) status(cmd *cobra.Command, _ []string) error {
 	return nil
 }
 
-// Table of every profile with its model, alias and distribution
+// Prints every profile in a table with its model, alias and distribution
 func (c *commandSet) list(cmd *cobra.Command, _ []string) error {
 	listed, err := c.service.List(cmd.Context(), &profilev1.ListRequest{})
 	if err != nil {
-		return fail(cmd.OutOrStdout(), err)
+		return fail(cmd, err)
 	}
 	out := cmd.OutOrStdout()
 	if len(listed.GetProfiles()) == 0 {
@@ -220,7 +220,7 @@ func (c *commandSet) list(cmd *cobra.Command, _ []string) error {
 func (c *commandSet) use(cmd *cobra.Command, args []string) error {
 	used, err := c.service.SetOpening(cmd.Context(), &profilev1.SetOpeningRequest{Name: args[0]})
 	if err != nil {
-		return fail(cmd.OutOrStdout(), err)
+		return fail(cmd, err)
 	}
 	if used.GetProfile().GetDefault() {
 		say(cmd.OutOrStdout(), "✓ New terminals now open with the default profile, in %s.", filepath.Clean(used.GetProfile().GetPath()))
@@ -245,17 +245,17 @@ func (c *commandSet) create() *cobra.Command {
 			out := cmd.OutOrStdout()
 			name := args[0]
 			if cmd.Flags().Changed("clone-from") && strings.TrimSpace(from) == "" {
-				return fail(out, errors.New("Give the profile to copy from after --clone-from."))
+				return fail(cmd, errors.New("Give the profile to copy from after --clone-from."))
 			}
 			cloned := clone || cmd.Flags().Changed("clone-from") || all
 			if (startModel == "") != (startProvider == "") {
-				return fail(out, errors.New("--model and --provider go together, because a model is set with the provider that runs it. Give both or neither."))
+				return fail(cmd, errors.New("--model and --provider go together, because a model is set with the provider that runs it. Give both or neither."))
 			}
 			made, err := c.service.Create(cmd.Context(), &profilev1.CreateRequest{Name: name, Clone: clone, From: from, All: all, Channels: channels,
 				SyncImports: syncImports, NoSkills: noSkills, NoCredentials: noCredentials, Model: startModel,
 				Provider: startProvider})
 			if err != nil {
-				return fail(out, err)
+				return fail(cmd, err)
 			}
 			say(out, "\n✓ Created the profile %s in %s.", made.GetProfile().GetName(), made.GetPath())
 			if cloned {
@@ -325,7 +325,7 @@ func (c *commandSet) create() *cobra.Command {
 	return cmd
 }
 
-// Extensions a clone carried, by folder
+// Extensions copied into a new profile, by folder name
 func clonedExtensions(dir string) []string {
 	entries, err := os.ReadDir(filepath.Join(dir, "extensions"))
 	if err != nil {
@@ -340,7 +340,7 @@ func clonedExtensions(dir string) []string {
 	return out
 }
 
-// Says what an act did, each line marked done, then what failed, each marked so. Empty lines are left out
+// Prints a check mark before each line of what an act did, then a warning mark before each line of what failed. Empty lines are left out
 func report(out io.Writer, done, failed []string) {
 	for _, line := range done {
 		if line != "" {
@@ -354,7 +354,7 @@ func report(out io.Writer, done, failed []string) {
 	}
 }
 
-// Writes the alias of a new profile and says where, why none was made, or that its folder is off the PATH. Whether the alias opens it now
+// Writes an alias for a new profile and says where, why none was made, or that its folder is off the PATH. Whether the alias opens it now
 func aliasCreated(out io.Writer, name string) bool {
 	collision, err := profile.Collision(name)
 	if err != nil {
@@ -395,17 +395,17 @@ func (c *commandSet) delete() *cobra.Command {
 			out := cmd.OutOrStdout()
 			canon, err := profile.Normalize(args[0])
 			if err != nil {
-				return fail(out, err)
+				return fail(cmd, err)
 			}
 			if canon == profile.Default {
 				if _, err := c.service.Delete(cmd.Context(), &profilev1.DeleteRequest{Name: canon}); err != nil {
-					return fail(out, err)
+					return fail(cmd, err)
 				}
 				return nil
 			}
 			shown, err := c.service.Show(cmd.Context(), &profilev1.ShowRequest{Name: canon})
 			if err != nil {
-				return fail(out, err)
+				return fail(cmd, err)
 			}
 			p := shown.GetProfile()
 			wrapper, _ := profile.OurAlias(p.GetName())
@@ -446,10 +446,10 @@ func (c *commandSet) delete() *cobra.Command {
 					return nil
 				}
 			}
-			// The user was told of the windows on it, and agreed
+			// The other windows on it were listed above, and the user agreed to delete it anyway
 			done, err := c.service.Delete(cmd.Context(), &profilev1.DeleteRequest{Name: p.GetName(), Others: true})
 			if err != nil {
-				return fail(out, err)
+				return fail(cmd, err)
 			}
 			report(out, done.GetDone(), done.GetFailed())
 			if done.GetFailure() != "" {
@@ -472,7 +472,7 @@ func (c *commandSet) show(cmd *cobra.Command, args []string) error {
 			say(out, "✗ There is no profile named %s. Run icebath profile list to see your profiles.", args[0])
 			return cli.Exit(1)
 		}
-		return fail(out, err)
+		return fail(cmd, err)
 	}
 	for _, line := range ShowLines(shown.GetProfile()) {
 		say(out, "%s", line)
@@ -523,9 +523,13 @@ func (c *commandSet) alias() *cobra.Command {
 				alias = name
 			}
 			if err := profile.ValidAlias(alias); err != nil {
-				return fail(out, err)
+				return fail(cmd, err)
 			}
 			_, err := c.service.Show(cmd.Context(), &profilev1.ShowRequest{Name: name})
+			// Any failure besides a missing profile or a name that can't be a profile ends the command
+			if code := connect.CodeOf(err); err != nil && code != connect.CodeNotFound && code != connect.CodeInvalidArgument {
+				return fail(cmd, err)
+			}
 			present := err == nil
 			if remove {
 				if aliasName != "" && !present {
@@ -535,7 +539,7 @@ func (c *commandSet) alias() *cobra.Command {
 				removed, err := profile.RemoveAlias(alias)
 				switch {
 				case err != nil:
-					return err
+					return fail(cmd, err)
 				case removed:
 					say(out, "✓ Removed the alias %s.", alias)
 				case !present:
@@ -552,7 +556,7 @@ func (c *commandSet) alias() *cobra.Command {
 			}
 			collision, err := profile.Collision(alias)
 			if err != nil {
-				return err
+				return fail(cmd, err)
 			}
 			if collision != "" {
 				say(out, "✗ No alias named %s was made. %s", alias, strs.Sentence(collision))
@@ -584,7 +588,7 @@ func (c *commandSet) rename(cmd *cobra.Command, args []string) error {
 	out := cmd.OutOrStdout()
 	done, err := c.service.Rename(cmd.Context(), &profilev1.RenameRequest{Old: args[0], New: args[1]})
 	if err != nil {
-		return fail(out, err)
+		return fail(cmd, err)
 	}
 	// Windows that work on it follow it to the new name once the user agrees
 	if windows := done.GetWindows(); windows > 0 {
@@ -594,10 +598,10 @@ func (c *commandSet) rename(cmd *cobra.Command, args []string) error {
 			return nil
 		}
 		if done, err = c.service.Rename(cmd.Context(), &profilev1.RenameRequest{Old: args[0], New: args[1], Others: true}); err != nil {
-			return fail(out, err)
+			return fail(cmd, err)
 		}
 	}
-	// The default profile keeps its name: it shows the name given, or default again for none
+	// The default profile keeps its name: it shows the name given, or default again when the name given is empty
 	canon, _ := profile.Normalize(args[0])
 	switch {
 	case canon == profile.Default && done.GetName() == profile.Default:
@@ -635,7 +639,7 @@ func (c *commandSet) export() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name, path, err := Export(cmd, c.service, args[0], output)
 			if err != nil {
-				return fail(cmd.OutOrStdout(), err)
+				return fail(cmd, err)
 			}
 			say(cmd.OutOrStdout(), "✓ Saved the profile %s to %s.", name, path)
 			return nil
@@ -657,14 +661,14 @@ func (c *commandSet) importArchive() *cobra.Command {
 			out := cmd.OutOrStdout()
 			data, err := os.ReadFile(fsx.ExpandHome(args[0]))
 			if errors.Is(err, fs.ErrNotExist) {
-				return fail(out, errors.New("There is no file at "+args[0]+"."))
+				return fail(cmd, errors.New("There is no file at "+args[0]+"."))
 			}
 			if err != nil {
-				return fail(out, err)
+				return fail(cmd, err)
 			}
 			imported, err := c.service.Import(cmd.Context(), &profilev1.ImportRequest{Archive: data, Name: name})
 			if err != nil {
-				return fail(out, err)
+				return fail(cmd, err)
 			}
 			say(out, "✓ Imported the profile %s into %s.", imported.GetName(), imported.GetPath())
 			if collision, err := profile.Collision(imported.GetName()); err == nil && collision == "" {
@@ -682,7 +686,7 @@ func (c *commandSet) importArchive() *cobra.Command {
 	return cmd
 }
 
-// Source of a distribution as the server takes it: a git address as given, a local folder made absolute
+// Distribution source for the server: a git address as given, a local folder made absolute
 func source(raw string) string {
 	trimmed := strings.TrimSpace(raw)
 	expanded := fsx.ExpandHome(trimmed)
@@ -721,7 +725,7 @@ func PlanLines(plan *profilev1.Plan) []string {
 				"    that has the name of one the distribution brings.", "    Your memories, sessions, sign-ins in auth.json and keys file stay,",
 				"    but your own changes to files the distribution owns are lost.")
 		}
-		// An install writes the distribution's settings over the profile's. Only an update leaves them
+		// An install replaces the profile settings with the distribution's settings. Only an update leaves them
 		if !plan.GetPreservesConfig() {
 			lines = append(lines, "  Its settings file config.yaml is replaced with the distribution's when it brings one.")
 		}
@@ -767,7 +771,7 @@ func (c *commandSet) install() *cobra.Command {
 			from := source(args[0])
 			planned, err := c.service.Plan(cmd.Context(), &profilev1.PlanRequest{Source: from, Name: name})
 			if err != nil {
-				return fail(out, err)
+				return fail(cmd, err)
 			}
 			for _, line := range PlanLines(planned.GetPlan()) {
 				say(out, "%s", line)
@@ -779,7 +783,7 @@ func (c *commandSet) install() *cobra.Command {
 			}
 			installed, err := c.service.Install(cmd.Context(), &profilev1.InstallRequest{Source: from, Name: name, Force: force})
 			if err != nil {
-				return fail(out, err)
+				return fail(cmd, err)
 			}
 			plan := installed.GetPlan()
 			m := plan.GetManifest()
@@ -822,11 +826,11 @@ func (c *commandSet) update() *cobra.Command {
 			out := cmd.OutOrStdout()
 			canon, err := profile.Normalize(args[0])
 			if err != nil {
-				return fail(out, err)
+				return fail(cmd, err)
 			}
 			current, err := c.service.Info(cmd.Context(), &profilev1.InfoRequest{Name: canon})
 			if err != nil {
-				return fail(out, err)
+				return fail(cmd, err)
 			}
 			if !current.GetFound() {
 				say(out, "✗ %s was not installed from a distribution, because it has no distribution.yaml. Only a profile installed with "+
@@ -853,7 +857,7 @@ func (c *commandSet) update() *cobra.Command {
 			}
 			updated, err := c.service.Update(cmd.Context(), &profilev1.UpdateRequest{Name: canon, ForceConfig: forceConfig})
 			if err != nil {
-				return fail(out, err)
+				return fail(cmd, err)
 			}
 			m := updated.GetPlan().GetManifest()
 			say(out, "\n✓ Updated %s to version %s.", m.GetName(), m.GetVersion())
@@ -877,7 +881,7 @@ func (c *commandSet) info(cmd *cobra.Command, args []string) error {
 	out := cmd.OutOrStdout()
 	found, err := c.service.Info(cmd.Context(), &profilev1.InfoRequest{Name: args[0]})
 	if err != nil {
-		return fail(out, err)
+		return fail(cmd, err)
 	}
 	if !found.GetFound() {
 		say(out, "%s was not installed from a distribution, because it has no distribution.yaml.", args[0])
@@ -921,7 +925,7 @@ func InfoLines(m *profilev1.Manifest) []string {
 	return append(lines, "")
 }
 
-// Terminals working on a profile besides the one that asks, as said before a rename or delete: empty for none
+// Sentence about the other terminals working on a profile, printed before a rename or delete. Empty when there are none
 func elsewhere(name string, windows int32) string {
 	switch {
 	case windows == 1:

@@ -17,13 +17,14 @@ import (
 
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 // How an exchange with another icebath is bounded
 const (
-	// Longest one takes when the call names no time
+	// callTimeout bounds a call when the call has no timeout
 	callTimeout = 30 * time.Second
-	// Most bytes of an answer read when the call names no limit, and of the answer of a refusal
+	// answerLimit caps the bytes read from an answer when the call has no limit, and refusalLimit caps the bytes read from a refusal
 	answerLimit  = 16 << 20
 	refusalLimit = 16 << 10
 )
@@ -31,30 +32,32 @@ const (
 // One request to another icebath
 type Call struct {
 	Method, Path string
-	// What the Authorization header carries, such as Bearer and a key. None when empty
+	// Auth is the Authorization header value, for example Bearer and a key. The request has no Authorization header when Auth is empty
 	Auth string
 	// Sent as JSON, nothing for nil
 	Body any
 	// More headers, each one line
 	Header map[string]string
-	// Longest the exchange takes, 30 s when zero
+	// Timeout bounds the exchange, 30 s when zero
 	Timeout time.Duration
 	// Most bytes of the answer read, 16 MiB when zero
 	Limit int64
-	// Variables of the environment the request is made in, which name its proxy and the authorities it trusts. This process's for nil
+	// Env looks up the environment variables for the request, which set its proxy and the certificate authorities it trusts. This process
+	// environment applies when Env is nil
 	Env httpx.Env
-	// What the other icebath is called in a failure, its address when empty
+	// Name is the name for the other icebath in a failure message. A failure message uses the base address when Name is empty
 	Name string
 }
 
 // A call that did not get the answer it wanted: what the other icebath answered, when it answered, and whether the request may have
-// reached it
+// reached it. Every text in it that the other icebath sent is safe to print in a terminal, because term.SanitizeDisplay removes the
+// escape sequences and control characters from it first.
 type Failure struct {
-	// What the other icebath is called
+	// Name identifies the other icebath
 	Name string
 	// HTTP status of its answer, 0 when nothing answered
 	Status int
-	// Code and words of its refusal, as its answer gave them
+	// Code and Message are the refusal code and words from the answer body
 	Code, Message string
 	// The request was written to the connection, so the other icebath may have acted on it
 	Sent bool
@@ -72,7 +75,7 @@ func (f *Failure) Error() string {
 	case f.Timeout:
 		return fmt.Sprintf("%s did not answer in time.", f.Name)
 	case f.Err != nil:
-		return fmt.Sprintf("%s could not be reached: %s", f.Name, strs.Full(httpx.Unaddressed(f.Err).Error()))
+		return fmt.Sprintf("%s could not be reached: %s", f.Name, strs.Full(term.SanitizeDisplay(httpx.Unaddressed(f.Err).Error())))
 	}
 	return f.Name + " could not be reached."
 }
@@ -159,30 +162,35 @@ func Exchange(ctx context.Context, base string, call Call, out any) error {
 		return nil
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
-		return &Failure{Name: name, Sent: true, Err: fmt.Errorf("its answer was not JSON in the requested shape: %s", strs.Line(string(raw)))}
+		return &Failure{Name: name, Sent: true, Err: fmt.Errorf("its answer was not JSON in the requested shape: %s",
+			strs.Line(term.SanitizeDisplay(string(raw))))}
 	}
 	return nil
 }
 
-// refusal returns the failure for an answer that refused the request, with its body's code and whole message.
+// refusal returns the failure for an answer that refused the request, with the code and the whole message from its body. A JSON body
+// with no message, or a body that is not JSON, gives its text on one line, unless it is a web page. Every text from the answer goes
+// through term.SanitizeDisplay first.
 func refusal(name string, answer *http.Response, raw []byte) *Failure {
 	failure := &Failure{Name: name, Status: answer.StatusCode, Sent: true}
 	if answer.StatusCode >= 300 && answer.StatusCode < 400 {
-		failure.Message = fmt.Sprintf("It sends requests on to %s. Give that as its address.", strs.Filled(answer.Header.Get("Location"),
-			"another address"))
+		failure.Message = fmt.Sprintf("It sends requests on to %s. Give that as its address.",
+			strs.Filled(strs.Line(term.SanitizeDisplay(answer.Header.Get("Location"))), "another address"))
 		return failure
 	}
 	var body map[string]any
 	if json.Unmarshal(raw, &body) == nil {
-		failure.Message = httpx.Message(body)
+		failure.Message = strings.TrimSpace(term.SanitizeDisplay(httpx.Message(body)))
 		if inner, ok := body["error"].(map[string]any); ok {
 			failure.Code, _ = inner["code"].(string)
 		}
 		if failure.Code == "" {
 			failure.Code, _ = body["code"].(string)
 		}
-	} else if text := strings.TrimSpace(string(raw)); text != "" && !strings.HasPrefix(text, "<") {
-		failure.Message = strs.Line(text)
+		failure.Code = strs.Line(term.SanitizeDisplay(failure.Code))
+	}
+	if text := strings.TrimSpace(string(raw)); failure.Message == "" && text != "" && !strings.HasPrefix(text, "<") {
+		failure.Message = strs.Line(term.SanitizeDisplay(text))
 	}
 	return failure
 }
@@ -196,7 +204,7 @@ func timedOut(err error) bool {
 	return ok && failed.Timeout()
 }
 
-// Makes the call to the bot of the peer with the key its profile there takes, in the environment of the profile here
+// Call makes the call to the peer bot with the key that its profile there takes, in the environment for the profile here
 func (t Target) Call(ctx context.Context, call Call, out any) error {
 	call.Auth = "Bearer " + t.key
 	call.Env = t.cfg.Getenv

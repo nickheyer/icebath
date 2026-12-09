@@ -24,11 +24,13 @@ func Register(cfg *config.Config, registry *skills.Registry) {
 				Help: "Raises the GitHub request allowance from 60 to 5,000 per hour. Without a token, uses gh credentials or anonymous access.", Default: "", Env: []string{"GITHUB_TOKEN", "GH_TOKEN"},
 				Secret: true},
 			{Key: GitHubAppID, Title: "App", About: "GitHub App ID for hub authentication.",
-				Help: "Also set the private key file and installation ID.", Default: "", Env: []string{"GITHUB_APP_ID"}, Advanced: true},
+				Help: "Also set the private key file and installation ID.", Default: "", Env: []string{"GITHUB_APP_ID"}, Private: true,
+				Advanced: true},
 			{Key: GitHubAppKey, Title: "Key", About: "GitHub App private key file.", Help: "A .pem file.",
-				Default: "", Env: []string{"GITHUB_APP_PRIVATE_KEY_PATH"}, Advanced: true, Path: &config.Path{Kind: config.PathFile, Exists: true}},
+				Default: "", Env: []string{"GITHUB_APP_PRIVATE_KEY_PATH"}, Private: true, Advanced: true,
+				Path: &config.Path{Kind: config.PathFile, Exists: true}},
 			{Key: GitHubAppInstallation, Title: "Installation", About: "GitHub App installation ID.",
-				Default: "", Env: []string{"GITHUB_APP_INSTALLATION_ID"}, Advanced: true},
+				Default: "", Env: []string{"GITHUB_APP_INSTALLATION_ID"}, Private: true, Advanced: true},
 		},
 	}})
 }

@@ -55,22 +55,6 @@ type freshHook struct {
 	fresh func(profile string)
 }
 
-// An Environment that holds variables of its own for a profile besides its .env and this process's, such as those its secret stores
-// supplied: the ones it holds now, fetching nothing and waiting on no fetch
-type Supplying interface {
-	Supplied(c *Config) map[string]string
-}
-
-// Variables the environment of the settings holds for their profile now besides its .env and this process's, such as those secret stores
-// supplied, fetching nothing and waiting on no fetch. None when it holds none
-func (c *Config) Supplied() map[string]string {
-	supplying, ok := c.layer().(Supplying)
-	if !ok {
-		return nil
-	}
-	return supplying.Supplied(c)
-}
-
 // Whether reading the settings of their profile asks nothing of another computer: they come from files, or Remote Config's were fetched
 // in this process already
 func (c *Config) Local() bool {

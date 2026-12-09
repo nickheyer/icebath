@@ -13,6 +13,6 @@ func TestWorkingStatusDoesNotShowGuessedTokens(t *testing.T) {
 		Text: "A response being written", Reasoning: "The model's hidden output",
 	}}}, false, true, false)
 	if got := c.status(); got != "working · finishing" {
-		t.Errorf("working status after streamed output = %q, want no token estimate", got)
+		t.Errorf("working status after streamed output = %q, want the status without a token estimate", got)
 	}
 }

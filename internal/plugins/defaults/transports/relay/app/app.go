@@ -1,5 +1,5 @@
-// The page of the relay: whether it takes requests and where, its clients with what each used, making a client's key, renewing and
-// removing it, the models it offers, and the options of the area
+// Relay page: whether it takes requests and where, its clients and what each used, adding a client with its key, renewing a key and
+// removing a client, the models it offers, and the relay options
 package app
 
 import (
@@ -25,11 +25,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/clip"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Headings of the page
+// Page group headings
 const (
 	clientsGroup = "Clients"
 	optionsGroup = "Options"
@@ -167,7 +168,7 @@ func (p *page) read(then func() tea.Cmd) tea.Cmd {
 			if at > p.heard {
 				p.heard = at
 				if err != nil && (p.err == nil || then != nil) {
-					failed = p.hub.Fail(tui.Reason(err))
+					failed = p.hub.Fail(lang.Reason(err))
 				}
 				p.err, p.loaded = err, true
 				if err == nil {
@@ -218,7 +219,7 @@ func (p *page) group(r row) string {
 	return ""
 }
 
-// What a client used, in words
+// Describes a client's usage in words: its request count and its cost
 func used(client *relayv1.Client) string {
 	said := strs.Count(int(client.GetRequests()), "request")
 	if cost := client.GetCost(); cost > 0 {
@@ -304,7 +305,7 @@ func (p *page) use(l *cards.List, r row) tea.Cmd {
 	case r.turn != nil && p.status.GetEnabled():
 		return p.options.Change(r.turn)
 	case r.turn != nil:
-		// Turning it on lends the sign-ins, so the terms are said first
+		// Turning it on lends the sign-ins, so the terms are shown first
 		l.Confirm(cards.Question{Text: "Take requests? " + relayconfig.Notice, Verb: "Enable"}, func() tea.Cmd {
 			return tea.Batch(p.options.Change(r.turn), p.read(nil))
 		})

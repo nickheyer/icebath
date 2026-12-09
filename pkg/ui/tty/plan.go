@@ -2,14 +2,15 @@ package tty
 
 import "slices"
 
-// What the terminal should show in one column and the way to write it
+// want is the cell that the terminal should show in one column, with the encoding that writes it and whether tty writes it blind, without
+// a measured width
 type want struct {
 	Cell
 	enc   enc
 	blind bool
 }
 
-// Run of target columns with one style, link, encoding and dirtiness, the unit a row plan acts on
+// chunk is a run of target columns with one style, link, encoding and dirtiness. A row plan acts on whole chunks
 type chunk struct {
 	a, b  int
 	dirty bool
@@ -28,7 +29,7 @@ const (
 	actClear
 )
 
-// One step of a row plan
+// action is one step in a row plan
 type action struct {
 	kind  int
 	chunk int
@@ -60,14 +61,14 @@ type rowPlan struct {
 	exit  rowState
 }
 
-// Reusable buffers of the frame planner
+// planner plans the scrolls and row repaints for each frame and keeps its buffers for reuse
 type planner struct {
 	dirty  []bool
 	chunks []chunk
 	states [][]rowState
 	rep    bool
-	// Hash of each target row, kept until the row is built again, the rows the terminal does not show as wanted, the screen rows by hash and
-	// the row a target row is hashed through
+	// thashes and thashed keep the hash for each target row until the row is built again. differ lists the rows that the terminal does not
+	// show as wanted, byHash finds screen rows by hash, and scratch is the buffer for hashing a target row
 	thashes []uint64
 	thashed []bool
 	differ  []int
@@ -153,7 +154,8 @@ func (pl *planner) chunk(row []want) {
 	}
 }
 
-// Repeat runs of a chunk, each the start column and length of a run of one repeatable cluster
+// runs calls f for each repeat run in chunk k with the start column x and the count n. A repeat run is n copies of one repeatable cluster
+// next to each other. Each cluster that REP cannot repeat, and every cluster while REP is off, is a run with n equal to 1
 func (pl *planner) runs(row []want, k chunk, f func(x, n int)) {
 	for x := k.a; x < k.b; {
 		c := &row[x]
@@ -270,9 +272,10 @@ func (pl *planner) planRow(s *screen, y int, row []want, in rowState) (rowPlan, 
 	return plan, true
 }
 
-// Hands on every state a plan reaches from one by covering chunk i a way the chunk allows: skipped where it is clean, printed, and where it
-// is dirty and blank, erased, or cleared with the rest of the row when that is blank too. The state stands at si among those at the start
-// of the chunk
+// ways passes to add every state that a plan reaches from st by covering chunk i in a way the chunk allows. A clean chunk allows a skip.
+// A dirty chunk, or a clean chunk with measured widths while no pixel image is on screen, allows a print. A dirty blank chunk with no link
+// also allows an erase, and a clear to the end of the row when every later chunk is dirty and blank too, with no link and the same
+// background. st is state si among the states at the start of the chunk
 func (pl *planner) ways(s *screen, y int, row []want, i, si int, st rowState, add func(rowState)) {
 	k := pl.chunks[i]
 	step := func(kind int, pen Style, link uint32, extra int, cur cursor, done bool, dec bool) {
@@ -311,10 +314,11 @@ func (pl *planner) ways(s *screen, y int, row []want, i, si int, st rowState, ad
 	}
 }
 
-// Drops the states at a chunk boundary that the cheapest one there stands in for. A state the cheapest can be turned into for no more than
-// the state itself cost, its cursor moved and its pen, link and charset set, leads to no cheaper plan than the cheapest does, as whatever
-// follows it follows the cheapest for that price at most. A row of many chunks, each in a style of its own, would otherwise keep a state
-// for every chunk it could have printed over rather than skipped, and planning it would take the cube of its chunks
+// prune drops each state at chunk boundary i that the cheapest state there makes redundant. When the cheapest state plus the bytes that
+// bring the terminal to another state (cursor moved, pen, link and charset set) cost no more than that other state, the other state cannot
+// lead to a cheaper plan: any plan that continues from the other state can continue from the cheapest state for that extra price at most.
+// Without pruning, a row with many chunks in different styles would keep a state for every chunk that the plan could print over instead of
+// skipping, and planning the row would take time cubic in the number of chunks
 func (pl *planner) prune(i, h int, links *linkTable) {
 	list := pl.states[i]
 	if len(list) < 2 {
@@ -336,9 +340,9 @@ func (pl *planner) prune(i, h int, links *linkTable) {
 	pl.states[i] = kept
 }
 
-// Most bytes that take the terminal from the state one plan left it in to where another left it: the cursor moved there, the pen and the
-// link set, and the charset switched. What the other state does not know costs nothing to reach, as anything written from a state that
-// knows less costs at least what it costs from one that knows more
+// reach returns an upper bound on the bytes that bring the terminal from state from to state to: the cursor motion, the pen and link
+// change, and the charset switch. A part of state to that is unknown costs nothing, because anything written from a state that knows less
+// costs at least as much as it costs from a state that knows more
 func reach(from, to rowState, h int, links *linkTable) int {
 	n := 0
 	switch {

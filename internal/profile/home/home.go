@@ -80,9 +80,11 @@ type Home struct {
 	Root, Pinned string
 	// Suffix put on the name of the default folder, empty for none
 	Suffix string
-	// Mode the folders are made with and set to each start. ModeAsked when ICEBATH_HOME_MODE named it. Kept, when not empty, says who
-	// decides the modes instead, so none is set: "the package manager nixos", "the container", "ICEBATH_SKIP_CHMOD", "Windows"
+	// Mode the folders are set to each start, and Made, the mode icebath makes a folder with under the home's policy. ModeAsked when
+	// ICEBATH_HOME_MODE named it. Kept, when not empty, says who decides the modes instead, so none is set: "the package manager nixos",
+	// "the container", "ICEBATH_SKIP_CHMOD", "Windows"
 	Mode      fs.FileMode
+	Made      fs.FileMode
 	ModeAsked bool
 	Kept      string
 	// Owner the folders and files are given to, -1 leaving that id as it is. By says what named it: a variable, or "the owner of the
@@ -108,7 +110,7 @@ func (h Home) Open() bool {
 // package manager, the container, ICEBATH_SKIP_CHMOD or Windows decides. The owner a process running as root gives them to. An error when
 // no folder can be named at all
 func Resolve(f Facts) (Home, error) {
-	h := Home{UID: -1, GID: -1, Mode: Private}
+	h := Home{UID: -1, GID: -1, Mode: Private, Made: Private}
 	getenv := f.Getenv
 	if getenv == nil {
 		getenv = func(string) string { return "" }
@@ -230,22 +232,28 @@ func (h *Home) mode(f Facts, getenv func(string) string) {
 	switch {
 	case f.Windows:
 		h.Kept = "Windows"
+		h.Made = Private
 		if asked != "" {
 			h.Refused = append(h.Refused, ModeVariable+" is set, but Windows decides who opens a folder by its access lists rather than "+
 				"modes, so it is not used: icebath makes its folders its owner's alone there.")
 		}
 	case f.Managed != "":
 		h.Kept = "the package manager " + f.Managed
+		h.Made = 0o770
 		if asked != "" {
 			h.Refused = append(h.Refused, ModeVariable+" is set, but "+f.Managed+" manages the install and its folder modes, so it is "+
 				"not used.")
 		}
 	case asked != "":
-		h.Mode, h.ModeAsked = mode, true
+		h.Mode, h.Made, h.ModeAsked = mode, mode, true
 	case strings.TrimSpace(getenv(SkipVariable)) != "":
 		h.Kept = SkipVariable
+		h.Made = 0o777
 	case strings.TrimSpace(getenv(ContainerVariable)) != "" || f.Contained:
 		h.Kept = "the container"
+		h.Made = 0o777
+	default:
+		h.Made = h.Mode
 	}
 }
 

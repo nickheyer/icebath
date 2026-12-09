@@ -1,5 +1,5 @@
-// The screen of the people of the chat apps: the strangers who were given a pairing code and wait, the people let in and those blocked on
-// each app, and approving, denying, adding, revoking and blocking them
+// The chat app people screen: strangers who got a pairing code and wait for approval, the allowed and blocked people on each app, and the
+// actions that approve, deny, add, revoke and block them
 package app
 
 import (
@@ -23,12 +23,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen of the people of the chat apps
+// Screen is the ID for the chat app people screen
 const Screen = "pairing"
 
 const peopleContext = "pairing"
@@ -39,7 +40,7 @@ var peopleKeys = []keys.Action{
 	{ID: "pairing.code", Context: peopleContext, Label: "code", Doc: "Type a pairing code someone gave you", Default: []string{"c"}},
 }
 
-// What the argument of the screen opens over the list, any other argument being a pairing code to approve
+// argAdd is the screen argument that opens the add form over the list. Any other argument is a pairing code to approve.
 const argAdd = "add"
 
 type screens struct{}
@@ -68,26 +69,26 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// The list of the people of one profile's chat apps
+// page is the people list for the chat apps in one profile
 type page struct {
 	kit     *tui.Kit
 	service accessv1connect.AccessServiceClient
-	// Profile the list was opened on, the one in use when empty
+	// The profile for the list, or the active profile when empty
 	profile string
 	hub     *cards.Hub
 	list    *cards.List
 	listed  *accessv1.ListResponse
 	loaded  bool
 	err     error
-	// Count of the changes to what the reads found, the count of the reads asked for, and the read whose answer was taken last
+	// found counts the changes in the read results, asked counts the requested reads, and taken is the read with the last accepted answer
 	found        uint64
 	asked, taken uint64
 	// reading is the number of the busy note that shows while the people are read
 	reading int
-	// Rows as last made, and the words a search reads of each besides its cells
+	// The rows from the last build, and the extra search words for each row beside its cells
 	rows  []row
 	words []string
-	// Cells of the rows as last made, with the count of the changes, the style and the words of the clock they were made at
+	// The row cells from the last build, with the change count, the style and the clock words at build time
 	drawn struct {
 		ok    bool
 		found uint64
@@ -95,19 +96,19 @@ type page struct {
 		clock string
 		cells [][]string
 	}
-	// What the rows say of the clock as last worded, with the count of the changes and the time it was worded at
+	// The last clock words for the rows, with the change count and the wording time
 	ticked struct {
 		at    time.Time
 		found uint64
 		said  string
 	}
-	// What each chat app is called by its name, and the list it was made from
+	// titles maps each chat app name to its title, and titled is the source list for titles
 	titles map[string]string
 	titled *accessv1.ListResponse
 }
 
-// Row of the list: a stranger who waits, someone let in, someone blocked, or one that types a code, adds a person, lets the codes that
-// wait go or opens the settings
+// row is a list row: a waiting stranger, an allowed person, a blocked person, or an action row that types a code, adds a person, clears
+// the waiting codes or opens the settings
 type row struct {
 	pairing  *accessv1.Pairing
 	person   *accessv1.Person
@@ -149,7 +150,7 @@ func (p *page) open(argument string) tea.Cmd {
 		Words: func(i int) string { return p.words[i] },
 		Empty: func() string {
 			if !p.loaded {
-				// The spinner along the bottom tells of the first read
+				// The spinner along the bottom shows the first read
 				return ""
 			}
 			return tui.Waiting(p.loaded, p.err, "")
@@ -213,7 +214,7 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 					p.list.Refresh()
 				}
 				if err != nil && (changed || noted) {
-					cmds = append(cmds, p.hub.Fail(tui.Reason(err)))
+					cmds = append(cmds, p.hub.Fail(lang.Reason(err)))
 				}
 			}
 			if then != nil {
@@ -230,7 +231,7 @@ func (p *page) take(listed *accessv1.ListResponse, err error) bool {
 	switch {
 	case !same:
 	case err != nil:
-		same = tui.Reason(err) == tui.Reason(p.err)
+		same = lang.Reason(err) == lang.Reason(p.err)
 	default:
 		same = proto.Equal(p.listed, listed)
 	}
@@ -245,8 +246,8 @@ func (p *page) take(listed *accessv1.ListResponse, err error) bool {
 	return true
 }
 
-// Cells of the rows: made again only once what the reads found changed, the style changed or the clock moved on what a row says, otherwise
-// the very cells made before, which the list takes as rows that did not change
+// table returns the row cells. It builds them again only when the read results, the style or the row clock words change. Otherwise it
+// returns the earlier cells unchanged, and the list treats them as unchanged rows.
 func (p *page) table() [][]string {
 	look, clock := p.kit.Env.Theme.ID(), p.clock()
 	d := &p.drawn
@@ -265,8 +266,8 @@ func (p *page) table() [][]string {
 	return cells
 }
 
-// What the rows say of the clock: when each stranger asked and how long their code still runs, and when each person was let in. Worded
-// again at most twice a second, as the list reads its rows each time a card takes a message
+// clock returns the clock words in the rows: when each stranger asked, how long each code stays valid, and when each person was approved.
+// It words them again at most twice a second, because the list reads its rows each time a card takes a message.
 func (p *page) clock() string {
 	c := &p.ticked
 	if c.found == p.found && time.Since(c.at) < time.Second/2 {
@@ -274,7 +275,7 @@ func (p *page) clock() string {
 	}
 	var said strings.Builder
 	for _, pairing := range p.listed.GetPending() {
-		said.WriteString(render.Relative(pairing.GetAsked().AsTime()))
+		said.WriteString(strs.Relative(pairing.GetAsked().AsTime()))
 		said.WriteByte(0)
 		if until := time.Until(pairing.GetExpires().AsTime()); until > 0 {
 			said.WriteString(strs.About(until))
@@ -283,7 +284,7 @@ func (p *page) clock() string {
 	}
 	for _, person := range p.listed.GetApproved() {
 		if at := person.GetAt(); at != nil {
-			said.WriteString(render.Relative(at.AsTime()))
+			said.WriteString(strs.Relative(at.AsTime()))
 		}
 		said.WriteByte(0)
 	}
@@ -291,7 +292,7 @@ func (p *page) clock() string {
 	return c.said
 }
 
-// Rows once the people are read: the strangers who wait, the people let in, those blocked, then what else can be done
+// order returns the rows after the people are read: waiting strangers, allowed people, blocked people, then the action rows
 func (p *page) order() []row {
 	if !p.loaded || p.err != nil || p.listed == nil {
 		return nil
@@ -313,7 +314,7 @@ func (p *page) order() []row {
 	return append(rows, row{settings: true})
 }
 
-// Heading a row is listed under
+// heading returns the group heading for a row
 func heading(r row) string {
 	switch {
 	case r.pairing != nil:
@@ -326,7 +327,7 @@ func heading(r row) string {
 	return "More"
 }
 
-// What a user calls the app of the name, looked up in the names of the apps as last read
+// title returns the display name for the named chat app, from the app titles in the last read
 func (p *page) title(name string) string {
 	if p.titles == nil || p.titled != p.listed {
 		p.titles, p.titled = map[string]string{}, p.listed
@@ -342,14 +343,14 @@ func (p *page) title(name string) string {
 	return cmp.Or(strs.Capital(name), "Every chat app")
 }
 
-// Cells of a row: who it is, the app they are on and how they stand
+// cells returns the cells for a row: who it is, their chat app and their state, or the action, an open mark and its description
 func (p *page) cells(r row) []string {
 	t := p.kit.Env.Theme
 	opens := render.Dim(t.Glyphs.Forward, t)
 	switch {
 	case r.pairing != nil:
 		return []string{cmp.Or(r.pairing.GetName(), r.pairing.GetUser()), render.Dim(p.title(r.pairing.GetPlatform()), t),
-			render.Warm("Asked "+render.Relative(r.pairing.GetAsked().AsTime()), t)}
+			render.Warm("Asked "+strs.Relative(r.pairing.GetAsked().AsTime()), t)}
 	case r.blocked:
 		return []string{cmp.Or(r.person.GetName(), r.person.GetUser()), render.Dim(p.title(r.person.GetPlatform()), t), render.Dim("Blocked", t)}
 	case r.person != nil:
@@ -363,12 +364,12 @@ func (p *page) cells(r row) []string {
 	case r.add:
 		return []string{"Add a person", opens, render.Dim("Let someone in by their id on an app", t)}
 	case r.clear:
-		return []string{"Clear the codes", opens, render.Dim("Let every code that waits go", t)}
+		return []string{"Clear the codes", opens, render.Dim("Cancel every waiting code", t)}
 	}
 	return []string{"Settings", opens, render.Dim("Who may write, and what strangers get", t)}
 }
 
-// Someone as a sentence names them: what they are called with their id, or the id alone
+// who returns the way a sentence refers to someone: their name with their id, or only the id
 func who(name, user string) string {
 	if name == "" || strings.EqualFold(name, user) {
 		return user
@@ -376,8 +377,8 @@ func who(name, user string) string {
 	return name + " with the id " + user
 }
 
-// facts returns the labeled values about a row: a stranger's pairing code expiry, when an approved user was let in, and their other app
-// aliases.
+// facts returns the labeled values about a row: a stranger's pairing code expiry, the approval time for an approved user, and their other
+// app aliases.
 func facts(r row) []render.Fact {
 	switch {
 	case r.pairing != nil:
@@ -389,7 +390,7 @@ func facts(r row) []render.Fact {
 	case r.person != nil:
 		let := ""
 		if at := r.person.GetAt(); at != nil && !r.blocked && r.person.GetOrigin() == accessv1.Origin_ORIGIN_APPROVED {
-			let = render.Relative(at.AsTime())
+			let = strs.Relative(at.AsTime())
 		}
 		return []render.Fact{{Label: "Let in", Value: let}, {Label: "Also known as", Value: strs.And(r.person.GetAliases())}}
 	}
@@ -417,14 +418,14 @@ func (p *page) detail(r row) []string {
 	case r.code:
 		return []string{"A stranger who writes to a chat app gets a pairing code. Type the code they sent you to let them in."}
 	case r.add:
-		return []string{"Let someone in without a code, by the id the app knows them by."}
+		return []string{"Let someone in without a code, using their id on the app."}
 	case r.clear:
 		return []string{"Every pairing code that waits stops working. A stranger who writes again gets a new one."}
 	}
 	return []string{"Who may write to every chat app, what strangers get, and how pairing codes are bounded."}
 }
 
-// Buttons for the row in hand
+// hints returns the buttons for the current row
 func (p *page) hints(i int) []wm.Hint {
 	code, add := wm.Hint{Action: "pairing.code"}, wm.Hint{Action: "hub.add", Label: "add"}
 	if i < 0 || i >= len(p.rows) {
@@ -443,7 +444,7 @@ func (p *page) hints(i int) []wm.Hint {
 	return []wm.Hint{{Action: "hub.use", Label: "open"}, code, add}
 }
 
-// Action on the row in hand, nothing when no row is
+// with runs do on the current row, and does nothing when no row is current
 func (p *page) with(do func(r row) tea.Cmd) func(*cards.List, int) tea.Cmd {
 	return func(_ *cards.List, i int) tea.Cmd {
 		if i < 0 || i >= len(p.rows) {
@@ -453,12 +454,12 @@ func (p *page) with(do func(r row) tea.Cmd) func(*cards.List, int) tea.Cmd {
 	}
 }
 
-// Opens the settings of the chat apps, where the lists of people and what strangers get are set
+// settings opens the chat app settings, where the user sets the people lists and what strangers get
 func (p *page) settings() tea.Cmd {
 	return tea.Batch(p.hub.Leave(), p.kit.Open(configapp.Settings, profile.Join(p.profile, gatewayconfig.Key)))
 }
 
-// What enter does on a row
+// use handles enter on a row
 func (p *page) use(r row) tea.Cmd {
 	switch {
 	case r.pairing != nil:
@@ -499,8 +500,8 @@ func (p *page) use(r row) tea.Cmd {
 	return p.settings()
 }
 
-// Runs a change of the people. Once it is done the list is read again and says what was done, as a warning when it did not do all that
-// was asked. A change that failed says why and leaves the form it came from open
+// act runs a change to the people. When the change succeeds, the list is read again and shows the result, as a warning when the change
+// did only part of the request. A failed change shows the reason and leaves its form open.
 func act[R any](p *page, busy string, call func() (R, error), done func(result R) (said string, warn bool)) tea.Cmd {
 	p.hub.Busy(busy)
 	return tui.Call(p.hub, call, func(result R) tea.Cmd {
@@ -513,7 +514,7 @@ func act[R any](p *page, busy string, call func() (R, error), done func(result R
 	})
 }
 
-// Lets the stranger of the row in
+// approve approves the stranger in the row
 func (p *page) approve(r row) tea.Cmd {
 	if r.pairing == nil {
 		return nil
@@ -524,7 +525,7 @@ func (p *page) approve(r row) tea.Cmd {
 	}, p.approved)
 }
 
-// What is said once someone was let in
+// approved returns the message after someone is approved
 func (p *page) approved(response *accessv1.PersonResponse) (string, bool) {
 	person := response.GetPerson()
 	return fmt.Sprintf("%s may write on %s now.", cmp.Or(person.GetName(), person.GetUser()), p.title(person.GetPlatform())), false
@@ -552,9 +553,9 @@ func (p *page) code() tea.Cmd {
 
 // The form that lets someone in by their id on an app
 func (p *page) add() tea.Cmd {
-	// Apps that could not be read are said as why, not as there being none
+	// When the apps could not be read, add reports the reason instead of reporting that no app is set up
 	if p.listed == nil && p.err != nil {
-		return p.hub.Fail(tui.Reason(p.err))
+		return p.hub.Fail(lang.Reason(p.err))
 	}
 	var apps []cards.Choice
 	first := ""
@@ -584,7 +585,7 @@ func (p *page) add() tea.Cmd {
 	}))
 }
 
-// What ctrl+d does on a row after the question: denies a stranger, revokes someone let in, unblocks someone blocked
+// remove handles ctrl+d on a row after a confirmation: it denies a stranger, revokes an allowed person or unblocks a blocked person
 func (p *page) remove(r row) tea.Cmd {
 	switch {
 	case r.pairing != nil:
@@ -627,7 +628,7 @@ func (p *page) remove(r row) tea.Cmd {
 	return p.hub.PopTo(p.list)
 }
 
-// Shuts the user of the row out for good after the question: a stranger with their request, or someone let in
+// block blocks the row user for good after a confirmation: a stranger along with their request, or an allowed person
 func (p *page) block(r row) tea.Cmd {
 	switch {
 	case r.pairing != nil:
@@ -641,8 +642,8 @@ func (p *page) block(r row) tea.Cmd {
 		})
 	case r.person != nil && !r.blocked && r.person.GetPlatform() != "":
 		name := cmp.Or(r.person.GetName(), r.person.GetUser())
-		p.list.Confirm(cards.Question{Text: "Block " + name + "? " + p.title(r.person.GetPlatform()) + " never answers them again, whatever " +
-			"lets them in.", Verb: "Block", Deletes: true}, func() tea.Cmd {
+		p.list.Confirm(cards.Question{Text: "Block " + name + "? " + p.title(r.person.GetPlatform()) + " never answers them again, regardless " +
+			"of other access rules.", Verb: "Block", Deletes: true}, func() tea.Cmd {
 			return act(p, "Blocking...", func() (*accessv1.PersonResponse, error) {
 				return p.service.Block(p.kit.Env.Ctx, &accessv1.PersonRequest{Profile: p.profile, Platform: r.person.GetPlatform(),
 					User: r.person.GetUser(), Name: r.person.GetName()})
@@ -654,7 +655,7 @@ func (p *page) block(r row) tea.Cmd {
 	return p.hub.PopTo(p.list)
 }
 
-// Lets every pairing code that waits go after the question
+// clear cancels every waiting pairing code after a confirmation
 func (p *page) clear() tea.Cmd {
 	p.list.Confirm(cards.Question{Text: "Clear every pairing code that waits? A stranger who writes again gets a new one.", Verb: "Clear",
 		Deletes: true}, func() tea.Cmd {

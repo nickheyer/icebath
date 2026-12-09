@@ -4,229 +4,290 @@ package icebath.runner.v1;
 
 import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
+import "icebath/sessions/v1/sessions.proto";
 
 service RunnerService {
-  // Runs nobody types into going on now in every icebath, oldest first, and those that ended last, newest first
+  // List returns the active unattended runs in every icebath, oldest first, and the runs that ended last, newest first
   rpc List(ListRequest) returns (ListResponse);
-  // Stops a run going on, in this icebath or another
+  // Cancel stops an active run in this icebath or another
   rpc Cancel(CancelRequest) returns (CancelResponse);
-  // Places results can be delivered to
+  // Targets lists the places that can receive results
   rpc Targets(TargetsRequest) returns (TargetsResponse);
-  // Says what is wrong with a comma list of delivery addresses
+  // Check says what is wrong with a comma list of delivery addresses
   rpc Check(CheckRequest) returns (CheckResponse);
-  // The services of this icebath and of every other icebath of this computer that uses the same settings folder, how each stands
+  // Services lists the services in this icebath and in every other icebath on this computer that uses the same settings folder, with the
+  // state for each service
   rpc Services(ServicesRequest) returns (ServicesResponse);
-  // Brings a service up, takes it down, runs it once or starts it again
+  // Control brings a service up, takes it down, runs it once or restarts it
   rpc Control(ControlRequest) returns (ControlResponse);
-  // Waits until services are up, ready or down, or the time given passed
+  // Wait waits until services are up, ready or down, or until the given time passed
   rpc Wait(WaitRequest) returns (WaitResponse);
-  // The ledger: every attempt of the runs and every try of the deliveries of a profile, of one run or one origin, newest first
+  // Attempts reads the ledger: every run attempt and every delivery try for a profile, filtered by run, origin, session, status or kind,
+  // newest first
   rpc Attempts(AttemptsRequest) returns (AttemptsResponse);
-  // Results of a profile waiting to be delivered, given up, or of unknown arrival, newest first
+  // RunOf returns the run attempt behind a session: the attempt that made the session or ran earlier in its conversation
+  rpc RunOf(RunOfRequest) returns (RunOfResponse);
+  // Runs lists the runs for one source and origin, for example one scheduled job, each with its live session, newest first
+  rpc Runs(RunsRequest) returns (RunsResponse);
+  // Deliveries lists the results for a profile that wait for delivery, were given up, or have an unknown arrival, newest first
   rpc Deliveries(DeliveriesRequest) returns (DeliveriesResponse);
-  // Sends again a result given up or of unknown arrival, a place that does not refuse it a second time perhaps getting it twice
+  // Resend sends a result again after it was given up or its arrival is unknown. A place that does not refuse a second copy may get the
+  // result twice
   rpc Resend(ResendRequest) returns (ResendResponse);
-  // Gives up a result waiting to be delivered, so it is never sent
+  // Drop gives up a result that waits for delivery, so it is never sent
   rpc Drop(DropRequest) returns (DropResponse);
 }
 
-// Work an icebath keeps going on its own while it runs, such as the chat apps or the scheduled jobs
+// Service is work that an icebath keeps running while it runs, for example the chat apps or the scheduled jobs
 message Service {
-  // Name a user controls it by, what a user calls it and what it does
+  // Name identifies the service for control, title is the display title, and about says what the service does
   string name = 1;
   string title = 2;
   string about = 3;
-  // Icebath it runs in: its process, whether that is icebath server, and whether it is another icebath than the one asked
+  // Pid is the icebath process that runs the service, server reports whether that process is icebath server, and elsewhere reports
+  // whether it is another icebath than the icebath that answers the request
   int32 pid = 4;
   bool server = 5;
   bool elsewhere = 6;
-  // It is wanted up, and a user took it down, which every icebath of this computer keeps until they bring it up
+  // Wanted reports that the service should be up, and held reports that the user took it down, which every icebath on this computer keeps
+  // until the user brings it up
   bool wanted = 7;
   bool held = 8;
-  // A run of it goes on, and since when it is up or down
+  // Up reports that the service is running now, and since is when it came up or went down
   bool up = 9;
   google.protobuf.Timestamp since = 10;
-  // It was asked to stop and its run has not ended yet, and it went past the time it may take to stop
+  // Stopping reports that the service was asked to stop and its run has not ended, and late reports that it took longer than its stop
+  // limit
   bool stopping = 11;
   bool late = 12;
-  // It does what it is for, since when, or why not
+  // Ready reports that the service does its job, ready_since is when it became ready, and unready says why it is not ready
   bool ready = 13;
   google.protobuf.Timestamp ready_since = 14;
   string unready = 15;
-  // It is not started again once its run ends
+  // Once reports that the service does not start again after its run ends
   bool once = 16;
-  // Why it stays down until a user brings it up, as it said. Empty when it does not
+  // Gone is the reason the service stays down until the user brings it up, in the service's words. It is empty when the service is not
+  // down for good
   string gone = 17;
-  // Runs started in its icebath, runs that died, and how many in a row died before they lasted ten seconds
+  // Starts counts the runs started in its icebath, deaths counts the runs that died, and failing counts the runs in a row that died
+  // within ten seconds
   int32 starts = 18;
   int32 deaths = 19;
   int32 failing = 20;
-  // How its last run ended, unset before one did
+  // Last is how the last run ended. It is unset before any run ended
   End last = 21;
-  // When it is started next, unset for no start to come
+  // Next is when the service starts next. It is unset when no start is planned
   google.protobuf.Timestamp next = 22;
-  // Profiles whose schedules it works on there, for a service that works on those alone
+  // Profiles lists the profiles with schedules handled by the service in that icebath, for a service limited to those profiles
   repeated string profiles = 23;
-  // How it stands in words, and why it is not well, empty when it is
+  // Said is the service state in words, and unwell says why the service is not well. Unwell is empty when the service is well
   string said = 24;
   string unwell = 25;
-  // Longest it takes to stop once asked
+  // Limit is the maximum time the service takes to stop once asked
   google.protobuf.Duration limit = 26;
 }
 
-// How a run of a service ended
+// End describes how a service run ended
 message End {
   google.protobuf.Timestamp at = 1;
-  // How long it ran
+  // Ran is how long the run lasted
   google.protobuf.Duration ran = 2;
-  // stopped, returned, failed, panicked or down
+  // Kind is stopped, returned, failed, panicked or down
   string kind = 3;
-  // Why, a sentence
+  // Cause is the reason, as a sentence
   string cause = 4;
 }
 
 message ServicesRequest {}
 
 message ServicesResponse {
-  // This icebath's first, in the order they were registered, then every other icebath's
+  // Services lists the services in this icebath first, in registration order, then the services in every other icebath
   repeated Service services = 1;
 }
 
 message ControlRequest {
   string name = 1;
-  // up, down, once or restart
+  // Verb is up, down, once or restart
   string verb = 2;
-  // Process of the icebath the verb is for, the one asked when 0; up and down hold for every icebath of this computer
+  // Pid picks the icebath process for the verb. Zero means the icebath that answers the request. Up and down apply to every icebath on
+  // this computer
   int32 pid = 3;
 }
 
 message ControlResponse {
-  // What was done, a sentence
+  // Done says what was done, as a sentence
   string done = 1;
 }
 
 message WaitRequest {
-  // Services waited for, every one of the icebath when empty
+  // Names lists the services to wait for. An empty list waits for every service in the icebath
   repeated string names = 1;
-  // up, ready or down
+  // Until is up, ready or down
   string until = 2;
-  // Any of them is enough, rather than every one
+  // Any reports that one service reaching the state is enough, instead of every service
   bool any = 3;
-  // Longest it waits, a minute when unset and ten minutes at most
+  // Limit caps the wait. It is a minute when unset, and ten minutes at most
   google.protobuf.Duration limit = 4;
-  // Process of the icebath whose services are waited for, the one asked when 0
+  // Pid picks the icebath process with the services to wait for. Zero means the icebath that answers the request
   int32 pid = 5;
 }
 
 message WaitResponse {
-  // The services reached what was waited for within the time
+  // Met reports that the services reached the awaited state within the time
   bool met = 1;
   repeated Service services = 2;
 }
 
 message Run {
   string id = 1;
-  // What started it, and what a user calls that
+  // Source identifies what started the run, and source_title is the source title for the user
   string source = 2;
   string source_title = 3;
   string title = 4;
-  // Session it runs in, empty before one is made
+  // Session is the run's session. It is empty before the run has a session
   string session = 5;
-  // waiting, running, left (cut off as its icebath ended, waiting to be taken up), done, failed, stopped or interrupted
+  // State is waiting, running, left (cut off when its icebath ended, and waiting for another icebath to take it up), done, failed, stopped
+  // or interrupted
   string state = 6;
   google.protobuf.Timestamp started = 7;
   google.protobuf.Timestamp ended = 8;
   string failure = 9;
-  // Start of the reply
+  // Reply is the start of the reply
   string reply = 10;
-  // Where it delivers
+  // Deliver lists the delivery addresses
   string deliver = 11;
-  // How the result went to each place, in the order they were tried
+  // Sent lists how the result went to each place, in try order
   repeated Sending sent = 12;
-  // It runs in another icebath of this computer, which stops it within a few seconds of a cancel
+  // Elsewhere reports that the run is active in another icebath on this computer, which stops it within a few seconds after a cancel
   bool elsewhere = 13;
-  // Its number among the attempts of the run, more than 1 for a run taken up again after icebath stopped
+  // Attempt is the run's attempt number. It is more than 1 for a run taken up again after icebath stopped
   int32 attempt = 14;
 }
 
 message Sending {
   string address = 1;
   int32 tries = 2;
-  // Why the last try failed, empty once it went
+  // Error says why the last try failed. It is empty once the result went
   string error = 3;
-  // When the next try goes, unset when none is to come
+  // Next is when the next try goes. It is unset when no try is planned
   google.protobuf.Timestamp next = 4;
   bool delivered = 5;
-  // Id of the result at the place, which Resend and Drop name
+  // Id identifies the result at the place, and Resend and Drop take it
   string id = 6;
-  // Whether it reached the place is not known: icebath ended while it was being sent, and it was not sent again
+  // Unknown reports that nobody knows whether the result reached the place: icebath ended while it sent the result, and did not send it
+  // again
   bool unknown = 7;
-  // Why it waits without being tried, such as icebath being paused. Empty when it does not
+  // Held says why the result waits without a try, for example because icebath is paused. It is empty when the result does not wait
   string held = 8;
-  // It tells why the run failed
+  // Failure reports that the result is a report on why the run failed
   bool failure = 9;
 }
 
-// One attempt of a run or one try of a delivery, as the ledger keeps it
+// Attempt is one run attempt or one delivery try, in the ledger form
 message Attempt {
   string id = 1;
-  // run or delivery
+  // Kind is run or delivery
   string kind = 2;
-  // Run it is of, empty for a delivery of no run, what started that, what of it, and what a user calls it
+  // Run is the run ID. It is empty when a delivery has no run. Source and origin identify what started the run, and title is the run title
+  // for the user
   string run = 3;
   string source = 4;
   string origin = 5;
   string title = 6;
-  // Its number among the attempts of its run, or the tries of its delivery
+  // Number is the attempt number within its run, or the try number within its delivery
   int32 number = 7;
-  // Process that made it
+  // Pid is the process that wrote the attempt
   int32 pid = 8;
-  // claimed, running, completed, failed, cancelled, interrupted, unknown or missed
+  // Status is claimed, running, completed, failed, cancelled, interrupted, unknown or missed
   string status = 9;
-  // Occurrence of a schedule it is of, unset for none
+  // Scheduled is the schedule occurrence that the attempt serves. It is unset when no schedule started the run
   google.protobuf.Timestamp scheduled = 10;
   google.protobuf.Timestamp claimed = 11;
   google.protobuf.Timestamp started = 12;
   google.protobuf.Timestamp finished = 13;
-  // When it last showed it moved
+  // Progress is when the attempt last showed progress
   google.protobuf.Timestamp progress = 14;
   string error = 15;
-  // Why the host stopped it, and the kind of the provider's failure that ended it
+  // Halt says why the host stopped the attempt, and cause is the provider failure kind that ended it
   string halt = 16;
   string cause = 17;
-  // Code the program a run was exited with, when it ran one
+  // Exited reports that the run ran a program, and exit is the program's exit code
   bool exited = 18;
   int32 exit = 19;
   int64 input_tokens = 20;
   int64 output_tokens = 21;
   double cost = 22;
+  // Session is the run's latest session: the requested or new session, then each continuation after a compression
   string session = 23;
-  // Place a try was sent to, and the result it is a try of
+  // Address is the destination for a delivery try, and delivery identifies the queued result that the try sends
   string address = 24;
   string delivery = 25;
-  // delivered, waiting, given up or unknown. For a run, how its results came out
+  // Outcome is delivered, waiting, given up or unknown. For a run, it sums up the delivery results
   string outcome = 26;
 }
 
 message AttemptsRequest {
-  // Profile whose ledger is read, the one in use when empty
+  // Profile picks the profile ledger to read. An empty profile reads the profile in use
   string profile = 1;
-  // Attempts of one run, of one source and origin, of one kind, empty for any
+  // Run, source, origin and kind each keep only the attempts with that exact value. An empty value matches every attempt
   string run = 2;
   string source = 3;
   string origin = 4;
   string kind = 5;
-  // Attempts taken before this time alone, for the page after one read
+  // Before keeps only the attempts claimed before this time, for the page after a page already read
   google.protobuf.Timestamp before = 6;
-  // Most read, 100 when 0 and 500 at most
+  // Limit caps the attempts read: up to 500, and 100 when zero
   int32 limit = 7;
+  // Session keeps only the attempts with this latest session ID. An empty session matches every attempt
+  string session = 8;
+  // Offset skips this many matching attempts first, for the next page by count
+  int32 offset = 9;
+  // Status keeps only the attempts with this status. An empty status matches every attempt
+  string status = 10;
 }
 
 message AttemptsResponse {
   repeated Attempt attempts = 1;
 }
 
-// One result for one place, as the queue keeps it
+message RunOfRequest {
+  // Profile picks the profile ledger to read. An empty profile reads the profile in use
+  string profile = 1;
+  // Session is the session ID to look up. A deleted session ID still finds the runs that ran in it
+  string session = 2;
+}
+
+message RunOfResponse {
+  // Found is false when no run attempt ran in the session's compression chain
+  bool found = 1;
+  // Attempt is the run attempt behind the session. Its source and origin identify the job, and its run identifies the execution
+  Attempt attempt = 2;
+}
+
+message RunsRequest {
+  // Profile picks the profile ledger to read. An empty profile reads the profile in use
+  string profile = 1;
+  // Source and origin pick the runs, for example the scheduler source and a job ID. An empty value matches every source or origin
+  string source = 2;
+  string origin = 3;
+  // Limit caps the runs listed: up to 500, and 100 when zero. Offset skips that many listed runs first
+  int32 limit = 4;
+  int32 offset = 5;
+}
+
+// RunSession is one run with its live session record
+message RunSession {
+  // Attempt is the run's latest attempt in a session
+  Attempt attempt = 1;
+  // Session is the live session record: the newest continuation after every compression, with its preview
+  icebath.sessions.v1.Session session = 2;
+}
+
+message RunsResponse {
+  repeated RunSession runs = 1;
+}
+
+// Queued is one result for one place, in the queue form
 message Queued {
   string id = 1;
   string run = 2;
@@ -234,28 +295,28 @@ message Queued {
   string origin = 4;
   string title = 5;
   string address = 6;
-  // It tells why the run failed, and the place refuses it a second time
+  // Failure reports that the result is a failure report, and keyed reports that the place refuses a second copy
   bool failure = 7;
   bool keyed = 8;
-  // waiting, sending, delivered, failed or unknown
+  // State is waiting, sending, delivered, failed or unknown
   string state = 9;
   int32 tries = 10;
   google.protobuf.Timestamp next = 11;
   string error = 12;
-  // Why it waits without being tried now, empty when it does not
+  // Held says why the result waits without a try. It is empty when the result does not wait
   string held = 13;
   google.protobuf.Timestamp created = 14;
   google.protobuf.Timestamp updated = 15;
 }
 
 message DeliveriesRequest {
-  // Profile whose results are read, the one in use when empty
+  // Profile picks the profile with the results to read. An empty profile reads the profile in use
   string profile = 1;
-  // Results of one run alone, of every run when empty
+  // Run keeps only the results for one run. An empty run reads the results for every run
   string run = 2;
-  // States read, every one when empty
+  // States keeps only the results in these states. An empty list reads every state
   repeated string states = 3;
-  // Most read, 100 when 0 and 500 at most
+  // Limit caps the results read: up to 500, and 100 when zero
   int32 limit = 4;
 }
 
@@ -269,7 +330,7 @@ message ResendRequest {
 }
 
 message ResendResponse {
-  // What was done, a sentence
+  // Done says what was done, as a sentence
   string done = 1;
 }
 
@@ -279,12 +340,12 @@ message DropRequest {
 }
 
 message DropResponse {
-  // What was done, a sentence
+  // Done says what was done, as a sentence
   string done = 1;
 }
 
 message ListRequest {
-  // Profile whose runs are listed, the one in use when empty
+  // Profile picks the profile with the runs to list. An empty profile lists the profile in use
   string profile = 1;
 }
 
@@ -294,7 +355,7 @@ message ListResponse {
 }
 
 message CancelRequest {
-  // Profile of the run, the one in use when empty
+  // Profile is the run's profile. An empty profile means the profile in use
   string profile = 1;
   string id = 2;
 }
@@ -305,12 +366,12 @@ message Target {
   string kind = 1;
   string title = 2;
   string about = 3;
-  // What follows the kind and a colon, empty for a kind that takes nothing after it
+  // Rest describes the part after the kind and a colon. It is empty when the kind takes nothing after it
   string rest = 4;
 }
 
 message TargetsRequest {
-  // Profile the places are of, the one in use when empty
+  // Profile picks the profile with the places. An empty profile means the profile in use
   string profile = 1;
 }
 
@@ -324,6 +385,6 @@ message CheckRequest {
 }
 
 message CheckResponse {
-  // What is wrong, empty when every address names a place there is
+  // Problem says what is wrong. It is empty when every address identifies a real place
   string problem = 1;
 }

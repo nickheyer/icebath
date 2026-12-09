@@ -2,9 +2,12 @@ package auxiliary
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"testing"
 
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/models"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
@@ -117,5 +120,78 @@ func TestCallsCountedForWhomTheyAreMade(t *testing.T) {
 	}
 	if kept := a.spent.kept[tallyKey{profile: "work", task: "extensions", of: "acme"}]; kept == nil || kept.calls != 2 {
 		t.Fatal("the calls made for an extension were not moved with the profile")
+	}
+}
+
+// replied returns a reply of the model that served it with the text and the tool calls
+func replied(model, finish, text string, calls ...*sessionsv1.ToolCall) *provider.Response {
+	return &provider.Response{FinishReason: finish, Model: model, Message: &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: text,
+		ToolCalls: calls}}
+}
+
+// TestMendedToolCallsSkipTheSchema checks that a reply with tool calls to the request to mend an answer comes back with its calls, its
+// finish and the model that served it, where the schema check would refuse it as empty, and that the request to mend kept the tools.
+func TestMendedToolCallsSkipTheSchema(t *testing.T) {
+	cfg := settled(t, nil)
+	calling := replied("vendor/model-c", "tool_calls", "", &sessionsv1.ToolCall{Id: "call-1", Name: "lookup", Arguments: `{"word": "bug"}`})
+	client, wire := helperClient(cfg, &Registry{}, replied("vendor/model-b", "stop", "I think it is a bug."), calling)
+	format := &provider.Format{Name: "triage", Schema: verdict}
+	answer, err := client.Ask(t.Context(), Request{Task: "mcp", Messages: Prompt("", "Sort the issue."), Tools: lookup, Format: format})
+	if err != nil {
+		t.Fatalf("the mended tool calls came to %v", err)
+	}
+	if len(wire.asked) != 2 || len(wire.asked[1].Tools) != 1 {
+		t.Fatalf("the provider got %d requests, the request to mend without the tools", len(wire.asked))
+	}
+	mend := wire.asked[1].Messages
+	if n := len(mend); n != 3 || mend[1].GetRole() != sessionsv1.Role_ROLE_ASSISTANT || mend[1].GetText() != "I think it is a bug." ||
+		!strings.HasPrefix(mend[2].GetText(), "That answer can't be used: it has no JSON value: I think it is a bug.") {
+		t.Fatalf("the request to mend carried the messages %v", mend)
+	}
+	if len(answer.Calls) != 1 || answer.Calls[0].GetId() != "call-1" || answer.Calls[0].GetArguments() != `{"word": "bug"}` {
+		t.Errorf("the answer has the calls %v", answer.Calls)
+	}
+	if answer.Text != "" || answer.Finish != "tool_calls" || answer.Model != "vendor/model-c" || answer.Route.Model != "model-a" {
+		t.Errorf("the answer is %q, finish %q, model %q, route model %q", answer.Text, answer.Finish, answer.Model, answer.Route.Model)
+	}
+}
+
+// TestMendedAnswerNamesItsModel checks that a mended answer names the model that served the call to mend it, and the model of the first
+// answer when the provider named none for the second.
+func TestMendedAnswerNamesItsModel(t *testing.T) {
+	cfg := settled(t, nil)
+	format := &provider.Format{Name: "triage", Schema: verdict}
+	for _, c := range []struct{ mender, want string }{{"vendor/model-c", "vendor/model-c"}, {"", "vendor/model-b"}} {
+		client, wire := helperClient(cfg, &Registry{}, replied("vendor/model-b", "stop", "It is a bug."),
+			replied(c.mender, "stop", `{"verdict": "bug", "score": 7}`))
+		answer, err := client.Ask(t.Context(), Request{Task: "mcp", Messages: Prompt("", "Sort the issue."), Format: format})
+		if err != nil || len(wire.asked) != 2 {
+			t.Fatalf("the mended answer came to %v after %d requests", err, len(wire.asked))
+		}
+		if answer.Text != `{"verdict": "bug", "score": 7}` || answer.Finish != "stop" || answer.Model != c.want || len(answer.Calls) != 0 {
+			t.Errorf("with the mender %q the answer is %q, finish %q, model %q, calls %v; want the model %q", c.mender, answer.Text,
+				answer.Finish, answer.Model, answer.Calls, c.want)
+		}
+	}
+}
+
+// TestToolsDroppedDuringTheMendedCallAreRefused checks that the call refuses the mended answer when the transport learned during the call to
+// mend it that the model has no tool support, because the transport then sent that call again without the tools.
+func TestToolsDroppedDuringTheMendedCallAreRefused(t *testing.T) {
+	providers := &provider.Registry{}
+	var catalog *models.Models
+	var tasks *Registry
+	cfg := settled(t, func(cfg *config.Config) { tasks, catalog = hosted(cfg, providers) })
+	client, wire := helperClient(cfg, tasks, replied("", "stop", "It is a bug."), replied("", "stop", `{"verdict": "bug", "score": 7}`))
+	wire.during = func() {
+		if len(wire.asked) == 2 {
+			catalog.Learn(cfg, mainRoute, func(learned *provider.Facts) { learned.Tools = provider.No })
+		}
+	}
+	format := &provider.Format{Name: "triage", Schema: verdict}
+	_, err := client.Ask(t.Context(), Request{Task: "mcp", Messages: Prompt("", "Sort the issue."), Tools: lookup, Format: format})
+	var refusal *noTools
+	if !errors.As(err, &refusal) || len(wire.asked) != 2 {
+		t.Fatalf("a mended call whose tools were dropped came to %v after %d requests", err, len(wire.asked))
 	}
 }

@@ -9,7 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 )
 
-// Settings service that answers each key of each profile with the value it holds for use, as JSON
+// values is a settings service that answers each profile key with the raw JSON value in use for that profile
 type values struct {
 	configv1connect.ConfigServiceClient
 	held map[string]string
@@ -23,7 +23,8 @@ func (v values) Value(_ context.Context, request *configv1.ValueRequest) (*confi
 	return &configv1.ValueResponse{Found: ok, Json: json}, nil
 }
 
-// The screens of a window switched to another profile hear each setting they follow as that profile has it for use
+// TestSwitchedScreensHearValuesInUse checks that the screens in a window switched to another profile hear each followed setting with the
+// value in use for that profile
 func TestSwitchedScreensHearValuesInUse(t *testing.T) {
 	settings := values{held: map[string]string{"work terminal.shell": `"/bin/zsh"`, "home terminal.shell": `"/bin/bash"`,
 		"work terminal.scrollback": "5000"}}

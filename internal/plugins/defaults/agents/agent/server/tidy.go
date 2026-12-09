@@ -90,7 +90,7 @@ func (a *Agent) tidy(r *run, limits gateway.Limits) gateway.Tidied {
 	case ctx.Err() != nil:
 		out.Cut = true
 	case err != nil:
-		out.Failure = maskedFailure(err.Error())
+		out.Failure = maskedFailure(settings.Profile(), err.Error())
 	case done.stored:
 		counter := r.counted()
 		out.Tokens = requestTokens(counter, nil, sent(done.before), nil)
@@ -103,7 +103,7 @@ func (a *Agent) tidy(r *run, limits gateway.Limits) gateway.Tidied {
 	case done.reason == "aborted" || done.reason == "empty" || done.reason == "failed":
 		out.Failure = "The summary came to nothing."
 		if done.result != nil && done.result.Failure != "" {
-			out.Failure = maskedFailure(done.result.Failure)
+			out.Failure = maskedFailure(settings.Profile(), done.result.Failure)
 		}
 	}
 	return out

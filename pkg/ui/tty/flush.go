@@ -9,7 +9,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// Writes frames as they come, at most once per interval, until done closes
+// Loop writes a frame each time the renderer wakes it or a probe deadline passes, at most once per interval, until done closes.
 func (r *Renderer) Loop(interval time.Duration, done <-chan struct{}) {
 	var last time.Time
 	timer := time.NewTimer(time.Hour)
@@ -37,14 +37,14 @@ func (r *Renderer) Loop(interval time.Duration, done <-chan struct{}) {
 // Failed writes in a row after which the terminal counts as gone
 const deadWriteLimit = 5
 
-// Timing of one frame the renderer wrote to the terminal
+// FrameStat records the timing for one frame that the renderer wrote to the terminal.
 type FrameStat struct {
 	At time.Time
-	// Time the model took to build the view the frame shows
+	// View is the time that the model took to build the view for this frame
 	View time.Duration
-	// Time the renderer took to turn the view into bytes
+	// Compose is the time that the renderer took to turn the view into bytes
 	Compose time.Duration
-	// Time the terminal took to accept the bytes
+	// Write is the time that the terminal took to accept the bytes
 	Write time.Duration
 	Bytes int
 	// The frame erased the whole screen and wrote it again, pixel images with it
@@ -54,9 +54,10 @@ type FrameStat struct {
 // Whole time the frame took from the model's view to the last byte written
 func (s FrameStat) Total() time.Duration { return s.View + s.Compose + s.Write }
 
-// Writes whatever the terminal lacks, returning how long until a probe deadline wants another write, zero for none. The bytes are worked
-// out under the renderer's lock and written without it: a terminal slow to take a large frame holds only the frame loop, never the event
-// loop, which hands over the next view, takes a new size or a terminal answer meanwhile without waiting
+// Flush writes everything that the terminal still lacks and returns how long until a probe deadline needs another write. It returns zero
+// when no deadline waits, and writes nothing while the renderer is held or waits for a view at a new size. The renderer works out the
+// bytes under its lock and writes them without that lock, so a terminal that is slow to take a large frame blocks only the frame loop.
+// The event loop never waits for that write: it can pass the renderer the next view, a new size or a terminal answer while the write runs.
 func (r *Renderer) Flush(now time.Time) time.Duration {
 	r.writing.Lock()
 	defer r.writing.Unlock()
@@ -65,7 +66,7 @@ func (r *Renderer) Flush(now time.Time) time.Duration {
 		r.mu.Unlock()
 		return 0
 	}
-	// The clock is read only for a listener, a program without one paying nothing for the timing
+	// The renderer reads the clock only when a frame listener is set, so the timing costs nothing in a program without a listener
 	onFrame := r.onFrame
 	var began, composed time.Time
 	if onFrame != nil {
@@ -75,8 +76,8 @@ func (r *Renderer) Flush(now time.Time) time.Duration {
 	if onFrame != nil {
 		composed = time.Now()
 	}
-	// The time the model took for the view this frame shows goes with this frame, a view handed over while the frame is written keeping
-	// its own
+	// A frame with bytes takes the view time recorded so far. A view that arrives while the frame is written records its time for the
+	// next frame
 	viewTook := r.viewTook
 	if len(b) > 0 {
 		r.viewTook = 0
@@ -174,8 +175,8 @@ func (r *Renderer) compose(now time.Time) ([]byte, time.Duration) {
 	r.shown = &m
 	s := r.scr
 	s.out = s.out[:0]
-	// The table of the links shown so far is full: it starts over, the view parsed again into cells that name its links again and the
-	// whole screen written again, as the cells the screen holds name links by numbers that are gone
+	// When the link table is full, it starts over. The view is parsed again into cells with new link numbers and the full screen is written
+	// again, because the cells on screen refer to links by numbers that no longer exist
 	if r.parse.links.full() {
 		r.parse.links.reset()
 		r.parse.forget()
@@ -298,16 +299,17 @@ func (r *Renderer) nextDeadline(now time.Time, waiting bool) time.Duration {
 	return next
 }
 
-// What bytes change, the cursor pen and charset DECRC restores, lasting state, cells, pixels and cursor visibility
+// effect records what some bytes change: the cursor position, pen and charset that DECRC restores, lasting state, cells, pixels and
+// cursor visibility.
 type effect struct {
 	cursor, sticky, edits, pixels bool
 	shown                         int8
 }
 
-// Effect of bytes that may change anything
+// anything is the effect for bytes that may change anything.
 var anything = effect{cursor: true, sticky: true, edits: true}
 
-// Introducer of a tmux passthrough, whose escapes inside are doubled
+// tmuxPass starts a tmux passthrough. Every escape inside a passthrough is doubled.
 var tmuxPass = []byte("\x1bPtmux;")
 
 // Applies foreign bytes to the model, forgetting the cells they change and the cursor, pen or charset they move
@@ -326,7 +328,8 @@ func (r *Renderer) foreign(p []byte) {
 	}
 }
 
-// Effect of bytes as a whole, cursor moves inside a balanced DECSC and DECRC pair undone by it
+// classify returns what p changes as a whole. Cursor moves inside a balanced DECSC and DECRC pair do not count, because the DECRC undoes
+// them, and a DECSC that p never closes counts as a cursor change.
 func classify(p []byte) effect {
 	var f effect
 	depth := 0
@@ -384,7 +387,7 @@ func tmuxInner(p []byte) ([]byte, int) {
 	return inner, len(p)
 }
 
-// Effect of one sequence or text cluster
+// effectOf returns what one sequence or text cluster changes.
 func effectOf(seq []byte) effect {
 	switch {
 	case len(seq) == 0:
@@ -409,7 +412,7 @@ func effectOf(seq []byte) effect {
 	return effect{cursor: true, edits: true}
 }
 
-// Data of a string sequence without its introducer and terminator
+// stringBody returns the data in a string sequence without its introducer and terminator.
 func stringBody(seq []byte) []byte {
 	if seq[0] == ansi.ESC {
 		seq = seq[2:]
@@ -425,7 +428,8 @@ func stringBody(seq []byte) []byte {
 	return seq
 }
 
-// Effect of a C0 control, line feeds scrolling at the bottom margin
+// controlEffect returns what a C0 control changes. Line feeds, vertical tabs and form feeds scroll at the bottom margin, so they also
+// count as cell edits.
 func controlEffect(c byte) effect {
 	switch c {
 	case ansi.BS, ansi.HT, ansi.CR, ansi.SO, ansi.SI:
@@ -479,7 +483,7 @@ func splitCSI(seq []byte) (priv byte, params, inter []byte, final byte) {
 	return priv, params, inter, final
 }
 
-// Effect of a control sequence, queries and keyboard or cursor shape settings changing nothing on screen
+// csiEffect returns what a control sequence changes. Queries and keyboard or cursor shape settings change nothing on screen.
 func csiEffect(seq []byte) effect {
 	priv, params, inter, final := splitCSI(seq)
 	ps, is := string(params), string(inter)
@@ -508,7 +512,8 @@ func csiEffect(seq []byte) effect {
 	return anything
 }
 
-// Effect of setting or resetting DEC private modes, input reports, output pacing and image placement changing no cell
+// modesEffect returns what setting or resetting DEC private modes changes. Modes for input reports, output pacing and image placement leave
+// every cell unchanged, mode 25 changes cursor visibility, and any other mode may change anything.
 func modesEffect(ps string, set bool) effect {
 	var e effect
 	for _, m := range strings.Split(ps, ";") {
@@ -526,7 +531,8 @@ func modesEffect(ps string, set bool) effect {
 	return e
 }
 
-// Effect of an operating system command, a link outlasting DECRC, sized text printing and inline images drawing
+// oscEffect returns what an operating system command changes. A link is lasting state that DECRC does not restore, sized text writes cells
+// and an inline image draws pixels, and both of those move the cursor.
 func oscEffect(body []byte) effect {
 	switch {
 	case bytes.HasPrefix(body, []byte("8;")):
@@ -539,7 +545,8 @@ func oscEffect(body []byte) effect {
 	return effect{}
 }
 
-// Effect of a device control string, a sixel image drawing and moving the cursor, status and capability queries none
+// dcsEffect returns what a device control string changes. A sixel image draws pixels and moves the cursor, status and capability queries
+// and synchronized update marks change nothing, and any other string may change anything.
 func dcsEffect(body []byte) effect {
 	i := 0
 	for i < len(body) && (body[i] >= '0' && body[i] <= '9' || body[i] == ';' || body[i] == ':') {
@@ -555,7 +562,8 @@ func dcsEffect(body []byte) effect {
 	return anything
 }
 
-// Effect of an application program command, a kitty image shown at the cursor moving it unless C=1 or U=1
+// apcEffect returns what an application program command changes. A kitty image shown at the cursor moves the cursor unless the command
+// sets C=1 or U=1.
 func apcEffect(body []byte) effect {
 	if len(body) == 0 || body[0] != 'G' {
 		return effect{}
@@ -678,7 +686,7 @@ func (r *Renderer) reconcileRow(frow []Cell, trow []want, ask func(probeKey), no
 			x++
 			continue
 		}
-		if placeholder(c.Text) {
+		if imageCell(c.Text) {
 			cells = true
 			if to, ok := r.pics.Swaps[c.Style.Fg]; ok {
 				c.Style.Fg = to

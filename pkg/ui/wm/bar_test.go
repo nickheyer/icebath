@@ -34,7 +34,7 @@ func TestRestingSearchFieldHasExactColumnGap(t *testing.T) {
 		t.Fatalf("restingWant() = %d, want %d", got, want)
 	}
 	if got := m.fieldWant(); got != want {
-		t.Fatalf("fieldWant() at rest = %d, want %d", got, want)
+		t.Fatalf("fieldWant() without a waiting item = %d, want %d", got, want)
 	}
 
 	m.rest(t)

@@ -51,14 +51,16 @@ func origin(id string, try int) string {
 	return id + "/" + strconv.Itoa(try)
 }
 
-// Follows the delivery to its end: carried to the icebath of a peer, settled from the record of a run an icebath that went away left, or
-// answered here
+// Follows the delivery to its end: refused once it waited past its lifetime, before its queue wait is judged and before it is handed to a
+// peer, carried to the icebath of a peer, settled from the record of a run an icebath that went away left, or answered here
 func (f *follow) work(ctx context.Context) {
 	defer close(f.over)
 	d := f.delivery
 	switch {
 	case d.Stop != "" && d.Run == "":
 		f.end(ctx, mail.End{Status: mail.Cancelled, Reason: mail.Stopped, Error: d.Stop})
+	case f.relay.stale(d, time.Now()):
+		f.end(ctx, f.expiredEnd())
 	case d.Peer != "":
 		f.carry(ctx)
 	case d.Run != "":

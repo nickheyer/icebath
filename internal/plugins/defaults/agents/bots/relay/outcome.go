@@ -3,6 +3,7 @@ package relay
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/mail"
 	"github.com/nickheyer/icebath/v2/internal/provider"
@@ -32,6 +33,35 @@ func (f *follow) busyWhy() string {
 // The end of a delivery refused for its queue wait
 func (f *follow) busyEnd() mail.End {
 	return refusal(mail.Busy, f.busyWhy())
+}
+
+// The end of a delivery refused for its lifetime: how long it waited, never given to its bot, against the longest a message may wait
+func (f *follow) expiredEnd() mail.End {
+	d := f.delivery
+	lifetime := f.relay.lifetime(home(d))
+	return refusal(mail.Expired, fmt.Sprintf("The message for %s waited %s to be taken up, longer than the %s a message may wait, so it was "+
+		"not delivered. It is safe to send it again.", strs.Filled(d.Target, d.Bot), waited(time.Since(d.Created), lifetime),
+		strs.Span(lifetime)))
+}
+
+// Length of time a delivery waited as a user reads it beside its lifetime: in its largest whole unit, each smaller one added while it does not
+// yet read longer than the lifetime, such as 2 hours, or 15 minutes and 4 seconds
+func waited(age, lifetime time.Duration) string {
+	var parts []string
+	var shown time.Duration
+	for _, unit := range []time.Duration{24 * time.Hour, time.Hour, time.Minute, time.Second, time.Millisecond} {
+		if shown > lifetime {
+			break
+		}
+		if whole := (age - shown).Truncate(unit); whole > 0 {
+			parts = append(parts, strs.Span(whole))
+			shown += whole
+		}
+	}
+	if shown <= lifetime {
+		return strs.Span(age)
+	}
+	return strs.And(parts)
 }
 
 // Kinds of failure of a provider that a try again may mend

@@ -130,6 +130,16 @@ func Scheduled(platform string) bool {
 	return platform == "cron"
 }
 
+// Whether nobody answers a prompt of a session on the surface, however a window shows it: a chat's webhook, a Microsoft Graph webhook, the
+// API server and a kanban worker
+func Unattended(platform string) bool {
+	switch platform {
+	case "webhook", "msgraph_webhook", "api_server", "kanban":
+		return true
+	}
+	return false
+}
+
 // Whether the folder a session of the surface works in vouches for the workspace it lies in, as one the user works in: not for a
 // scheduled job, which no one points at a folder, nor for a kanban worker, which works for the board rather than in a folder of the user's
 func Vouches(platform string) bool {

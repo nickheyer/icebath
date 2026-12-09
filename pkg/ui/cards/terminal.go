@@ -31,10 +31,10 @@ import (
 // Pause after output arrives before the window draws it, so bursts coalesce into one frame
 const termFrame = 8 * time.Millisecond
 
-// Least time between two takes of output while it keeps coming, so a program that writes fast reaches the UI loop once a frame
+// Minimum time between two takes of output while it keeps coming, so a program that writes fast reaches the UI loop once a frame
 const termPace = time.Second / 30
 
-// Time the size of a window rests before a size that keeps changing, such as through a drag, reaches the program and reflows the scrollback
+// Quiet period after the last size change before the new size reaches the program and reflows the scrollback, so a drag reflows once
 const resizeQuiet = 120 * time.Millisecond
 
 // Window for a second or third click to extend a selection to the word or the row
@@ -58,9 +58,9 @@ type Terminal struct {
 	titles     []string
 	titlesFor  string
 	titlesLang uint64
-	// Rows scrolled back into the scrollback, zero for the live screen
+	// Rows scrolled back into the scrollback, zero to show the live screen
 	scroll int
-	// How the steps of the mouse wheel over the window have come, which how far the next scrolls goes by. nil before the first
+	// Wheel steps over the window so far and their pace, which sets how far the next step scrolls. nil before the first step
 	turns *wheel.Wheel
 	// Rows ever scrolled out as of the last frame, so the view keeps its place while output flows
 	scrolled uint64
@@ -94,19 +94,19 @@ type Terminal struct {
 	searching bool
 	// Text searched for, edited with the keys every field shares
 	query *field.Field
-	// Matches of the query in the order of their rows, the one in hand, and the top row of the screen when they were found, the rows above it
-	// having scrolled out unchanged since
+	// Query matches sorted by row, the index of the current match, and the first screen row at the time of the search. Rows above that row
+	// count as unchanged since the search
 	matches  []term.Match
 	current  int
 	found    uint64
 	exit     *term.Exit
 	starting bool
 	closed   bool
-	// When the program began to start and the frame of the spinner last drawn meanwhile, with the name the window says it starts
+	// Start time, last drawn spinner frame and program name for the start screen
 	startAt time.Time
 	spun    int
 	program string
-	// Directory a saved layout asks the next shell to start in, the usual one taken when it is no longer a directory
+	// Directory from a saved layout for the next shell to start in. The shell starts in the usual directory when this one no longer exists
 	saved string
 	// Paints made as of the output last taken and when it was taken: output taken with no paint since says the window is out of sight, so it
 	// parks, taking no more output until it is drawn again
@@ -117,9 +117,9 @@ type Terminal struct {
 	cols, rows int
 	sized      time.Time
 	fitting    bool
-	// Progress the program reported as of the output last taken, state zero when none is shown
+	// Progress state and percent as of the output last taken, state zero when no progress shows
 	progress, percent int
-	// Working directory as the status line shows it and the directory it was made from
+	// Working directory shortened for the status line, and the full directory it came from
 	shown, shownOf string
 	// Line to type once the shell is up again
 	pending string
@@ -127,19 +127,20 @@ type Terminal struct {
 	w, h    int
 	// Last frame painted, shown again while the program holds a synchronized update
 	frame *uv.Buffer
-	// Theme the emulator answers color queries with, a style handed in again under its name told apart
+	// Theme ID last given to the emulator for color queries, which changes when a style loads again under the same name
 	themed theme.ID
-	// Command line the window runs in place of an interactive shell, empty for the shell
+	// Command line the window runs in place of an interactive shell, empty to run the shell
 	line string
-	// Program and arguments the window runs directly in place of a shell, empty for the shell or a command line
+	// Program and arguments the window runs directly in place of a shell, empty to run the shell or a command line
 	argv []string
-	// Called once when the program ends, the window closes first or the program fails to start, with what the program left on screen
+	// Called once when the program ends, the window closes first or the program fails to start. It gets how the program ended and the text it
+	// left on screen
 	OnEnd func(TerminalEnd) tea.Cmd
 	ended bool
 	// Reading mode over the scrollback and the screen, made on first use
 	reader *Reader
-	// Paints made so far, whether anything the window paints changed since the last, and the theme of the last: a window drawn again
-	// with nothing new, such as for a message every card takes, copies its last frame instead of drawing the screen again
+	// Paints made so far, whether anything the window paints changed since the last paint, and the look that paint used: a window drawn
+	// again with nothing new, such as for a message every card takes, copies its last frame instead of drawing the screen again
 	paints uint64
 	dirty  bool
 	look   look
@@ -147,11 +148,11 @@ type Terminal struct {
 	text   string
 	textOf uint64
 	textOK bool
-	// Working directory of the shell as read off the UI loop with the last output, empty before any
+	// Shell working directory read off the UI loop with the last output, empty before any output
 	cwd string
 }
 
-// How the program of a window ended, the text it left on screen and in the scrollback and its exit, nil when it never got to exit
+// How a terminal program ended: the text it left on screen and in the scrollback, and its exit, nil when it never got to exit
 type TerminalEnd struct {
 	Output string
 	Exit   *term.Exit
@@ -161,17 +162,17 @@ type TerminalEnd struct {
 	Closed bool
 }
 
-// Output arrived on the session of a terminal
+// Output arrived in a terminal session
 type termWakeMsg struct {
 	t *Terminal
 	s *term.Session
-	// Working directory of the shell as it stood then, read off the UI loop
+	// Shell working directory when the output arrived, read off the UI loop
 	cwd string
 }
 
 func (m termWakeMsg) Addressee() wm.Card { return m.t }
 
-// The program of a terminal ended
+// A terminal program ended
 type termExitMsg struct {
 	t    *Terminal
 	s    *term.Session
@@ -185,7 +186,7 @@ type termStartMsg struct {
 	t   *Terminal
 	s   *term.Session
 	err error
-	// Directory the program started in when a saved layout chose it, empty otherwise
+	// Program start directory when a saved layout chose it, empty otherwise
 	dir string
 	// Columns and rows the program started with
 	cols, rows int
@@ -214,18 +215,18 @@ func NewTerminal(env *Env, id int, dir string) *Terminal {
 	return &Terminal{env: env, id: id, dir: dir}
 }
 
-// Builds terminal number id running one command line through the shell in dir, the window closing when it ends
+// Builds terminal number id running one command line through the shell in dir. The window closes when the command ends
 func NewTerminalCommand(env *Env, id int, dir, line string) *Terminal {
 	return &Terminal{env: env, id: id, dir: dir, line: strings.TrimSpace(line)}
 }
 
-// Builds terminal number id running a program with its arguments in dir without a shell, the window closing when it ends well and staying
-// open with its output when it fails
+// Builds terminal number id running a program with its arguments in dir without a shell. The window closes when the program ends well
+// and stays open with its output when it fails
 func NewTerminalArgv(env *Env, id int, dir string, argv []string) *Terminal {
 	return &Terminal{env: env, id: id, dir: dir, argv: append([]string(nil), argv...)}
 }
 
-// The program in the terminal lays out its own screen, which a window drawn right to left keeps as the program drew it
+// The program in the terminal lays out its own screen, so a window drawn right to left keeps the program's column order
 func (t *Terminal) KeepsOrder() bool { return true }
 
 // Title returns the terminal's full title: the title that its program set, otherwise its command line, otherwise its number.
@@ -334,12 +335,12 @@ func (t *Terminal) live() bool { return t.sess != nil && t.exit == nil && t.err 
 // Starts the shell
 func (t *Terminal) Init() tea.Cmd { return t.start() }
 
-// Directory the shell runs in, the saved one while it is not up
+// Window state kept in a saved layout: the shell working directory, or the start directory while the shell is not up
 type terminalState struct {
 	Dir string `json:"dir,omitempty"`
 }
 
-// Directory of the shell for the next run. None for a window that runs one command, which does not come back
+// Shell working directory for the next run. A window that runs one command saves nothing, since it does not come back
 func (t *Terminal) State() any {
 	if t.line != "" || len(t.argv) > 0 {
 		return nil
@@ -357,8 +358,8 @@ func (t *Terminal) SetState(raw json.RawMessage) error {
 	return nil
 }
 
-// Working directory of the shell, what it announced, otherwise what the kernel reported, as the last output found them, read off the UI
-// loop since the frame asks for it every time it is drawn. Otherwise where it started
+// Shell working directory: what the shell announced, otherwise what the kernel reported. The window reads both off the UI loop with the
+// last output, because the frame asks for the directory on every draw. Until a running shell reports a directory, the directory it starts in
 func (t *Terminal) Cwd() string {
 	if t.sess != nil && t.cwd != "" {
 		return t.cwd
@@ -366,7 +367,7 @@ func (t *Terminal) Cwd() string {
 	return t.startDir()
 }
 
-// Directory a fresh shell starts in: the one a saved layout asked for, otherwise its own
+// Start directory for a fresh shell: the saved layout directory when there is one, otherwise the window directory
 func (t *Terminal) startDir() string {
 	if t.saved != "" {
 		return t.saved
@@ -374,7 +375,7 @@ func (t *Terminal) startDir() string {
 	return t.ownDir()
 }
 
-// Directory the window was given, otherwise that of the agent shell
+// Directory given to the window, otherwise the agent shell directory, otherwise the project root
 func (t *Terminal) ownDir() string {
 	if t.dir != "" {
 		return t.dir
@@ -385,20 +386,20 @@ func (t *Terminal) ownDir() string {
 	return t.env.Root
 }
 
-// What starting the program needs of the window and the app, read on the UI loop so the start off it reads neither
+// Window and app values the program start needs, read on the UI loop so the start off the loop reads neither
 type launch struct {
-	// Shell the settings name, empty for the default one, which is looked for off the UI loop as that reads the disk
+	// Shell named in the settings, empty to use the default shell, which the start looks for off the UI loop because that reads the disk
 	shell term.Command
 	line  string
 	argv  []string
-	// Directory to start in, and the one taken instead when that is no longer a directory, empty for none
+	// Directory to start in, and the fallback directory when that one no longer exists, empty unless a saved layout chose the first
 	dir, fallback string
-	// Variables the app adds over the environment of this process, and the version the shells are told
+	// Extra variables the app adds on top of this process environment, and the icebath version passed to the shell
 	env     []string
 	version string
 }
 
-// What the program of the window starts from, as the window and the app stand as it starts
+// Collects the launch values from the window and the app on the UI loop when the program starts
 func (t *Terminal) plan() launch {
 	l := launch{line: t.line, argv: t.argv, dir: t.startDir(), version: t.env.Version}
 	if len(t.argv) == 0 {
@@ -415,7 +416,7 @@ func (t *Terminal) plan() launch {
 	return l
 }
 
-// Name of the program as the window says it is starting, empty while the default shell is still to be looked for
+// Program name for the start screen, empty while the default shell is still unknown
 func (l launch) name() string {
 	switch {
 	case len(l.argv) > 0:
@@ -426,9 +427,9 @@ func (l launch) name() string {
 	return ""
 }
 
-// Command the window runs: the program given, otherwise the shell, on its own or running the line, in the directory to start in or the one
-// taken instead once that is gone, with the environment of this process and the terminal variables. It reads the disk, so it runs off the UI
-// loop
+// Builds the command the window runs: the given program, otherwise the shell on its own or running the line, in the start directory or in
+// the fallback once the start directory is gone, with this process environment and the terminal variables. It reads the disk, so it runs
+// off the UI loop
 func (l launch) command() term.Command {
 	var cmd term.Command
 	if len(l.argv) > 0 {
@@ -465,7 +466,7 @@ func lineCommand(shell term.Command, line string) term.Command {
 	return shell
 }
 
-// Value of a setting as the app holds it
+// App setting value for the key, empty when the app has no such setting
 func (t *Terminal) setting(key string) string {
 	if t.env.Settings == nil {
 		return ""
@@ -473,16 +474,16 @@ func (t *Terminal) setting(key string) string {
 	return t.env.Settings()[key]
 }
 
-// Rows of scrollback the settings ask for
+// Scrollback rows the settings ask for, the terminal default when the setting is missing or not a count
 func (t *Terminal) scrollback() int {
 	if n, err := strconv.Atoi(t.setting(TerminalScrollback)); err == nil && n >= 0 {
 		return n
 	}
-	return DefaultScrollback
+	return term.DefaultScrollback
 }
 
-// Starts the shell off the event loop at the size the window has, the window turning a spinner meanwhile: the program, its folder and its
-// environment are looked for there too, as that reads the disk
+// Starts the shell off the event loop at the window size while the window shows a spinner. The program, its folder and its environment are
+// looked up off the loop too, because that reads the disk
 func (t *Terminal) start() tea.Cmd {
 	if t.starting {
 		return nil
@@ -506,7 +507,7 @@ func (t *Terminal) start() tea.Cmd {
 	}
 }
 
-// Ends the shell off the event loop and starts it again in its directory, the new one starting while the old one ends
+// Ends the shell off the event loop and starts it again in its directory. The new shell starts while the old one ends
 func (t *Terminal) restart() tea.Cmd {
 	if t.starting {
 		return nil
@@ -527,9 +528,9 @@ func (t *Terminal) restart() tea.Cmd {
 	return t.start()
 }
 
-// Waits off the event loop for output, then lets a frame pass before the window takes it, and while output keeps coming at least a frame
-// past the last take, so a burst draws once and a program that writes fast reaches the UI loop once a frame however fast it writes. The
-// end of the program is for finish to tell
+// Waits off the event loop for output, then lets a frame pass before the window takes it. While output keeps coming, each take also waits
+// until a full frame has passed since the previous take, so a burst draws once and a fast writer reaches the UI loop once a frame. finish
+// reports when the program ends
 func (t *Terminal) wait(s *term.Session, last time.Time) tea.Cmd {
 	return func() tea.Msg {
 		select {
@@ -550,7 +551,7 @@ func (t *Terminal) finish(s *term.Session) tea.Cmd {
 	}
 }
 
-// Takes up the output left untaken while the window was out of sight, as it is drawn again, then waits for more
+// Takes up the output left untaken while the window was out of sight once the window is drawn again, then waits for more
 func (t *Terminal) unpark() {
 	t.parked = false
 	if !t.live() {
@@ -560,7 +561,7 @@ func (t *Terminal) unpark() {
 	t.env.run(tea.Batch(t.drain(), t.wait(t.sess, t.wokeAt)))
 }
 
-// Text the program left in the scrollback and on the screen, soft wrapped rows joined and blank rows at the end dropped
+// Returns the text the program left in the scrollback and on the screen, with soft wrapped rows joined and trailing blank rows dropped
 func (t *Terminal) Output() string {
 	if t.sess == nil {
 		return ""
@@ -573,7 +574,7 @@ func (t *Terminal) Output() string {
 	return strings.TrimRight(text, " \n")
 }
 
-// Hands how the program ended to the owner once, the text it left read only when there is an owner to hand it to
+// Reports how the program ended to the owner once, reading the text the program left only when an owner exists
 func (t *Terminal) end(e TerminalEnd) tea.Cmd {
 	if t.ended || t.OnEnd == nil {
 		return nil
@@ -606,9 +607,9 @@ func (t *Terminal) Run(line string) tea.Cmd {
 	return nil
 }
 
-// Counts a message before the window takes it: what it paints changes with the program and with what the user does in the window, and
-// how the program ended and messages the window does not take may change what other cards show. A pointer moving over the window changes
-// what it paints only while it drags a selection, which motion marks itself
+// Counts a message before the window takes it: the window paints differently after program output and after user input in the window, and
+// an ended program and messages the window does not take may change what other cards show. A pointer moving over the window changes the
+// paint only while it drags a selection, which motion marks itself
 func (t *Terminal) count(msg tea.Msg) {
 	switch msg.(type) {
 	case termWakeMsg, wm.ActionMsg, SettingChangedMsg, keys.ChangedMsg, tea.KeyPressMsg, tea.PasteMsg, tea.ClipboardMsg, tea.MouseClickMsg,
@@ -646,7 +647,7 @@ func (t *Terminal) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 			return t, drained
 		}
 		// Output taken with no paint since says the window is out of sight: it takes no more until it is drawn again, costing nothing
-		// meanwhile, while finish still hears of the end of the program
+		// meanwhile, while finish still reports when the program ends
 		if t.paints == t.woke && t.env.Send != nil {
 			t.parked = true
 			return t, drained
@@ -779,7 +780,7 @@ func (t *Terminal) started(msg termStartMsg) tea.Cmd {
 	}
 	if msg.err != nil {
 		t.err = msg.err
-		// A program its owner runs here with no shell is said by the owner, who is handed why it did not start
+		// The owner of a program run here with no shell gets the start error and reports it, so the window skips its own notice
 		if len(t.argv) > 0 && t.OnEnd != nil {
 			return t.end(TerminalEnd{Err: msg.err})
 		}
@@ -849,7 +850,7 @@ func (t *Terminal) drain() tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// Key event as the emulator encodes it
+// Converts a key event for the emulator to encode
 func keyOf(k tea.Key, release bool) term.Key {
 	return term.Key{Code: k.Code, Shifted: k.ShiftedCode, Base: k.BaseCode, Text: k.Text, Mod: uv.KeyMod(k.Mod), Repeat: k.IsRepeat, Release: release}
 }
@@ -899,7 +900,7 @@ func (t *Terminal) sendKey(msg tea.KeyPressMsg) {
 	t.sel = nil
 }
 
-// Hands pasted text to the shell, bracketed when it asked for that
+// Sends pasted text to the shell, bracketed when the shell asked for bracketed paste
 func (t *Terminal) pasteText(text string) tea.Cmd {
 	if !t.live() || text == "" {
 		return nil
@@ -1011,7 +1012,7 @@ func (t *Terminal) scrollBy(n int) {
 	t.scroll = min(max(t.scroll+n, 0), t.sess.Emu.ScrollbackLen())
 }
 
-// Absolute row of the top of the view
+// Absolute row at the top of the view
 func (t *Terminal) top() uint64 {
 	return t.sess.Emu.Base() - uint64(t.scroll)
 }
@@ -1077,12 +1078,12 @@ func (t *Terminal) posAt(x, y int) term.Pos {
 	return term.Pos{Row: t.top() + uint64(min(max(y, 0), max(t.h-1, 0))), Col: min(max(x, 0), max(t.w-1, 0))}
 }
 
-// Pointer event as the emulator encodes it
+// Converts a pointer event for the emulator to encode
 func mouseOf(mo tea.Mouse, kind term.MouseKind) term.Mouse {
 	return term.Mouse{X: mo.X, Y: mo.Y, Button: mo.Button, Mod: uv.KeyMod(mo.Mod), Kind: kind}
 }
 
-// Hands a pointer event to the program when it tracks the mouse, reporting whether it took it
+// Sends a pointer event to the program when it tracks the mouse, reporting whether the program took it
 func (t *Terminal) track(mo tea.Mouse, kind term.MouseKind) bool {
 	if !t.live() || t.scroll > 0 {
 		return false
@@ -1141,7 +1142,7 @@ func (t *Terminal) click(msg tea.MouseClickMsg) tea.Cmd {
 	return nil
 }
 
-// Moves the head of the selection to the position, the ends snapping to words or rows in those modes
+// Moves the head of the selection to the position. In word and line modes both ends snap to word or row edges
 func (t *Terminal) extend(pos term.Pos) {
 	if t.sel == nil {
 		return
@@ -1269,7 +1270,7 @@ func (t *Terminal) searchAction(id string) tea.Cmd {
 	return nil
 }
 
-// Field of the search query, made on first use
+// Search query field, made on first use
 func (t *Terminal) input() *field.Field {
 	if t.query == nil {
 		t.query = field.New("")
@@ -1310,8 +1311,8 @@ func (t *Terminal) find(move bool) {
 	t.current = min(t.current, len(t.matches)-1)
 }
 
-// Brings the matches up to date with the output since they were found, searching only the rows that may have changed since, the match in
-// hand keeping its place as older ones go
+// Brings the matches up to date with the output since they were found, searching only the rows that may have changed since. The current
+// match keeps its place as older matches drop off the front
 func (t *Terminal) refind() {
 	matches, gone, since := t.sess.Emu.Refind(t.searched(), t.matches, t.found)
 	t.matches, t.found = matches, since
@@ -1341,8 +1342,8 @@ func (t *Terminal) reveal() {
 	t.show(row - uint64(min(int(row-(t.sess.Emu.Base()-uint64(t.sess.Emu.ScrollbackLen()))), t.h/2)))
 }
 
-// Takes the size the window is drawn at, telling the program at once when the size had rested and otherwise once it rests again, so a drag
-// through many sizes reflows the scrollback for the size it ends at rather than for every size on the way
+// Takes the new window size. The program gets the size at once when the size had rested and otherwise once it rests again, so a drag
+// through many sizes reflows the scrollback for the final size and not for every size on the way
 func (t *Terminal) fit(w, h int) {
 	if w == t.w && h == t.h {
 		return
@@ -1421,7 +1422,7 @@ func (t *Terminal) Paint(buf *uv.Buffer) {
 		t.themed = th.ID()
 	}
 	if e.Synchronized() && t.frame != nil && t.frame.Width() == w && t.frame.Height() == h {
-		// The screen held back is still owed, so the next paint looks again, as the hold ends by itself once it ran too long
+		// The screen held back is still owed, so the next paint looks again, and the hold ends on its own once it ran too long
 		t.dirty = true
 		copyBuffer(buf, t.frame)
 		return
@@ -1689,7 +1690,7 @@ func (t *Terminal) paintText(buf *uv.Buffer, y int, text string) {
 	if y < 0 || y >= buf.Height() {
 		return
 	}
-	uv.NewStyledString(text).Draw(cells{buf}, uv.Rect(0, y, min(t.bandW(), buf.Width()), 1))
+	uv.NewStyledString(unreturned(text)).Draw(cells{buf}, uv.Rect(0, y, min(t.bandW(), buf.Width()), 1))
 }
 
 // searchRoom returns the search query's columns and whether the match count shows beside the query: the band's room for words less the
@@ -1718,7 +1719,7 @@ func (t *Terminal) paintSearch(buf *uv.Buffer) {
 	t.paintText(buf, buf.Height()-1, rows[0])
 }
 
-// Count of the matches with the one in view, or that there is none
+// Match count with the current match number, or a note that nothing matches
 func (t *Terminal) searchCount() string {
 	if n := len(t.matches); n > 0 {
 		return lang.Window().Number(t.current+1) + "/" + lang.Window().Number(n)
@@ -1855,8 +1856,8 @@ func (t *Terminal) Cursor() *tea.Cursor {
 	return out
 }
 
-// Directory, progress as the output last taken left it, scroll position, lock and how the shell ended, the directory shortened only when it
-// moved
+// Status line parts: directory, progress from the output last taken, scroll position, lock and how the shell ended. The directory is
+// shortened again only after it changed
 func (t *Terminal) Status() string {
 	th := t.env.Theme
 	var parts []string
@@ -1884,7 +1885,8 @@ func (t *Terminal) Status() string {
 	return strings.Join(parts, " "+th.Glyphs.Sep+" ")
 }
 
-// Buttons while the scrollback is read or the shell has ended. A running shell takes every key and shows none
+// Buttons for a question, reading mode, a selection in a running shell, or an ended shell. A running shell otherwise takes every key, so
+// the list is empty
 func (t *Terminal) Hints() []wm.Hint {
 	switch {
 	case t.ask != nil:
@@ -1900,13 +1902,13 @@ func (t *Terminal) Hints() []wm.Hint {
 	return []wm.Hint{{Action: "terminal.restart"}, {Action: "interrupt", Label: lang.T("copy")}}
 }
 
-// Absolute row of the oldest row the scrollback keeps
+// Absolute row number of the first row still in the scrollback
 func (t *Terminal) firstRow() uint64 {
 	e := t.sess.Emu
 	return e.Base() - uint64(e.ScrollbackLen())
 }
 
-// Rows the scrollback and the screen hold
+// Total rows in the scrollback and on the screen
 func (t *Terminal) ReadRows() int {
 	if t.sess == nil {
 		return 0
@@ -1923,8 +1925,8 @@ func (t *Terminal) ReadRow(i int) string {
 	return t.sess.Emu.Text(term.Selection{Anchor: term.Pos{Row: row}, Head: term.Pos{Row: row, Col: max(t.w-1, 0)}, Mode: term.SelLines})
 }
 
-// Rows the scrollback and the screen hold with a reading of each counted from the oldest kept as they are taken, both taken on the UI loop,
-// the reading going through the emulator alone so a search over a long scrollback runs away from the UI loop
+// Returns the row count and a function that reads any row counted from the oldest row kept. The window takes both on the UI loop at the
+// same moment, and the function reads only through the emulator, so a search over a long scrollback runs away from the UI loop
 func (t *Terminal) ReadAll() (int, func(i int) string) {
 	if t.sess == nil {
 		return 0, func(int) string { return "" }
@@ -1936,7 +1938,7 @@ func (t *Terminal) ReadAll() (int, func(i int) string) {
 	}
 }
 
-// First row in view counted from the oldest one kept, and the rows of the window
+// First visible row counted from the oldest row kept, and the window height in rows
 func (t *Terminal) ReadWindow() (int, int) {
 	if t.sess == nil {
 		return 0, t.h
@@ -1944,7 +1946,7 @@ func (t *Terminal) ReadWindow() (int, int) {
 	return t.sess.Emu.ScrollbackLen() - t.scroll, t.h
 }
 
-// Scrolls so that the row is the first in view, as far as the scrollback goes
+// Scrolls so that the row is the first visible row, as far as the scrollback goes
 func (t *Terminal) ReadScroll(top int) {
 	if t.sess == nil {
 		return
@@ -1953,7 +1955,7 @@ func (t *Terminal) ReadScroll(top int) {
 	t.scroll, t.dirty = min(max(n-top, 0), n), true
 }
 
-// Row of the shell prompt before or after a row, for shells that mark their prompts
+// Finds the shell prompt row before or after a row, for shells that mark their prompts
 func (t *Terminal) ReadPrompt(from, d int) (int, bool) {
 	if t.sess == nil {
 		return 0, false
@@ -1966,7 +1968,8 @@ func (t *Terminal) ReadPrompt(from, d int) (int, bool) {
 	return int(row - first), true
 }
 
-// Rows of the command output holding a row, from the prompt at or before it up to the next prompt, the row alone where shells mark no prompts
+// Returns the span of command output around a row, from the prompt at or before it up to the next prompt. Where shells mark no prompts the
+// span is the row itself
 func (t *Terminal) ReadBlock(row int) (int, int) {
 	start, ok := t.ReadPrompt(row+1, -1)
 	if !ok || start > row {

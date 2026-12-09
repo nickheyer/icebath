@@ -1,6 +1,7 @@
 package doctor
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strings"
@@ -51,21 +52,22 @@ func (c checks) schemas(_ context.Context, cfg *config.Config) ([]doctor.Finding
 	return out, nil
 }
 
-// Toolsets that hold themselves, which are refused, and members that name nothing. Places whose changes name nothing, and places whose
-// sessions get no tool at all
+// Toolsets that hold themselves, which are refused, and members that name nothing. Then what is wrong with the tools of each place as its
+// saved settings make them, as the check of the saved settings says it too
 func (c checks) toolsets(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	sets := c.tools.Sets(cfg)
+	own := where(cfg, toolsconfig.Toolsets)
 	var out []doctor.Finding
 	for _, set := range sets.List() {
 		if set.Cycle != "" {
 			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The toolset " + set.Name + " includes itself, so it is refused",
 				Detail: strings.TrimSuffix(set.Cycle, "."), Key: "cycle:" + set.Name,
-				Fix: "Take " + set.Name + " out of the toolsets it is made of, in Own toolsets under Tools in /settings."})
+				Fix: "Take " + set.Name + " out of the toolsets it is made of, in " + own + "."})
 		}
 		for _, member := range set.Missing {
 			found := doctor.Finding{Status: doctor.Warn, Text: "The toolset " + set.Name + " includes " + member + ", which is not a toolset or tool",
 				Key: "missing:" + set.Name + ":" + member,
-				Fix: "Replace it with a toolset or a tool, or remove " + member + " from " + set.Name + " in Own toolsets under Tools in /settings."}
+				Fix: "Replace it with a toolset or a tool, or remove " + member + " from " + set.Name + " in " + own + "."}
 			if set.Own {
 				found.Repair = func(context.Context) (string, error) {
 					key := toolsconfig.Toolsets + "." + set.Name + "." + toolsconfig.SetMembers
@@ -79,34 +81,25 @@ func (c checks) toolsets(_ context.Context, cfg *config.Config) ([]doctor.Findin
 	for _, problem := range sets.Problems() {
 		if strings.HasPrefix(problem, "Your toolset ") {
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: strings.TrimSuffix(problem, "."), Key: "clash:" + problem,
-				Fix: "Give your toolset another name in Own toolsets under Tools in /settings."})
+				Fix: "Give your toolset another name in " + own + "."})
 		}
 	}
-	for _, bundle := range c.tools.Places() {
-		held := sets.Select(cfg, bundle.Surface, bundle)
-		for _, problem := range held.Problems {
-			if !strings.HasPrefix(problem, "No toolset or tool is called ") {
-				continue
-			}
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: bundle.Title + ": " + strings.TrimSuffix(problem, "."),
-				Key: "place:" + bundle.Surface + ":" + problem,
-				Fix: "Turn it off for " + bundle.Title + " on the Tools screen, under Places, or put the place back as shipped.",
-				Repair: func(context.Context) (string, error) {
-					return c.tools.Arrange(cfg, bundle.Surface, tools.Arrangement{Reset: true})
-				}})
-		}
-		if len(held.Tools) == 0 {
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The agent has no tools in " + bundle.Title, Key: "empty:" + bundle.Surface,
-				Fix: "Turn toolsets on for " + bundle.Title + " on the Tools screen, under Places, or put the place back as shipped.",
-				Repair: func(context.Context) (string, error) {
-					return c.tools.Arrange(cfg, bundle.Surface, tools.Arrangement{Reset: true})
-				}})
-		}
+	for _, problem := range c.tools.PlaceProblems(cfg) {
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: strings.TrimSuffix(problem.Said, "."), Key: problem.Key, Fix: problem.Fix,
+			Repair: func(context.Context) (string, error) {
+				return c.tools.Repair(cfg, problem)
+			}})
 	}
 	if len(out) == 0 {
 		out = append(out, doctor.Finding{Status: doctor.Good, Text: "Every toolset and every place reads as it should"})
 	}
 	return out, nil
+}
+
+// Where a user changes the setting of the key, such as Custom toolsets under Tools in /settings, by the titles the settings give
+func where(cfg *config.Config, key string) string {
+	section, setting, _ := cfg.Setting(key)
+	return cmp.Or(setting.Title, key) + " under " + cmp.Or(section.Title, toolsconfig.Key) + " in /settings"
 }
 
 // A catalog of tools whose definitions take the share of the context window that turns tool search on while it is turned off, or the tools

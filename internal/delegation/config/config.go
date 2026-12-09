@@ -55,11 +55,8 @@ const (
 	GatewayBackground = "background"
 )
 
-// Steps is the default step limit for a subagent, whose task is bounded.
-const Steps = 90
-
 // Concurrency is how many subagents one call runs at once by default.
-const Concurrency = 3
+const Concurrency = 10
 
 // IdleLimit is the default idle limit for joined and background subagents.
 const IdleLimit = 450 * time.Second

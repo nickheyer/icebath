@@ -12,21 +12,23 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Pause before the window follows the updates again once its stream broke, such as when its server restarts, doubled each time to the most
+// followPause is the wait before the window follows the updates again after its stream broke, for example when the server restarts. The
+// wait doubles after each retry up to followPauseMost and resets when an event arrives
 const (
 	followPause     = time.Second
 	followPauseMost = time.Minute
 )
 
-// Life of a toast that says what an update did or asks of this window
+// noticeTTL is how long a toast stays up when it reports an update result or a request from an update to this window
 const noticeTTL = 12 * time.Second
 
-// Tells the window what befalls the updates of icebath as it happens, for as long as the app runs: of its server's install a newer version
-// found once, an update started, done, failed or settled at the new program's first start. With mine, what an update of another process
-// asks of this window's own, such as that it closes once its work is done
+// follow shows the window toasts for icebath update events while they happen, for as long as the app runs. Without mine, it follows the
+// server install: each newer version that the server finds, shown once, and each update that started, finished, failed or settled at the
+// first start of the new program. With mine, it follows the requests that an update in another process sends to this process, for
+// example to close once its work is done
 func follow(kit *tui.Kit, service updatev1connect.UpdateServiceClient, mine bool) {
 	ctx := kit.Env.Ctx
-	// Versions this window was told of, each once
+	// told has the versions that this window already showed, so each version shows once
 	told := map[string]bool{}
 	go func() {
 		pause := followPause
@@ -58,7 +60,8 @@ func follow(kit *tui.Kit, service updatev1connect.UpdateServiceClient, mine bool
 	}()
 }
 
-// What the window says of an event of the updates and how, false for one it keeps quiet about, such as each step of an update
+// notice returns the toast text and level for an update event. A newer version shows once, and a heard event shows only when it has text.
+// It returns false when the window keeps quiet about the event, for example for each update step
 func notice(event *updatev1.WatchResponse, told map[string]bool) (string, wm.Level, bool) {
 	text := event.GetText()
 	switch event.GetKind() {

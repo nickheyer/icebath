@@ -19,6 +19,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
@@ -30,7 +31,7 @@ func (s *screen) changed() tea.Cmd {
 	t := s.kit.Env.Theme
 	var shown []*skillsv1.Skill
 	var acts []*act
-	// Cells as last made, for the reading of the skills and the theme they were made for, handed back as the very cells until either moves
+	// Cells as last made, with the reading generation and the theme they were made for. The same cells are returned until either changes
 	var made cached
 	var list *cards.List
 	list = cards.NewList(s.kit.Env, cards.ListSpec{
@@ -47,7 +48,7 @@ func (s *screen) changed() tea.Cmd {
 				shown, acts = s.yours(), s.keepActs()
 				rows := make([][]string, 0, len(shown)+len(acts))
 				for _, skill := range shown {
-					rows = append(rows, []string{skill.GetName(), "", skillState(skill.GetShown(), t)})
+					rows = append(rows, []string{plain(skill.GetName()), "", skillState(skill.GetShown(), t)})
 				}
 				for _, a := range acts {
 					mark := ""
@@ -101,16 +102,15 @@ func (s *screen) changed() tea.Cmd {
 	return s.hub.Push(list)
 }
 
-// Headings of the page of the skills you changed
+// Headings on the page listing the skills you changed
 const (
 	editedGroup = "Edited"
 	madeGroup   = "Made by you"
 	copiesGroup = "Copies"
 )
 
-// What the page of the skills you changed does besides opening them: publishing a skill folder of yours, saving and installing a list,
-// copying the built-in skills or not and removing the copies you never edited once they are no longer copied, and repairing the official
-// skills
+// Actions on the changed skills page besides opening the skills: publishing one of your skill folders, saving and installing a list,
+// copying the built-in skills or not and removing the copies you never edited once copying stops, and repairing the official skills
 func (s *screen) keepActs() []*act {
 	acts := []*act{
 		{title: "Publish a folder", about: "Shares one of your skill folders on GitHub or ClawHub, from your skills or anywhere else.", verb: "publish",
@@ -150,8 +150,7 @@ func (s *screen) removePristine(l *cards.List) tea.Cmd {
 		if len(names) == 0 {
 			return s.hub.Done("No unmodified built-in skills remain to remove.")
 		}
-		l.Confirm(cards.Question{Text: "Delete " + strs.Count(len(names), "built-in skill") + " you never edited? " + strs.And(names) + ".",
-			Verb: "Delete", Deletes: true}, func() tea.Cmd {
+		l.Confirm(pristine(names), func() tea.Cmd {
 			s.hub.Busy("Removing the unedited copies...")
 			request := &skillsv1.OptOutRequest{Scope: s.scope(), Out: true, Remove: true}
 			return tui.Call(s.hub, func() (*skillsv1.OptOutResponse, error) {
@@ -166,8 +165,14 @@ func (s *screen) removePristine(l *cards.List) tea.Cmd {
 	})
 }
 
-// Repairs the official skills of the profile, picked from the two ways on the page l: recording those it holds as installed from the skill
-// hub, so its updates reach them, or putting the official copy of every one in place after the question
+// pristine is the question asked before the built-in skills with the names, which the user never edited, are deleted
+func pristine(names []string) cards.Question {
+	return cards.Question{Text: "Delete " + strs.Count(len(names), "built-in skill") + " you never edited? " + strs.And(plainAll(names)) + ".",
+		Verb: "Delete", Deletes: true}
+}
+
+// Repairs the profile's official skills in one of two ways picked on page l: recording the official skills the profile has as installed from
+// the skill hub, so hub updates reach them, or putting every official copy in place after a question
 func (s *screen) repairOfficial(l *cards.List) tea.Cmd {
 	choices := []tui.Choice{
 		{ID: "record", Title: "Record them", Detail: "The official skills in this profile count as installed from the skill hub, so its updates reach them",
@@ -195,7 +200,7 @@ func (s *screen) repair(name string, restore bool) tea.Cmd {
 	case every:
 		s.hub.Busy("Putting the official skills in place...")
 	default:
-		s.hub.Busy("Restoring " + name + "...")
+		s.hub.Busy("Restoring " + plain(name) + "...")
 	}
 	request := &skillsv1.RepairRequest{Scope: s.scope(), Name: name, Restore: restore}
 	return tui.Call(s.hub, func() (*skillsv1.RepairResponse, error) {
@@ -239,7 +244,8 @@ func (s *screen) optOut(out bool) tea.Cmd {
 	})
 }
 
-// Note of what a copy of the built-in skills did, kept in view with what went wrong in it or is left for the user to do when there is any
+// Note saying what copying the built-in skills did. When something went wrong or is left for the user to do, the note lists it and stays on
+// screen
 func (s *screen) copied(message string, synced *skillsv1.Synced) tea.Cmd {
 	if problems := synced.GetProblems(); len(problems) > 0 {
 		return s.hub.Fail(strings.Join(append([]string{message}, problems...), " "))
@@ -247,9 +253,9 @@ func (s *screen) copied(message string, synced *skillsv1.Synced) tea.Cmd {
 	return s.hub.Done(message)
 }
 
-// How the profile's copy of a built-in skill differs from the one icebath comes with, on a page
+// Shows on a page how the profile's copy of a built-in skill differs from the copy icebath ships
 func (s *screen) diff(name string) tea.Cmd {
-	s.hub.Busy("Comparing " + name + "...")
+	s.hub.Busy("Comparing " + plain(name) + "...")
 	request := &skillsv1.DiffRequest{Scope: s.scope(), Name: name}
 	return tui.Call(s.hub, func() (*skillsv1.DiffResponse, error) {
 		return s.service.Diff(s.kit.Env.Ctx, request)
@@ -263,17 +269,18 @@ func (s *screen) diff(name string) tea.Cmd {
 	})
 }
 
-// Lines of how the files of a copy differ, at the width: a heading per file, then the lines it gained and lost among those around them, each
-// part led by the line of the copy it starts at, or that the file is only in one copy or is not text
+// Lines showing how the files in a copy differ, at the given width: a heading per file, then the lines it gained and lost among the lines
+// around them, each part led by the copy line it starts at, or a note that the file is only in one copy or is not text. The skill files
+// wrote the paths and the diffs, so each is made safe to draw first, and a carriage return in a diff breaks the line
 func diffLines(files []*skillsv1.FileDiff, w int, t theme.Theme) []string {
 	blocks := [][]string{{"Your copy differs in " + strs.Count(len(files), "file") + "."}}
 	for _, file := range files {
-		said := []string{render.Heading(file.GetPath(), t)}
+		said := []string{render.Heading(plain(file.GetPath()), t)}
 		switch file.GetStatus() {
 		case "modified":
-			// The heading names the file, so the two lines naming it ahead of the first part are left out
+			// The heading already gives the file name, so the two diff header lines before the first part are left out
 			hunks := false
-			for _, line := range strings.Split(strings.TrimRight(file.GetDiff(), "\n"), "\n") {
+			for _, line := range strings.Split(strings.TrimRight(drawable(file.GetDiff()), "\n"), "\n") {
 				line = render.Untab(line)
 				switch {
 				case strings.HasPrefix(line, "@@"):
@@ -314,7 +321,7 @@ func hunkStart(line string) string {
 	return line
 }
 
-// What is wrong with a path typed for a file, empty when it is a whole path
+// Problem with a path typed for a file, empty when the path is absolute
 func whole(typed string) string {
 	if !absolute(typed) {
 		return "Enter the file's full path, starting with / or ~, such as ~/skills-list.json."
@@ -329,14 +336,14 @@ func absolute(typed string) bool {
 	return strings.HasPrefix(typed, "/") || filepath.IsAbs(fsx.ExpandHome(typed))
 }
 
-// Saves the skills from the hub and the sources to a file of this computer
+// Saves the hub skills and the sources to a file on this computer
 func (s *screen) export() tea.Cmd {
 	field := cards.Field{Label: "File", Path: cards.PathFile, Check: whole,
 		Help: "Where to save your skills from the hub and your sources."}
 	return s.kit.Ask(s.hub, "Save the list", field, "Save", func(typed string) tea.Cmd {
 		s.hub.Busy("Saving the list...")
 		request := &skillsv1.ExportRequest{Scope: s.scope()}
-		// The list as the service wrote it and the whole path of the file it was saved to, made off the UI loop with the file
+		// The list the service wrote and the saved file's full path, made off the UI loop along with the file
 		type saved struct {
 			response *skillsv1.ExportResponse
 			path     string
@@ -355,7 +362,8 @@ func (s *screen) export() tea.Cmd {
 	})
 }
 
-// Adds the sources of a saved list and installs its skills, its lines on a page, which then offers to install anyway those the scan stopped
+// Adds a saved list's sources and installs its skills, showing the progress lines on a page. The page then offers to install anyway the
+// skills the scan stopped
 func (s *screen) importList() tea.Cmd {
 	field := cards.Field{Label: "File", Path: cards.PathFile, Check: whole,
 		Help: "A list saved by Save the list."}
@@ -404,7 +412,7 @@ func readList(path string) (hub.Snapshot, error) {
 	return snap, nil
 }
 
-// What installing the skills of a list came to: the list named none, the skills not installed, and those of them the scan stopped, which
+// Result of installing a list: whether the list was empty, the skills that failed to install, and the subset the scan stopped, which
 // installing anyway goes past
 type fromList struct {
 	empty   bool
@@ -412,7 +420,8 @@ type fromList struct {
 	stopped []hub.SnapshotSkill
 }
 
-// Installs the skills of a saved list one after another, asking nothing, past what the scan found when forced, their lines said as they come
+// Installs a saved list's skills one after another without asking, past what the scan found when forced, and says each progress line when it
+// arrives
 func (s *screen) installAll(scope *skillsv1.Scope, skills []hub.SnapshotSkill, force bool, say func(*skillsv1.Line)) (fromList, error) {
 	var out fromList
 	for _, skill := range skills {
@@ -423,7 +432,7 @@ func (s *screen) installAll(scope *skillsv1.Scope, skills []hub.SnapshotSkill, f
 		label := cmp.Or(skill.Name, skill.Identifier)
 		say(&skillsv1.Line{Text: label, Tone: skillsv1.Tone_TONE_HEADING})
 		request := &skillsv1.StageRequest{Scope: scope, Identifier: skill.Identifier, Category: skill.Category, Yes: true, Force: force}
-		// A skill at an address keeps the name it was installed by, which its SKILL.md may not give
+		// A skill installed from an address keeps the name given at install time, since its SKILL.md may lack a name
 		if skill.Source == "url" {
 			request.Name = skill.Name
 		}
@@ -433,7 +442,7 @@ func (s *screen) installAll(scope *skillsv1.Scope, skills []hub.SnapshotSkill, f
 			return out, err
 		case err != nil:
 			// One that could not be fetched is not installed, and the others are tried all the same
-			say(&skillsv1.Line{Text: tui.Reason(err), Tone: skillsv1.Tone_TONE_BAD})
+			say(&skillsv1.Line{Text: lang.Reason(err), Tone: skillsv1.Tone_TONE_BAD})
 			out.failed = append(out.failed, label)
 		case final.GetOutcome() == skillsv1.Outcome_OUTCOME_FAILED:
 			out.failed = append(out.failed, label)
@@ -445,7 +454,7 @@ func (s *screen) installAll(scope *skillsv1.Scope, skills []hub.SnapshotSkill, f
 	return out, nil
 }
 
-// Stages an install that asks nothing to its last message, its lines said as they come
+// Stages an install without questions and follows it to its last message, saying each progress line when it arrives
 func (s *screen) stageNow(request *skillsv1.StageRequest, say func(*skillsv1.Line)) (*skillsv1.StageResponse, error) {
 	stream, err := s.service.Stage(s.kit.Env.Ctx, request)
 	if err != nil {
@@ -455,8 +464,8 @@ func (s *screen) stageNow(request *skillsv1.StageRequest, say func(*skillsv1.Lin
 	return receive(stream.Receive, say)
 }
 
-// Runs installs of the skills of a list on a job page, the skills read again once it is over. The page then offers to install anyway the
-// skills the scan stopped
+// Installs a list's skills on a job page and reads the skills again once the job ends. The page then offers to install anyway the skills
+// the scan stopped
 func (s *screen) listJob(title string, run func(out tui.Output) (fromList, error)) tea.Cmd {
 	return s.kit.Job(s.hub, title, func(out tui.Output) tui.Outcome {
 		result, err := run(out)
@@ -468,11 +477,11 @@ func (s *screen) listJob(title string, run func(out tui.Output) (fromList, error
 		case len(result.failed) == 0:
 			return tui.Outcome{Note: "Every skill on the list is installed."}
 		}
-		outcome := tui.Outcome{Problems: true, Note: "Not installed: " + strs.And(result.failed) + ". The lines above say why."}
+		outcome := tui.Outcome{Problems: true, Note: "Not installed: " + strs.And(plainAll(result.failed)) + ". The lines above say why."}
 		if stopped := result.stopped; len(stopped) > 0 {
 			what, them := "the "+strs.Count(len(stopped), "skill")+" the scan stopped", "them"
 			if len(stopped) == 1 {
-				what, them = cmp.Or(stopped[0].Name, stopped[0].Identifier), "it"
+				what, them = plain(cmp.Or(stopped[0].Name, stopped[0].Identifier)), "it"
 			}
 			outcome.Next = &tui.Next{Label: "install anyway", Question: &cards.Question{
 				Text: "Install " + what + " anyway? The scan found risks in " + them + ", listed above.", Verb: "Install"},
@@ -485,16 +494,16 @@ func (s *screen) listJob(title string, run func(out tui.Output) (fromList, error
 	}, s.reload)
 }
 
-// Shares a skill of your own in steps: where, on GitHub as a pull request to a repository of skills or on ClawHub. For GitHub, the
-// repository. Then the publish, its lines on a page
+// Shares one of your skills in steps: first where, either GitHub as a pull request to a skills repository or ClawHub. For GitHub, then the
+// repository. Then the publish, with its progress lines on a page
 func (s *screen) publish(skill *skillsv1.Skill) tea.Cmd {
 	if skill == nil {
 		return nil
 	}
-	return s.publishTo(s.kit.Flow(s.hub, "Publish "+skill.GetName()), skill.GetName(), filepath.Dir(skill.GetPath()))
+	return s.publishTo(s.kit.Flow(s.hub, "Publish "+plain(skill.GetName())), skill.GetName(), filepath.Dir(skill.GetPath()))
 }
 
-// Shares a skill folder in steps, the folder asked first: one in the skills folder by its path there, or any other by its whole path
+// Shares a skill folder in steps, the folder asked first: one in the skills folder by its path there, or any other by its full path
 func (s *screen) publishFolder() tea.Cmd {
 	f := s.kit.Flow(s.hub, "Publish a folder")
 	field := cards.Field{ID: "folder", Label: "Folder", Path: cards.PathFolder, Required: true,
@@ -505,12 +514,13 @@ func (s *screen) publishFolder() tea.Cmd {
 	})
 }
 
-// The steps of a publish after what is published: where to, the repository for GitHub, then the publish of the folder, its lines on a page.
-// A folder typed with ~ is made whole with the publish, off the UI loop
+// Publish steps after choosing what to publish: where to, the repository for GitHub, then publishing the folder with its progress lines on
+// a page. A folder typed with ~ is expanded during the publish, off the UI loop. The skill's name reads safe to draw
 func (s *screen) publishTo(f *tui.Flow, name, dir string) tea.Cmd {
+	shown := plain(name)
 	run := func(to, repo string) tea.Cmd {
 		scope := s.scope()
-		return tea.Batch(f.End(), s.checkedJob("Publishing "+name, "Published "+name+".",
+		return tea.Batch(f.End(), s.checkedJob("Publishing "+shown, "Published "+shown+".",
 			func(say func(*skillsv1.Line)) (bool, error) {
 				request := &skillsv1.PublishRequest{Scope: scope, Path: fsx.ExpandHome(dir), To: to, Repo: repo}
 				stream, err := s.service.Publish(s.kit.Env.Ctx, request)
@@ -526,7 +536,7 @@ func (s *screen) publishTo(f *tui.Flow, name, dir string) tea.Cmd {
 		{ID: "github", Title: "GitHub", Detail: "A pull request to a repository of skills"},
 		{ID: "clawhub", Title: "ClawHub", Detail: "The ClawHub registry of skills", Verb: "Publish"},
 	}
-	return f.Pick("Where to share "+name+".", places, "", func(choice tui.Choice) tea.Cmd {
+	return f.Pick("Where to share "+shown+".", places, "", func(choice tui.Choice) tea.Cmd {
 		if choice.ID != "github" {
 			return run(choice.ID, "")
 		}

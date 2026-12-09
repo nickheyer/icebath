@@ -2,24 +2,12 @@ package config
 
 import (
 	"maps"
+	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
-
-var (
-	optInMu   sync.RWMutex
-	optInApps = map[string]bool{}
-)
-
-// OptIn reports whether the named chat app uses opt-in startup (zero-config login/sidecar apps stay off until explicitly enabled).
-func OptIn(name string) bool {
-	optInMu.RLock()
-	defer optInMu.RUnlock()
-	return optInApps[name]
-}
 
 func Register(cfg *config.Config) {
 	cfg.Register(config.Sections{{
@@ -58,6 +46,9 @@ func Register(cfg *config.Config) {
 				Default: false, Advanced: true},
 			{Key: ReactionsHeard, Title: "Reaction context", About: "Include reactions to the agent's messages in its next reply's context.",
 				Help: "Requires reaction support. Reactions do not trigger replies.", Default: false},
+			{Key: DeliveryLedger, Title: "Reply recovery", About: "Resend replies that a restart or a failed send left undelivered.",
+				Help:    "A reply is sent again at most three times and never after a day. A resent reply starts with a note that it may arrive twice.",
+				Default: true, Advanced: true},
 		},
 	}, {
 		Key:    SessionsKey,
@@ -190,9 +181,9 @@ func Register(cfg *config.Config) {
 	}, everyApp()})
 }
 
-// Section of how every chat app shows the work on a reply: the settings each app's section has, but for the words an app shows while the
-// agent thinks, which only some apps have. A value given here holds for each app given none of its own, over the defaults of the app
-// (Shown). The section has no variables and no commands, those being each app's
+// Section with the display settings every chat app shares. It repeats the settings in each app section, except the thinking text that only
+// some apps show. A value set here applies to each app without its own value and overrides the app defaults (Shown). The section has no
+// variables and no commands, because each app section declares those
 func everyApp() config.Section {
 	settings := display(EveryName, Has{})
 	for i := range settings {
@@ -216,37 +207,37 @@ func everyApp() config.Section {
 	}
 }
 
-// What of the settings chat apps share an app can do
+// Shared chat app settings that an app supports
 type Has struct {
 	// Messages there can be marked with an emoji
 	Reactions bool
-	// The marks of Reactions are set unless the user turns them off, as the app's people are used to
+	// Reactions are on by default, because people on the app expect them
 	ReactionsOn bool
 	// A message there can be posted without a sound
 	Silent bool
-	// Threads can be started under a message of a chat of several people
+	// Replies in group chats can start a thread under a message
 	Threads bool
-	// The app needs nothing set to connect, as turning it on is what sets it up or starts it, so it stays off until the user turns it
-	// on: an account linked by a code they scan, or a server other programs reach
+	// The app needs nothing set to connect, because turning it on sets it up or starts it: an account linked by a code the user scans, or
+	// a server other programs reach. Such an app stays off until the user turns it on. Every other app is on by default and connects
+	// once its required settings are filled in
 	Off bool
 	// A message there can quote the message it answers
 	Quotes bool
-	// A message of a chat of several people can be shown to one person there alone, such as an ephemeral message
+	// In a group chat, a message can be shown to one member only, for example as an ephemeral message
 	Private bool
-	// The tools a reply runs can show as a card of tasks, each marked as it ends
+	// Tool calls in a reply can appear as tasks on a card, each marked when it ends
 	Tasks bool
-	// Tier of the defaults of how the app's chats show the work on a reply, one of the Tier values. None takes the defaults every app has,
-	// which are those of TierHigh but for the built-in preview length
+	// Display defaults tier for the app, one of the Tier values. Without a tier the app takes the defaults every app shares: TierHigh,
+	// except for the built-in preview length
 	Tier string
-	// The app's own defaults of those settings over its tier's, each by the leaf of its key, such as LeafStreaming: false
+	// App defaults for the display settings that override the tier defaults, keyed by setting leaf, for example LeafStreaming: false
 	Display map[string]any
-	// The app shows words while the agent thinks, such as the status of a thread of Slack, so the words are a setting of the app's, whose
-	// own default Display gives under LeafTypingText
+	// The app shows text while the agent thinks, for example the thread status in Slack. That text is then an app setting, and Display
+	// gives its default under LeafTypingText
 	Words bool
 }
 
-// Defaults of the settings of how the chats of an app show the work on a reply that a tier sets, each by the leaf of its key: a tier
-// below another takes what that one sets but for what it sets itself
+// Display defaults for each tier, keyed by setting leaf. A lower tier copies the tier above it and then overrides some values
 var tiers = func() map[string]map[string]any {
 	high := map[string]any{LeafProgress: ProgressAll, LeafStreaming: true, LeafInterim: true,
 		LeafLongRunning: LongOn, LeafBusyDetail: true, LeafReasoning: false}
@@ -261,8 +252,7 @@ var tiers = func() map[string]map[string]any {
 		TierMinimal: low}
 }()
 
-// Default of the setting of the leaf for an app that has what has says: the app's own, otherwise its tier's, otherwise the one every app
-// has
+// Default for an app leaf setting: the app value from has first, then the tier value, then every, the value all apps share
 func displayed(has Has, leaf string, every any) any {
 	if value, ok := has.Display[leaf]; ok {
 		return value
@@ -273,23 +263,18 @@ func displayed(has Has, leaf string, every any) any {
 	return every
 }
 
-// Settings every chat app's section starts with: whether the profile connects it and the chat results go to, then what the app can do of
-// what the apps share. The first variable of each is the app's own, such as TELEGRAM_HOME_CHANNEL
+// Settings at the start of every chat app section: whether the profile connects the app, which chat receives results, and the shared
+// settings the app supports. Each setting reads an app variable first, for example TELEGRAM_HOME_CHANNEL, and every such variable is
+// icebath's alone, so no command the agent runs gets it. An app that needs settings to connect is on by default, so filling them in
+// connects it, and an app declared Off stays off until the user turns it on
 func Common(name, title string, has Has) []config.Setting {
-	if has.Off {
-		optInMu.Lock()
-		optInApps[name] = true
-		optInMu.Unlock()
-	}
 	env := Env(name)
-	help := "Disable to disconnect from " + title + " while keeping these settings."
+	help := title + " connects as soon as its required settings are filled in. Disable to disconnect and keep these settings."
 	if has.Off {
 		help = "No further setup is needed. Enable to start."
-	} else {
-		help = "Enable to connect " + title + " while icebath runs (also auto-connects when credentials are set unless disabled)."
 	}
 	settings := []config.Setting{
-		{Key: Enabled(name), Title: "Connect", About: "Connect " + title + " while icebath runs.", Help: help, Default: false,
+		{Key: Enabled(name), Title: "Connect", About: "Connect " + title + " while icebath runs.", Help: help, Default: !has.Off,
 			Env: []string{env + "_ENABLED"}},
 		{Key: Home(name), Title: "Home chat", About: "Default chat for deliveries to " + title + ".",
 			Help:    "Scheduled jobs and webhooks use this chat when no destination is specified. Use /sethome in a chat to select it.",
@@ -341,11 +326,33 @@ func Common(name, title string, has Has) []config.Setting {
 			Help:    "Tasks show running, completed or failed status. Updates stop when the reply ends.",
 			Default: false, Env: []string{env + "_TASK_CARDS"}})
 	}
-	return append(settings, display(name, has)...)
+	settings = append(settings, display(name, has)...)
+	// Only icebath talks to the app, and each variable is named from the app's name, so no list of names could hold them: each setting
+	// says so itself
+	for i := range settings {
+		if len(settings[i].Env) > 0 {
+			settings[i].Private = true
+		}
+	}
+	return settings
 }
 
-// Settings of how the chats of the app of the name show the work on a reply, each defaulting to what the app's own defaults and its tier
-// say, otherwise to what every app has
+// Private marks each of the settings of a chat app's section that a variable sets as Private, in the slice given, and returns it. Only
+// icebath talks to the app, so no command the agent runs gets a variable of the app and no passthrough list gives one, as upstream keeps
+// every variable a chat app declares from every command. A setting that one of the open variables sets stays as it is, so commands keep
+// getting that variable: one the agent's commands need, as the profile Raft's program runs as, or one that programs of the user's own read
+// too, as Google Cloud's project. An app keeps its own variable of such a setting from commands through the terminal where it has one
+func Private(settings []config.Setting, open ...string) []config.Setting {
+	for i := range settings {
+		opened := slices.ContainsFunc(settings[i].Env, func(variable string) bool { return slices.Contains(open, variable) })
+		if len(settings[i].Env) > 0 && !opened {
+			settings[i].Private = true
+		}
+	}
+	return settings
+}
+
+// Display settings for the named app. Each defaults to the app value first, then the tier value, then the value every app shares
 func display(name string, has Has) []config.Setting {
 	env := Env(name)
 	variable := func(leaf string) []string {

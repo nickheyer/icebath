@@ -67,8 +67,8 @@ func (r *run) step(name string, ok bool, detail string) {
 	r.say(detail)
 }
 
-// Id of a new update
-func newID() string {
+// updateID mints the id for a new update: twelve random hex digits
+func updateID() string {
 	var b [6]byte
 	rand.Read(b[:])
 	return hex.EncodeToString(b[:])
@@ -91,7 +91,7 @@ func (u *Updater) Current() (Receipt, bool) {
 func (u *Updater) Apply(ctx context.Context, opts Options, tell func(Progress)) (*Receipt, error) {
 	in, b := install.Current(), install.Running()
 	r := &run{u: u, id: install.ID(), opts: opts, tell: tell}
-	r.receipt = &Receipt{ID: newID(), Install: r.id, Program: in.Program, PID: os.Getpid(), By: cmp.Or(opts.By, "service"),
+	r.receipt = &Receipt{ID: updateID(), Install: r.id, Program: in.Program, PID: os.Getpid(), By: cmp.Or(opts.By, "service"),
 		Profile: opts.Profile, Started: time.Now(), Outcome: Going, From: b, Route: route(in)}
 	if refused := refusal(in, u.config); refused != nil {
 		r.receipt.step("admission", false, refused.Words)

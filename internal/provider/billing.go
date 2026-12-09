@@ -4,18 +4,20 @@ import (
 	"cmp"
 	"strings"
 	"unicode"
+
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Where the account of a route adds credit: its kind's vendor, otherwise the vendor any kind names for the route's host. Otherwise the
-// provider's name alone, without a page
+// Billing returns where the route's account adds credit: the vendor for the route's kind, otherwise the vendor that any kind lists for the
+// route's host. Otherwise it returns only the provider's name as the label, without a page
 func (r *Registry) Billing(route Route) Billing {
-	host := BaseHost(route.BaseURL)
+	host := httpx.BaseHost(route.BaseURL)
 	matches := func(spec Spec, entry Billing) bool {
 		if len(entry.Hosts) == 0 {
-			return host != "" && host == BaseHost(spec.BaseURL)
+			return host != "" && host == httpx.BaseHost(spec.BaseURL)
 		}
 		for _, claimed := range entry.Hosts {
-			if BaseHostMatches(route.BaseURL, claimed) {
+			if httpx.BaseHostMatches(route.BaseURL, claimed) {
 				return true
 			}
 		}

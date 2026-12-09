@@ -10,7 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 )
 
-// Settings service whose options are written as ${NAME}, answered raw as the numbers they come to for use
+// held is a settings service with options written as ${NAME}. A raw read returns the resolved number that the code uses.
 type held struct {
 	configv1connect.ConfigServiceClient
 	used map[string]string
@@ -24,7 +24,7 @@ func (h held) Value(_ context.Context, request *configv1.ValueRequest) (*configv
 	return &configv1.ValueResponse{Found: ok, Json: json}, nil
 }
 
-// What a prune starts from is each option as it is read for use, never the text that names its variable
+// TestPrunesStartFromValuesInUse checks that a prune starts from each resolved option value and never from the ${NAME} text in the setting.
 func TestPrunesStartFromValuesInUse(t *testing.T) {
 	s := &storage{clients: &clients{settings: held{used: map[string]string{checkpointsconfig.Retention: "14",
 		checkpointsconfig.MaxTotalSize: "500"}}}}

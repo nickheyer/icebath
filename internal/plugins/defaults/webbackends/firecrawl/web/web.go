@@ -166,7 +166,7 @@ func (c client) read(ctx context.Context, cfg *config.Config, url string, format
 		content = string(body.HTML)
 	}
 	page := &web.Page{URL: final, Title: heading, Content: content, Source: cmp.Or(string(meta.SourceURL), string(meta.SourceSnake), url)}
-	return page.WithStatus(meta.status(), meta.Error.String())
+	return page.WithStatus(meta.status(), meta.reason())
 }
 
 // Anonymous search on the cloud
@@ -189,7 +189,7 @@ func freeExtract(ctx context.Context, cfg *config.Config, urls []string) ([]*web
 			continue
 		}
 		page := &web.Page{URL: cmp.Or(string(meta.URL), url), Title: string(meta.Title), Content: cmp.Or(string(body.Markdown), string(body.HTML)), Source: url}
-		pages[i] = page.WithStatus(meta.status(), meta.Error.String())
+		pages[i] = page.WithStatus(meta.status(), meta.reason())
 	}
 	return pages, nil
 }

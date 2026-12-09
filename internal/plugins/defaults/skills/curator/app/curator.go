@@ -19,14 +19,38 @@ import (
 	curatorv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/curator/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/curator/v1/curatorv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Headings of the page
+// drawable returns text from the skills, the curator's runs and its merge pass, the change ledger or a snapshot that is safe to draw with
+// its line breaks kept. term.SanitizeDisplay removes the escape sequences and control characters that could restyle the screen or hide a
+// line behind a carriage return, and term.StripToolMetadata removes the bidi controls that would turn the text around and the TAG
+// characters a terminal never shows.
+func drawable(text string) string {
+	return term.StripToolMetadata(term.SanitizeDisplay(text))
+}
+
+// plain returns such text as one line that is safe to draw, as drawable makes it, with every run of spaces and line breaks as one space.
+func plain(text string) string {
+	return strs.Line(drawable(text))
+}
+
+// plainAll returns each of the texts as plain makes it
+func plainAll(texts []string) []string {
+	out := make([]string, len(texts))
+	for i, text := range texts {
+		out[i] = plain(text)
+	}
+	return out
+}
+
+// Page headings
 const (
 	runGroup     = "Run"
 	historyGroup = "History"
@@ -37,7 +61,7 @@ const (
 // Changes the list of changes reads at a time, the older ones read on asking
 const changesPage = 200
 
-// The page of the curator for one profile, and what every view inside it reads
+// The Curator page for one profile, and the state every view inside it reads
 type page struct {
 	kit      *tui.Kit
 	service  curatorv1connect.CuratorServiceClient
@@ -51,16 +75,16 @@ type page struct {
 	loaded   bool
 	err      error
 	markdown *render.Markdown
-	// Generation of the state as last read, moving each time a reading is shown, which the rows of the views are kept by, and the skills
-	// of that state by name
+	// gen moves each time a reading is shown and keys the cached view rows, and named maps the skills in that state by name
 	gen   int
 	named map[string]*curatorv1.Skill
-	// Readings of the state asked for, of which only the last is shown, and what to run once it is, asked of it and of those before it
+	// asked counts the state readings requested, and only the latest is shown. thens are the callbacks to run once it is shown, from the
+	// latest reading and every reading before it
 	asked int
 	thens []func() tea.Cmd
 }
 
-// Row of the first view: a job, an option, or the row of the advanced options
+// First view row: a job, an option, or the advanced options row
 type row struct {
 	group    string
 	job      *job
@@ -80,8 +104,8 @@ func (p *page) open(target string) tea.Cmd {
 	t := p.kit.Env.Theme
 	p.markdown = render.NewMarkdown()
 	var shown []row
-	// Rows and cells as last handed to the list, with the generation of the state and the theme they were made for, handed back as the very
-	// cells while they read the same, so the list keeps what it measured and painted
+	// Rows and cells as last given to the list, with the state generation and the theme they were made for. The same cells come back while
+	// they read the same, so the list keeps what it measured and painted
 	var made struct {
 		ok    bool
 		gen   int
@@ -174,8 +198,8 @@ func (p *page) open(target string) tea.Cmd {
 	p.options = configapp.NewRows(p.kit, hub, p.settings, p.profile)
 	p.watch(p.root)
 	p.hub.Busy("Reading the curator...")
-	// The state and the options are read side by side, and where the page was opened at is reached once both are, as long as the state
-	// could be read
+	// The state and the options are read side by side, and the page reaches its target once both reads end, as long as the state read
+	// worked
 	both := 2
 	reach := func() tea.Cmd {
 		if both--; both > 0 || p.err != nil {
@@ -186,7 +210,7 @@ func (p *page) open(target string) tea.Cmd {
 	return tea.Batch(cmd, p.load(reach), p.options.Load(reach))
 }
 
-// Reads the state and the options again, the note saying so until the state is read
+// Reads the state and the options again, and shows a busy note until the state is read
 func (p *page) refresh() tea.Cmd {
 	p.hub.Busy("Reading the curator again...")
 	return tea.Batch(p.load(func() tea.Cmd {
@@ -225,7 +249,7 @@ func (p *page) latest() []string {
 		return nil
 	}
 	latest := history[0]
-	lines := []string{render.Dim(kindOf(latest)+" "+when(latest.GetStarted().AsTime())+": "+strs.Sentence(latest.GetSummary()), t)}
+	lines := []string{render.Dim(kindOf(latest)+" "+when(latest.GetStarted().AsTime())+": "+strs.Sentence(plain(latest.GetSummary())), t)}
 	if last := p.state.GetLastRun(); latest.GetPreview() && last != nil {
 		lines = append(lines, render.Dim("Last ran "+when(last.AsTime())+".", t))
 	}
@@ -306,8 +330,8 @@ func (p *page) cleanJobs() []*job {
 	}
 }
 
-// Goes where the page was opened at: a run, a preview, a stop, a pause, a list inside it, a clean up, an act on a skill or the page of a
-// skill
+// reach opens the target named when the page opened: a run, a preview, a stop, a pause or resume, a list inside the page, a cleanup, an
+// act on a skill or a skill page. Any other target filters the first view
 func (p *page) reach(target string) tea.Cmd {
 	target = strings.TrimSpace(target)
 	switch strings.ToLower(target) {
@@ -338,7 +362,7 @@ func (p *page) reach(target string) tea.Cmd {
 	}
 	verb, name, _ := strings.Cut(target, " ")
 	if name = strings.TrimSpace(name); name != "" {
-		// The page of a skill as a search of Settings opens it, whatever the skill is called
+		// A Settings search opens a skill page with the target "skill <name>", for any skill name
 		if strings.EqualFold(verb, "skill") {
 			return p.skillPage(name)
 		}
@@ -369,7 +393,7 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 			if mine != p.asked {
 				return nil
 			}
-			// The spinner of the first reading stops with it, a note said since left as it is
+			// The first reading stops its spinner, and leaves any note shown since then
 			if !p.loaded && p.hub.Waiting() {
 				p.hub.Quiet()
 			}
@@ -389,7 +413,7 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 			p.thens = nil
 			cmds := make([]tea.Cmd, 0, len(thens)+1)
 			if err != nil {
-				cmds = append(cmds, p.hub.Fail(tui.Reason(err)))
+				cmds = append(cmds, p.hub.Fail(lang.Reason(err)))
 			}
 			for _, then := range thens {
 				cmds = append(cmds, then())
@@ -404,8 +428,7 @@ func (p *page) watch(view *cards.List) {
 	p.options.Watch(view)
 }
 
-// Runs a change and reads the page again, the note of the work in flight kept until the page shows what the change made and then saying
-// what became of it
+// Runs a change and reads the page again. The busy note stays until the page shows the result, then says what the change did
 func (p *page) call(busy string, call func() (*curatorv1.ChangeResponse, error)) tea.Cmd {
 	p.hub.Busy(busy)
 	return tui.Call(p.hub, call, func(response *curatorv1.ChangeResponse) tea.Cmd {
@@ -445,29 +468,8 @@ func (p *page) run(preview bool) tea.Cmd {
 				begun = true
 				p.kit.Apply(func() tea.Cmd { return p.load(nil) })
 			}
-			switch kind := event.GetKind().(type) {
-			case *curatorv1.RunEvent_Line:
-				out.Line(kind.Line.GetText(), runTone(kind.Line.GetTone()))
-			case *curatorv1.RunEvent_Status:
-				out.Status(kind.Status)
-			case *curatorv1.RunEvent_Done:
+			if runEvent(out, event, outcome) {
 				ended = true
-				run := kind.Done
-				if facts := report(run); len(facts) > 0 {
-					out.Line("", tui.TonePlain)
-					out.Facts(facts)
-				}
-				if run.GetUndone() {
-					out.Line(undone, tui.TonePlain)
-				}
-				if words := strings.TrimSpace(run.GetWords()); words != "" {
-					out.Line(mergeSaid, tui.ToneStep)
-					out.Markdown(words)
-				}
-				outcome.Note = run.GetSummary()
-				if failure := run.GetFailure(); failure != "" {
-					outcome.Note, outcome.Problems = strs.Full(failure), true
-				}
 			}
 		})
 		if !ended && outcome.Err == nil {
@@ -475,6 +477,37 @@ func (p *page) run(preview bool) tea.Cmd {
 		}
 		return outcome
 	}, func() tea.Cmd { return p.load(nil) })
+}
+
+// runEvent shows one event of a run on its job page: a step's line, the status, or at the end what the run did, whether it was put back,
+// the merge pass's own words and the run's summary or failure as the outcome. It reports whether the event ended the run. The run quotes
+// skill names, descriptions and the merge model's words, so each reads safe to draw
+func runEvent(out tui.Output, event *curatorv1.RunEvent, outcome *tui.Outcome) bool {
+	switch kind := event.GetKind().(type) {
+	case *curatorv1.RunEvent_Line:
+		out.Line(drawable(kind.Line.GetText()), runTone(kind.Line.GetTone()))
+	case *curatorv1.RunEvent_Status:
+		out.Status(plain(kind.Status))
+	case *curatorv1.RunEvent_Done:
+		run := kind.Done
+		if facts := report(run); len(facts) > 0 {
+			out.Line("", tui.TonePlain)
+			out.Facts(facts)
+		}
+		if run.GetUndone() {
+			out.Line(undone, tui.TonePlain)
+		}
+		if words := strings.TrimSpace(drawable(run.GetWords())); words != "" {
+			out.Line(mergeSaid, tui.ToneStep)
+			out.Markdown(words)
+		}
+		outcome.Note = plain(run.GetSummary())
+		if failure := run.GetFailure(); failure != "" {
+			outcome.Note, outcome.Problems = strs.Full(drawable(failure)), true
+		}
+		return true
+	}
+	return false
 }
 
 // How the job page shows a line of a run
@@ -494,7 +527,7 @@ func runTone(tone curatorv1.Tone) tui.Tone {
 const undone, mergeSaid = "Everything it did was put back.", "Merge pass output"
 
 // report returns what a run did, skill by skill, as labeled values that the run page and the end of its job both show. Each shows the
-// run's summary, failure and undoing in its own place.
+// run's summary, failure and undoing in its own place. Every skill name reads safe to draw.
 func report(run *curatorv1.Run) []render.Fact {
 	verb := func(done, would string) string {
 		if run.GetPreview() {
@@ -504,16 +537,18 @@ func report(run *curatorv1.Run) []render.Fact {
 	}
 	var merges []string
 	for _, merge := range run.GetMerges() {
-		merges = append(merges, merge.GetFrom()+" into "+merge.GetInto())
+		merges = append(merges, plain(merge.GetFrom())+" into "+plain(merge.GetInto()))
 	}
-	return []render.Fact{{Label: verb("Marked stale", "To mark stale"), Value: strs.And(run.GetStale())},
-		{Label: "Back in use", Value: strs.And(run.GetRevived())}, {Label: verb("Archived", "To archive"), Value: strs.And(run.GetArchived())},
-		{Label: verb("Deleted from the archive", "To delete from the archive"), Value: strs.And(run.GetDeleted())},
-		{Label: verb("Merged", "To merge"), Value: strs.And(merges)}, {Label: verb("Created", "To create"), Value: strs.And(run.GetCreated())},
-		{Label: verb("Changed", "To change"), Value: strs.And(run.GetChanged())}}
+	return []render.Fact{{Label: verb("Marked stale", "To mark stale"), Value: strs.And(plainAll(run.GetStale()))},
+		{Label: "Back in use", Value: strs.And(plainAll(run.GetRevived()))},
+		{Label: verb("Archived", "To archive"), Value: strs.And(plainAll(run.GetArchived()))},
+		{Label: verb("Deleted from the archive", "To delete from the archive"), Value: strs.And(plainAll(run.GetDeleted()))},
+		{Label: verb("Merged", "To merge"), Value: strs.And(merges)},
+		{Label: verb("Created", "To create"), Value: strs.And(plainAll(run.GetCreated()))},
+		{Label: verb("Changed", "To change"), Value: strs.And(plainAll(run.GetChanged()))}}
 }
 
-// Run or preview, as the verb of a sentence about it
+// kindOf words a run as the verb that starts a sentence about it: Ran or Previewed
 func kindOf(run *curatorv1.Run) string {
 	if run.GetPreview() {
 		return "Previewed"
@@ -529,12 +564,12 @@ func when(at time.Time) string {
 	case d > 0 && d < time.Minute:
 		return "in a moment"
 	case d <= -24*time.Hour || d >= 24*time.Hour:
-		return "on " + render.Relative(at)
+		return "on " + strs.Relative(at)
 	}
-	return render.Relative(at)
+	return strs.Relative(at)
 }
 
-// The runs of the curator, newest first: enter reads what one did
+// runs lists the curator runs, newest first: enter reads what one did
 func (p *page) runs() tea.Cmd {
 	t := p.kit.Env.Theme
 	view := cards.NewList(p.kit.Env, cards.ListSpec{
@@ -552,20 +587,7 @@ func (p *page) runs() tea.Cmd {
 		},
 		Empty:   func() string { return "No runs yet." },
 		Columns: []render.Column{{}, {}, {Flex: 1}},
-		Rows: func() [][]string {
-			var rows [][]string
-			for _, run := range p.state.GetHistory() {
-				kind := "Run"
-				switch {
-				case run.GetPreview():
-					kind = "Preview"
-				case run.GetUndone():
-					kind = render.Dim("Restore", t)
-				}
-				rows = append(rows, []string{render.When(run.GetStarted().AsTime()), kind, run.GetSummary()})
-			}
-			return rows
-		},
+		Rows:    func() [][]string { return runRows(p.state.GetHistory(), t) },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(p.state.GetHistory()) {
 				return []wm.Hint{}
@@ -585,6 +607,22 @@ func (p *page) runs() tea.Cmd {
 	return p.hub.Push(view)
 }
 
+// runRows returns a row for each run: when it started, what kind of run it was and its summary, safe to draw
+func runRows(history []*curatorv1.Run, t theme.Theme) [][]string {
+	var rows [][]string
+	for _, run := range history {
+		kind := "Run"
+		switch {
+		case run.GetPreview():
+			kind = "Preview"
+		case run.GetUndone():
+			kind = render.Dim("Restore", t)
+		}
+		rows = append(rows, []string{strs.When(run.GetStarted().AsTime()), kind, plain(run.GetSummary())})
+	}
+	return rows
+}
+
 func (p *page) find(id string) *curatorv1.Run {
 	for _, run := range p.state.GetHistory() {
 		if run.GetId() == id {
@@ -594,16 +632,21 @@ func (p *page) find(id string) *curatorv1.Run {
 	return nil
 }
 
-// The page of one run: what it did, how long it took, what the merge pass said, and putting it back
+// runPage opens a page for one run: what it did, how long it took, what the merge pass said, and putting it back
 func (p *page) runPage(id string) tea.Cmd {
+	return p.hub.Push(p.runView(id))
+}
+
+// runView returns the page for one run. The run's summary, failure, snapshot and the merge pass's words read safe to draw
+func (p *page) runView(id string) *cards.Page {
 	t := p.kit.Env.Theme
 	width, rendered, words := 0, []string(nil), ""
 	title := "Run, "
 	if p.find(id).GetPreview() {
 		title = "Preview, "
 	}
-	view := cards.NewPage(p.kit.Env, cards.PageSpec{
-		Title:   title + render.When(p.find(id).GetStarted().AsTime()),
+	return cards.NewPage(p.kit.Env, cards.PageSpec{
+		Title:   title + strs.When(p.find(id).GetStarted().AsTime()),
 		Key:     Screen + ":run",
 		Context: cards.HubContext,
 		Lines: func(w int) []string {
@@ -620,13 +663,13 @@ func (p *page) runPage(id string) tea.Cmd {
 				notes = append(notes, undone)
 			}
 			if failure := run.GetFailure(); failure != "" {
-				notes = append(notes, render.Warm(t.Glyphs.Warn+" "+strs.Full(failure), t))
+				notes = append(notes, render.Warm(t.Glyphs.Warn+" "+strs.Full(drawable(failure)), t))
 			}
 			if snap := run.GetSnapshot(); snap != "" {
-				notes = append(notes, render.Dim("The snapshot "+snap+" saved your skills from before the run, and shows what it changed.", t))
+				notes = append(notes, render.Dim("The snapshot "+plain(snap)+" saved your skills from before the run, and shows what it changed.", t))
 			}
 			var said []string
-			if text := strings.TrimSpace(run.GetWords()); text != "" {
+			if text := strings.TrimSpace(drawable(run.GetWords())); text != "" {
 				if w != width || text != words || rendered == nil {
 					width, words = w, text
 					rendered = p.markdown.Lines(text, w, t)
@@ -634,7 +677,7 @@ func (p *page) runPage(id string) tea.Cmd {
 				said = render.Section(mergeSaid, rendered, t)
 			}
 			facts := render.Facts(append(report(run), render.Fact{Label: "Took", Value: took}), w, t)
-			return render.Blocks([]string{run.GetSummary()}, facts, notes, said)
+			return render.Blocks([]string{drawable(run.GetSummary())}, facts, notes, said)
 		},
 		Hints: func(*cards.Page) []wm.Hint {
 			run := p.find(id)
@@ -659,7 +702,7 @@ func (p *page) runPage(id string) tea.Cmd {
 				if run == nil || run.GetPreview() || run.GetUndone() || !p.state.GetLogged() {
 					return nil
 				}
-				pg.Confirm(cards.Question{Text: "Undo every change the run made " + render.On(run.GetStarted().AsTime()) + "? Skills it archived come " +
+				pg.Confirm(cards.Question{Text: "Undo every change the run made " + strs.On(run.GetStarted().AsTime()) + "? Skills it archived come " +
 					"back and merges are undone.", Verb: "Restore"}, func() tea.Cmd {
 					return p.call("Putting back...", func() (*curatorv1.ChangeResponse, error) {
 						return p.service.Undo(p.kit.Env.Ctx, &curatorv1.UndoRequest{Profile: p.profile, Id: id})
@@ -669,16 +712,15 @@ func (p *page) runPage(id string) tea.Cmd {
 			},
 		},
 	})
-	return p.hub.Push(view)
 }
 
-// The skills of the profile under the headings of their state: enter opens the page of one
+// skills lists the profile skills under their state headings: enter opens a skill page
 func (p *page) skills() tea.Cmd {
 	t := p.kit.Env.Theme
 	order := map[string]int{skills.StateActive: 0, skills.StateStale: 1, skills.StateArchived: 2}
-	// The skills in the order of the headings of their state and then of their names, what a search reads of each and its detail, made once
-	// for each reading of the state and each theme. The rows as last handed to the list, the rows whose cell of use follows the clock, and
-	// the second those cells were last made at
+	// The skills sorted by state heading and then by name, with the search words and detail for each, made once for each state reading
+	// and each theme. Then the rows as last given to the list, the rows with a last-used cell that follows the clock, and the second those
+	// cells were last made
 	var (
 		shown   []*curatorv1.Skill
 		words   []string
@@ -708,12 +750,8 @@ func (p *page) skills() tea.Cmd {
 				})
 				rows, words, details, moving = make([][]string, len(shown)), make([]string, len(shown)), make([][]string, len(shown)), nil
 				for i, s := range shown {
-					rows[i] = []string{s.GetName(), marks(s), usedWords(s)}
+					rows[i], details[i] = skillRow(s, t)
 					words[i] = s.GetDescription() + " " + s.GetProvenance()
-					details[i] = []string{render.Dim(provenanceWords(s), t)}
-					if about := strs.Full(s.GetDescription()); about != "" {
-						details[i] = []string{about, render.Dim(provenanceWords(s), t)}
-					}
 					// A use a day ago or more reads as its day, which the clock never changes
 					if last := s.GetLastActive(); last != nil && now.Sub(last.AsTime()) < 24*time.Hour {
 						moving = append(moving, i)
@@ -722,7 +760,7 @@ func (p *page) skills() tea.Cmd {
 				made.ok, made.gen, made.look, made.at = true, p.gen, look, now.Unix()
 				return rows
 			}
-			// How long ago a skill was used is said again once a second, the list handed the very rows while none of them reads otherwise
+			// The last-used cells are worded again once a second, and the list gets the same rows while none of them changed
 			if second := now.Unix(); second != made.at {
 				made.at = second
 				var next [][]string
@@ -759,16 +797,33 @@ func (p *page) skills() tea.Cmd {
 	return p.hub.Push(view)
 }
 
-// Skill of the name as last read, nil for none
+// skillRow returns a skill's row on the skills list, its name, its marks and how it was used, and the detail with its description and
+// where it comes from. The name and the description read safe to draw
+func skillRow(s *curatorv1.Skill, t theme.Theme) ([]string, []string) {
+	detail := []string{render.Dim(provenanceWords(s), t)}
+	if about := strs.Full(drawable(s.GetDescription())); about != "" {
+		detail = []string{about, render.Dim(provenanceWords(s), t)}
+	}
+	return []string{plain(s.GetName()), marks(s), usedWords(s)}, detail
+}
+
+// skill returns the skill with the name as last read, or nil
 func (p *page) skill(name string) *curatorv1.Skill { return p.named[name] }
 
 // skillPage opens one skill's page: its About row, with the skill's description, its use and the curator's permissions in the detail pane,
 // then the acts that change them.
 func (p *page) skillPage(name string) tea.Cmd {
+	view := p.skillView(name)
+	p.watch(view)
+	return p.hub.Push(view)
+}
+
+// skillView returns one skill's page, under the skill's name safe to draw
+func (p *page) skillView(name string) *cards.List {
 	t := p.kit.Env.Theme
 	var acts []*job
-	view := cards.NewList(p.kit.Env, cards.ListSpec{
-		Title:   name,
+	return cards.NewList(p.kit.Env, cards.ListSpec{
+		Title:   plain(name),
 		Glyph:   t.Glyphs.Findings,
 		Key:     Screen + ":skill:" + name,
 		Context: cards.HubContext,
@@ -791,7 +846,7 @@ func (p *page) skillPage(name string) tea.Cmd {
 			}
 			return []string{acts[i].about + "."}
 		},
-		Empty: func() string { return "Skill not found: " + name },
+		Empty: func() string { return "Skill not found: " + plain(name) },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(acts) || acts[i].run == nil {
 				return []wm.Hint{}
@@ -807,8 +862,6 @@ func (p *page) skillPage(name string) tea.Cmd {
 			},
 		},
 	})
-	p.watch(view)
-	return p.hub.Push(view)
 }
 
 // skillActs returns a skill's page rows: the About row, which runs nothing and has detail lines with the skill's description, its use and
@@ -822,7 +875,7 @@ func (p *page) skillActs(name string) []*job {
 		return &job{title: title, about: about, verb: verb, run: func(*cards.List) tea.Cmd { return p.call("Saving...", p.act(name, verb)) }}
 	}
 	var lines []string
-	if about := strs.Full(s.GetDescription()); about != "" {
+	if about := strs.Full(drawable(s.GetDescription())); about != "" {
 		lines = append(lines, about)
 	}
 	lines = append(lines, render.Dim(stateTitle(s.GetState())+". "+strs.Capital(activity(s))+". "+provenanceWords(s), p.kit.Env.Theme))
@@ -858,11 +911,7 @@ func (p *page) skillActs(name string) []*job {
 		if s.GetEligible() && !s.GetPinned() {
 			acts = append(acts, &job{title: "Archive", about: "Move the skill to the archive, where it can be restored", verb: "archive",
 				run: func(l *cards.List) tea.Cmd {
-					text := "Archive " + name + "? You can restore it here."
-					if s.GetNeeded() {
-						text = "Archive " + name + "? A scheduled job, a bundle or every session loads it and then finds it gone. You can restore it here."
-					}
-					l.Confirm(cards.Question{Text: text, Verb: "Archive"}, func() tea.Cmd { return p.call("Saving...", p.act(name, "archive")) })
+					l.Confirm(archiving(s), func() tea.Cmd { return p.call("Saving...", p.act(name, "archive")) })
 					return nil
 				}})
 		}
@@ -871,8 +920,17 @@ func (p *page) skillActs(name string) []*job {
 		run: func(*cards.List) tea.Cmd { return p.changes(name) }})
 }
 
-// The call of the curator an act on the skill makes, by the word that names it: pin, unpin, lock, unlock, adopt, archive or restore; nil
-// for any other word
+// archiving is the question asked along the bottom of a skill's page before the skill goes to the archive
+func archiving(s *curatorv1.Skill) cards.Question {
+	text := "Archive " + plain(s.GetName()) + "? You can restore it here."
+	if s.GetNeeded() {
+		text = "Archive " + plain(s.GetName()) + "? A scheduled job, a bundle or every session loads it and then finds it gone. You can restore it here."
+	}
+	return cards.Question{Text: text, Verb: "Archive"}
+}
+
+// act returns the curator call for an act on the skill, picked by its verb: pin, unpin, lock, unlock, adopt, archive or restore. Any
+// other verb gives nil
 func (p *page) act(name, verb string) func() (*curatorv1.ChangeResponse, error) {
 	ctx := p.kit.Env.Ctx
 	skill := &curatorv1.SkillRequest{Profile: p.profile, Name: name}
@@ -904,13 +962,13 @@ func (p *page) changes(skill string) tea.Cmd {
 	var failure error
 	title := "Changes"
 	if skill != "" {
-		title = "Changes to " + skill
+		title = "Changes to " + plain(skill)
 	}
 	// More changes than were read may be there
 	older := func() bool { return loaded && failure == nil && len(changes) >= limit }
 	var view *cards.List
-	// Readings asked for, of which only the last is shown, the readings shown, what to run once the last is shown, and whether a reading
-	// said it is under way since the last was shown
+	// asked counts the readings requested, and only the latest is shown. answers counts the readings shown, thens are the callbacks to run
+	// once the latest is shown, and busied reports whether a reading showed a busy note since the last reading was shown
 	var (
 		asked, answers int
 		thens          []func() tea.Cmd
@@ -942,18 +1000,18 @@ func (p *page) changes(skill string) tea.Cmd {
 					cmds = append(cmds, then())
 				}
 				thens = nil
-				// Older changes that could not be read are asked for again from the row that reads them, the changes shown kept
+				// A failed read of older changes keeps the changes shown, and the Older changes row asks for them again
 				if err != nil && loaded {
 					limit = shownLimit
 					answers++
 					view.Refresh()
-					return tea.Batch(append(cmds, p.hub.Fail(tui.Reason(err)))...)
+					return tea.Batch(append(cmds, p.hub.Fail(lang.Reason(err)))...)
 				}
 				loaded, failure = true, err
 				if err == nil {
 					changes, shownLimit = response.GetChanges(), want
 				} else {
-					cmds = append(cmds, p.hub.Fail(tui.Reason(err)))
+					cmds = append(cmds, p.hub.Fail(lang.Reason(err)))
 				}
 				answers++
 				view.Refresh()
@@ -961,8 +1019,8 @@ func (p *page) changes(skill string) tea.Cmd {
 			}
 		})
 	}
-	// Cells as last made and what they were made of: the readings shown, whether older changes may be read, the theme and the day, which
-	// the time of a change of today or of another day is said by
+	// Cells as last made and the inputs they came from: the readings shown, whether older changes may be read, the theme and the day,
+	// since a change time from today is worded differently
 	var made struct {
 		ok        bool
 		answers   int
@@ -986,7 +1044,7 @@ func (p *page) changes(skill string) tea.Cmd {
 			}
 			rows := make([][]string, len(changes), len(changes)+1)
 			for i, c := range changes {
-				rows[i] = []string{render.When(c.GetWhen().AsTime()), actorWord(c.GetActor()), actionWords(c.GetAction()), c.GetSkill()}
+				rows[i] = changeRow(c)
 			}
 			if more {
 				rows = append(rows, []string{"Older changes", "", "", ""})
@@ -998,21 +1056,13 @@ func (p *page) changes(skill string) tea.Cmd {
 			if i >= len(changes) {
 				return []string{"The list shows the newest " + strs.Count(limit, "change") + ". This reads the older ones too."}
 			}
-			c := changes[i]
-			return []string{fmt.Sprintf("%s %s %s.", actorWord(c.GetActor()), actionWords(c.GetAction()), c.GetSkill())}
+			return []string{changeDetail(changes[i])}
 		},
 		Facts: func(i int) []render.Fact {
 			if i < 0 || i >= len(changes) {
 				return nil
 			}
-			c, files := changes[i], func(n int32) string {
-				if n <= 0 {
-					return ""
-				}
-				return strs.Count(int(n), "file")
-			}
-			return []render.Fact{{Label: "Merged into", Value: c.GetInto()}, {Label: "Files before", Value: files(c.GetBefore())},
-				{Label: "Files after", Value: files(c.GetAfter())}}
+			return changeFacts(changes[i])
 		},
 		Empty: func() string { return tui.Waiting(loaded, failure, "No changes yet.") },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -1034,14 +1084,13 @@ func (p *page) changes(skill string) tea.Cmd {
 					return read("Reading older changes...", nil)
 				}
 				c := changes[i]
-				l.Confirm(cards.Question{Text: "Take back “" + actionWords(c.GetAction()) + " " + c.GetSkill() + "” of " + render.When(c.GetWhen().AsTime()) + "?",
-					Verb: "Undo"}, func() tea.Cmd {
+				l.Confirm(takingBack(c), func() tea.Cmd {
 					p.hub.Busy("Taking back...")
 					request := &curatorv1.RevertRequest{Profile: p.profile, Id: c.GetId()}
 					return tui.Call(p.hub, func() (*curatorv1.ChangeResponse, error) {
 						return p.service.Revert(p.kit.Env.Ctx, request)
 					}, func(response *curatorv1.ChangeResponse) tea.Cmd {
-						// The note of the work in flight stays until the list shows the change taken back
+						// The busy note stays until the list shows the change taken back
 						return tea.Batch(p.load(nil), read("", func() tea.Cmd { return p.hub.Done(response.GetMessage()) }))
 					})
 				})
@@ -1054,7 +1103,36 @@ func (p *page) changes(skill string) tea.Cmd {
 	return tea.Batch(p.hub.Push(view), read("Reading the changes...", nil))
 }
 
-// Asks how many days, lists what an archive of unused skills or a deletion of archived ones would take, and asks before it acts
+// changeRow returns a change's row: when it happened, who made it, what it did and to which skill, each safe to draw
+func changeRow(c *curatorv1.Change) []string {
+	return []string{strs.When(c.GetWhen().AsTime()), actorWord(c.GetActor()), actionWords(c.GetAction()), plain(c.GetSkill())}
+}
+
+// changeDetail returns a change as a sentence: who did what to which skill
+func changeDetail(c *curatorv1.Change) string {
+	return fmt.Sprintf("%s %s %s.", actorWord(c.GetActor()), actionWords(c.GetAction()), plain(c.GetSkill()))
+}
+
+// changeFacts returns a change's labeled values: the skill a merge went into, and how many files the skill had before and after
+func changeFacts(c *curatorv1.Change) []render.Fact {
+	files := func(n int32) string {
+		if n <= 0 {
+			return ""
+		}
+		return strs.Count(int(n), "file")
+	}
+	return []render.Fact{{Label: "Merged into", Value: plain(c.GetInto())}, {Label: "Files before", Value: files(c.GetBefore())},
+		{Label: "Files after", Value: files(c.GetAfter())}}
+}
+
+// takingBack is the question asked along the bottom of the changes before a change is taken back
+func takingBack(c *curatorv1.Change) cards.Question {
+	return cards.Question{Text: "Take back “" + actionWords(c.GetAction()) + " " + plain(c.GetSkill()) + "” of " + strs.When(c.GetWhen().AsTime()) + "?",
+		Verb: "Undo"}
+}
+
+// prune asks how many days, lists the unused skills an archive would take or the archived skills a deletion would take, and asks
+// before it acts
 func (p *page) prune(purge bool) tea.Cmd {
 	title, verb, days := "Archive", "Archive", p.state.GetArchiveAfter()
 	help := "Skills unused for this many days or more, such as 30."
@@ -1095,11 +1173,8 @@ func (p *page) clean(purge bool, request *curatorv1.PruneRequest) (*curatorv1.Pr
 // The skills an archive or a deletion takes, with the question before it acts
 func (p *page) matches(f *tui.Flow, purge bool, verb string, days int, names []string) wm.Card {
 	logged := p.state.GetLogged()
-	// The names never change, so their rows are made once and handed back as the very rows
-	rows := make([][]string, len(names))
-	for i, name := range names {
-		rows[i] = []string{name}
-	}
+	// The names never change, so their rows are made once and the same rows come back every time
+	rows := pruned(names)
 	return cards.NewList(p.kit.Env, cards.ListSpec{
 		Title:   strs.Count(len(names), "skill"),
 		Key:     Screen + ":clean",
@@ -1132,7 +1207,7 @@ func (p *page) matches(f *tui.Flow, purge bool, verb string, days int, names []s
 					request := &curatorv1.PruneRequest{Profile: p.profile, Days: int32(days)}
 					return tui.Call(p.hub, func() (*curatorv1.PruneResponse, error) { return p.clean(purge, request) },
 						func(done *curatorv1.PruneResponse) tea.Cmd {
-							// The note of the work in flight stays until the page shows what it did
+							// The busy note stays until the page shows what the cleanup did
 							return tea.Batch(f.End(), p.load(func() tea.Cmd { return p.hub.Done(done.GetMessage()) }))
 						})
 				})
@@ -1142,8 +1217,17 @@ func (p *page) matches(f *tui.Flow, purge bool, verb string, days int, names []s
 	})
 }
 
-// Pages inside the curator that a search of Settings finds: its lists, and the page of each skill from the last reading of the state, read
-// again behind, as reading every skill takes time
+// pruned returns a row for each skill name a cleanup takes, safe to draw
+func pruned(names []string) [][]string {
+	rows := make([][]string, len(names))
+	for i, name := range names {
+		rows[i] = []string{plain(name)}
+	}
+	return rows
+}
+
+// curatorPages returns the curator pages a Settings search finds: its lists, and a page for each skill from the last state reading. The
+// skill pages are read again in the background, because reading every skill takes time
 func curatorPages(kit *tui.Kit, service curatorv1connect.CuratorServiceClient, name string) []tui.Page {
 	pages := []tui.Page{
 		{Title: "Skills", About: "Pin, lock, archive or bring back each skill", Words: "pin unpin lock unlock adopt archive restore", Argument: "skills"},
@@ -1155,21 +1239,26 @@ func curatorPages(kit *tui.Kit, service curatorv1connect.CuratorServiceClient, n
 	return append(pages, tui.Remembered("curator:"+name, func() []tui.Page { return skillPages(kit, service, name) })...)
 }
 
-// Pages of the skills as they are now, nil when the state can't be read
+// skillPages returns a page for each skill in the current state, or nil when the state can't be read
 func skillPages(kit *tui.Kit, service curatorv1connect.CuratorServiceClient, name string) []tui.Page {
 	state, err := service.State(kit.Env.Ctx, &curatorv1.StateRequest{Profile: name})
 	if err != nil {
 		return nil
 	}
+	return statePages(state)
+}
+
+// statePages returns a page for each skill in the state, under its name safe to draw, found by its description and opened by its name
+func statePages(state *curatorv1.StateResponse) []tui.Page {
 	pages := []tui.Page{}
 	for _, s := range state.GetSkills() {
-		pages = append(pages, tui.Page{Title: s.GetName(), Trail: []string{"Skills"}, About: "A skill", Words: s.GetDescription(),
+		pages = append(pages, tui.Page{Title: plain(s.GetName()), Trail: []string{"Skills"}, About: "A skill", Words: s.GetDescription(),
 			Argument: "skill " + s.GetName()})
 	}
 	return pages
 }
 
-// Marks of a skill: pinned and locked
+// marks words the skill marks: Pinned and Locked
 func marks(s *curatorv1.Skill) string {
 	var out []string
 	if s.GetPinned() {
@@ -1181,7 +1270,7 @@ func marks(s *curatorv1.Skill) string {
 	return strings.Join(out, ", ")
 }
 
-// How a skill was used, in words, as its row shows it
+// usedWords words how a skill was used, for its row
 func usedWords(s *curatorv1.Skill) string {
 	used := "used " + strs.Count(int(s.GetUses()), "time")
 	if s.GetUses() == 0 {
@@ -1193,7 +1282,7 @@ func usedWords(s *curatorv1.Skill) string {
 	return used
 }
 
-// How a skill was used, viewed and changed, in words, as its page shows it
+// activity words how often a skill was used, viewed and changed, for its page
 func activity(s *curatorv1.Skill) string {
 	var counts []string
 	for _, count := range []struct {
@@ -1242,16 +1331,17 @@ func stateTitle(state string) string {
 	return "Active"
 }
 
-// Who made a change to the skills, as the start of a sentence
+// Who made a change to the skills, as the start of a sentence safe to draw
 func actorWord(actor string) string {
 	if actor == skills.ActorUser {
 		return "You"
 	}
-	return strs.Capital(actor)
+	return strs.Capital(plain(actor))
 }
 
-// What a change to the skills did, as the verb after who made it
+// actionWords words what a change to the skills did, as the verb that follows the actor. An action the ledger has no words for reads as
+// itself, safe to draw
 func actionWords(action string) string {
 	wording, _ := skills.Worded(action)
-	return wording.Did
+	return plain(wording.Did)
 }

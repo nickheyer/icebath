@@ -68,6 +68,16 @@ type Manager struct {
 	retiring sync.WaitGroup
 	// Refresh loops of event subscriptions running, which a new subscription wakes
 	wakers wakers
+	// Signalled each time anything the settings of a profile with a pool come from changed, which following takes up
+	changed chan struct{}
+	// Ends the following of the settings in use, set once the first pool was made
+	unfollow func()
+	// Starts following and the following of the settings in use, once, as the first pool is made
+	followOnce sync.Once
+	// The goroutine following runs in, which Close waits for
+	watching sync.WaitGroup
+	// Tells the user on the profile of the settings something in the app, such as that the servers settings changed
+	say func(cfg *config.Config, text string)
 
 	mu    sync.Mutex
 	pools map[string]*pool
@@ -78,9 +88,28 @@ type Manager struct {
 
 func newManager(cfg *config.Config, catalog *mcp.Registry, helpers Helpers, owner mcp.Owner) *Manager {
 	m := &Manager{config: cfg, catalog: catalog, helpers: helpers, owner: owner, pools: map[string]*pool{},
-		lent: map[string]*pool{}, wakers: wakers{held: map[[2]string]map[chan struct{}]bool{}}}
+		lent: map[string]*pool{}, wakers: wakers{held: map[[2]string]map[chan struct{}]bool{}}, changed: make(chan struct{}, 1)}
 	m.ops = newOperations(m)
+	// Without the runner host nothing shows the user a word, so what would be told goes to the log
+	m.say = func(cfg *config.Config, text string) { log.Info().Str("profile", cfg.Profile()).Msg(text) }
+	if helpers.Runner != nil {
+		m.say = helpers.Runner.Tell
+	}
 	return m
+}
+
+// Why no server of the pool starts any more, empty while one may: icebath is shutting down, or the pool of a profile's own servers is no
+// longer the profile's, as the profile stopped or was deleted while something connected it
+func (p *pool) retired() string {
+	p.m.mu.Lock()
+	defer p.m.mu.Unlock()
+	switch {
+	case p.m.closed:
+		return "The server was not started because icebath is shutting down."
+	case p.loan == nil && p.m.pools[p.profile] != p:
+		return "The server was not started because its profile stopped."
+	}
+	return ""
 }
 
 // Servers of one profile
@@ -110,6 +139,11 @@ type pool struct {
 	loan *loan
 	// asker is the latest preparing session's install consent, which a server's runtime install asks through.
 	asker packages.Consent
+	// Settings each enabled server of the profile runs with, as they were applied, by name: nil until a discovery first takes the settings
+	// up, and again once every server stopped. And the settings the user was last told wait for /reload-mcp, nil while none wait
+	applied, looked entries
+	// Ends the following of the profile's own settings, nil for a pool that follows none
+	unfollow func()
 
 	// Tools of every server, built again once something changed, and how many tools each server offered before a name two servers map to
 	// went to the first
@@ -134,18 +168,34 @@ func (d *discovery) alive() bool {
 	}
 }
 
-// Pool of the profile the settings are of
+// Pool of the profile the settings are of, made the first time it is asked for. A pool made follows the settings of its own profile from
+// then on, which the follower of the settings in use does not read once another profile is in use, and the first one made starts following
 func (m *Manager) pool(cfg *config.Config) *pool {
 	profile := cfg.Profile()
+	if p := m.existing(profile); p != nil {
+		return p
+	}
+	// The follower reads the files its settings come from as it starts, so it is made before the lock that every tool listing takes
+	own := m.config.In(profile)
+	unfollow := own.Follow(m.signal)
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	p := m.pools[profile]
+	made := p == nil && !m.closed
 	if p == nil {
-		p = &pool{m: m, profile: profile, cfg: m.config.In(profile), servers: map[string]*server{}, connecting: map[string]bool{}, failures: map[string]string{},
+		p = &pool{m: m, profile: profile, cfg: own, servers: map[string]*server{}, connecting: map[string]bool{}, failures: map[string]string{},
 			cooldown: map[string]time.Time{}, strikes: map[string]int{}, providers: map[string]*mcp.Provider{}, warned: map[string]bool{},
 			tallies: tallies{spent: map[[2]string]float64{}, asks: map[[2]string]*sync.Mutex{}}}
+		if made {
+			p.unfollow = unfollow
+		}
 		m.pools[profile] = p
 	}
+	m.mu.Unlock()
+	if !made {
+		unfollow()
+		return p
+	}
+	m.followOnce.Do(m.follow)
 	return p
 }
 
@@ -257,7 +307,6 @@ func (p *pool) spec(name string) (*spec, bool) {
 	return s, ok
 }
 
-// Starts a discovery pass of every enabled server not yet connected, unless one runs. The pass that runs or ran last
 // ask keeps the session's install consent for the servers this pool connects next.
 func (p *pool) ask(consent packages.Consent) {
 	p.mu.Lock()
@@ -265,11 +314,16 @@ func (p *pool) ask(consent packages.Consent) {
 	p.asker = consent
 }
 
+// discover starts a discovery pass of every enabled server that is not connected, unless a pass runs, and returns the pass that runs or
+// ran last
 func (p *pool) discover(workspace string) *discovery {
 	p.mu.Lock()
-	if p.workspace == "" && workspace != "" {
-		p.workspace = workspace
+	first := p.workspace == "" && workspace != ""
+	p.mu.Unlock()
+	if first {
+		p.settle(workspace)
 	}
+	p.mu.Lock()
 	if p.run != nil && p.run.alive() {
 		run := p.run
 		p.mu.Unlock()
@@ -302,15 +356,21 @@ func (p *pool) discover(workspace string) *discovery {
 	return run
 }
 
-// Enabled servers of the settings with no server running, none connecting and no cooldown waiting
+// Enabled servers of the settings with no server running, none connecting and no cooldown waiting. The first call after nothing ran takes
+// every enabled server's settings up as applied. While tools.mcp.auto_reload is off a server whose settings are not the ones applied
+// waits, so a server added or changed since joins no tool list until Reconnect or /reload-mcp
 func (p *pool) awaiting() map[string]*spec {
 	specs := p.specs()
+	held := p.loan == nil && !p.cfg.GetBool(mcpconfig.AutoReload)
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.applied == nil && p.loan == nil {
+		p.applied = entriesOf(specs)
+	}
 	out := map[string]*spec{}
 	for name, s := range specs {
 		_, live := p.servers[name]
-		if s.Enabled && !live && !p.connecting[name] && time.Now().After(p.cooldown[name]) {
+		if s.Enabled && !live && !p.connecting[name] && time.Now().After(p.cooldown[name]) && (!held || p.applied.holds(s)) {
 			out[name] = s
 		}
 	}
@@ -350,21 +410,26 @@ func (p *pool) connectAll(ctx context.Context, specs map[string]*spec) {
 	}
 }
 
-// Connects one server within its connect timeout, keeping a task that parked by itself so it comes back when it can
+// Connects one server within its connect timeout, keeping a task that parked by itself so it comes back when it can. A server that connects
+// runs with its settings as they read now, which are kept as applied. A server that does not start is no longer connecting, so the next
+// discovery tries it again
 func (p *pool) connect(ctx context.Context, s *spec) (*server, error) {
 	if err := s.unreached(); err != nil {
 		p.mu.Lock()
+		delete(p.connecting, s.Name)
 		p.failures[s.Name] = err.Error()
 		p.mu.Unlock()
 		return nil, err
 	}
 	srv := newServer(p, s)
 	p.mu.Lock()
-	if p.m.closed {
+	if why := p.retired(); why != "" {
+		delete(p.connecting, s.Name)
 		p.mu.Unlock()
-		return nil, errors.New("The server was not started because icebath is shutting down.")
+		return nil, errors.New(why)
 	}
 	if p.loan != nil && p.loan.gone {
+		delete(p.connecting, s.Name)
 		p.mu.Unlock()
 		return nil, errors.New("The server was not started because its sessions released it.")
 	}
@@ -382,9 +447,22 @@ func (p *pool) connect(ctx context.Context, s *spec) (*server, error) {
 	cancel()
 	p.mu.Lock()
 	delete(p.connecting, s.Name)
+	if p.servers[s.Name] != srv {
+		// The server was stopped or replaced while it started, as its settings changed or the servers reconnected, so how its start ended
+		// is none of the server's own: no failure, strike or cooldown is kept for it, and nothing it ran with counts as applied
+		p.mu.Unlock()
+		srv.shutdown()
+		log.Debug().Str("server", s.Name).Str("profile", p.profile).Msg("MCP server stopped while it connected")
+		if err == nil {
+			err = errors.New("The server stopped while it connected, because its settings changed or the servers reconnected.")
+		}
+		return nil, err
+	}
 	if err == nil {
 		delete(p.cooldown, s.Name)
 		delete(p.strikes, s.Name)
+		// What the server runs with now, which a change that only touched its tools may have put in place while it started
+		p.took(srv.currentSpec())
 		p.mu.Unlock()
 		p.touch()
 		return srv, nil
@@ -392,7 +470,8 @@ func (p *pool) connect(ctx context.Context, s *spec) (*server, error) {
 	if timedOut {
 		err = fmt.Errorf("The server did not answer within %s.", strs.Span(s.ConnectTimeout+30*time.Second))
 	}
-	p.failures[s.Name] = s.unrendered(describe(err))
+	failure := s.unrendered(describe(err))
+	p.failures[s.Name] = failure
 	p.strikes[s.Name]++
 	p.cooldown[s.Name] = time.Now().Add(min(30*time.Second<<(p.strikes[s.Name]-1), 600*time.Second))
 	keep := !timedOut && srv.alive()
@@ -403,13 +482,30 @@ func (p *pool) connect(ctx context.Context, s *spec) (*server, error) {
 	if !keep {
 		srv.shutdown()
 	}
-	note := ""
-	if tail := tailLog(logPath(p.dir()), s.Name, 8192, 8); tail != "" {
-		note = "\n  child stderr tail (full log: mcp-stderr.log):\n    " + strings.ReplaceAll(tail, "\n", "\n    ")
-	}
-	log.Warn().Str("server", s.Name).Str("profile", p.profile).Str("error", describe(err)).Msg("MCP server failed to connect" + note)
+	p.logFailure(s, failure)
 	p.touch()
 	return nil, err
+}
+
+// logFailure logs a server that failed to connect with the failure as it is stored for the server, the command of a server that runs on
+// this computer, and the last lines that the server wrote to the profile's stderr log since its start
+func (p *pool) logFailure(s *spec, failure string) {
+	entry := log.Warn().Str("server", s.Name).Str("profile", p.profile).Str("error", failure)
+	if s.Command != "" {
+		entry = entry.Str("command", s.unrendered(s.Command))
+	}
+	entry.Msg("MCP server failed to connect" + stderrNote(s, logPath(p.dir())))
+}
+
+// stderrNote returns the last lines that the server wrote to the stderr log at path since its start, as a note that ends the log line of
+// a failed connect, or an empty text when the log holds no such lines. The server writes those lines, so they go through mcp.Redact,
+// and each value that a reference in the server's settings stood for shows as the reference
+func stderrNote(s *spec, path string) string {
+	tail := tailLog(path, s.Name, 8192, 8)
+	if tail == "" {
+		return ""
+	}
+	return "\n  child stderr tail (full log: mcp-stderr.log):\n    " + strings.ReplaceAll(s.unrendered(mcp.Redact(tail)), "\n", "\n    ")
 }
 
 // Whether the run goroutine still runs
@@ -432,6 +528,7 @@ func (p *pool) registerCached(s *spec) bool {
 	srv.state, srv.cached, srv.cachedUtility = stateLazy, cached, utility
 	p.mu.Lock()
 	p.servers[s.Name] = srv
+	p.took(s)
 	p.mu.Unlock()
 	p.touch()
 	log.Info().Str("server", s.Name).Int("tools", len(cached)).Msg("MCP server registered lazily from its schema cache")
@@ -477,16 +574,18 @@ func (p *pool) live(ctx context.Context, name string, wait time.Duration) (*serv
 	return srv, nil
 }
 
-// Logs the cached tools a lazily started server no longer serves, dropped from its tools now it lists its own
+// Logs the cached tools a lazily started server no longer serves, dropped from its tools now it lists its own. The server chose the tool
+// names, so they show through mcp.Redact
 func (p *pool) dropPhantoms(lazy, live *server) {
 	phantom := difference(names(lazy.cached), names(live.offered()))
 	if len(phantom) > 0 {
-		log.Info().Str("server", lazy.name).Str("tools", strings.Join(phantom, ", ")).
+		log.Info().Str("server", lazy.name).Str("tools", mcp.Redact(strings.Join(phantom, ", "))).
 			Msg("MCP server no longer serves tools its schema cache listed, so they were dropped")
 	}
 }
 
-// Stops every server of the profile and forgets them
+// Stops every server of the profile and forgets them, and what was applied of their settings, so the next discovery applies the settings
+// as they read then
 func (p *pool) close() {
 	p.mu.Lock()
 	if p.loan != nil {
@@ -494,6 +593,7 @@ func (p *pool) close() {
 	}
 	servers := slices.Collect(maps.Values(p.servers))
 	p.servers = map[string]*server{}
+	p.applied, p.looked = nil, nil
 	stderr := p.stderr
 	p.stderr = nil
 	p.mu.Unlock()
@@ -512,7 +612,7 @@ func (p *pool) close() {
 	p.touch()
 }
 
-// Stops the named servers and forgets them
+// Stops the named servers and forgets them, with what was applied of their settings, as none of them runs any more
 func (p *pool) drop(names ...string) {
 	var wg sync.WaitGroup
 	for _, name := range names {
@@ -522,6 +622,7 @@ func (p *pool) drop(names ...string) {
 		delete(p.failures, name)
 		delete(p.cooldown, name)
 		delete(p.strikes, name)
+		delete(p.applied, name)
 		p.mu.Unlock()
 		if srv != nil {
 			wg.Add(1)
@@ -730,13 +831,26 @@ func (p *pool) forgetProvider(name string) {
 	}
 }
 
-// Stops every server of every profile, those lent to sessions among them
+// Stops following the settings and every server of every profile, those lent to sessions among them. Following ends before any pool
+// closes, so no change of the settings connects a server again while the servers stop
 func (m *Manager) Close() error {
 	m.mu.Lock()
 	m.closed = true
 	pools := slices.AppendSeq(slices.Collect(maps.Values(m.pools)), maps.Values(m.lent))
 	m.lent = map[string]*pool{}
+	unfollow := m.unfollow
 	m.mu.Unlock()
+	if unfollow != nil {
+		unfollow()
+	}
+	for _, p := range pools {
+		if p.unfollow != nil {
+			p.unfollow()
+		}
+	}
+	// Following wakes to find the manager closed, and returns
+	m.signal()
+	m.watching.Wait()
 	for _, p := range pools {
 		p.close()
 	}
@@ -744,7 +858,7 @@ func (m *Manager) Close() error {
 	return nil
 }
 
-// Stops the servers of a profile being deleted
+// Stops following the settings of a profile being deleted, and its servers
 func (m *Manager) Delete(profile string) error {
 	m.mu.Lock()
 	p := m.pools[profile]
@@ -758,6 +872,9 @@ func (m *Manager) Delete(profile string) error {
 	}
 	m.mu.Unlock()
 	if p != nil {
+		if p.unfollow != nil {
+			p.unfollow()
+		}
 		p.close()
 	}
 	for _, held := range lent {

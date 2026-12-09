@@ -9,6 +9,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/approvals"
+	"github.com/nickheyer/icebath/v2/internal/approvals/detect"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -52,7 +53,7 @@ func (r *registrant) guards(ctx context.Context, call *tools.Call, lease *termin
 	if lease.Backend.Remote || lease.Backend.Container {
 		return ""
 	}
-	if refusal := approvals.SelfRepo(cfg, r.host, call.SessionID, command, cwd); refusal != "" {
+	if refusal := detect.SelfRepo(cfg, r.host, call.SessionID, command, cwd); refusal != "" {
 		log.Warn().Str("command", strs.Head(command, 200)).Msg("Blocked self-repo git mutation")
 		return failure(refusal, 1, "blocked")
 	}

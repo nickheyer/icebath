@@ -5,6 +5,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
 )
 
 // Moment the stretches of these cases end at
@@ -163,8 +165,7 @@ func TestTheOverviewCostIsThePerModelCost(t *testing.T) {
 }
 
 func TestHelperTasksCountUnderTheirOwnModel(t *testing.T) {
-	s := ran("s1", "cli", "", time.Hour, time.Minute, 6000, 600)
-	s.Usage.Calls = 2
+	s := ran("s1", "cli", "", time.Hour, time.Minute, 1000, 100)
 	rows := []Row{
 		{Session: "s1", Model: "main-model", Provider: "anthropic", Usage: Usage{Calls: 1, Input: 1000, Output: 100}},
 		{Session: "s1", Model: "model-g", Provider: "openrouter", Task: "compression", Usage: Usage{Calls: 1, Input: 5000, Output: 500}},
@@ -178,6 +179,26 @@ func TestHelperTasksCountUnderTheirOwnModel(t *testing.T) {
 		t.Fatalf("model-g %+v", row)
 	}
 	if _, ok := m["main-model"]; !ok {
+		t.Fatalf("models %+v", r.Models)
+	}
+}
+
+// A helper row never hides what the record holds beyond the rows it counts, while a voice mode row is one of those and is never counted
+// twice
+func TestAHelperRowLeavesTheRecordsRemainder(t *testing.T) {
+	s := ran("s1", "cli", "main-model", time.Hour, time.Minute, 1700, 170)
+	s.Provider, s.Usage.Calls = "provider-a", 3
+	rows := []Row{
+		{Session: "s1", Model: "main-model", Provider: "provider-a", Usage: Usage{Calls: 1, Input: 1000, Output: 100}},
+		{Session: "s1", Model: "model-v", Provider: "provider-v", Task: speechconfig.VoiceChat, Usage: Usage{Calls: 1, Input: 200,
+			Output: 20}},
+		{Session: "s1", Model: "model-g", Provider: "provider-g", Task: "compression", Usage: Usage{Calls: 1, Input: 5000, Output: 500}},
+	}
+	r := Aggregate(stretch(30, "", []Session{s}, rows, nil))
+	if r.Usage.Input != 6700 || r.Usage.Output != 670 || r.Usage.Calls != 4 {
+		t.Fatalf("overview %+v: the remainder of 500 input and 50 output tokens in one call is lost or a row is counted twice", r.Usage)
+	}
+	if m := models(r); m["main-model"].Input != 1500 || m["model-v"].Input != 200 || m["model-g"].Input != 5000 {
 		t.Fatalf("models %+v", r.Models)
 	}
 }
@@ -347,5 +368,16 @@ func TestTheShareOfEachTool(t *testing.T) {
 	}
 	if len(r.Tools) != 5 || math.Abs(total-100) > 0.1 || r.Tools[0].Name != "search_files" || r.Tools[1].Name != "terminal" {
 		t.Fatalf("tools %+v", r.Tools)
+	}
+}
+
+// The report carries the messages the sessions store beside those shown, and the tool results they store by tool, the most first with
+// their share
+func TestAggregateCarriesWhatIsStored(t *testing.T) {
+	r := Aggregate(Input{Days: 1, StoredMessages: 11, Stored: Roles{User: 2, Assistant: 5, Tool: 4},
+		Results: map[string]int64{"terminal": 3, "read_file": 1}})
+	if r.StoredMessages != 11 || r.Stored != (Roles{User: 2, Assistant: 5, Tool: 4}) || len(r.Results) != 2 || r.Results[0].Name != "terminal" ||
+		r.Results[0].Count != 3 || r.Results[0].Share != 75 || r.Results[1].Name != "read_file" || r.Results[1].Share != 25 {
+		t.Fatalf("the report carries %d stored messages, %+v by author and the results %+v", r.StoredMessages, r.Stored, r.Results)
 	}
 }

@@ -60,13 +60,13 @@ func referencing(value any) bool {
 }
 
 // A reference in a value as written that stands for nothing where the value is read, so the read keeps its text in its place: one to a
-// variable that is set nowhere it is looked for, or one to a secret store, which config.yaml can't read
+// variable that is set nowhere it is looked for, one to a secret store, or an empty ${env:} with no variable name
 type Unresolved struct {
 	// The reference as written, such as ${GITHUB_TOKEN}
 	Reference string
-	// The variable it names, empty for one to a secret store
+	// The variable it names, empty for one to a secret store or ${env:}
 	Name string
-	// The secret store it names, empty for one to a variable
+	// The secret store it names, empty for one to a variable or ${env:}
 	Store string
 }
 
@@ -99,12 +99,14 @@ func (c *Config) Unresolved(setting Setting, value any) []Unresolved {
 				inner := strings.TrimSpace(raw[2 : len(raw)-1])
 				name := referenced(inner)
 				switch {
+				case nameless(inner):
+					out = append(out, Unresolved{Reference: raw})
 				case name == "":
 					out = append(out, Unresolved{Reference: raw, Store: strings.TrimSpace(strings.SplitN(inner, ":", 2)[0])})
 				case setting.Supplies != nil && setting.Supplies.Has != nil && setting.Supplies.Has(c, name):
 				default:
 					// A blank variable stands for nothing either
-					if value, ok := c.LookupEnv(name); !ok || strings.TrimSpace(value) == "" {
+					if value, ok := c.envFor(setting.Key)(name); !ok || strings.TrimSpace(value) == "" {
 						out = append(out, Unresolved{Reference: raw, Name: name})
 					}
 				}
@@ -136,12 +138,15 @@ func (c *Config) Unset(setting Setting, value any) string {
 // Note returns what the user reads about a setting value's references that Unresolved found unset, in the words Unset uses, for a caller
 // that already found them.
 func (c *Config) Note(setting Setting, unresolved []Unresolved) string {
-	var names, stores []string
+	var names, stores, empty []string
 	for _, missing := range unresolved {
-		if missing.Name != "" {
+		switch {
+		case missing.Name != "":
 			names = append(names, missing.Name)
-		} else {
+		case missing.Store != "":
 			stores = append(stores, missing.Reference)
+		default:
+			empty = append(empty, missing.Reference)
 		}
 	}
 	var said []string
@@ -150,10 +155,15 @@ func (c *Config) Note(setting Setting, unresolved []Unresolved) string {
 		if len(names) > 1 {
 			verb = "are"
 		}
-		where := []string{filepath.Clean(c.EnvPath()), "the environment icebath started in"}
-		// Where the profile's secret stores fill in variables, a variable is looked for in them too
-		if c.layer() != nil {
-			where = append(where, "the secret stores the profile reads in /secrets")
+		var where []string
+		if c.Global(setting.Key) {
+			where = []string{"the administrator's .env", "the environment icebath started in", "the .env beside icebath"}
+		} else {
+			where = []string{filepath.Clean(c.EnvPath()), "the environment icebath started in"}
+			// Where the profile's secret stores fill in variables, a variable is looked for in them too
+			if c.layer() != nil {
+				where = append(where, "the secret stores the profile reads in /secrets")
+			}
 		}
 		if setting.Supplies != nil && setting.Supplies.Where != "" {
 			where = append(where, setting.Supplies.Where)
@@ -165,7 +175,20 @@ func (c *Config) Note(setting Setting, unresolved []Unresolved) string {
 		said = append(said, fmt.Sprintf("config.yaml can't read the secret store in %s.", strs.And(stores)),
 			"Write the variable the store sets as ${env:NAME} instead.")
 	}
+	if len(empty) > 0 {
+		if len(empty) == 1 {
+			said = append(said, fmt.Sprintf("%s names no variable.", empty[0]))
+		} else {
+			said = append(said, fmt.Sprintf("%s name no variable.", strs.And(empty)))
+		}
+	}
 	return strings.Join(said, " ")
+}
+
+// Whether a reference body is env: with no variable name after it
+func nameless(body string) bool {
+	name, ok := strings.CutPrefix(strings.TrimSpace(body), "env:")
+	return ok && strings.TrimSpace(name) == ""
 }
 
 // Variable a reference reads, empty for one to a secret store
@@ -191,6 +214,9 @@ func (c *core) expand(value any, lookup func(name string) (string, bool), where 
 		}
 		return reference.ReplaceAllStringFunc(v, func(raw string) string {
 			inner := strings.TrimSpace(raw[2 : len(raw)-1])
+			if nameless(inner) {
+				return raw
+			}
 			name := referenced(inner)
 			if name == "" {
 				if c.once("reference", raw) {
@@ -205,7 +231,7 @@ func (c *core) expand(value any, lookup func(name string) (string, bool), where 
 			}
 			if strings.HasPrefix(inner, "env:") {
 				if place := where(); c.once("unset", raw, place) {
-					log.Warn().Msgf("Config ref %q: %s is not set (check %s), keeping the literal placeholder", raw, name, place)
+					log.Warn().Msgf("Config ref %q: %s is not set (check %s), keeping the reference as written", raw, name, place)
 				}
 			}
 			return raw

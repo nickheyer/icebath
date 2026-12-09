@@ -3,6 +3,7 @@ package server
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -17,7 +18,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/tools"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -75,6 +75,8 @@ func (d delegates) Tools() []tools.Def {
 		// Subagents watch their own liveness, so no deadline of the agent cuts a call short
 		Timeout: -1,
 		Search:  tools.Listed,
+		// The results draw a card of every subagent's outcome, which reads the whole of them, so they are never cut
+		Preview: tools.Preview{Whole: true},
 	}}
 }
 
@@ -117,11 +119,18 @@ func inlineChats(settings *config.Config, platform string) bool {
 }
 
 // Schema of delegate_task for the session: its limits, its delivery, the backend's own task parameters and description, and the live
-// controls left out where the session waits for its subagents inside the call
+// controls left out where the session waits for its subagents inside the call. The limits of a subagent's session are those of the top of
+// its spawn tree, which its own settings never raise
 func (d delegates) schema(env *tools.Env) map[string]any {
 	cfg := d.config
 	if env != nil && env.Config != nil {
 		cfg = env.Config
+	}
+	limit := treeLimit{children: maxChildren(cfg), depth: maxSpawnDepth(cfg)}
+	if env != nil && env.Delegated != nil {
+		if c := d.tree.find(env.Delegated.ID); c != nil {
+			limit = d.limitOf(c.r)
+		}
 	}
 	independent := cfg.GetBool(delegationconfig.IndependentCompletions)
 	item := map[string]any{
@@ -153,7 +162,7 @@ func (d delegates) schema(env *tools.Env) map[string]any {
 	properties := map[string]any{
 		"tasks": map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"type": "object", "properties": item, "required": []string{"goal"}},
 			"description": fmt.Sprintf("The tasks, up to %d in parallel for this user (set via delegation.max_concurrent_children). Each entry spawns one "+
-				"subagent with isolated context and terminal session. A single task is a one-entry array. Required when spawning.", maxChildren(cfg))},
+				"subagent with isolated context and terminal session. A single task is a one-entry array. Required when spawning.", limit.children)},
 	}
 	joined := joins(env)
 	if !joined {
@@ -166,7 +175,7 @@ func (d delegates) schema(env *tools.Env) map[string]any {
 			"directive and specific.", nil)
 	}
 	restrictions := "- Children cannot call delegate_task, clarify, memory, or cronjob.\n"
-	if depth := maxSpawnDepth(cfg); depth >= 2 {
+	if depth := limit.depth; depth >= 2 {
 		restrictions = "- Children cannot call clarify, memory, or cronjob.\n" + fmt.Sprintf("- Children can themselves delegate while depth remains "+
 			"(max_spawn_depth=%d). The runtime derives this from depth automatically.\n", depth)
 	}
@@ -220,6 +229,11 @@ type batch struct {
 	// The batch runs in the background as a unit the ledger keeps, set before its goroutine starts and never changed after: its cost goes
 	// into its record, where whoever tells its session charges it
 	background bool
+	// The limits of the spawn tree the subagents of the call join, read from the settings of the session at its top
+	limit treeLimit
+	// The call goes to the background, where its subagents outlive the turn that made them. Each of them is then an execution of its own,
+	// which the end of that turn leaves running, rather than one the turn reserves and ends with it
+	detached bool
 }
 
 // Runs a delegate_task call: a control action on running children, or the subagents of its tasks spawned, in the call or in the background
@@ -257,15 +271,23 @@ func (a *Agent) delegateWith(ctx context.Context, parent *run, call *tools.Call,
 	if b == nil {
 		return refusal
 	}
-	if parent.child == nil && (how.background || !joins(call.Env)) {
+	if b.detached {
 		return a.dispatch(ctx, b)
 	}
 	return tools.JSON(a.execute(ctx, b, true))
 }
 
+// depthRefusal is the refusal of a subagent below an agent that is depth levels down a spawn tree whose settings allow limit levels.
+func depthRefusal(depth, limit int) string {
+	return fmt.Sprintf("Delegation depth limit reached (depth=%d, max_spawn_depth=%d). Raise delegation.max_spawn_depth in config.yaml if "+
+		"deeper nesting is required (no hard ceiling, but each level multiplies API cost).", depth, limit)
+}
+
 // prepared builds the batch for a delegate_task spawn, creating a subagent for each task and leaving out refused tasks.
 // When the call is refused it returns nil and the call's result: spawning paused, the depth limit reached, unreadable tasks, toolsets
-// without any tools, no task given, a one-shot run's budget spent, or a subagent that could not be created.
+// without any tools, no task given, a one-shot run's budget spent, a subagent the store refused to reserve, or a subagent that could not
+// be created. The depth and the subagents one call may start are those of the spawn tree, which the settings of the session at its top
+// set, the depth counted as the store counts it.
 func (a *Agent) prepared(ctx context.Context, parent *run, call *tools.Call, how delegating) (*batch, string) {
 	route := how.route
 	args := call.Args
@@ -273,20 +295,16 @@ func (a *Agent) prepared(ctx context.Context, parent *run, call *tools.Call, how
 		return nil, refusedResult("Delegation spawning is paused. Clear the pause in /agents (`p`) or with `/agents resume` before retrying.")
 	}
 	cfg := call.Env.Config
-	depth := 0
-	if parent.child != nil {
-		depth = parent.child.depth
-	}
-	if limit := maxSpawnDepth(cfg); depth >= limit {
-		return nil, refusedResult(fmt.Sprintf("Delegation depth limit reached (depth=%d, max_spawn_depth=%d). Raise delegation.max_spawn_depth in "+
-			"config.yaml if deeper nesting is required (no hard ceiling, but each level multiplies API cost).", depth, limit))
+	limit := a.limitOf(parent)
+	if depth := parent.levels(); depth >= limit.depth {
+		return nil, refusedResult(depthRefusal(depth, limit.depth))
 	}
 	topRole := normalizeRole(args["role"])
 	if requested, ok := args["max_iterations"]; ok && requested != nil {
 		log.Debug().Msgf("delegate_task: ignoring caller-supplied max_iterations=%v, using delegation.max_iterations=%d from config",
 			requested, cfg.GetInt(delegationconfig.MaxIterations))
 	}
-	tasks, refusal := parseTasks(args, topRole, a.maxChildren(cfg))
+	tasks, refusal := parseTasks(args, topRole, limit.children)
 	if refusal == "" {
 		refusal = a.knownToolsets(cfg, tasks)
 	}
@@ -312,7 +330,8 @@ func (a *Agent) prepared(ctx context.Context, parent *run, call *tools.Call, how
 		}
 	}
 	b := &batch{a: a, parent: parent, call: call, cfg: cfg, tasks: tasks, children: make([]*child, len(tasks)), started: time.Now(),
-		context: argText(args, "context"), role: topRole, by: how.by, quiet: how.quiet}
+		context: argText(args, "context"), role: topRole, by: how.by, quiet: how.quiet, limit: limit,
+		detached: parent.child == nil && (how.background || !joins(call.Env))}
 	var reasons []string
 	for i, p := range places {
 		if p.refusal == "" {
@@ -342,8 +361,8 @@ func (a *Agent) prepared(ctx context.Context, parent *run, call *tools.Call, how
 		}
 		c, err := a.spawn(ctx, b, t, places[i], b.writers[i])
 		if err != nil {
-			// The call is refused whole: the subagents made for it go with their sessions, which never ran, and a one-shot run gets back what
-			// it was charged for them
+			// The call is refused whole: the subagents made for it end their executions and go with their sessions, which never ran, and a
+			// one-shot run gets back what it was charged for them
 			store, serr := a.store()
 			for _, built := range b.children {
 				if built == nil {
@@ -357,6 +376,10 @@ func (a *Agent) prepared(ctx context.Context, parent *run, call *tools.Call, how
 				}
 			}
 			a.refundOneshot(parent, cfg, call.Env, len(tasks)-len(b.refused))
+			// A subagent the store refused is the delegation declining the call, as a limit of the settings is
+			if refused, ok := errors.AsType[*refusedChild](err); ok {
+				return nil, refusedResult(refused.reason)
+			}
 			return nil, errorResult(err.Error())
 		}
 		b.children[i] = c
@@ -475,7 +498,7 @@ type combined struct {
 // Runs several subagents at once, at most the settings' limit at a time. A parent's stop, when honoured, takes those not finished as
 // interrupted. Each one's end is recorded on the background unit it belongs to, a failure told to the parent early while its siblings run
 func (a *Agent) parallel(ctx context.Context, b *batch, running []*child, honour bool) []*entry {
-	slots := make(chan struct{}, maxChildren(b.cfg))
+	slots := make(chan struct{}, b.limit.children)
 	type finished struct {
 		c *child
 		e *entry
@@ -567,22 +590,37 @@ func (a *Agent) finalize(ctx context.Context, b *batch, results []*entry) {
 	}
 }
 
-// Adds what subagents cost to the usage of the session, as estimated where the session knows no better
+// Task the cost of subagents is kept under in the usage of the session that delegated to them: it counts in the totals of that session and
+// lands in an attribution row of its own, which names no model and counts no call
+const subagentTask = "subagent"
+
+// Adds what subagents cost to the estimate of the session through the store's usage queue, as estimated where the session knows no better:
+// the cost status becomes estimated while the session states none or an unknown one, and the cost source subagent while it states none. A
+// stopped parent still pays, so nothing here ends with the caller's context. The record is read after the queue drained, so it holds what
+// the session's own calls stated, and it names the source and profile the store makes a missing row with
 func (a *Agent) countSubagents(ctx context.Context, session string, total float64) error {
 	store, err := a.store()
 	if err != nil {
 		return err
 	}
-	row := &sessionsv1.Usage{EstimatedCost: total}
+	ctx = context.WithoutCancel(ctx)
+	delta := sessions.UsageDelta{Estimated: total, Task: subagentTask}
 	if read, err := store.Get(ctx, session); err == nil {
+		delta.Source, delta.Profile = read.GetSource(), read.GetProfile()
 		if status := read.GetUsage().GetCostStatus(); status == "" || status == "unknown" {
-			row.CostStatus = "estimated"
+			delta.CostStatus = "estimated"
 		}
 		if source := read.GetUsage().GetCostSource(); source == "" || source == "none" {
-			row.CostSource = "subagent"
+			delta.CostSource = "subagent"
 		}
+	} else if r := a.here(session); r != nil {
+		// The record can't be read, so the run of the session names where a row made for it belongs, and the stored cost status and source
+		// stay as they are
+		r.mu.Lock()
+		delta.Source, delta.Profile = r.known.GetSource(), r.profile
+		r.mu.Unlock()
 	}
-	return store.RecordUsage(context.WithoutCancel(ctx), session, sessions.Billing{}, "subagent", row)
+	return store.QueueUsage(ctx, session, delta)
 }
 
 // Fires subagent_stop for each subagent of the batch that finished: its session, role, summary with its secrets masked, status, the tool

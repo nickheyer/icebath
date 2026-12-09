@@ -40,3 +40,31 @@ func TestStorageNamedAsWritten(t *testing.T) {
 		t.Fatalf("storage whose variable is not set is refused with %v", err)
 	}
 }
+
+// A project counts as filed until the host passes on the function that knows the projects, and from then on that function answers, for
+// the host's own registry and for a registry nested in it alike. A nested registry hands the function to the host's own registry, and a
+// registry in no host keeps the function it is given
+func TestFiledAsksTheProjects(t *testing.T) {
+	host := &Sessions{}
+	nested := &Registry{}
+	host.Register(nested)
+	for _, r := range []*Registry{&host.Registry, nested} {
+		if !r.Filed("kept") || !r.Filed("archived") {
+			t.Fatal("a project is not filed before the host knows the projects")
+		}
+	}
+	nested.Filing(func(project string) bool { return project == "kept" })
+	if nested.filed != nil || host.Registry.filed == nil {
+		t.Fatal("the nested registry kept the function instead of the host's own registry")
+	}
+	for _, r := range []*Registry{&host.Registry, nested} {
+		if !r.Filed("kept") || r.Filed("archived") {
+			t.Fatalf("with the projects known, kept reads %v and archived %v, want true and false", r.Filed("kept"), r.Filed("archived"))
+		}
+	}
+	alone := &Registry{}
+	alone.Filing(func(project string) bool { return project == "own" })
+	if !alone.Filed("own") || alone.Filed("kept") {
+		t.Fatal("a registry in no host does not answer with its own function")
+	}
+}

@@ -7,16 +7,16 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// Base keys of the Option rows below, in US layout order
+// optionBase lists the base keys under the Option rows below, in US layout order.
 const optionBase = "1234567890-=qwertyuiop[]\\asdfghjkl;'zxcvbnm,./"
 
-// Characters the Option key types over the base keys on a US Mac keyboard
+// optionRow lists the characters that the Option key types over the base keys on a US Mac keyboard.
 const optionRow = "¡™£¢∞§¶•ªº–≠œ∑´®†¥¨ˆøπ“‘«åß∂ƒ©˙∆˚¬\u2026æΩ≈ç√∫˜µ≤≥÷"
 
-// Characters Option and shift together type over the base keys on a US Mac keyboard
+// optionShiftRow lists the characters that Option and shift together type over the base keys on a US Mac keyboard.
 const optionShiftRow = "⁄€‹›ﬁﬂ‡°·‚—±Œ„´‰ˇÁ¨ˆØ∏”'»ÅÍÎÏ˝ÓÔÒÚÆ¸˛Ç◊ı˜Â¯˘¿"
 
-// Alt chords each Option typed character stands for, the unshifted chord first where both rows type it
+// option maps each Option typed character to its alt chords, with the unshifted chord first when both rows type the character.
 var option = func() map[rune][]string {
 	base, plain, shift := []rune(optionBase), []rune(optionRow), []rune(optionShiftRow)
 	if len(plain) != len(base) || len(shift) != len(base) {
@@ -35,16 +35,19 @@ var option = func() map[rune][]string {
 	return out
 }()
 
-// Whether Option typed characters read as alt chords, a setting for Mac keyboards whose terminal types symbols for Option
+// optionOn is true when the keymap reads Option typed characters as alt chords. The setting is for Mac keyboards in a terminal that types
+// symbols for Option.
 var optionOn atomic.Bool
 
-// Reads the characters Option types on a US Mac keyboard as alt chords, or stops doing so
+// SetOption makes the keymap read the characters that Option types on a US Mac keyboard as alt chords when on is true, and stops that
+// when on is false.
 func SetOption(on bool) { optionOn.Store(on) }
 
-// Whether Option typed characters read as alt chords
+// OptionOn reports whether the keymap reads Option typed characters as alt chords.
 func OptionOn() bool { return optionOn.Load() }
 
-// Alt chords an Option typed character stands for while the setting is on, none for any other key
+// optionChords returns the alt chords for an Option typed character while the setting is on. It returns nil when the setting is off or
+// the press is any other key.
 func optionChords(msg tea.KeyPressMsg) []string {
 	if !optionOn.Load() || msg.Mod&^(tea.ModShift|tea.ModCapsLock|tea.ModNumLock|tea.ModScrollLock) != 0 {
 		return nil
@@ -55,5 +58,5 @@ func optionChords(msg tea.KeyPressMsg) []string {
 	return option[msg.Code]
 }
 
-// Reports whether the press is an Option typed character read as an alt chord
+// OptionAlt reports whether the press is an Option typed character that the keymap reads as an alt chord.
 func OptionAlt(msg tea.KeyPressMsg) bool { return len(optionChords(msg)) > 0 }

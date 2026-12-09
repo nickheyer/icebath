@@ -15,6 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/events"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 // Wake channels of the refresh loops of event subscriptions running, by profile and server
@@ -40,8 +41,10 @@ func (p *pool) warnEvents(server, what string, err error) {
 	p.m.logEvents(server, what, err)
 }
 
+// logEvents logs a failure of the event subscriptions of a server. A failure may carry what the server said, so it shows through
+// mcp.Redact
 func (m *Manager) logEvents(server, what string, err error) {
-	log.Warn().Str("server", server).Err(err).Msg("MCP events: " + what)
+	log.Warn().Str("server", server).Str("error", mcp.Redact(err.Error())).Msg("MCP events: " + what)
 }
 
 // Starts keeping up the event subscriptions of a server whose settings opt in for as long as its session lives: every one subscribed again
@@ -163,7 +166,7 @@ func (p *pool) renew(ctx context.Context, srv *server, session *mcp.Session, rou
 		if failed, ok := errors.AsType[*mcp.RPCError](err); ok && events.Terminal(failed.Code) {
 			p.warnEvents(srv.name, "event subscription "+route+" refused by the server, so it is removed", err)
 			p.m.tell(p.cfg, sub, fmt.Sprintf("MCP server '%s' refused the subscription to '%s' (%s), so it ended. Subscribe again to keep "+
-				"receiving these events.", sub.Server, sub.Event, strs.Line(failed.Message)))
+				"receiving these events.", sub.Server, sub.Event, mcp.Redact(strs.Line(failed.Message))))
 			if err := p.m.forget(ctx, p.cfg, route); err != nil {
 				p.warnEvents(srv.name, "removing the refused subscription "+route+" failed", err)
 			}
@@ -192,14 +195,15 @@ func (p *pool) renew(ctx context.Context, srv *server, session *mcp.Session, rou
 	return due
 }
 
-// Notes a refresh of the route that failed, its next try backed off. When that is
+// failedRefresh notes a refresh of the route that failed, backs off its next try and returns when that try comes. The failure may carry
+// what the server said, so /mcp-events, the status rows and the doctor get it through mcp.Redact
 func (p *pool) failedRefresh(ctx context.Context, server, route string, err error, now time.Time) time.Time {
 	retry := now.Add(events.MinWait)
 	tries := 0
 	var wait time.Duration
 	if cerr := p.m.changeEvents(ctx, p.cfg, func(state *events.State) error {
 		if held := state.Subscriptions[route]; held != nil {
-			wait = held.Failed(strs.Line(err.Error()), now)
+			wait = held.Failed(mcp.Redact(strs.Line(err.Error())), now)
 			retry, tries = held.Retry, held.Tries
 		}
 		return nil
@@ -278,7 +282,8 @@ func (s *Subscribing) Take(ctx context.Context, cfg *config.Config, route runner
 		log.Info().Str("route", route.Name).Msg("MCP event route answered the server's verification challenge")
 		return runner.Taken{Code: 200, Answer: map[string]any{"challenge": challenge}, Display: "Answered the server's route check."}
 	case events.Terminated:
-		reason := events.Ending(body)
+		// The reason is the server's own message, which the user, the places the runs deliver to and the log read
+		reason := mcp.Redact(strs.Line(events.Ending(body)))
 		taken := runner.Taken{Code: 200, Answer: map[string]any{"status": "terminated"}, Ended: true, Display: "The server ended the subscription: " +
 			reason}
 		if sub != nil {
@@ -315,7 +320,9 @@ func (s *Subscribing) Take(ctx context.Context, cfg *config.Config, route runner
 			Display: "The subscription is paused, so the event runs nothing."}
 	}
 	m.arrived(ctx, cfg, route.Name, body, true)
-	text, display := events.Text(sub, body)
+	// The run reads the event's id, time and data without Unicode TAG characters, as it reads the result of a server tool. The cursor and
+	// the id that makes a resent event the same come from the body as the server sent it
+	text, display := events.Text(sub, term.StripTagsDeep(body).(map[string]any))
 	return runner.Taken{ID: events.DeliveryID(body), Text: text, Display: display}
 }
 

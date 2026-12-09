@@ -130,7 +130,7 @@ func TestKeptTopics(t *testing.T) {
 		map[string]any{telegramconfig.TopicName: "", telegramconfig.TopicChat: "7"},
 	}
 	api := &fake{t: t, results: map[string]string{"createForumTopic": `{"message_thread_id":31,"name":"News"}`}}
-	conn, _, link := set(t, api, map[string]any{telegramconfig.Topics: kept})
+	conn, _, _ := set(t, api, map[string]any{telegramconfig.Topics: kept})
 	// The topic the chat lacks is made as the bot connects, in the color the settings give it, and marked so it shows
 	made := api.wait(t, "createForumTopic", 1)
 	if made[0].params["name"] != "News" || made[0].params["icon_color"] != float64(9367192) || made[0].params["chat_id"] != float64(7) {
@@ -162,26 +162,33 @@ func TestKeptTopics(t *testing.T) {
 	if err := conn.(gateway.Renamer).Rename(ctx, gateway.Chat{ID: "7", Thread: "31"}, "", "A session's title"); err != nil || len(api.of("editForumTopic")) != 0 {
 		t.Fatalf("renamed %+v, %v", api.of("editForumTopic"), err)
 	}
-	// What was made is kept, so a bot that connects again makes nothing twice
-	conn.Close()
-	again, err := connect(ctx, link, nil)
-	if err != nil {
-		t.Fatal(err)
+	// What was made is kept by the name it was made under, so keeping the settings' topics again makes nothing twice. Between connections
+	// the profile's session store keeps it, which a connection without a host has none of (internal/gateway TestConnectionRecords)
+	own := conn.(*bot)
+	own.keepTopics(ctx)
+	if got, err := topical.Topic(ctx, gateway.Chat{ID: "7"}, "News"); err != nil || got.Thread != "31" {
+		t.Fatalf("after keeping the topics again News is %+v, %v", got, err)
 	}
-	defer again.Close()
-	if got, err := again.(gateway.Topical).Topic(ctx, gateway.Chat{ID: "7"}, "News"); err != nil || got.Thread != "31" {
-		t.Fatalf("after connecting again News is %+v, %v", got, err)
-	}
-	time.Sleep(200 * time.Millisecond)
-	if len(api.of("createForumTopic")) != 2 {
+	if len(api.of("createForumTopic")) != 2 || len(api.of("sendMessage")) != 1 {
 		t.Fatalf("made again: %+v", api.of("createForumTopic"))
+	}
+	if own.topics.madeAs("7", "News") != 31 || own.topics.madeAs("7", "Reports") != 32 || own.topics.madeAs("7", "Old") != 0 {
+		t.Fatalf("the book has News at %d and Reports at %d", own.topics.madeAs("7", "News"), own.topics.madeAs("7", "Reports"))
+	}
+	// A topic that is gone is let go of, so its name makes a topic again
+	own.topics.forget("7", "32")
+	api.mu.Lock()
+	api.results["createForumTopic"] = `{"message_thread_id":33,"name":"Reports"}`
+	api.mu.Unlock()
+	if got, err := topical.Topic(ctx, gateway.Chat{ID: "7"}, "Reports"); err != nil || got.Thread != "33" || len(api.of("createForumTopic")) != 3 {
+		t.Fatalf("after its topic went Reports is %+v, %v", got, err)
 	}
 	// A chat without topics says what to turn on
 	api.mu.Lock()
 	delete(api.results, "createForumTopic")
 	api.refuse = map[string][]string{"createForumTopic": {`{"ok":false,"error_code":400,"description":"Bad Request: the chat is not a forum"}`}}
 	api.mu.Unlock()
-	if _, err := again.(gateway.Topical).Topic(ctx, gateway.Chat{ID: "8"}, "Elsewhere"); err == nil || !strings.Contains(err.Error(), "Threaded Mode") {
+	if _, err := topical.Topic(ctx, gateway.Chat{ID: "8"}, "Elsewhere"); err == nil || !strings.Contains(err.Error(), "Threaded Mode") {
 		t.Fatalf("a chat without topics: %v", err)
 	}
 }

@@ -181,6 +181,9 @@ func TestEnvelopesAndTheFencedRun(t *testing.T) {
 		Ending(map[string]any{}) != "no reason given" {
 		t.Fatal("why the server ended it")
 	}
+	if got := Ending(map[string]any{"error": map[string]any{"message": "\U000E0049 \n\t"}}); got != "no reason given" {
+		t.Errorf("a reason of hidden characters and blanks reads %q", got)
+	}
 	if DeliveryID(map[string]any{"eventId": "e1"}) != "mcp-event:e1" || DeliveryID(map[string]any{}) != "" || CursorOf(map[string]any{"cursor": "c1"}) != "c1" {
 		t.Fatal("delivery id or cursor")
 	}
@@ -225,4 +228,20 @@ func decode(t *testing.T, text string) map[string]any {
 		t.Fatal(err)
 	}
 	return out
+}
+
+// Why a server ended a subscription is masked whole before it is cut, so a private key across the cut is masked rather than left with
+// its start shown, it loses the TAG characters the server hid in it, and a code that is text is masked too
+func TestEndingKeepsServerTextSafe(t *testing.T) {
+	body := strings.Repeat("A", 120)
+	message := strings.Repeat("feed gone ", 15) + "\U000E0049\U000E0067" + "-----BEGIN PRIVATE KEY-----\n" + body + "\n-----END PRIVATE KEY-----"
+	got := Ending(map[string]any{"error": map[string]any{"message": message, "code": "ghp_abcdefghijklmnopqrst"}})
+	if !strings.HasPrefix(got, strings.Repeat("feed gone ", 15)) || !strings.Contains(got, " (code ") {
+		t.Errorf("the reason reads %q", got)
+	}
+	if strings.Contains(got, "AAAAAAAAAA") || strings.Contains(got, "abcdefghijklmnopqrst") || strings.ContainsFunc(got, func(r rune) bool {
+		return r >= 0xE0000 && r <= 0xE007F
+	}) {
+		t.Errorf("the reason shows the key, the token of the code or a TAG character: %q", got)
+	}
 }

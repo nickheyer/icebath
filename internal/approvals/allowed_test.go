@@ -127,8 +127,9 @@ func TestAllowlistIsListedAsWritten(t *testing.T) {
 	if !a.approved(cfg, "", "make release-never-shown") || a.approved(cfg, "", "make ${BUILD_TARGET}") {
 		t.Fatal("an entry that refers to a variable is not matched as it reads")
 	}
-	if !allowlisted(cfg, "deploy staging") || allowlisted(cfg, "deploy") {
-		t.Fatal("a pattern that refers to a variable is not matched as it reads")
+	// A pattern that refers to a variable lets through what it reads as, and the entry that does is said as it is written
+	if got := allowlistEntry(cfg, "deploy staging"); got != "${APPROVAL_PATTERN}" || allowlistEntry(cfg, "deploy") != "" {
+		t.Fatalf("a pattern that refers to a variable is not matched as it reads: deploy staging is let through by %q", got)
 	}
 }
 
@@ -297,7 +298,7 @@ func TestDenyRuleIsSaidAsWritten(t *testing.T) {
 	if said := out.String(); !strings.Contains(said, "${PROTECTED_REMOTE}") || strings.Contains(said, "production-never-shown *") {
 		t.Fatalf("the log says\n%s", said)
 	}
-	if got := reading(cfg).userDeny(cfg, "git push origin main"); got != "" {
+	if got := userDeny(a.reader(cfg), cfg, "git push origin main"); got != "" {
 		t.Fatalf("a command no rule matches is blocked by %q", got)
 	}
 }
@@ -305,10 +306,10 @@ func TestDenyRuleIsSaidAsWritten(t *testing.T) {
 func TestListWrittenAsOneTextIsOneItem(t *testing.T) {
 	a, cfg, _ := approving(t, "approvals:\n  deny: rm -rf *\n")
 	// A blocked command written as text rather than as a list is that one command, never each of its words, one of which is *
-	if got := reading(cfg).userDeny(cfg, "ls"); got != "" {
+	if got := userDeny(a.reader(cfg), cfg, "ls"); got != "" {
 		t.Fatalf("ls is blocked by %q", got)
 	}
-	if got := reading(cfg).userDeny(cfg, "rm -rf build"); got != "rm -rf *" {
+	if got := userDeny(a.reader(cfg), cfg, "rm -rf build"); got != "rm -rf *" {
 		t.Fatalf("rm -rf build is blocked by %q", got)
 	}
 	if got := a.Count(cfg); got != 0 {
@@ -323,15 +324,18 @@ func TestOneReferenceHoldsManyRules(t *testing.T) {
 	before := file(t, path)
 	// Every line the variable holds is a rule of its own, said as the reference that holds it
 	for _, command := range []string{"rm -rf build", "git push --force origin main"} {
-		if got := reading(cfg).userDeny(cfg, command); got != "${APPROVALS_TEST_DENIES}" {
+		if got := userDeny(a.reader(cfg), cfg, command); got != "${APPROVALS_TEST_DENIES}" {
 			t.Fatalf("%s is blocked by %q", command, got)
 		}
 	}
-	if got := reading(cfg).userDeny(cfg, "git push origin main"); got != "" {
+	if got := userDeny(a.reader(cfg), cfg, "git push origin main"); got != "" {
 		t.Fatalf("a command no line matches is blocked by %q", got)
 	}
-	if !allowlisted(cfg, "make test") || !allowlisted(cfg, "npm run build") || allowlisted(cfg, "make release") {
-		t.Fatal("the lines of an allowed reference are not each allowed")
+	for command, want := range map[string]string{"make test": "${APPROVALS_TEST_ALLOWED}", "npm run build": "${APPROVALS_TEST_ALLOWED}",
+		"make release": ""} {
+		if got := allowlistEntry(cfg, command); got != want {
+			t.Fatalf("the lines of an allowed reference are not each allowed: %s is let through by %q", command, got)
+		}
 	}
 	// Listed once, by the broadest of what it lets through
 	listed := a.Listed(cfg, nil)
@@ -354,7 +358,7 @@ func TestOneReferenceHoldsManyRules(t *testing.T) {
 	if took, err := a.Unforbid(cfg, []string{"${APPROVALS_TEST_DENIES}"}); !took || err != nil {
 		t.Fatalf("unblocking the reference took %v: %v", took, err)
 	}
-	if got := reading(cfg).userDeny(cfg, "rm -rf build"); got != "" {
+	if got := userDeny(a.reader(cfg), cfg, "rm -rf build"); got != "" {
 		t.Fatalf("an unblocked reference still blocks by %q", got)
 	}
 }

@@ -35,7 +35,8 @@ func Register(cfg *config.Config, services func(values *config.Config) []config.
 			{Key: PendingExpiry, Title: "Approval expiry", About: "Time to approve a memory change before it expires.",
 				Default: 30 * 24 * time.Hour, Unit: 24 * time.Hour, Empty: true, Advanced: true},
 			{Key: NudgeInterval, Title: "Interval", About: "Turns between memory reviews.",
-				Default: 0, Counts: "turns", Empty: true, Least: config.Num(1), Advanced: true, Apply: config.NewSessions},
+				Help:    "Leave empty to stop reviews, as when an outside memory service saves what matters by itself.",
+				Default: 10, Counts: "turns", Empty: true, Least: config.Num(1), Advanced: true, Apply: config.NewSessions},
 			{Key: Notices, Title: "Notices", About: "Detail level for memory update notifications.", Default: NoticesOn, Advanced: true,
 				Options: config.Options(
 					config.Option{Value: NoticesOn, Title: "On", About: "A short note about each change"},

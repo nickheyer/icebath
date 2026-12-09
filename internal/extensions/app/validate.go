@@ -16,12 +16,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Asks which folder or pack to validate, then shows what an install would make of it
+// askValidate asks which folder or pack to validate, then shows what an install would do with that folder or pack
 func (s *extensions) askValidate() tea.Cmd {
 	f := s.kit.Flow(s.hub, "Validate an extension or a pack")
 	fields := []cards.Field{{ID: "path", Label: "Folder or pack", Required: true, Path: cards.PathFile,
@@ -31,7 +32,7 @@ func (s *extensions) askValidate() tea.Cmd {
 	})
 }
 
-// Validates the folder or the pack and shows its report, which validating again reads again
+// validate checks the folder or pack and shows its report. The report can run the check again, which reads the files from disk again
 func (s *extensions) validate(f *tui.Flow, path string) tea.Cmd {
 	s.hub.Busy("Validating " + path + "...")
 	return tui.Call(s.hub, func() (*extensionsv1.ValidateResponse, error) {
@@ -42,8 +43,8 @@ func (s *extensions) validate(f *tui.Flow, path string) tea.Cmd {
 	})
 }
 
-// The report of a validation: what an install would do of it, each finding at its file and line, the refusals first, what it may do and
-// what its code registered
+// validated shows the validation report: the install verdict, each finding at its file and line with refusals first, what the extension
+// may do and what its code registered
 func (s *extensions) validated(f *tui.Flow, r *extensionsv1.ValidateResponse) tea.Cmd {
 	t := s.kit.Env.Theme
 	var rows []entry
@@ -120,15 +121,15 @@ func (s *extensions) validated(f *tui.Flow, r *extensionsv1.ValidateResponse) te
 	return tea.Batch(expanded, f.Show(view))
 }
 
-// A finding of the doctor of extensions, with the check it is of
+// checkup is one extension doctor result, a finding or a repair, with the check that produced it
 type checkup struct {
 	check   *doctorv1.Check
 	finding *doctorv1.Finding
 	repair  *doctorv1.Repair
 }
 
-// The doctor of the extensions: every check of the doctor named extensions.*, run as the page opens, each finding with what to do, those a
-// repair mends repaired in place and those the user accepts dismissed
+// doctorPage opens the extension doctor page. It runs every doctor check named extensions.*, except live checks, when the page opens and
+// shows each finding with its fix. The user can repair a repairable finding in place and dismiss an accepted finding.
 func (s *extensions) doctorPage() tea.Cmd {
 	var rows []checkup
 	var view *cards.List
@@ -147,7 +148,7 @@ func (s *extensions) doctorPage() tea.Cmd {
 					return func() tea.Cmd {
 						running, failed = false, err
 						view.Refresh()
-						return s.hub.Fail(tui.Reason(err))
+						return s.hub.Fail(lang.Reason(err))
 					}
 				}
 				for _, check := range plan.GetChecks() {
@@ -184,7 +185,7 @@ func (s *extensions) doctorPage() tea.Cmd {
 				if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, context.Canceled) {
 					failed = err
 					view.Refresh()
-					return s.hub.Fail(tui.Reason(err))
+					return s.hub.Fail(lang.Reason(err))
 				}
 				view.Refresh()
 				return nil

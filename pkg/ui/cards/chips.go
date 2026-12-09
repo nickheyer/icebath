@@ -12,10 +12,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Kind of the chip of a file attached to the prompt beside its text, kept by its path and type, which no label stands for
+// AttachedChip is the chip kind for a file attached beside the prompt text. The chip keeps the file path and media type, and no label in the
+// text refers to it
 const AttachedChip = "attached"
 
-// Chips of a prompt as the history and its draft keep it: the pastes whose labels the text shows, then the files attached to it
+// chipsOf returns the chips that the history and the drafts keep for a prompt: the paste chips with a label in text, then a chip for each
+// attached file
 func (c *Composer) chipsOf(text string, files []attachment) []Chip {
 	chips := c.pastesIn(text)
 	for _, file := range files {
@@ -24,7 +26,7 @@ func (c *Composer) chipsOf(text string, files []attachment) []Chip {
 	return chips
 }
 
-// Paths of the files the chips keep attached, in order
+// attachedPaths returns the paths for the attached file chips, in order
 func attachedPaths(chips []Chip) []string {
 	var paths []string
 	for _, chip := range chips {
@@ -35,9 +37,9 @@ func attachedPaths(chips []Chip) []string {
 	return paths
 }
 
-// Takes back the chips of an entry put back into the prompt from the history or a kept draft: its pastes into the prompt's own, and the
-// files it kept attached in place of the prompt's, by path and type at once so a message sent right away takes them, their bytes read
-// again off the UI loop by the command
+// recalled restores the chips for an entry that the user brings back into the prompt from the history or a kept draft. The entry paste
+// chips join the prompt paste chips, and the entry files replace the prompt attachments right away by path and type, so a message sent at
+// once still takes them. The returned command reads the file bytes again off the UI loop
 func (c *Composer) recalled(e Entry) tea.Cmd {
 	c.retake(e.Chips)
 	c.attachments = nil
@@ -49,8 +51,8 @@ func (c *Composer) recalled(e Entry) tea.Cmd {
 	return c.reread()
 }
 
-// Reads off the UI loop the bytes of the attached files that have none yet, each taken in once read while the prompt still holds it; a
-// file that can't be read any more is let go of and said
+// reread reads the bytes for the attached files that have no data, off the UI loop. Each file takes its bytes after the read if the prompt
+// still has that file. A file that can no longer be read is dropped from the attachments, and a warning shows the file name
 func (c *Composer) reread() tea.Cmd {
 	var paths []string
 	for _, file := range c.attachments {
@@ -97,8 +99,8 @@ func (c *Composer) reread() tea.Cmd {
 	}
 }
 
-// The files a message takes with their bytes, those not read yet read now, off the UI loop as a message is sent. Each that can't be read
-// is left out and said in a note
+// loaded returns the files for a message with their bytes, and reads any unread file now, off the UI loop while the message is sent. A
+// file that can't be read is left out, and a note explains why
 func loaded(files []Attachment) ([]Attachment, []string) {
 	var out []Attachment
 	var notes []string

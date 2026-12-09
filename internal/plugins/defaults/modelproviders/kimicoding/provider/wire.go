@@ -6,6 +6,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // Host of Moonshot's coding endpoint, which takes requests from coding agents
@@ -26,7 +27,7 @@ func shape(call *provider.Call) (map[string]any, map[string]any) {
 
 // User agent the coding endpoint takes
 func headers(call *provider.Call) map[string]string {
-	if provider.BaseHostMatches(call.Route.BaseURL, codingHost) {
+	if httpx.BaseHostMatches(call.Route.BaseURL, codingHost) {
 		return map[string]string{"User-Agent": "claude-code/0.1.0"}
 	}
 	return nil

@@ -1,8 +1,12 @@
 package api
 
 import (
+	"cmp"
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"math"
 	"net/http"
 	"regexp"
 	"slices"
@@ -13,7 +17,11 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
+	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
+	sessionsserver "github.com/nickheyer/icebath/v2/internal/sessions/server"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -29,10 +37,15 @@ func (a *API) sessionRoutes() []Route {
 		{Name: "session_update", Method: http.MethodPatch, Path: "/api/sessions/{session_id}", Handle: a.patchSession},
 		{Name: "session_delete", Method: http.MethodDelete, Path: "/api/sessions/{session_id}", Handle: a.deleteSession},
 		{Name: "session_messages", Method: http.MethodGet, Path: "/api/sessions/{session_id}/messages", Handle: a.sessionMessages},
+		{Name: "session_message", Method: http.MethodGet, Path: "/api/sessions/{session_id}/messages/{message}", Handle: a.sessionMessage},
+		{Name: "session_timeline", Method: http.MethodGet, Path: "/api/sessions/{session_id}/timeline", Handle: a.sessionTimeline},
+		{Name: "session_prompt_page", Method: http.MethodGet, Path: "/api/sessions/{session_id}/prompts/{message}/page", Handle: a.sessionPromptPage},
+		{Name: "session_transcript", Method: http.MethodGet, Path: "/api/sessions/{session_id}/transcript", Handle: a.sessionTranscript},
 		{Name: "session_fork", Method: http.MethodPost, Path: "/api/sessions/{session_id}/fork", Handle: a.forkSession},
 		{Name: "session_chat", Method: http.MethodPost, Path: "/api/sessions/{session_id}/chat", Handle: a.sessionChat},
 		{Name: "session_chat_stream", Method: http.MethodPost, Path: "/api/sessions/{session_id}/chat/stream", Handle: a.sessionChatStream},
 		{Name: "session_model_lock", Method: http.MethodPost, Path: "/api/sessions/{session_id}/model", Handle: a.sessionModel},
+		{Name: "usage_analytics", Method: http.MethodGet, Path: "/api/analytics/usage", Handle: a.usageAnalytics},
 	}
 }
 
@@ -44,7 +57,84 @@ func stamp(at *timestamppb.Timestamp) any {
 	return float64(at.AsTime().UnixMilli()) / 1000
 }
 
-// A session as programs are told it: the model is the one it is held to, otherwise the one that answered in it last
+// Every field a usage row can tell, under the name the usage dashboard gives it: a sum or average over no value is null, and so is a time
+// of last use the store does not know
+func usageFields(row sessions.UsageRow) map[string]any {
+	sum := func(n *int64) any {
+		if n == nil {
+			return nil
+		}
+		return *n
+	}
+	var last, mean any
+	if !row.LastUsed.IsZero() && row.LastUsed.Unix() > 0 {
+		last = float64(row.LastUsed.UnixMilli()) / 1000
+	}
+	if row.AverageTokens != nil {
+		mean = *row.AverageTokens
+	}
+	return map[string]any{"day": row.Day, "model": row.Model, "billing_provider": row.Provider, "task": row.Task, "input_tokens": sum(row.Input),
+		"output_tokens": sum(row.Output), "cache_read_tokens": sum(row.CacheRead), "cache_write_tokens": sum(row.CacheWrite),
+		"reasoning_tokens": sum(row.Reasoning), "estimated_cost": row.Estimated, "actual_cost": row.Actual, "sessions": row.Sessions,
+		"api_calls": sum(row.Calls), "tool_calls": sum(row.ToolCalls), "last_used_at": last, "avg_tokens_per_session": mean}
+}
+
+// Tells what the sessions of the profile used over the last days, 30 unless the request asks for 1 to 365, as the usage dashboard reads
+// it: by day, by model, in total, by model and provider from the session counters and from the model call records, and by helper task.
+// With model_rows_only the totals count only the sessions with a model
+func (a *API) usageAnalytics(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
+	store, err := a.runner.Store(cfg)
+	if err != nil {
+		return err
+	}
+	days := max(counted(r, "days", 30, 365), 1)
+	ctx, profile, after := r.Context(), cfg.Profile(), time.Now().Add(-time.Duration(days)*24*time.Hour)
+	totals, err := store.UsageSummary(ctx, profile, after, Flag(r.URL.Query().Get("model_rows_only"), false))
+	if err != nil {
+		return err
+	}
+	summed := usageFields(totals)
+	out := map[string]any{"object": "icebath.analytics.usage", "profile": profile, "period_days": days, "totals": map[string]any{
+		"total_input": summed["input_tokens"], "total_output": summed["output_tokens"], "total_cache_read": summed["cache_read_tokens"],
+		"total_reasoning": summed["reasoning_tokens"], "total_estimated_cost": summed["estimated_cost"],
+		"total_actual_cost": summed["actual_cost"], "total_sessions": summed["sessions"], "total_api_calls": summed["api_calls"]}}
+	// Each read under the name of its list, with the fields its rows tell
+	for _, read := range []struct {
+		name   string
+		rows   func(sessions.Store, context.Context, string, time.Time) ([]sessions.UsageRow, error)
+		fields []string
+	}{
+		{"daily", sessions.Store.DailyUsage, []string{"day", "input_tokens", "output_tokens", "cache_read_tokens", "reasoning_tokens",
+			"estimated_cost", "actual_cost", "sessions", "api_calls"}},
+		{"by_model", sessions.Store.ModelUsage, []string{"model", "input_tokens", "output_tokens", "estimated_cost", "sessions", "api_calls"}},
+		{"routes", sessions.Store.SessionRoutes, []string{"model", "billing_provider", "input_tokens", "output_tokens", "cache_read_tokens",
+			"reasoning_tokens", "estimated_cost", "actual_cost", "sessions", "api_calls", "tool_calls", "last_used_at", "avg_tokens_per_session"}},
+		{"route_tool_calls", sessions.Store.RouteToolCalls, []string{"model", "billing_provider", "tool_calls"}},
+		{"call_routes", sessions.Store.CallRoutes, []string{"model", "billing_provider", "input_tokens", "output_tokens", "cache_read_tokens",
+			"reasoning_tokens", "estimated_cost", "actual_cost", "sessions", "api_calls", "last_used_at", "avg_tokens_per_session"}},
+		{"by_task", sessions.Store.TaskRoutes, []string{"model", "task", "billing_provider", "input_tokens", "output_tokens", "cache_read_tokens",
+			"reasoning_tokens", "estimated_cost", "sessions", "api_calls", "last_used_at"}},
+	} {
+		rows, err := read.rows(store, ctx, profile, after)
+		if err != nil {
+			return err
+		}
+		told := make([]any, 0, len(rows))
+		for _, row := range rows {
+			all, kept := usageFields(row), map[string]any{}
+			for _, name := range read.fields {
+				kept[name] = all[name]
+			}
+			told = append(told, kept)
+		}
+		out[read.name] = told
+	}
+	Write(w, http.StatusOK, out)
+	return nil
+}
+
+// A session as programs are told it: the model is the one it is held to, otherwise the one that answered in it last. The runtime revision
+// and generation are what a program sends back as expected_revision and expected_generation with a change it makes
 func (a *API) sessionTold(session *sessionsv1.Session) map[string]any {
 	used := session.GetUsage()
 	provider, model, held := session.GetProvider(), session.GetModel(), Hold{}
@@ -68,9 +158,10 @@ func (a *API) sessionTold(session *sessionsv1.Session) map[string]any {
 		"cache_write_tokens": used.GetCacheWrite(), "reasoning_tokens": used.GetReasoning(), "estimated_cost_usd": used.GetEstimatedCost(),
 		"actual_cost_usd": used.GetActualCost(), "api_call_count": used.GetApiCalls(), "parent_session_id": parent,
 		"last_active": stamp(session.GetUpdated()), "preview": session.GetPreview(), "pinned": session.GetPinned(),
-		"archived": session.GetArchived(), "hidden": session.GetHidden(), "has_system_prompt": sessionPrompt(session) != "",
+		"archived": session.GetArchived(), "hidden": session.GetHidden(), "unread": session.GetUnread(), "turn_running": session.GetTurnRunning(), "has_system_prompt": sessionPrompt(session) != "",
 		"has_model_config": held != (Hold{}), "reasoning_effort": held.Effort, "service_tier": held.Speed,
-		"is_internal_child": session.GetSource() == sessions.SourceSubagent, "relation": session.GetRelation(), "status": session.GetStatus()}
+		"is_internal_child": session.GetSource() == sessions.SourceSubagent, "relation": session.GetRelation(), "status": session.GetStatus(),
+		"runtime_revision": session.GetRuntimeRevision(), "runtime_generation": session.GetRuntimeGeneration()}
 }
 
 // Answers with one session
@@ -85,6 +176,137 @@ func counted(r *http.Request, name string, otherwise, most int) int {
 		return otherwise
 	}
 	return min(n, most)
+}
+
+// The tool registry of the API, nil for an API served without tools
+func (a *API) registry() *tools.Registry {
+	if a.tools == nil {
+		return nil
+	}
+	return &a.tools.Registry
+}
+
+// show returns message with hidden tool call arguments redacted when a tool registry is attached.
+func (a *API) show(cfg *config.Config, message *sessionsv1.Message) *sessionsv1.Message {
+	if registry := a.registry(); registry != nil && message != nil {
+		return registry.Show(cfg, message)
+	}
+	return message
+}
+
+// The previews a request asks for with tool_preview_chars, nil when it names none. A length that is not a whole number is refused, and
+// the store refuses one that is not positive
+func previewed(r *http.Request, registry *tools.Registry, profile string) (*sessions.Previews, error) {
+	text := strings.TrimSpace(r.URL.Query().Get("tool_preview_chars"))
+	if text == "" {
+		return nil, nil
+	}
+	chars, err := strconv.Atoi(text)
+	if err != nil {
+		return nil, fault.Refuse(fault.ReasonInvalidParams, "tool_preview_chars", "The tool preview length must be a whole number.")
+	}
+	return sessionsserver.Previews(registry, profile, chars), nil
+}
+
+// A whole number the query or path names, false when it names none, and an invalid_params refusal of the name when it is no number
+func wholeNumber(text, name string) (int64, bool, error) {
+	if text = strings.TrimSpace(text); text == "" {
+		return 0, false, nil
+	}
+	n, err := strconv.ParseInt(text, 10, 64)
+	if err != nil {
+		return 0, false, fault.Refuse(fault.ReasonInvalidParams, name, "The "+strings.ReplaceAll(name, "_", " ")+" must be a whole number.")
+	}
+	return n, true, nil
+}
+
+// The session of a request is not there for the program when the store finds it in no transcript the profile may read, the same as one it
+// does not have at all
+func notThere(err error, ref string) error {
+	if errors.Is(err, sessions.ErrNotFound) {
+		return missing("session_not_found", "There is no session %s.", ref)
+	}
+	return err
+}
+
+// The session whose rows a read of what was said in the session reads, as the session service picks it: the current transcript of its
+// creation receipt, otherwise the session a resume of it loads
+func readTarget(r *http.Request, store sessions.Store, cfg *config.Config, session *sessionsv1.Session) (string, error) {
+	target, err := sessionsserver.ReadTarget(r.Context(), store, cfg.Profile(), session.GetId())
+	return target, notThere(err, session.GetId())
+}
+
+// The writer of the receipted changes a request makes to sessions: the API client of the key the request came with, the principal its
+// messages are admitted for too, so the same change sent again by the same client answers from its receipt
+func (a *API) writer(ctx context.Context) sessionsserver.Writer {
+	return sessionsserver.Writer{Principal: authority.PrincipalAPI.With(server.KeyID(ctx)), Sessions: a.sessions}
+}
+
+// The fences a program sends with a change of a session: the request id it sends the same change again under, and the runtime revision and
+// generation of the session it read, nil for those it sent none of. The session service takes the session's own counters for those, and
+// a new request id when the program sent none
+type fences struct {
+	request              string
+	revision, generation *int64
+}
+
+// check refuses a revision or a generation below 0
+func (f fences) check() error {
+	for _, counter := range []struct {
+		name  string
+		value *int64
+	}{{"expected_revision", f.revision}, {"expected_generation", f.generation}} {
+		if counter.value != nil && *counter.value < 0 {
+			return fault.Refuse(fault.ReasonInvalidParams, counter.name, "The "+strings.ReplaceAll(counter.name, "_", " ")+" must be 0 or more.")
+		}
+	}
+	return nil
+}
+
+// The fences of the query of a request
+func queryFences(r *http.Request) (fences, error) {
+	query := r.URL.Query()
+	out := fences{request: strings.TrimSpace(query.Get("request_id"))}
+	for _, counter := range []struct {
+		name string
+		into **int64
+	}{{"expected_revision", &out.revision}, {"expected_generation", &out.generation}} {
+		n, named, err := wholeNumber(query.Get(counter.name), counter.name)
+		if err != nil {
+			return fences{}, err
+		}
+		if named {
+			*counter.into = &n
+		}
+	}
+	return out, out.check()
+}
+
+// The fences of the fields of a request body. A request id that is not text and a counter that is not a whole number are refused
+func bodyFences(body map[string]json.RawMessage) (fences, error) {
+	var out fences
+	if raw, ok := body["request_id"]; ok && string(raw) != "null" {
+		if json.Unmarshal(raw, &out.request) != nil {
+			return fences{}, fault.Refuse(fault.ReasonInvalidParams, "request_id", "The request id must be text.")
+		}
+		out.request = strings.TrimSpace(out.request)
+	}
+	for _, counter := range []struct {
+		name string
+		into **int64
+	}{{"expected_revision", &out.revision}, {"expected_generation", &out.generation}} {
+		raw, ok := body[counter.name]
+		if !ok || string(raw) == "null" {
+			continue
+		}
+		var n int64
+		if json.Unmarshal(raw, &n) != nil {
+			return fences{}, fault.Refuse(fault.ReasonInvalidParams, counter.name,
+				"The "+strings.ReplaceAll(counter.name, "_", " ")+" must be a whole number.")
+		}
+		*counter.into = &n
+	}
+	return out, out.check()
 }
 
 // The session of the profile the path of a request names, with the store it is kept in
@@ -115,6 +337,8 @@ func (a *API) listSessions(w http.ResponseWriter, r *http.Request, cfg *config.C
 	if err != nil {
 		return err
 	}
+	// A session in whose conversation a turn of a live process runs now is told as running one, as the session service lists it
+	sessionsserver.MarkRunning(r.Context(), store, cfg.Profile(), listed...)
 	data := make([]any, 0, len(listed))
 	for _, session := range listed {
 		data = append(data, a.sessionTold(session))
@@ -237,8 +461,7 @@ func (a *API) createSession(w http.ResponseWriter, r *http.Request, cfg *config.
 	// A session made for a model is held to it from the first answer on, and is not made at all when it can't be
 	if held != (modelRoute{}) {
 		if err := a.holding(ctx, session.GetId(), held); err != nil {
-			store.Delete(ctx, session.GetId())
-			return err
+			return errors.Join(err, a.drop(ctx, store, session.GetId()))
 		}
 		if session, err = store.Get(ctx, session.GetId()); err != nil {
 			return err
@@ -269,15 +492,19 @@ func (a *API) holding(ctx context.Context, session string, held modelRoute) erro
 
 // Tells one session
 func (a *API) getSession(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
-	_, session, err := a.pathSession(r, cfg)
+	store, session, err := a.pathSession(r, cfg)
 	if err != nil {
 		return err
 	}
+	sessionsserver.MarkRunning(r.Context(), store, cfg.Profile(), session)
 	a.sessionAnswer(w, http.StatusOK, session)
 	return nil
 }
 
-// Changes what a program may change of a session: its title, whether it is pinned, archived or hidden, that it was read, and that it ended
+// Changes what a program may change of a session: its title, whether it is pinned, archived or hidden, whether it was read, and that it
+// ended. The title and the marks are one receipted change of the session under the request id, the revision and the generation the
+// request sends, so the same change sent again answers from its receipt, and a change of a session that moved past the revision it names
+// is refused with revision_conflict
 func (a *API) patchSession(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	store, session, err := a.pathSession(r, cfg)
 	if err != nil {
@@ -287,7 +514,8 @@ func (a *API) patchSession(w http.ResponseWriter, r *http.Request, cfg *config.C
 	if err := Decode(w, r, &body); err != nil {
 		return err
 	}
-	allowed := []string{"title", "pinned", "archived", "hidden", "unread", "end_reason", "system_prompt"}
+	allowed := []string{"title", "pinned", "archived", "hidden", "unread", "end_reason", "system_prompt", "request_id", "expected_revision",
+		"expected_generation"}
 	var unknown []string
 	for name := range body {
 		if !slices.Contains(allowed, name) {
@@ -298,47 +526,60 @@ func (a *API) patchSession(w http.ResponseWriter, r *http.Request, cfg *config.C
 		return &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "unsupported_session_fields",
 			Message: "A program can't change " + strs.And(unknown) + " of a session. It changes " + strs.And(allowed) + "."}
 	}
+	fenced, err := bodyFences(body)
+	if err != nil {
+		return err
+	}
 	ctx := r.Context()
-	mark := &sessionsv1.MarkRequest{Id: session.GetId(), Profile: cfg.Profile()}
-	marked := false
+	mark := &sessionsv1.MarkRequest{Id: session.GetId(), Profile: cfg.Profile(), RequestId: fenced.request, ExpectedRevision: fenced.revision,
+		ExpectedGeneration: fenced.generation}
 	// A switch of the session is true or false, which is told for each that is neither
 	notSwitch := func(name string) *failure {
 		return &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "invalid_session_field", Param: name,
 			Message: "The " + name + " of the request is neither true nor false. Send one of them."}
 	}
-	for name, into := range map[string]**bool{"pinned": &mark.Pinned, "archived": &mark.Archived, "hidden": &mark.Hidden} {
-		raw, ok := body[name]
+	for _, flag := range []struct {
+		name string
+		into **bool
+	}{{"pinned", &mark.Pinned}, {"archived", &mark.Archived}, {"hidden", &mark.Hidden}} {
+		raw, ok := body[flag.name]
 		if !ok {
 			continue
 		}
 		var value bool
 		if json.Unmarshal(raw, &value) != nil {
-			return notSwitch(name)
+			return notSwitch(flag.name)
 		}
-		*into, marked = &value, true
+		*flag.into = &value
 	}
 	if raw, ok := body["unread"]; ok {
 		var unread bool
 		if json.Unmarshal(raw, &unread) != nil {
 			return notSwitch("unread")
 		}
-		mark.Read, marked = !unread, marked || !unread
+		mark.Read, mark.Unread = !unread, unread
 	}
+	var title *string
 	if raw, ok := body["title"]; ok {
-		var title string
-		if json.Unmarshal(raw, &title) != nil || strings.TrimSpace(title) == "" {
+		var text string
+		if json.Unmarshal(raw, &text) != nil || strings.TrimSpace(text) == "" {
 			return &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "invalid_title", Param: "title",
 				Message: "The title of the request says nothing. Send the title as text."}
 		}
-		if _, err := store.SetTitle(ctx, session.GetId(), strings.TrimSpace(title), sessions.TitleUser); err != nil {
-			return &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "invalid_title", Param: "title",
-				Message: strs.Full(err.Error())}
+		clean, err := sessions.SanitizeTitle(strings.TrimSpace(text))
+		if err != nil {
+			return &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "invalid_title", Param: "title", Message: strs.Full(err.Error())}
 		}
+		title = &clean
 	}
-	if marked {
-		if _, err := store.Mark(ctx, mark); err != nil {
-			return err
+	if _, err := a.writer(ctx).Mark(ctx, store, session, mark, title); err != nil {
+		// A title another session holds, or the title of a bot's Bot Session, is a title the program can't give
+		_, taken := errors.AsType[*sessions.TitleConflict](err)
+		_, locked := errors.AsType[*sessions.BotChatLocked](err)
+		if taken || locked {
+			return &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "invalid_title", Param: "title", Message: strs.Full(plain(err))}
 		}
+		return err
 	}
 	if raw, ok := body["system_prompt"]; ok {
 		// Nothing, or text that says nothing, has the agent told nothing more in the session
@@ -367,21 +608,69 @@ func (a *API) patchSession(w http.ResponseWriter, r *http.Request, cfg *config.C
 	if err != nil {
 		return err
 	}
+	sessionsserver.MarkRunning(ctx, store, cfg.Profile(), changed)
 	a.sessionAnswer(w, http.StatusOK, changed)
 	return nil
 }
 
-// Deletes a session, with the sessions it continued and those its agent delegated to
+// Deletes a session, with the sessions it continued and those its agent delegated to, as one receipted change under the request id, the
+// revision and the generation the query sends. With keep_pinned, a pinned session among them refuses the delete with session_pinned and
+// nothing is removed. The same delete sent again under its request id answers from its receipt, also once the session is gone, and a
+// delete of a session the store does not have at all is done already: it answers already_absent, so a program that took the session off
+// its list never puts it back (upstream delete_session_endpoint). A session of another profile is not found
 func (a *API) deleteSession(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
+	fenced, err := queryFences(r)
+	if err != nil {
+		return err
+	}
+	ctx, ref := r.Context(), r.PathValue("session_id")
 	store, session, err := a.pathSession(r, cfg)
 	if err != nil {
-		return err
+		if told, ok := errors.AsType[*failure](err); !ok || told.Code != "session_not_found" || store == nil {
+			return err
+		}
+		if fenced.request == "" {
+			return absent(w, ctx, store, ref, err)
+		}
+		// The receipt of a delete is kept under the id the program named, so a delete sent again after it removed the session still finds it
+		session = &sessionsv1.Session{Id: ref, Profile: cfg.Profile()}
+		if fenced.revision == nil {
+			result, ok, receiptErr := store.Runtime().MutationReceipt(ctx, a.writer(ctx).Principal, ref, fenced.request)
+			if receiptErr != nil {
+				return receiptErr
+			}
+			if ok {
+				if op, _ := result["operation"].(string); op == authority.OperationDelete {
+					if rev, hasRev := result["revision"].(float64); hasRev && rev >= 1 {
+						fenced.revision = new(int64(rev) - 1)
+					}
+				}
+			}
+		}
 	}
-	gone, err := store.Delete(r.Context(), session.GetId())
-	if err != nil {
-		return err
+	gone, deleteErr := a.writer(ctx).Delete(ctx, store, session, &sessionsv1.DeleteRequest{Id: session.GetId(), Profile: cfg.Profile(),
+		RequestId: fenced.request, ExpectedRevision: fenced.revision, ExpectedGeneration: fenced.generation,
+		KeepPinned: Flag(r.URL.Query().Get("keep_pinned"), false)})
+	if deleteErr != nil {
+		// A session gone with no receipt of this delete is answered as one that was never asked about
+		if refusal, refused := fault.Refused(deleteErr); err != nil && (errors.Is(deleteErr, sessions.ErrNotFound) ||
+			refused && refusal.Reason == fault.ReasonNotFound) {
+			return absent(w, ctx, store, ref, err)
+		}
+		return deleteErr
 	}
-	Write(w, http.StatusOK, map[string]any{"object": "icebath.session.deleted", "id": session.GetId(), "deleted": true, "sessions": gone})
+	Write(w, http.StatusOK, map[string]any{"object": "icebath.session.deleted", "id": session.GetId(), "deleted": true, "sessions": gone.GetIds()})
+	return nil
+}
+
+// absent answers a delete of a session the store does not have at all as done already, and passes on missed, the not found of the
+// profile, for a session the store has on another profile or can't read
+func absent(w http.ResponseWriter, ctx context.Context, store sessions.Store, ref string, missed error) error {
+	if _, err := store.Get(ctx, ref); !errors.Is(err, sessions.ErrNotFound) {
+		return missed
+	}
+	Write(w, http.StatusOK, map[string]any{"object": "icebath.session.deleted", "id": ref, "deleted": false, "already_absent": true,
+		"sessions": []string{}})
 	return nil
 }
 
@@ -401,71 +690,304 @@ func messageTold(session string, message *sessionsv1.Message) map[string]any {
 		told := make([]any, 0, len(calls))
 		for _, call := range calls {
 			told = append(told, map[string]any{"id": call.GetId(), "type": "function",
-				"function": map[string]any{"name": call.GetName(), "arguments": call.GetArguments()}})
+				"function": map[string]any{"name": call.GetName(), "arguments": cmp.Or(call.GetShown(), call.GetArguments())}})
 		}
 		out["tool_calls"] = told
 	}
 	if message.GetCompacted() {
 		out["compacted"] = true
 	}
+	// A message the store read cut short says so, with the size of its whole content in bytes and in characters
+	if message.GetTruncated() {
+		out["content_truncated"], out["content_bytes"], out["content_chars"] = true, message.GetContentBytes(), message.GetContentChars()
+	}
+	// A compaction handoff row of a stored read names how many messages it summarized
+	if message.GetDisplay() == "compaction" {
+		out["compacted_messages"] = message.GetCompactedMessages()
+	}
+	// Each image the message shows is told by its type, with a data URL of its bytes when the read kept them
+	if media := message.GetMedia(); len(media) > 0 {
+		told := make([]any, 0, len(media))
+		for _, item := range media {
+			image := map[string]any{"mime_type": item.GetMimeType()}
+			if len(item.GetData()) > 0 {
+				image["url"] = "data:" + item.GetMimeType() + ";base64," + base64.StdEncoding.EncodeToString(item.GetData())
+			}
+			told = append(told, image)
+		}
+		out["media"] = told
+	}
 	return out
 }
 
-// Tells what was said in a session, a page at a time
+// Tells what was said in a session, a page at a time, read from the session a resume of it loads: the shown messages with
+// include_compacted, else the active ones, across the compression lineage unless include_lineage is false. order desc or latest, latest,
+// and a before cursor page back from the newest end, and so does a request that names no order, no limit and no cursor, as a reader
+// opening the conversation shows it; desc lists the page newest first, every other page is oldest first. A page from the newest end that
+// left older messages gives next_cursor for the page before it. tool_preview_chars cuts long tool results to previews
 func (a *API) sessionMessages(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	store, session, err := a.pathSession(r, cfg)
 	if err != nil {
 		return err
 	}
-	view := sessions.Model
-	if Flag(r.URL.Query().Get("include_compacted"), false) {
-		view = sessions.Display
-	}
-	messages, err := store.Messages(r.Context(), session.GetId(), view)
+	target, err := readTarget(r, store, cfg, session)
 	if err != nil {
 		return err
 	}
-	messages = slices.DeleteFunc(messages, func(message *sessionsv1.Message) bool {
+	query := r.URL.Query()
+	view := sessions.Model
+	if Flag(query.Get("include_compacted"), false) {
+		view = sessions.Display
+	}
+	order := strings.ToLower(strings.TrimSpace(query.Get("order")))
+	switch order {
+	case "", "asc", "desc", "oldest", "latest":
+	default:
+		return fault.Refuse(fault.ReasonInvalidParams, "order", "The order must be asc, desc, oldest or latest.")
+	}
+	token := strings.TrimSpace(query.Get("before"))
+	opening := order == "" && strings.TrimSpace(query.Get("limit")) == "" && token == ""
+	limit, offset := counted(r, "limit", 100, 1000), counted(r, "offset", 0, 1_000_000)
+	read := sessions.Read{View: view, Limit: &limit, Offset: offset, Latest: order == "desc" || order == "latest" || Flag(query.Get("latest"), opening),
+		Lineage: Flag(query.Get("include_lineage"), true)}
+	if token != "" {
+		before, err := sessions.DecodeCursor(token)
+		if err != nil {
+			return err
+		}
+		read.Before, read.Latest = &before, true
+	}
+	if read.Previews, err = previewed(r, a.registry(), cfg.Profile()); err != nil {
+		return err
+	}
+	page, err := store.Page(r.Context(), target, read)
+	if err != nil {
+		return err
+	}
+	messages := slices.DeleteFunc(page.Messages, func(message *sessionsv1.Message) bool {
 		return message.GetRemoved() || message.GetModelOnly() || message.GetDisplay() == "hidden" || message.GetRole() == sessionsv1.Role_ROLE_SYSTEM
 	})
-	order := "asc"
-	if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("order")), "desc") {
-		order = "desc"
+	if order == "desc" {
 		slices.Reverse(messages)
 	}
-	total := len(messages)
-	limit, offset := counted(r, "limit", 100, 1000), counted(r, "offset", 0, 1_000_000)
-	page := messages[min(offset, total):min(offset+limit, total)]
-	data := make([]any, 0, len(page))
-	for _, message := range page {
-		data = append(data, messageTold(session.GetId(), message))
+	data := make([]any, 0, len(messages))
+	for _, message := range messages {
+		data = append(data, messageTold(session.GetId(), a.show(cfg, message)))
 	}
-	Write(w, http.StatusOK, map[string]any{"object": "list", "session_id": session.GetId(), "data": data,
-		"pagination": map[string]any{"limit": limit, "offset": offset, "order": order, "total": total, "has_more": offset+limit < total}})
+	var next any
+	if page.Next != nil {
+		next = page.Next.Encode()
+	}
+	told := cmp.Or(order, map[bool]string{true: "latest", false: "oldest"}[read.Latest])
+	Write(w, http.StatusOK, map[string]any{"object": "list", "session_id": session.GetId(), "profile": cfg.Profile(), "data": data,
+		"pagination": map[string]any{"limit": limit, "offset": offset, "order": told, "latest": read.Latest, "returned": len(data),
+			"has_more": page.More, "next_cursor": next}})
 	return nil
 }
 
-// Branches a session: the branch holds what was said so far and goes its own way from there
+// One shown message of a session with its whole content, found across its resume lineage, such as a tool result a page cut to its
+// preview. A message the transcript does not show is not found
+func (a *API) sessionMessage(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
+	store, session, err := a.pathSession(r, cfg)
+	if err != nil {
+		return err
+	}
+	target, err := readTarget(r, store, cfg, session)
+	if err != nil {
+		return err
+	}
+	id, _, err := wholeNumber(r.PathValue("message"), "message")
+	if err != nil {
+		return err
+	}
+	message, err := store.Expand(r.Context(), target, id, true)
+	if err != nil {
+		return err
+	}
+	if message == nil {
+		return fault.Refuse(fault.ReasonNotFound, "message", "The transcript of the session shows no message with that id.")
+	}
+	Write(w, http.StatusOK, map[string]any{"object": "icebath.session.message", "session_id": session.GetId(), "profile": cfg.Profile(),
+		"message": messageTold(session.GetId(), a.show(cfg, message))})
+	return nil
+}
+
+// Lists the prompts a person sent in a session and the sessions it continues, oldest first, read from the session a resume of it loads:
+// limit, 500 unless given, after after_row_id, the next_cursor of the page before
+func (a *API) sessionTimeline(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
+	store, session, err := a.pathSession(r, cfg)
+	if err != nil {
+		return err
+	}
+	target, err := readTarget(r, store, cfg, session)
+	if err != nil {
+		return err
+	}
+	limit, named, err := wholeNumber(r.URL.Query().Get("limit"), "limit")
+	if err != nil {
+		return err
+	}
+	if !named {
+		limit = sessions.TimelineLimit
+	}
+	after, _, err := wholeNumber(r.URL.Query().Get("after_row_id"), "after_row_id")
+	if err != nil {
+		return err
+	}
+	timeline, err := store.Timeline(r.Context(), target, int(max(min(limit, math.MaxInt32), math.MinInt32)), after)
+	if err != nil {
+		return err
+	}
+	entries := make([]any, 0, len(timeline.Entries))
+	for _, entry := range timeline.Entries {
+		entries = append(entries, map[string]any{"row_id": entry.Message, "session_id": entry.Session,
+			"role": strings.ToLower(strings.TrimPrefix(entry.Role.String(), "ROLE_")), "preview": entry.Preview,
+			"timestamp": stamp(timestamppb.New(entry.Time)), "display_kind": entry.Display, "summary": entry.Summary, "slot": entry.Slot})
+	}
+	var next any
+	if timeline.Next != 0 {
+		next = timeline.Next
+	}
+	Write(w, http.StatusOK, map[string]any{"object": "icebath.session.timeline", "session_id": session.GetId(), "profile": cfg.Profile(),
+		"entries": entries, "pagination": map[string]any{"limit": timeline.Limit, "after_row_id": timeline.After, "returned": timeline.Returned,
+			"total": timeline.Total, "has_more": timeline.More, "next_cursor": next}})
+	return nil
+}
+
+// The page of shown messages that starts at one prompt of a session, a row_id of its timeline: limit, 120 unless given, with long tool
+// results cut to tool_preview_chars. next_cursor is the before cursor of the /messages page of the display view right before the prompt.
+// A message that is not a shown prompt of the conversation is not found
+func (a *API) sessionPromptPage(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
+	store, session, err := a.pathSession(r, cfg)
+	if err != nil {
+		return err
+	}
+	target, err := readTarget(r, store, cfg, session)
+	if err != nil {
+		return err
+	}
+	message, _, err := wholeNumber(r.PathValue("message"), "message")
+	if err != nil {
+		return err
+	}
+	limit, named, err := wholeNumber(r.URL.Query().Get("limit"), "limit")
+	if err != nil {
+		return err
+	}
+	if !named {
+		limit = sessions.JumpLimit
+	}
+	previews, err := previewed(r, a.registry(), cfg.Profile())
+	if err != nil {
+		return err
+	}
+	page, err := store.Jump(r.Context(), target, message, int(max(min(limit, math.MaxInt32), math.MinInt32)), previews)
+	if err != nil {
+		return err
+	}
+	if page == nil {
+		return fault.Refuse(fault.ReasonNotFound, "message", "No prompt the conversation shows has that id.")
+	}
+	data := make([]any, 0, len(page.Messages))
+	for _, m := range page.Messages {
+		data = append(data, messageTold(session.GetId(), a.show(cfg, m)))
+	}
+	var next any
+	if page.Next != nil {
+		next = page.Next.Encode()
+	}
+	Write(w, http.StatusOK, map[string]any{"object": "list", "session_id": session.GetId(), "profile": cfg.Profile(), "data": data,
+		"pagination": map[string]any{"row_id": page.Message, "limit": page.Limit, "returned": page.Returned, "order": "oldest",
+			"offset": page.Offset, "total": page.Total, "has_older": page.Older, "has_newer": page.Newer, "next_cursor": next}})
+	return nil
+}
+
+// Reads one page of what was said in a session as it is stored, without the agent: the shown messages of the conversation, each compaction
+// handoff as a row of its own, row_kind compaction, right before the message that holds it, and before them the calls of tool results on
+// the page whose calls are on an earlier page. order oldest, the default, polls forward from cursor and always gives next_cursor, so a
+// reader that caught up polls on with it and reads what was appended since; reset tells that the read started over from the first page,
+// because the transcript changed other than by appends or the cursor no longer fits. order latest pages back from the newest message and
+// gives no next_cursor past the oldest page. A page holds limit rows, 100 unless given and 1 to 500, and at most two MiB. Images keep
+// their type and drop their bytes, which /messages/{message} reads whole, unless inline_images asks for them on the page. A compaction row
+// names the count of messages it summarized as compacted_messages
+func (a *API) sessionTranscript(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
+	store, session, err := a.pathSession(r, cfg)
+	if err != nil {
+		return err
+	}
+	query := r.URL.Query()
+	order := strings.ToLower(strings.TrimSpace(query.Get("order")))
+	switch order {
+	case "", "oldest", "latest":
+	default:
+		return fault.Refuse(fault.ReasonInvalidParams, "order", "order must be one of: oldest, latest")
+	}
+	limit, named, err := wholeNumber(query.Get("limit"), "limit")
+	if err != nil {
+		return err
+	}
+	// A limit the program names is 1 at least, since 0 is the store's word for none; one past 500 the session service refuses
+	if named && limit < 1 {
+		return fault.Refuse(fault.ReasonInvalidParams, "limit", "A page holds 1 to 500 rows.")
+	}
+	page, err := sessionsserver.StoredPage(r.Context(), store, cfg, &sessionsv1.StoredRequest{Id: session.GetId(), Profile: cfg.Profile(),
+		Cursor: strings.TrimSpace(query.Get("cursor")), Limit: int32(min(limit, math.MaxInt32)), Latest: order == "latest",
+		InlineImages: Flag(query.Get("inline_images"), false)})
+	if err != nil {
+		return notThere(err, session.GetId())
+	}
+	rows := make([]any, 0, len(page.GetMessages()))
+	for _, message := range page.GetMessages() {
+		row := messageTold(session.GetId(), a.show(cfg, message))
+		row["row_kind"] = "message"
+		if message.GetDisplay() == "compaction" {
+			row["row_kind"] = "compaction"
+		}
+		rows = append(rows, row)
+	}
+	var next any
+	if cursor := page.GetNextCursor(); cursor != "" {
+		next = cursor
+	}
+	Write(w, http.StatusOK, map[string]any{"object": "icebath.session.transcript", "session_id": session.GetId(), "profile": cfg.Profile(),
+		"rows": rows, "next_cursor": next, "reset": page.GetRestarted(), "has_more": page.GetHasMore(), "revision": page.GetRevision()})
+	return nil
+}
+
+// Branches a session: the branch holds what was said so far and goes its own way from there. A branch that sends a request id is a
+// receipted change of the session, which copies the active messages before before_message_id and answers the same branch when it is sent
+// again, under the revision and the generation the request sends
 func (a *API) forkSession(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	store, session, err := a.pathSession(r, cfg)
 	if err != nil {
 		return err
 	}
 	var body struct {
-		Title  string `json:"title"`
-		Before int64  `json:"before_message_id"`
+		Title      string `json:"title"`
+		Before     int64  `json:"before_message_id"`
+		Request    string `json:"request_id"`
+		Revision   *int64 `json:"expected_revision"`
+		Generation *int64 `json:"expected_generation"`
 	}
 	if r.ContentLength != 0 {
 		if err := Decode(w, r, &body); err != nil {
 			return err
 		}
 	}
-	branch, err := store.Branch(r.Context(), &sessionsv1.BranchRequest{Id: session.GetId(), Title: strings.TrimSpace(body.Title),
-		Before: body.Before, Profile: cfg.Profile(), Source: Source})
+	fenced := fences{request: strings.TrimSpace(body.Request), revision: body.Revision, generation: body.Generation}
+	if err := fenced.check(); err != nil {
+		return err
+	}
+	ctx := r.Context()
+	branch, err := a.writer(ctx).Branch(ctx, store, session, &sessionsv1.BranchRequest{Id: session.GetId(), Title: strings.TrimSpace(body.Title),
+		Before: body.Before, Profile: cfg.Profile(), Source: Source, RequestId: fenced.request, ExpectedRevision: fenced.revision,
+		ExpectedGeneration: fenced.generation})
 	if err != nil {
 		return err
 	}
-	a.sessionAnswer(w, http.StatusCreated, branch)
+	// The same receipted fork sent again answers the copy it made before, in which a turn may run now
+	sessionsserver.MarkRunning(ctx, store, cfg.Profile(), branch.GetSession())
+	a.sessionAnswer(w, http.StatusCreated, branch.GetSession())
 	return nil
 }
 
@@ -615,9 +1137,10 @@ func (a *API) sessionChatStream(w http.ResponseWriter, r *http.Request, cfg *con
 					for _, call := range step.Message.GetToolCalls() {
 						// A call through tool search is told as a call of the tool it runs
 						call = tools.Shown(call)
-						title, label, sign := a.shown(call.GetName(), call.GetArguments())
+						arguments := cmp.Or(call.GetShown(), call.GetArguments())
+						title, label, sign := a.shown(call.GetName(), arguments)
 						out.send("tool.started", map[string]any{"message_id": message, "tool_name": call.GetName(), "tool_call_id": call.GetId(),
-							"title": title, "preview": label, "emoji": sign, "args": call.GetArguments()})
+							"title": title, "preview": label, "emoji": sign, "args": arguments})
 					}
 				case sessionsv1.Role_ROLE_TOOL:
 					out.send("tool.completed", map[string]any{"message_id": message, "tool_name": step.Message.GetToolName(),

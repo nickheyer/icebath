@@ -34,20 +34,22 @@ type leaderState struct {
 	turns *wheel.Wheel
 }
 
-// The wait of the leader of the count ran out
+// leaderTickMsg reports that the wait for leader press number n ran out.
 type leaderTickMsg struct{ n int }
 
-// Has the keys after the leader close by themselves once they waited this long, a wait of zero or less keeping them until a key
+// SetLeaderWait sets how long the keys after the leader wait before they close automatically. A wait of zero or less keeps them open
+// until a key.
 func (m *Model) SetLeaderWait(wait time.Duration) { m.leader.wait = max(wait, 0) }
 
-// How long the keys after the leader wait before they close by themselves, zero for until a key
+// LeaderWait returns how long the keys after the leader wait before they close automatically. Zero keeps them open until a key.
 func (m *Model) LeaderWait() time.Duration { return m.leader.wait }
 
 // Whether the keys after the leader wait to be pressed now
 func (m *Model) Leading() bool { return m.leader.on }
 
-// Whether the key starts the leader for the window in hand: a window recording a key takes it as typed, and one that takes every key as
-// typed, such as a terminal, lets the leader through only while it passes the key on, which a terminal whose keys are locked does not
+// startsLeader reports whether the key starts the leader for the current window. A window that records a key takes the key as typed. A
+// window that takes every key as typed, such as a terminal, lets the leader through only while it passes the key on, and a terminal with
+// locked keys does not pass it on.
 func (m *Model) startsLeader(target *entry, msg tea.KeyPressMsg) bool {
 	if !m.keys.Leads(msg) {
 		return false
@@ -81,8 +83,8 @@ func (m *Model) beginLeader(target *entry) tea.Cmd {
 	return tea.Batch(m.wake(), tea.Tick(wait, func(time.Time) tea.Msg { return leaderTickMsg{n: n} }))
 }
 
-// Closes the keys after the leader once their wait ran out, unless a key, a click or another leader came first, which leaves what shows as
-// it is
+// leaderRanOut closes the keys after the leader when their wait runs out. When a key, a click or another leader came first, the tick
+// changes nothing on screen.
 func (m *Model) leaderRanOut(msg leaderTickMsg) tea.Cmd {
 	if !m.leader.on || msg.n != m.leader.n {
 		m.unmoved = true
@@ -133,9 +135,10 @@ func (m *Model) leaderKey(target *entry, msg tea.KeyPressMsg) tea.Cmd {
 	return tea.Batch(m.nudge(), m.wake())
 }
 
-// Whether a key after the leader that fires the target does something for the window in hand, the overlay when one is up: its command is
-// ready, or its action is one of the window's contexts the window has a use for, or of every window. A target that names neither is for
-// any window
+// leads reports whether a key after the leader that fires the target does something for the current window, which is the overlay while
+// an overlay shows. A target command must be ready. A target action in the global context always works, and an action in another context
+// works when that context is one of the window's contexts and the window answers the action. A target that is neither a command nor an
+// action works in any window.
 func (m *Model) leads(target string) bool {
 	if c, ok := m.command(target); ok {
 		return c.Ready()
@@ -178,7 +181,7 @@ type leaderItem struct {
 // right, make one item. The leader pressed twice and the cancel key come last, so their menu group is the sheet's last group.
 func (m *Model) leaderItems() []leaderItem {
 	var items []leaderItem
-	// Keys of the set of directions being gathered
+	// dir gathers the chords for one set of directions
 	var dir struct {
 		group, parent, label string
 		chords               []string

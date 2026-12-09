@@ -15,7 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Row of the page of Voice: an option, a part of Voice that opens its page, the record key, or the row of the advanced options
+// voiceRow is one row on the Voice page: an option, a Voice part that opens its page, the record key, or the advanced options row.
 type voiceRow struct {
 	setting  *configv1.Setting
 	part     string
@@ -23,18 +23,18 @@ type voiceRow struct {
 	advanced bool
 }
 
-// What each part of Voice is, as the row that opens its page explains it
+// partAbout gives each Voice part the detail line that explains the part under the row that opens its page.
 var partAbout = map[string]string{
 	speechconfig.STT:  "Service used for speech recognition.",
 	speechconfig.TTS:  "The voice that reads replies aloud.",
 	speechconfig.Wake: "Say a phrase to start talking, hands-free.",
 }
 
-// Titles of the parts of Voice
+// partTitle gives the title for each Voice part.
 var partTitle = map[string]string{speechconfig.STT: "Speech to text", speechconfig.TTS: "Text to speech", speechconfig.Wake: "Wake word"}
 
-// The first view of the page: what Voice is, its two switches, the rows of its parts, then its options with the record key among them and
-// its advanced ones. Opened at a target, it goes there once it is read
+// open shows the first Voice view: the two switches, the part rows, then the options with the record key among them and the advanced
+// options row. When target is set, open goes to the target after the settings load.
 func (p *page) open(target string) tea.Cmd {
 	t := p.kit.Env.Theme
 	var shown []voiceRow
@@ -114,8 +114,8 @@ func (p *page) open(target string) tea.Cmd {
 	return tea.Batch(cmd, p.load(func() tea.Cmd { return p.reach(target) }))
 }
 
-// What there is to know of how this computer records, under Voice input: the steps that fix what keeps it from recording, and how its sound
-// reaches icebath
+// recording returns the detail lines about recording on this computer that Voice input shows: the steps that fix what blocks recording,
+// and the notices about how the sound reaches icebath.
 func (p *page) recording() []string {
 	t := p.kit.Env.Theme
 	var lines []string
@@ -130,15 +130,17 @@ func (p *page) recording() []string {
 	return lines
 }
 
-// Switches of voice input, first on the page
+// switches lists the Voice switches that come first on the page: voice input and spoken replies.
 var switches = []string{speechconfig.Input, speechconfig.SpeakReplies}
 
-// Options of voice input: those of its section but the switches, the advanced ones in place while they are few
+// voiceOptions returns the Voice options from the Voice section, without the switches. shown includes the advanced options while they are
+// few, and behind contains them when they are many.
 func (p *page) voiceOptions() (shown, behind []*configv1.Setting) {
 	return p.section(speechconfig.Voice, switches...)
 }
 
-// Rows of the page of Voice
+// voiceRows lists the rows on the Voice page: the switches, the part rows, the options with the record key after the first option, and
+// the advanced options row. It returns nil until the settings load, and when they fail to load.
 func (p *page) voiceRows() []voiceRow {
 	if !p.loaded || p.err != nil {
 		return nil
@@ -153,7 +155,8 @@ func (p *page) voiceRows() []voiceRow {
 	shown, behind := p.voiceOptions()
 	for i, setting := range shown {
 		rows = append(rows, voiceRow{setting: setting})
-		// The record key right after what happens once you speak, as the key that starts it
+		// The record key row goes right after the first option, which sets what happens once the user speaks, because that key starts
+		// the recording
 		if i == 0 {
 			rows = append(rows, voiceRow{record: true})
 		}
@@ -185,8 +188,9 @@ func (p *page) voiceCells(row voiceRow) []string {
 	return p.advancedRow(speechconfig.Voice, switches...)
 }
 
-// Cells of an option row, a switch that is on with what keeps it from working after its value: Voice input while voice can't hear you,
-// Speak replies while replies can't be read aloud, each from its own answer
+// switchCells returns the cells for an option row. When a switch is on but cannot work, it adds the reason after the value: Voice input
+// while icebath cannot hear the user, and Speak replies while replies cannot be read aloud. The first reason comes from the hearing check
+// and the second from the speaking state.
 func (p *page) switchCells(setting *configv1.Setting) []string {
 	cells := p.options.Cells(setting)
 	if len(cells) < 3 {
@@ -206,8 +210,8 @@ func (p *page) switchCells(setting *configv1.Setting) []string {
 	return cells
 }
 
-// How a part of Voice stands, as its row says it: the service in use and its state, Automatic with the service it stands for, the wake
-// word on or off and whether it can listen
+// partState returns the state text on a Voice part row: the service in use and its state, Automatic with the service it uses, or Off.
+// The wake word row reports whether the wake word is on and whether it can listen.
 func (p *page) partState(part string) string {
 	t := p.kit.Env.Theme
 	switch part {
@@ -239,7 +243,7 @@ func (p *page) partState(part string) string {
 	return "On · Listens for “" + p.shownPhrase() + "”"
 }
 
-// State words in the color of how they stand
+// stateWords returns state in the warm color when hindered is true, otherwise in the good color.
 func (p *page) stateWords(state string, hindered bool) string {
 	if hindered {
 		return render.Warm(state, p.kit.Env.Theme)
@@ -247,7 +251,7 @@ func (p *page) stateWords(state string, hindered bool) string {
 	return render.Good(state, p.kit.Env.Theme)
 }
 
-// Opens the page of a part of Voice
+// openPart opens the page for a Voice part.
 func (p *page) openPart(part string) tea.Cmd {
 	switch part {
 	case speechconfig.STT:
@@ -258,7 +262,8 @@ func (p *page) openPart(part string) tea.Cmd {
 	return p.wakePage()
 }
 
-// Goes where the page was opened at: the page of a part, or a row of the first view with the note of what to do there
+// reach goes to target: a part page, a service or listener page inside a part, or a row in the first view with a note about what to do
+// there.
 func (p *page) reach(target string) tea.Cmd {
 	switch target {
 	case AtRecognition:
@@ -277,11 +282,11 @@ func (p *page) reach(target string) tea.Cmd {
 		}
 		return p.hub.Say("Turn on Input, and give the record key a key to talk with.", cards.NoteInfo)
 	case AtSpeaking:
-		// The row of Text to speech shows how the voice that reads replies stands, so no note says it again
+		// The Text to speech row already shows the state for the voice that reads replies, so no note repeats it
 		p.selectRow(func(row voiceRow) bool { return row.part == speechconfig.TTS })
 		return nil
 	}
-	// The page of one service or program of a part, or one listener of the wake word in hand, by its name after the part
+	// A part:name target opens the page for one service or program in that part, or for one wake word listener, by name
 	part, name, _ := strings.Cut(target, ":")
 	switch {
 	case name == "":
@@ -295,7 +300,7 @@ func (p *page) reach(target string) tea.Cmd {
 	return nil
 }
 
-// Puts the cursor on the first row of the first view that matches
+// selectRow selects the first row in the first view that match accepts.
 func (p *page) selectRow(match func(row voiceRow) bool) {
 	for i, row := range p.voiceRows() {
 		if match(row) {

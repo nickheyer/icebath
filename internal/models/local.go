@@ -15,6 +15,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 const (
@@ -23,8 +24,8 @@ const (
 	serverMissTTL = 5 * time.Minute
 	// blackholeTTL is how long probes skip a host after one timed out connecting.
 	blackholeTTL = 30 * time.Second
-	// probeDiskTTL is how long another process trusts the kind of server found at an address, and probeTTL how long this one trusts what
-	// a server stated of a model.
+	// probeDiskTTL is how long another process trusts the kind of server found at an address, and probeTTL is how long this process trusts
+	// the facts that a server stated about a model.
 	probeDiskTTL = 5 * time.Minute
 	probeTTL     = 30 * time.Second
 )
@@ -55,7 +56,7 @@ func Local(base string) bool {
 	return false
 }
 
-// parse returns the address with a scheme put in front when it has none. It is nil when the address is empty or malformed.
+// parse returns the address with the scheme prepended when the address has no scheme. It is nil when the address is empty or malformed.
 func parse(base, scheme string) *url.URL {
 	normalized := strings.TrimRight(strings.TrimSpace(base), "/")
 	if normalized == "" {
@@ -88,12 +89,12 @@ func serverRoot(base string) string {
 	return strings.TrimSuffix(ipv4(strings.TrimRight(base, "/")), "/v1")
 }
 
-// ServerRoot returns the root URL of a local server without its /v1 suffix.
+// ServerRoot returns a local server's root URL without its /v1 suffix.
 func ServerRoot(base string) string {
 	return serverRoot(base)
 }
 
-// hostKey returns the host and port of an address, so every probe of one server counts as one.
+// hostKey returns the host and port from an address, so every probe to the same server uses the same key.
 func hostKey(base string) string {
 	parsed := parse(base, "http")
 	if parsed == nil || parsed.Hostname() == "" {
@@ -117,7 +118,7 @@ func (s *state) blackhole(base string) {
 	}
 }
 
-// blackholedHost reports whether a probe of the host timed out connecting a moment ago.
+// blackholedHost reports whether a probe to the host timed out connecting a moment ago.
 func (s *state) blackholedHost(base string) bool {
 	key := hostKey(base)
 	s.mu.Lock()
@@ -237,9 +238,9 @@ func show(ctx context.Context, cfg *config.Config, root, key, model string, time
 	return reply.object(), nil
 }
 
-// shownFacts maps an Ollama show reply to facts. running is true for a server on this machine: its window is the num_ctx in the model's
-// Modelfile, and the window the weights were trained for is the largest window it accepts on request. For any other server the trained
-// window is the window. ok is false when the reply does not state any fact.
+// shownFacts maps an Ollama show reply to facts. running is true when the server is on this machine. Then the window is the num_ctx in the
+// model's Modelfile, and Largest is the trained context length from model_info when that is longer, because the server accepts up to that
+// length on request. On any other server the trained context length is the window. ok is false when the reply does not state any fact.
 func shownFacts(id string, data map[string]any, running bool) (provider.Facts, bool) {
 	facts := provider.Facts{ID: id}
 	if len(data) == 0 {
@@ -307,7 +308,7 @@ func (m *Models) OllamaShow(ctx context.Context, cfg *config.Config, route provi
 
 // Served returns the facts the server at the route's address states for the route's model, for a server on this machine or at an address
 // that no provider kind claims: Ollama's show reply, otherwise the model's row in the server's models listing, read in the server's own
-// format. ok is false for any other route and when the server does not state any fact.
+// format. ok is false on any other route and when the server does not state any fact.
 func (m *Models) Served(ctx context.Context, cfg *config.Config, route provider.Route) (provider.Facts, bool) {
 	base := strings.TrimRight(strings.TrimSpace(route.BaseURL), "/")
 	if base == "" || strings.TrimSpace(route.Model) == "" {
@@ -348,7 +349,7 @@ func (m *Models) Served(ctx context.Context, cfg *config.Config, route provider.
 	})
 }
 
-// Kind returns the kind of provider an address belongs to: the kind claiming its host, otherwise the kind whose base URL has that host.
+// Kind returns the provider kind for an address: the kind claiming its host, otherwise the kind with a base URL on that host.
 // It is empty when no kind claims the address.
 func (m *Models) Kind(base string) string {
 	plugins := m.providers.Plugins()
@@ -368,17 +369,17 @@ func (m *Models) Kind(base string) string {
 	return kind
 }
 
-// kindsLimit is the count of addresses whose kind is cached before the cache starts over.
+// kindsLimit caps how many address kinds the cache keeps before it starts over.
 const kindsLimit = 256
 
-// kindOf is the kind an address was found to be of, with the count of plugins it was found among, because what kinds claim changes only
-// when a plugin is registered.
+// kindOf is the kind found for an address, together with the plugin count at that moment, because kind claims change only when a plugin is
+// registered.
 type kindOf struct {
 	plugins int
 	kind    string
 }
 
-// claimed returns the kind whose hosts or base URL the address is at, read from every kind.
+// claimed returns the kind with hosts or a base URL that match the address, checking every kind.
 func (m *Models) claimed(base string) string {
 	parsed := parse(base, "https")
 	if parsed == nil {
@@ -399,7 +400,7 @@ func (m *Models) claimed(base string) string {
 		}
 	}
 	for _, spec := range specs {
-		if own := provider.BaseHost(spec.BaseURL); own != "" && !Local(spec.BaseURL) && strings.Contains(host, own) {
+		if own := httpx.BaseHost(spec.BaseURL); own != "" && !Local(spec.BaseURL) && strings.Contains(host, own) {
 			return spec.Name
 		}
 	}

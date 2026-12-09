@@ -15,28 +15,31 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How long a placeholder of iMessage waits for the file it stands for, how long the pictures a link is shown with are left out after the
-// link, and how many of the messages icebath sent are remembered
+// fileWait is how long a chat waits for the file after iMessage writes the object replacement character, previewFor is how long after a
+// link the preview pictures that iMessage sends for the link are skipped, and sentKept is the number of sent messages that icebath
+// remembers
 const (
-	placeholderFor = 15 * time.Second
-	previewFor     = 30 * time.Second
-	sentKept       = 1000
+	fileWait   = 15 * time.Second
+	previewFor = 30 * time.Second
+	sentKept   = 1000
 )
 
-// What iMessage writes where a file is still on its way, and what the pictures a link is shown with are named
+// objectReplacement is the character that iMessage writes where a file is still on its way, and previewSuffix is the file name suffix
+// on the preview pictures that iMessage sends with a link
 const (
-	placeholder   = string(rune(0xfffc))
-	previewSuffix = ".pluginpayloadattachment"
+	objectReplacement = string(rune(0xfffc))
+	previewSuffix     = ".pluginpayloadattachment"
 )
 
-// A chat with one person as iMessage names it, a text that is nothing but a web address, and a web address anywhere in a text
+// directChat matches the iMessage ID for a chat with one person, onlyLink matches a text that is only a web address, and linked matches
+// a web address anywhere in a text
 var (
 	directChat = regexp.MustCompile(`^any;-;(\+\d{6,})$`)
 	onlyLink   = regexp.MustCompile(`^https?://\S+$`)
 	linked     = regexp.MustCompile(`(?i)https?://[^\s)'"<>]+`)
 )
 
-// What the program tells of: a message, a mark on one, or word that one was read
+// event is one report from the program: a message, a mark on a message, or a read receipt for a message
 type event struct {
 	ID    string `json:"messageId"`
 	Space struct {
@@ -51,15 +54,16 @@ type event struct {
 	Timestamp string  `json:"timestamp"`
 }
 
-// What a message holds, by its kind: text, a link, a file or a voice message, several of those, an answer to another message, a mark
-// on one, or a choice picked
+// content is the message content, by type: text, a link, a file or a voice message, a group of several of those, a reply to another
+// message, a mark on a message, or a picked poll option
 type content struct {
 	Type    string `json:"type"`
 	Text    string `json:"text"`
 	URL     string `json:"url"`
 	Title   string `json:"title"`
 	Summary string `json:"summary"`
-	// A file: what it is called and what its bytes are, when they were few enough to send along
+	// A file: the file ID, name, media type, size in bytes and duration in seconds, and the file bytes in base64 when the file was small
+	// enough to send inline
 	FileID   string  `json:"id"`
 	Name     string  `json:"name"`
 	MIME     string  `json:"mimeType"`
@@ -69,7 +73,9 @@ type content struct {
 	Items    []struct {
 		Content content `json:"content"`
 	} `json:"items"`
-	// An answer or a mark: the message it is on, who sent that one and how it starts
+	// A reply or a mark: the reply content, the target message ID, the target direction that shows who sent the target message, the
+	// target message text up to a fixed length, and the mark emoji. Selected is true when the user picks a poll option and false when the
+	// user clears the pick
 	Inner     *content `json:"content"`
 	Target    string   `json:"targetMessageId"`
 	Direction string   `json:"targetDirection"`
@@ -78,7 +84,8 @@ type content struct {
 	Selected  *bool    `json:"selected"`
 }
 
-// The id a chat is kept under: the phone number for a chat with one person, whichever way iMessage names it
+// chatKey returns the key for a chat ID: the phone number for a chat with one person, both for an iMessage ID such as any;-;+15551234567
+// and for a bare number, and the ID unchanged for any other chat
 func chatKey(id string) string {
 	if found := directChat.FindStringSubmatch(id); found != nil {
 		return found[1]
@@ -86,7 +93,7 @@ func chatKey(id string) string {
 	return id
 }
 
-// The address a text is when it is nothing else
+// bareLink returns the trimmed text when it is only a web address with a host, or an empty string otherwise
 func bareLink(text string) string {
 	text = strings.TrimSpace(text)
 	if !onlyLink.MatchString(text) {
@@ -98,7 +105,7 @@ func bareLink(text string) string {
 	return text
 }
 
-// A link as the agent reads it: what it is called, what it says of itself, and where it goes
+// link returns the link text for the agent: the title, the summary when it differs from the title, and the URL, each on a separate line
 func (c content) link() string {
 	summary := strings.TrimSpace(c.Summary)
 	if summary == strings.TrimSpace(c.Title) {
@@ -113,7 +120,8 @@ func (c content) link() string {
 	return strings.Join(parts, "\n")
 }
 
-// Whether a file is one of the pictures iMessage shows a link with, which is no file anyone sent
+// preview reports whether the content is a preview picture that iMessage sends with a link, or a group that has only such pictures. These
+// pictures are not files that a user sent
 func (c content) preview() bool {
 	switch c.Type {
 	case "attachment":
@@ -129,7 +137,8 @@ func (c content) preview() bool {
 	return false
 }
 
-// The link a message is, when it is nothing else
+// onlyLink returns the web address when the content is only a link, or an empty string otherwise. For a group, it returns the first
+// item that is only a link
 func (c content) onlyLink() string {
 	switch c.Type {
 	case "text":
@@ -146,8 +155,8 @@ func (c content) onlyLink() string {
 	return ""
 }
 
-// Keeps a file that came with its bytes in the profile's folder, and gives it as the host takes it. A file that came without them
-// leaves a line saying what was sent
+// file saves a file that arrived with its bytes in the profile folder and returns it in the host format. For a file that arrived without
+// its bytes, or that icebath cannot decode or save, it returns a note that describes the file instead
 func (b *bridge) file(c content) (gateway.File, string) {
 	voice := c.Type == "voice" || strings.HasSuffix(strings.ToLower(c.Name), ".caf") || c.MIME == "audio/x-caf"
 	called, name := "attachment", strs.Filled(c.Name, "file")
@@ -185,12 +194,13 @@ func (b *bridge) file(c content) (gateway.File, string) {
 	return gateway.File{Kind: kind, Name: filepath.Base(path), MIME: c.MIME, Size: int64(len(raw)), Seconds: c.Duration, Path: path}, ""
 }
 
-// What a message says and the files it carries
+// said returns the text and the files in a message content. A group joins the item texts, each on a separate line, and any other type
+// gives a note with the type
 func (b *bridge) said(c content) (string, []gateway.File) {
 	switch c.Type {
 	case "text":
-		// A file stands in the text as one placeholder character
-		return strings.TrimSpace(strings.ReplaceAll(c.Text, placeholder, "")), nil
+		// The text marks each file with one object replacement character, and said removes those characters
+		return strings.TrimSpace(strings.ReplaceAll(c.Text, objectReplacement, "")), nil
 	case "richlink":
 		return strs.Filled(c.link(), "[Photon rich link received with no URL]"), nil
 	case "attachment", "voice":
@@ -214,7 +224,7 @@ func (b *bridge) said(c content) (string, []gateway.File) {
 	return fmt.Sprintf("[Photon content type not handled: %q]", c.Type), nil
 }
 
-// What icebath said in a message it sent, and whether it sent it
+// own returns the text that icebath sent in the message with this ID, and reports whether icebath sent that message
 func (b *bridge) own(id string) (string, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -222,12 +232,12 @@ func (b *bridge) own(id string) (string, bool) {
 	return said, ok
 }
 
-// Hands the host what the program told of
+// arrived passes an event from the program to the host
 func (b *bridge) arrived(e event) {
 	if e.Space.ID == "" {
 		return
 	}
-	// Whoever was told to text the line first has done so once anything arrives
+	// Any event from the program means the line got a text, so the notice that asks the user to text the line first goes away
 	b.mu.Lock()
 	invited := b.invited
 	b.invited = false
@@ -244,7 +254,8 @@ func (b *bridge) arrived(e event) {
 	out.Time, _ = time.Parse(time.RFC3339Nano, e.Timestamp)
 	c := e.Content
 	if c.Type == "reply" && c.Inner != nil && c.Inner.Type != "" && c.Inner.Type != "unknown" {
-		// What the answered message said comes from Photon, otherwise from what icebath sent
+		// The quoted text comes from Photon, otherwise from the text that icebath sent. A reply counts as aimed at icebath when icebath
+		// sent the answered message
 		said, sent := b.own(c.Target)
 		mine := c.Direction == "outbound" || sent
 		out.Reply = &gateway.Quote{ID: c.Target, Text: strs.Filled(c.TargetSay, said), Own: mine}
@@ -255,22 +266,24 @@ func (b *bridge) arrived(e event) {
 	case "read", "read_receipt":
 		return
 	case "reaction":
-		// A mark someone set goes to the host as one, which answers a prompt it is set on and tells the hooks
+		// A mark from a user goes to the host as a reaction. The host passes the reaction to the hooks, and a reaction on a waiting
+		// prompt can answer the prompt
 		if c.Target != "" && strings.TrimSpace(c.Emoji) != "" {
 			b.link.Receive(gateway.Message{Chat: chat, From: out.From, Reaction: &gateway.Reaction{Message: c.Target, Emoji: c.Emoji}})
 		}
 		return
 	}
-	// iMessage writes a placeholder where a file is still on its way: the file follows as a message of its own, so the placeholder is
-	// dropped, and said to be all there was when no file comes
-	if c.Type == "text" && strings.TrimSpace(c.Text) == placeholder {
+	// iMessage writes the object replacement character where a file is still on its way, and the file follows in a separate message. A
+	// text with only that character is dropped, and a timer waits fileWait for the file. When no file arrives, the timer logs the missing
+	// file
+	if c.Type == "text" && strings.TrimSpace(c.Text) == objectReplacement {
 		b.mu.Lock()
-		if waiting := b.placeholders[chat.ID]; waiting != nil {
+		if waiting := b.awaiting[chat.ID]; waiting != nil {
 			waiting.Stop()
 		}
-		b.placeholders[chat.ID] = time.AfterFunc(placeholderFor, func() {
+		b.awaiting[chat.ID] = time.AfterFunc(fileWait, func() {
 			b.mu.Lock()
-			delete(b.placeholders, chat.ID)
+			delete(b.awaiting, chat.ID)
 			b.mu.Unlock()
 			b.link.Log().Info().Str("chat", chat.ID).Str("message", e.ID).Msg("A file someone sent over iMessage never arrived")
 		})
@@ -278,15 +291,16 @@ func (b *bridge) arrived(e event) {
 		return
 	}
 	b.mu.Lock()
-	if waiting := b.placeholders[chat.ID]; waiting != nil && (c.Type == "attachment" || c.Type == "voice" || c.Type == "group") {
+	if waiting := b.awaiting[chat.ID]; waiting != nil && (c.Type == "attachment" || c.Type == "voice" || c.Type == "group") {
 		waiting.Stop()
-		delete(b.placeholders, chat.ID)
+		delete(b.awaiting, chat.ID)
 	}
 	recent, seen := b.links[chat.ID]
 	b.mu.Unlock()
-	// The pictures a link is shown with follow the link as files of their own, which nobody sent
+	// iMessage sends the preview pictures for a link as separate files after the link. No user sent those files, so they are skipped
+	// within previewFor after the link
 	if seen && time.Since(recent) < previewFor && c.preview() {
-		b.link.Log().Info().Str("chat", chat.ID).Msg("The pictures iMessage showed a link with were left out")
+		b.link.Log().Info().Str("chat", chat.ID).Msg("The preview pictures that iMessage sent after a link were skipped")
 		return
 	}
 	b.mu.Lock()
@@ -298,7 +312,8 @@ func (b *bridge) arrived(e event) {
 	}
 	b.mu.Unlock()
 	if c.Type == "poll_option" {
-		// A choice picked comes back by what it is called
+		// A picked poll option comes back by its title. A title that icebath offered in the chat becomes the button press for that
+		// choice, and any other title becomes text
 		if c.Selected != nil && !*c.Selected {
 			return
 		}

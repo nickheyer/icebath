@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -18,6 +19,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	runnerconfig "github.com/nickheyer/icebath/v2/internal/runner/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
+	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -29,6 +32,17 @@ const (
 	unknownWhy = "outcome_unknown"
 	// A reply cut off time after time as the icebath that ran it went away
 	cutWhy = "run_cut_off"
+)
+
+// Why a reply is put off when the member check of the room refuses its member, before its run starts or as the admission of its message
+// runs the check again
+const refusedWhy = "The room no longer lets this member answer from its profile. Check the room's members, then try the reply again."
+
+// Member check operations of a member's run beyond those the rooms store names: taking up a run an icebath left cut off, and handing the
+// run the answer the room holds for an approval it asked
+const (
+	guardResume  = "resume"
+	guardApprove = "approve"
 )
 
 // Wait before the next try at starting a reply of a room, and when it is over
@@ -59,9 +73,13 @@ type attempt struct {
 	over    chan struct{}
 	done    chan struct{}
 	once    sync.Once
-	// Session the room has the member answer in, and the prompt the room was told the reply waits on. The worker's alone
-	seated string
-	asked  string
+	// Session the room has the member answer in, and the prompt the room was told the reply waits on. A session another seat of the room
+	// holds, which is never noted for the member, and the prompt whose answer the member check last kept in the room, told once. The
+	// worker's alone
+	seated   string
+	asked    string
+	unbound  string
+	withheld string
 
 	mu  sync.Mutex
 	run *runner.Run
@@ -197,9 +215,13 @@ func (r *Runtime) backOff(id string) time.Time {
 	return waited.until
 }
 
-// Session the member answers in as the room has it, empty for a member that never answered or whose session is no longer a session
-// of its profile, such as one a user deleted: its next reply starts a session of its own
-func (r *Runtime) sessionOf(ctx context.Context, found room.Room, member room.Member) string {
+// Session the member answers in as the room has it, empty for a member that never answered, whose session is no longer a session of
+// its profile made for a room, such as one a user deleted, or whose session is not known to serve the member's seat of the room, such
+// as one bound to another seat: its next reply starts a session of its own, so a reply never runs in a session that is not the room's.
+// A session that no longer carries the room's title, as after the room was renamed, takes the title again and is hidden. A title that
+// could not be given is logged, and the reply runs in the session all the same, since the room finds it by what it noted and not by its
+// title
+func (r *Runtime) sessionOf(ctx context.Context, found room.Room, member room.Member, title string) string {
 	session, err := r.store.Session(ctx, found.ID, member.ID)
 	if err != nil || session == "" {
 		return ""
@@ -209,10 +231,59 @@ func (r *Runtime) sessionOf(ctx context.Context, found room.Room, member room.Me
 		return session
 	}
 	held, err := kept.Get(ctx, session)
-	if errors.Is(err, sessions.ErrNotFound) || err == nil && held.GetProfile() != member.Profile {
+	switch {
+	case errors.Is(err, sessions.ErrNotFound):
+		return ""
+	case err != nil:
+		return session
+	case held.GetProfile() != member.Profile:
+		return ""
+	case held.GetSource() != room.Source:
+		log.Warn().Str("room", found.ID).Str("member", member.ID).Str("session", session).Str("source", held.GetSource()).
+			Msg("The session a member of a room answered in is not a session made for a room, so its next reply starts a session of its own")
+		return ""
+	case !r.bound(ctx, found, member, session):
+		log.Warn().Str("room", found.ID).Str("member", member.ID).Str("session", session).
+			Msg("The session a member of a room answered in is not known to serve the member's seat, so its next reply starts a session " +
+				"of its own")
 		return ""
 	}
+	if _, err := sessions.Label(ctx, kept, held, title, room.Source); err != nil {
+		log.Warn().Str("room", found.ID).Str("member", member.ID).Str("session", session).Err(err).
+			Msg("The session a member of a room answers in could not take the room's title")
+	}
 	return session
+}
+
+// The member check of the room for the member and, with a task, for that task at the try of the generation: the guard the check runs,
+// and whether the room lets the member do the operation now. The guard names the room's owner, the room's host and epoch, the member
+// with its profile, and whether the profile is here and no reply of it is held back. A room with no owner lets nobody, and so does a
+// member the room no longer seats as a local member of that profile, a profile that is gone or held back, and a task that moved on. A
+// room another icebath hosts by now is room.ErrAuthority
+func (r *Runtime) allowed(ctx context.Context, found room.Room, member room.Member, task *room.Identity, generation int64,
+	operation string) (room.Guard, bool, error) {
+	guard := room.Guard{Room: found.ID, Authority: found.Authority, Epoch: found.Epoch, Member: member.ID, Profile: member.Profile,
+		Current: r.current(member.Profile), Task: task, Generation: generation}
+	owner, owned, err := r.store.Owner(ctx, found.ID)
+	if err != nil || !owned {
+		return guard, false, err
+	}
+	guard.Owner = owner
+	ok, err := r.store.Authorized(ctx, guard, found.Epoch, operation)
+	if err != nil {
+		return guard, false, err
+	}
+	return guard, ok, nil
+}
+
+// The request id a member's message for the try of the generation is admitted under: "hosted:" and the task and the try as compact JSON
+// with sorted keys and text past ASCII escaped, the form every icebath writes for the same try, so the same message sent twice is one
+// input
+func hostedRequest(i room.Identity, generation int64) string {
+	task := map[string]any{"room_id": i.Room, "task_id": i.Task, "thread_id": i.Thread, "turn_id": i.Turn}
+	// Text and a whole number always write, so Dumps has nothing to fail on
+	text, _ := jsonx.Dumps([]any{task, generation}, jsonx.Style{Compact: true, Sorted: true})
+	return "hosted:" + string(text)
 }
 
 // Starts the first reply that waits in the queue of the room and follows it to its end. false when none waits, none may start yet, or
@@ -259,9 +330,13 @@ func (w *worker) next(ctx context.Context, found room.Room) bool {
 	return true
 }
 
-// Has the member answer: the start of the try written to the log, the files of the messages handed over, and the reply run in the
-// hidden session of the member, one made for its first reply, with the tools of its profile but those that ask the user. The run
-// is followed to its end and the reply ended by what came of it
+// Has the member answer: the start of the try written to the log, the files of the messages handed over, and, while the member check of
+// the room lets the member answer, the reply run in the hidden session of the member, one made for its first reply, with the tools of its
+// profile but those that ask the user. A member whose profile is held back waits its turn again, and any other member the check refuses
+// has its reply put off, one whose profile is gone for that. The session carries the room's name in its title, cut to what a session
+// title holds, and is bound to the member's seat: a session another seat holds is left for one of the reply's own. The run's message is
+// admitted for the room's owner, under the request id of the try and behind the member check, which the admission runs again. The run is
+// followed to its end and the reply ended by what came of it
 func (w *worker) answer(ctx context.Context, a *attempt) {
 	r := w.runtime
 	if _, _, err := r.store.Append(ctx, policy.Started(a.found, a.task)); err != nil && !w.fenced(err) {
@@ -283,13 +358,45 @@ func (w *worker) answer(ctx context.Context, a *attempt) {
 		w.unstarted(ctx, a, err)
 		return
 	}
-	a.seated = r.sessionOf(ctx, a.found, a.member)
+	guard, allowed, err := r.allowed(ctx, a.found, a.member, &a.task.Identity, a.try.Generation, room.GuardExecute)
+	switch {
+	case err != nil:
+		w.unstarted(ctx, a, err)
+		return
+	case !allowed && !guard.Current && r.config.Exists(a.member.Profile):
+		// A profile held back as its folder moves answers once the hold is over, so the reply waits its turn again
+		w.unstarted(ctx, a, room.ErrBusy)
+		return
+	case !allowed && !guard.Current:
+		w.unstarted(ctx, a, fmt.Errorf("There is no profile named %s, so the run did not start.", a.member.Profile))
+		return
+	case !allowed:
+		w.unstarted(ctx, a, errors.New(refusedWhy))
+		return
+	}
+	title := sessions.FitTitle("Room: " + a.found.Name)
+	a.seated = r.sessionOf(ctx, a.found, a.member, title)
+	if a.seated != "" {
+		err := r.bind(ctx, a.found, a.member, a.seated)
+		switch {
+		case errors.Is(err, room.ErrOwner):
+			log.Warn().Str("room", a.found.ID).Str("member", a.member.ID).Str("session", a.seated).
+				Msg("The session a member of a room answered in serves another seat, so the reply starts a session of its own")
+			a.unbound, a.seated = a.seated, ""
+		case err != nil:
+			w.unstarted(ctx, a, err)
+			return
+		}
+	}
 	a.observed = r.fire.Has(a.settings, hooks.RoomMemberActivity)
-	request := runner.Request{Profile: a.member.Profile, Source: room.Source, Origin: a.origin, Title: "Room: " + a.found.Name,
+	request := runner.Request{Profile: a.member.Profile, Source: room.Source, Origin: a.origin, Title: title,
 		Session: a.seated, Text: a.task.Work.Prompt + lines, Media: media, Instructions: policy.Instructions(a.found, a.member), Hidden: true,
-		Watch: a.watch}
+		Watch: a.watch, Principal: authority.Principal(guard.Owner), RequestID: hostedRequest(a.task.Identity, a.try.Generation),
+		Hosted: r.store.Guarded(guard, a.found.Epoch)}
 	// The try is among those running here before its run is, so a stop of its profile or of icebath that comes meanwhile is kept
 	r.enter(a)
+	// This icebath is recorded as a home that may run the try before the run's message is admitted
+	r.admitting(ctx, a)
 	run, err := r.host.Dispatch(ctx, request, a.ran)
 	if err != nil {
 		r.forget(a)
@@ -421,17 +528,26 @@ func (w *worker) look(ctx context.Context, a *attempt) {
 	}
 }
 
-// Notes that the member answers in the session from now on, once for each session its replies move to
+// Notes that the member answers in the session from now on, once for each session its replies move to, the session bound to the
+// member's seat first. A session another seat holds is never noted for the member, and is not tried again for the try
 func (w *worker) seat(ctx context.Context, a *attempt, session string) {
-	if session == "" || session == a.seated {
+	if session == "" || session == a.seated || session == a.unbound {
 		return
 	}
-	err := w.runtime.store.Seat(ctx, a.found.ID, a.member.ID, session)
+	r := w.runtime
+	err := r.bind(ctx, a.found, a.member, session)
+	if err == nil {
+		err = r.store.Seat(ctx, a.found.ID, a.member.ID, session)
+	}
 	switch {
 	case err == nil:
 		a.seated = session
+	case errors.Is(err, room.ErrOwner):
+		a.unbound = session
+		log.Warn().Str("room", a.found.ID).Str("member", a.member.ID).Str("session", session).
+			Msg("The session a member of a room answers in serves another seat, so it is not noted for the member")
 	case !w.fenced(err):
-		w.runtime.troubled(ctx, err, "The session a member of a room answers in could not be noted")
+		r.troubled(ctx, err, "The session a member of a room answers in could not be noted")
 	}
 }
 
@@ -439,7 +555,8 @@ func (w *worker) seat(ctx context.Context, a *attempt, session string) {
 type verdict struct {
 	// It was cut off with nothing to show for it, so the reply waits its turn again
 	again bool
-	// It was cut off time after time, so the reply is put off for the word given
+	// It can't go on as it is, so the reply is put off for the words given: it was cut off time after time, or the member check of the
+	// room refused its member
 	off string
 	// It settled or failed, with what is kept of it
 	outcome string
@@ -454,12 +571,19 @@ func failure(why, cause string, timeout time.Duration) verdict {
 		Timeout: int64(timeout / time.Second)}}
 }
 
+// Whether the reply failed because the member check of the room refused its member as its message was admitted or claimed: the words of
+// that failure carry the detail of the member refusal
+func refusedMember(reply runner.Reply) bool {
+	return strings.Contains(reply.Failure, authority.MemberDetail)
+}
+
 // What a run of the reply came to, from how its reply ended: one cut off by what is no doing of the reply waits its turn again, as
 // icebath stopping, its profile's folder moving, its session deleted, the room passing to another icebath, or the icebath that ran it
-// going away, the last only a few times. One stopped at the limit of its time, stopped otherwise or failed has failed. Any other
-// settled with its text, the files it shares by MEDIA: tags kept in the room for the event its reply is written under. Session is the
-// one the reply was written in. The runner ends a run whose icebath went away before it did as cut, once its keeper found it and it was
-// not taken up again. One the room asked to stop that went away so is told with the room's words first, then the runner's
+// going away, the last only a few times. One stopped at the limit of its time, stopped otherwise or failed has failed, but for one whose
+// member the member check of the room refused, which is put off. Any other settled with its text, the files it shares by MEDIA: tags kept
+// in the room for the event its reply is written under. Session is the one the reply was written in. The runner ends a run whose icebath
+// went away before it did as cut, once its keeper found it and it was not taken up again. One the room asked to stop that went away so is
+// told with the room's words first, then the runner's
 func (r *Runtime) judge(ctx context.Context, found room.Room, member room.Member, task room.Task, reply runner.Reply, session string) (verdict,
 	error) {
 	settings := r.host.Settings(member.Profile)
@@ -476,6 +600,8 @@ func (r *Runtime) judge(ctx context.Context, found room.Room, member room.Member
 		return failure(reply.Failure, deadline, settings.GetDuration(runnerconfig.Idle)), nil
 	case reply.Halt == runner.HaltLimit:
 		return failure(reply.Failure, deadline, 0), nil
+	case refusedMember(reply):
+		return verdict{off: refusedWhy}, nil
 	case reply.Stopped:
 		return failure(strs.Filled(reply.Failure, "The reply was stopped before it ended."), "", 0), nil
 	case strings.TrimSpace(reply.Failure) != "":
@@ -496,8 +622,10 @@ func (r *Runtime) judge(ctx context.Context, found room.Room, member room.Member
 }
 
 // Ends the try by what came of its run, in one move of its task: back in the queue when it was cut off. Cancelled when a stop of the
-// room stopped it, or settled all the same when it ended by itself before the stop reached it. Else settled or failed. The session
-// the reply ended in is noted for its member and the files handed to it are removed first
+// room stopped it, when the member check refused its member because the stop reached its task before the run's message was admitted or
+// claimed, or when it was cut off while the stop was asked. Settled all the same when it ended by itself before the stop reached it. Put
+// off when it was cut off time after time or the member check refused its member. Else settled or failed. The session the reply ended in
+// is noted for its member and the files handed to it are removed first
 func (w *worker) conclude(ctx context.Context, a *attempt) {
 	r := w.runtime
 	reply := a.run.Reply
@@ -524,7 +652,9 @@ func (w *worker) conclude(ctx context.Context, a *attempt) {
 			return err
 		}
 		stopping := task.Status == room.Stopping && task.Generation == a.try.Generation
-		if stopping && reply.Stopped {
+		// The member check wants the task running, so a stop that reached the task before the run's message was admitted or claimed
+		// shows as the member refused
+		if stopping && (reply.Stopped || refusedMember(reply)) {
 			how = room.Cancelled
 			_, err = r.store.CompleteStop(ctx, a.task.Identity, task.Cancel, task.Cancels)
 			return err
@@ -536,6 +666,10 @@ func (w *worker) conclude(ctx context.Context, a *attempt) {
 			judged = true
 		}
 		switch {
+		case stopping && (ruled.again || ruled.off != ""):
+			// A run cut off did not end by itself before the stop reached it, so the stop ends the reply
+			how = room.Cancelled
+			_, err = r.store.CompleteStop(ctx, a.task.Identity, task.Cancel, task.Cancels)
 		case stopping:
 			how = ruled.outcome
 			_, err = r.store.SettleStopping(ctx, a.task.Identity, w.lease, a.try.Generation, task.Cancels, "settle:"+a.run.ID, ruled.outcome,
@@ -543,6 +677,9 @@ func (w *worker) conclude(ctx context.Context, a *attempt) {
 		case ruled.again:
 			how = room.Queued
 			_, err = r.store.RequeueRunning(ctx, a.try)
+		case ruled.off != "":
+			how = room.Deferred
+			_, err = r.store.DeferRunning(ctx, a.try, ruled.off)
 		default:
 			how = ruled.outcome
 			_, err = r.store.Settle(ctx, a.try, "settle:"+a.run.ID, ruled.outcome, ruled.result)

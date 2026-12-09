@@ -23,7 +23,7 @@ import (
 // Most bytes of an OAuth endpoint's answer read. Real ones are a few hundred
 const maxReply = 1 << 20
 
-// Answer of an OAuth endpoint, read whole
+// Reply is an OAuth endpoint's whole answer.
 type Reply struct {
 	Status int
 	Header http.Header
@@ -48,18 +48,21 @@ func (r *Reply) Text() string {
 	return strings.TrimSpace(strings.ToValidUTF8(string(r.Body), "�"))
 }
 
-// Wait the answer asks for before trying again, false when it asks none
+// RetryAfter returns the wait the answer asks for before trying again. false means the answer did not ask to wait.
 func (r *Reply) RetryAfter() (time.Duration, bool) {
 	return httpx.RetryAfter(r.Header.Get("Retry-After"))
 }
 
-// Client for OAuth endpoints through the proxy and authorities of the environment, the profile's, each call ending within the timeout
+// Client returns a client for OAuth endpoints that goes through the proxy and authorities the profile's environment names, each call
+// ending within the timeout. It follows redirects with httpx.Redirect, so a token request never takes its body or its credential
+// headers to another origin.
 func Client(env httpx.Env, timeout time.Duration) *http.Client {
 	return httpx.Client(env, timeout)
 }
 
-// Client as Client gives it whose secure connections offer only the classic key exchanges, leaving out the post-quantum one whose larger
-// first message some networks refuse, so a sign-in such a network stopped can go on without a restart
+// Compact returns the client Client gives, except that its secure connections offer only the classic key exchanges. It leaves out the
+// post-quantum exchange, because some networks refuse its larger first message, and a sign-in such a network stopped then resumes
+// without a restart. It follows redirects with httpx.Redirect, like Client.
 func Compact(env httpx.Env, timeout time.Duration) *http.Client {
 	transport := httpx.Transport(env).Clone()
 	settings := &tls.Config{}
@@ -68,13 +71,20 @@ func Compact(env httpx.Env, timeout time.Duration) *http.Client {
 	}
 	settings.CurvePreferences = []tls.CurveID{tls.X25519, tls.CurveP256, tls.CurveP384}
 	transport.TLSClientConfig = settings
-	return &http.Client{Timeout: timeout, Transport: transport}
+	return &http.Client{Timeout: timeout, Transport: transport, CheckRedirect: httpx.Redirect}
 }
 
-// Sends the request and reads its answer whole, refusing one larger than an OAuth endpoint sends
+// Do sends the request and reads its answer whole, refusing one larger than an OAuth endpoint sends. A client without its own redirect
+// check follows redirects with httpx.Redirect, so the body of a token request (a client secret, a refresh token, a code) and its
+// credential headers stay on the endpoint origin.
 func Do(client *http.Client, request *http.Request) (*Reply, error) {
 	if request.Header.Get("Accept") == "" {
 		request.Header.Set("Accept", "application/json")
+	}
+	if client.CheckRedirect == nil {
+		guarded := *client
+		guarded.CheckRedirect = httpx.Redirect
+		client = &guarded
 	}
 	response, err := client.Do(request)
 	if err != nil {
@@ -133,7 +143,7 @@ func Get(ctx context.Context, client *http.Client, address string, header map[st
 	return Do(client, request)
 }
 
-// Unverified claims of a JWT, empty for any other token
+// Claims returns a JWT's claims without verifying them, and an empty map when the token is not a JWT.
 func Claims(token string) map[string]any {
 	parts := strings.Split(strings.TrimSpace(token), ".")
 	if len(parts) != 3 {
@@ -150,7 +160,7 @@ func Claims(token string) map[string]any {
 	return claims
 }
 
-// When a JWT expires, zero when it isn't one or says nothing of it
+// JWTExpiry returns when a JWT expires. Zero means the token is not a JWT or never states an expiry.
 func JWTExpiry(token string) time.Time {
 	exp, ok := Claims(token)["exp"].(float64)
 	if !ok {
@@ -159,17 +169,13 @@ func JWTExpiry(token string) time.Time {
 	return time.Unix(int64(exp), int64((exp-float64(int64(exp)))*1e9))
 }
 
-// Who a token signs in as, from its claims: the email, otherwise the user name, empty when it says neither
+// Identity returns who a token signs in as, from the standard claims: the email, otherwise the user name. A plugin reads its vendor's own
+// claims itself when the vendor puts the email elsewhere. Empty when the token gives neither
 func Identity(token string) string {
 	claims := Claims(token)
 	for _, key := range []string{"email", "preferred_username", "upn"} {
 		if value, ok := claims[key].(string); ok && strings.TrimSpace(value) != "" {
 			return strings.TrimSpace(value)
-		}
-	}
-	if profile, ok := claims["https://api.openai.com/profile"].(map[string]any); ok {
-		if email, ok := profile["email"].(string); ok && strings.TrimSpace(email) != "" {
-			return strings.TrimSpace(email)
 		}
 	}
 	return ""
@@ -197,7 +203,7 @@ func PKCE(n int) (verifier, challenge string) {
 	return verifier, base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
-// Text a JSON field holds, trimmed, empty for anything that isn't text
+// Text returns a JSON field's text, trimmed, and an empty string when the field is not text.
 func Text(value any) string {
 	text, _ := value.(string)
 	return strings.TrimSpace(text)

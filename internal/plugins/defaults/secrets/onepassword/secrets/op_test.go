@@ -15,6 +15,46 @@ import (
 	vaultconfig "github.com/nickheyer/icebath/v2/internal/vault/config"
 )
 
+// TestScrubFollowsTheUpstreamScrub checks Scrub against the upstream 1Password scrub: term.StripANSI removes each whole sequence, any ESC
+// that remains goes too, and both ends lose the whitespace Python trims, the separators U+001C to U+001F included.
+func TestScrubFollowsTheUpstreamScrub(t *testing.T) {
+	for in, want := range map[string]string{
+		"": "",
+		"\x1b[31m[ERROR]\x1b[0m item not found\n": "[ERROR] item not found",
+		"\x1b]0;title":                "0;title",
+		"\x1b]0;title\x07denied":      "denied",
+		"secret ends\x1b":             "secret ends",
+		"a\x1b\x01b":                  "a\x01b",
+		"\x1c\x1f not signed in \x1e": "not signed in",
+		"\u009b31mred":                "red",
+	} {
+		if got := Scrub(in); got != want {
+			t.Errorf("%q scrubs to %q, want %q", in, got, want)
+		}
+	}
+}
+
+// TestQuotedCutsTheErrorTextOfOp checks the error text a failed op read quotes against the upstream read, _scrub(stderr)[:200]: Scrub
+// runs first, so the trimmed white space and the escape sequences never count, and the first 200 characters of what is left stay.
+func TestQuotedCutsTheErrorTextOfOp(t *testing.T) {
+	long := strings.Repeat("é", 199) + "xy"
+	for in, want := range map[string]string{
+		"": "",
+		"\x1b[31m[ERROR]\x1b[0m item not found\n": "[ERROR] item not found",
+		long:                       strings.Repeat("é", 199) + "x",
+		" \n\x1c" + long + " tail": strings.Repeat("é", 199) + "x",
+		"\x1b[1m" + strings.Repeat("a", 200) + "\x1b[0m": strings.Repeat("a", 200),
+		strings.Repeat("b", 199) + " \x1b[0mc":           strings.Repeat("b", 199) + " ",
+	} {
+		if got := Quoted(in); got != want {
+			t.Errorf("%q is quoted as %q, want %q", in, got, want)
+		}
+	}
+	if got := Quoted(strings.Repeat("z", 5000)); len([]rune(got)) != ErrorChars {
+		t.Errorf("a long error is quoted with %d characters, want %d", len([]rune(got)), ErrorChars)
+	}
+}
+
 func TestValidateSaysReferencesAsWritten(t *testing.T) {
 	valid, warnings := Validate(map[string]string{"API_KEY": "op://vault/item/field", "BROKEN": "vault/item"},
 		map[string]string{"API_KEY": "op://${OP_TEST_VAULT}/item/field", "BROKEN": "${OP_TEST_BROKEN}"})
@@ -82,7 +122,7 @@ func TestSettingsAreReadAndShown(t *testing.T) {
 	if got := WrittenReferences(cfg); !reflect.DeepEqual(got, map[string]string{"API_KEY": "op://${OP_TEST_VAULT}/OpenAI/credential"}) {
 		t.Fatalf("the references are shown as %v", got)
 	}
-	// The program is looked for where the setting reads, and a user is told of it as the setting is written
+	// icebath looks for the program at the read form of the setting, and shows the user the written form
 	if read, written := Pinned(cfg); read != filepath.Join(dir, "no-such-op") || written != "${OP_TEST_PROGRAM}" {
 		t.Fatalf("the program pinned reads %q and is written %q", read, written)
 	}

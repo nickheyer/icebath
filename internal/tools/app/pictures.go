@@ -2,8 +2,9 @@ package app
 
 import "path/filepath"
 
-// Picture of the bytes of an image a result holds, drawn before the row at of the result's rows, the file of it at full size named when
-// that is a whole path. nil for no bytes. The window draws it through the kit's picture element, as its terminal and Images draw pictures
+// PictureOf returns a picture made from image bytes in a result, drawn before row at in the result rows. It records file as the path to the
+// full-size image when file is an absolute path, and returns nil when data is empty. The window draws the picture with the kit picture
+// element, in the image format that its terminal supports and the Images setting selects
 func PictureOf(data []byte, file string, at int) *Picture {
 	if len(data) == 0 {
 		return nil
@@ -11,8 +12,8 @@ func PictureOf(data []byte, file string, at int) *Picture {
 	return located(&Picture{Data: data, At: at}, file)
 }
 
-// Picture of an image a result holds as base64 text, such as the content of an MCP tool, drawn as PictureOf draws one: the text is decoded
-// off the UI loop as the picture is laid out
+// EncodedPicture returns a picture made from base64 image text in a result, for example MCP tool content, or nil when text is empty. The
+// window draws it like a picture from PictureOf and decodes the text off the UI loop while it lays out the picture
 func EncodedPicture(text, file string, at int) *Picture {
 	if text == "" {
 		return nil
@@ -20,7 +21,7 @@ func EncodedPicture(text, file string, at int) *Picture {
 	return located(&Picture{Encoded: text, At: at}, file)
 }
 
-// The pictures given that are some, in order, for a result's Pictures
+// Pictures returns the given pictures that are not nil, in order, for Shown.Pictures
 func Pictures(pictures ...*Picture) []*Picture {
 	var out []*Picture
 	for _, picture := range pictures {
@@ -31,7 +32,7 @@ func Pictures(pictures ...*Picture) []*Picture {
 	return out
 }
 
-// The picture with the file of it at full size when that is a whole path
+// located sets the picture path to file when file is an absolute path, and returns the picture
 func located(picture *Picture, file string) *Picture {
 	if filepath.IsAbs(file) {
 		picture.Path = file

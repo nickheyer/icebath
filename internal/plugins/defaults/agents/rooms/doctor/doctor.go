@@ -26,6 +26,7 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 		{Name: "rooms.shares", Title: "Rooms shared with peers", Area: doctor.AreaNetwork, Order: 71, Reach: doctor.Local, Run: c.shares},
 		{Name: "rooms.seats", Title: "Seats in rooms on other icebaths", Area: doctor.AreaNetwork, Order: 72, Reach: doctor.Local,
 			Run: c.seats},
+		{Name: "rooms.revokes", Title: "Seats to take back", Area: doctor.AreaNetwork, Order: 73, Reach: doctor.Local, Run: c.revokes},
 	}
 }
 
@@ -118,4 +119,15 @@ func (c checks) seats(ctx context.Context, cfg *config.Config) ([]doctor.Finding
 	}
 	return []doctor.Finding{{Status: doctor.Warn, Text: "Other icebaths can't seat this profile in their rooms", Detail: catalog.Reason,
 		Fix: catalog.Unreachable(), Key: catalog.Reason}}, nil
+}
+
+// Whether seats the rooms of this icebath gave members of other icebaths still wait to be taken back: a grant revoke owed to the icebath
+// of a member, or held for a room until it is disbanded. Nothing is found while none is
+func (c checks) revokes(ctx context.Context, _ *config.Config) ([]doctor.Finding, error) {
+	owes, err := c.store.OwesRevokes(ctx)
+	if err != nil || !owes {
+		return nil, err
+	}
+	return []doctor.Finding{{Status: doctor.Warn, Text: "Seats this icebath gave members of other icebaths still wait to be taken back",
+		Fix: "Keep icebath running. Each one is sent again until its member's icebath takes it or its grant runs out.", Key: "owed"}}, nil
 }

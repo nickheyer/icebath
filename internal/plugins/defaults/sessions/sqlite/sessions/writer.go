@@ -27,9 +27,12 @@ func writer() string {
 	return ""
 }
 
-// Makes every SQL function of the store known to the driver, before it opens a connection whose views and triggers call them
+// Makes every SQL function of the store known to the driver, before it opens a connection whose views, triggers and reads call them
 func registerFunctions() error {
 	if err := registerBigrams(); err != nil {
+		return err
+	}
+	if err := registerTimeline(); err != nil {
 		return err
 	}
 	return registerWriter()

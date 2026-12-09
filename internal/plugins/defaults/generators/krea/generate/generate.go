@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/generate/shape"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/speech/listing"
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -140,10 +142,20 @@ func submitMessage(_ int, body []byte) string {
 	return strs.Filled(generation.Text(reply, "message"), generation.Text(reply, "detail"), string(body))
 }
 
-// submitted posts the ask to the model's endpoint, shaped by its schema and by what earlier refusals taught. A refusal that teaches
-// something changes the request the way it says, and the request is sent once more. It returns the reply, the request last sent and the
-// failure, if any.
+// submitted posts the ask to the model's endpoint on Krea's API with submit.
 func submitted(ctx context.Context, cfg *config.Config, token string, m generation.Model, ask shape.Ask) (any, map[string]any, *generation.Failure) {
+	return submit(ctx, cfg, kreaconfig.BaseURL, token, m, ask)
+}
+
+// submit posts the ask to the model's endpoint on the base, shaped by its schema and by what earlier refusals taught. A refusal that
+// teaches something changes the request the way it says, and the request is sent once more. The request goes out only when endpoint
+// places the model id on the base origin, so the token never leaves that origin. It returns the reply, the request last sent and the
+// failure, if any.
+func submit(ctx context.Context, cfg *config.Config, base, token string, m generation.Model, ask shape.Ask) (any, map[string]any, *generation.Failure) {
+	target, ok := endpoint(base, m.ID)
+	if !ok {
+		return nil, nil, &generation.Failure{Kind: "request", Error: offPath(m, base, token), Type: "model_unavailable"}
+	}
 	in := shape.Read(m.Schema)
 	body := in.Build(ask, m)
 	var raw []byte
@@ -151,17 +163,62 @@ func submitted(ctx context.Context, cfg *config.Config, token string, m generati
 		raw = reply
 		return submitMessage(status, reply)
 	}
-	reply, failure := generation.Post(ctx, cfg.Getenv, kreaconfig.BaseURL+m.ID, headers(token), body, requestLimit, requestLimit, "Krea", message)
+	reply, failure := generation.Post(ctx, cfg.Getenv, target, headers(token), body, requestLimit, requestLimit, "Krea", message)
 	if failure != nil && failure.Kind == "http" && failure.Status >= 400 && failure.Status < 500 && failure.Status != 401 && failure.Status != 403 &&
 		failure.Status != 404 {
 		if shape.Learn(cfg, kreaconfig.Name, m.ID, in, body, listing.Read(failure.Status, string(raw))) {
 			known := generation.Known(cfg, kreaconfig.Name, m)
 			body = in.Build(ask, known)
 			log.Info().Str("endpoint", m.ID).Msg("A Krea request was refused, so it was corrected and sent again")
-			reply, failure = generation.Post(ctx, cfg.Getenv, kreaconfig.BaseURL+m.ID, headers(token), body, requestLimit, requestLimit, "Krea", message)
+			reply, failure = generation.Post(ctx, cfg.Getenv, target, headers(token), body, requestLimit, requestLimit, "Krea", message)
 		}
 	}
 	return reply, body, failure
+}
+
+// segmentChars lists the characters allowed in a plain path segment: the unreserved characters in RFC 3986
+const segmentChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~"
+
+// plain reports whether a path segment is a plain name: one or more characters from segmentChars, and neither . nor ..
+func plain(segment string) bool {
+	return segment != "" && segment != "." && segment != ".." && strings.Trim(segment, segmentChars) == ""
+}
+
+// endpoint returns the address for a model id on the base: the base address with the id appended to its path. The id is one or more
+// plain segments between single slashes, with an optional slash at the start and at the end, so an id can never bring a user, a host, a
+// port, a scheme, a query, a fragment, an escape, a control character or a step up the path into the address. It returns false for any
+// other id, and for an address that httpx.SameBaseOrigin does not place on the base origin.
+func endpoint(base, id string) (string, bool) {
+	path := strings.TrimPrefix(id, "/")
+	if path == "" {
+		return "", false
+	}
+	for segment := range strings.SplitSeq(strings.TrimSuffix(path, "/"), "/") {
+		if !plain(segment) {
+			return "", false
+		}
+	}
+	root, err := url.Parse(base)
+	if err != nil || root.Scheme == "" || root.Host == "" {
+		return "", false
+	}
+	at := url.URL{Scheme: root.Scheme, Host: root.Host, Path: strings.TrimRight(root.Path, "/") + "/" + path}
+	out := at.String()
+	if !httpx.SameBaseOrigin(base, out) {
+		return "", false
+	}
+	return out, true
+}
+
+// offPath returns the refusal for a model id that endpoint refuses. It quotes the id with the token masked, even inside the id.
+func offPath(m generation.Model, base, token string) string {
+	page := "/images"
+	if m.Kind == generation.Video {
+		page = "/videos"
+	}
+	return fmt.Sprintf("Krea has no endpoint %q on %s, so icebath refused it before any request and the Krea key went nowhere. A Krea "+
+		"endpoint is a path of letters, digits, dashes, dots, underscores and tildes between single slashes, and the user picks a listed "+
+		"Krea model with %s.", redact.Known(m.ID, token), base, page)
 }
 
 // refused returns the call's failure after a failed submit, worded for the model.
@@ -223,9 +280,15 @@ func address(result map[string]any) string {
 	return ""
 }
 
-// poll waits for the job to end, checking it less and less often through the environment's proxy, within the time limit. It returns
-// the call's failure when the job can't be followed. A nil fail gives up quietly, for the enhance pass.
+// poll waits for the job on Krea's API to end with watch.
 func poll(ctx context.Context, env httpx.Env, token, id string, limit time.Duration, fail func(text, kind string) generation.Result) (map[string]any, *generation.Result) {
+	return watch(ctx, env, kreaconfig.BaseURL, token, id, limit, fail)
+}
+
+// watch waits for the job on the base to end, checking it less and less often through the environment's proxy, within the time limit.
+// It returns the call's failure when the job can't be followed. A nil fail gives up quietly, for the enhance pass. A job id that is not
+// one plain path segment is refused before any request, so the token goes only to the job address on the base origin.
+func watch(ctx context.Context, env httpx.Env, base, token, id string, limit time.Duration, fail func(text, kind string) generation.Result) (map[string]any, *generation.Result) {
 	deadline := time.Now().Add(limit)
 	interval := pollFirst
 	last := ""
@@ -237,6 +300,12 @@ func poll(ctx context.Context, env httpx.Env, token, id string, limit time.Durat
 		result := fail(text, kind)
 		return nil, &result
 	}
+	target, ok := endpoint(base, "/jobs/"+id)
+	if !plain(id) || !ok {
+		said := fmt.Sprintf("Krea answered with the job id %q, which is not one plain path segment, so icebath did not follow the job and the "+
+			"Krea key went nowhere.", redact.Known(id, token))
+		return quit(said, "invalid_response", said)
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -245,7 +314,7 @@ func poll(ctx context.Context, env httpx.Env, token, id string, limit time.Durat
 		}
 		interval = min(interval*pollGrowth, pollMost)
 		expired := !time.Now().Before(deadline)
-		status, raw, err := get(ctx, env, kreaconfig.BaseURL+"/jobs/"+id, token)
+		status, raw, err := get(ctx, env, target, token)
 		switch {
 		case err != nil:
 			if fail != nil {

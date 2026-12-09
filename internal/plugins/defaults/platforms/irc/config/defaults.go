@@ -41,6 +41,6 @@ func Register(cfg *config.Config) {
 		Title:    "IRC",
 		About:    "Your IRC connection",
 		Order:    210,
-		Settings: slices.Concat(settings, access.Settings(Key, Shape)),
+		Settings: gatewayconfig.Private(slices.Concat(settings, access.Settings(Key, Shape))),
 	}})
 }

@@ -1,5 +1,5 @@
-// The page of Language servers: whether code is checked, every server with its state, adding a server of your own, installing servers,
-// stopping the running ones, trusting the folders they were kept out of, the page of each server, and the options of the area
+// The Language servers page: whether code is checked, every server with its state, adding your own server, installing servers, stopping
+// the running servers, trusting the folders they were kept out of, a page for each server, and the options for the area
 package app
 
 import (
@@ -21,18 +21,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen of Language servers
+// Screen ID for Language servers
 const Screen = "lsp"
 
-// How often the page reads how the servers stand while it is open, so a server that starts or stops shows it
+// How often the page reads the server status while it is open, so the page shows a server that starts or stops
 const refresh = 2 * time.Second
 
-// Headings of the page: the servers by their state, then the options
+// Page headings: the servers by their state, then the options
 const (
 	runningGroup   = "Running"
 	installedGroup = "Installed"
@@ -67,12 +68,12 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// The page of the area on one profile, and the views it opened over itself
+// The area page for one profile, and the views it opened over itself
 type page struct {
 	kit      *tui.Kit
 	service  lspv1connect.LspServiceClient
 	settings configv1connect.ConfigServiceClient
-	// Profile the page was opened on, the one in use when empty
+	// The profile this page shows, or the profile in use when the field is empty
 	profile string
 	hub     *cards.Hub
 	list    *cards.List
@@ -86,13 +87,13 @@ type page struct {
 	running bool
 	// Rows as last listed
 	rows []row
-	// Lists of the pages of servers opened over the page, read again with it
+	// Lists in the server pages opened over this page, read again with it
 	views cards.Watched
-	// Server put in hand once the servers are read again
+	// The server to select once the servers are read again
 	focus string
-	// The page reads the servers again while it is in view
+	// Whether the page reads the servers on a timer while it is shown
 	watching bool
-	// Reads of the servers asked for so far and the newest of them taken, so a read that answers after a later one is dropped
+	// Server reads asked for so far, and the newest read taken, so a read that answers after a later one is dropped
 	asked, heard int
 }
 
@@ -112,7 +113,7 @@ type act struct {
 	run                func(l *cards.List) tea.Cmd
 }
 
-// Shows the page, then reads the servers and the options. An argument adds a server or opens the page of one
+// Shows the page, then reads the servers and the options. An argument adds a server or opens a server page
 func (p *page) open(argument string) tea.Cmd {
 	t := p.kit.Env.Theme
 	p.list = cards.NewList(p.kit.Env, cards.ListSpec{
@@ -147,8 +148,8 @@ func (p *page) open(argument string) tea.Cmd {
 			return p.options.Facts(p.rows[i].setting)
 		},
 		Empty: func() string { return tui.Waiting(p.loaded, p.err, "") },
-		// Back in view, such as once a view over it closed, the list reads the servers again and follows them from then on. While the read
-		// the page opened with runs, it only follows them
+		// When the list is shown again, for example once a view over it closed, it reads the servers again and keeps following them. While
+		// the page's first read runs, it only follows them
 		OnFocus: func(*cards.List) tea.Cmd {
 			if !p.loaded {
 				return p.watch()
@@ -159,7 +160,7 @@ func (p *page) open(argument string) tea.Cmd {
 		Hints: func(_ *cards.List, i int) []wm.Hint { return p.hints(i) },
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
 			"hub.use": func(l *cards.List, i int) tea.Cmd { return p.use(l, p.rows[i]) },
-			// The page of a server, which enter opens too unless it installs the server
+			// Opens a server page, which enter also opens unless it installs the server
 			"hub.edit": func(_ *cards.List, i int) tea.Cmd {
 				if srv := p.rows[i].server; srv != nil {
 					return p.page(srv.GetId())
@@ -197,7 +198,7 @@ func (p *page) open(argument string) tea.Cmd {
 	return tea.Batch(cmd, p.options.Load(nil), p.read(then), p.watch())
 }
 
-// Reads how the servers stand
+// Reads the server status
 func (p *page) load() tea.Cmd { return p.read(nil) }
 
 // read reads the servers' status, then runs then. A read that answers after a later read is dropped, and then runs with the later read's
@@ -213,7 +214,7 @@ func (p *page) read(then func() tea.Cmd) tea.Cmd {
 			if at > p.heard {
 				p.heard = at
 				if err != nil && (p.err == nil || then != nil) {
-					failed = p.hub.Fail(tui.Reason(err))
+					failed = p.hub.Fail(lang.Reason(err))
 				}
 				p.err, p.loaded = err, true
 				if err == nil {
@@ -237,8 +238,8 @@ func (p *page) read(then func() tea.Cmd) tea.Cmd {
 	})
 }
 
-// Reads the servers again every little while, while the page is in view. It stops once the page left the screen, and a list of the page
-// that comes back into view starts it again, so a page the menu shows again goes on following its servers
+// Reads the servers again at the refresh interval while the page is shown. It stops once the page left the screen, and a page list that
+// comes back on screen starts it again, so a page the menu shows again keeps following its servers
 func (p *page) watch() tea.Cmd {
 	if p.watching {
 		return nil
@@ -263,8 +264,8 @@ func (p *page) tick() tea.Cmd {
 	})
 }
 
-// Keeps how the servers stand as read, with what the rows look up in it: the servers by their state and id, each by its id, and whether
-// any runs
+// Keeps the server status as read, plus the lookups the rows use: the servers by their state and id, each server by its id, and whether
+// any server runs
 func (p *page) take(response *lspv1.StatusResponse) {
 	p.status = response
 	p.servers = slices.Clone(response.GetServers())
@@ -283,7 +284,7 @@ func (p *page) take(response *lspv1.StatusResponse) {
 	}
 }
 
-// Server of the id as last read, nil for none
+// The server with the id as last read, or nil when no server has the id
 func (p *page) server(id string) *lspv1.Server {
 	return p.byID[id]
 }
@@ -332,8 +333,8 @@ func heading(srv *lspv1.Server) string {
 	return missingGroup
 }
 
-// Heading a row is listed under: Checks none, a server that of its state, the rows after the servers none, so they sit with them, and
-// the options theirs
+// The heading a row is listed under: a server under its state heading, the options under the options heading, and every other row,
+// Checks included, under no heading so the rows after the servers sit with them
 func (p *page) group(r row) string {
 	switch {
 	case r.server != nil:
@@ -344,7 +345,7 @@ func (p *page) group(r row) string {
 	return ""
 }
 
-// What is done to the servers: installing all of them, stopping those that run while some do, and trusting the folders some were kept out of
+// Actions on the servers: installing all of them, stopping those that run while some do, and trusting the folders some were kept out of
 // while there are any
 func (p *page) acts() []*act {
 	out := []*act{{"Install all", "Install supported servers and show setup instructions for the rest.",
@@ -359,7 +360,7 @@ func (p *page) acts() []*act {
 	return out
 }
 
-// Cells of a row: its name, the mark of a changed value or of a row that opens, and its value or state. The row of the advanced options
+// Cells for a row: its name, a mark for a changed value or for a row that opens, and its value or state. The advanced options row takes
 // the cells given
 func (p *page) cells(r row, advanced []string) []string {
 	t := p.kit.Env.Theme
@@ -377,7 +378,7 @@ func (p *page) cells(r row, advanced []string) []string {
 	return advanced
 }
 
-// State of a server in its word, in the colour of what it means
+// The server state in one word, colored by what it means
 func stateWord(srv *lspv1.Server, t theme.Theme) string {
 	switch srv.GetState() {
 	case lspconfig.Running:
@@ -388,7 +389,7 @@ func stateWord(srv *lspv1.Server, t theme.Theme) string {
 	return srv.GetState()
 }
 
-// Words a search reads for a row besides its cells: what a server checks and is
+// Extra words a search matches for a row besides its cells: the file types a server checks and its description
 func (p *page) words(r row) string {
 	if r.server != nil {
 		return strings.Join(r.server.GetExtensions(), " ") + " " + r.server.GetDescription()
@@ -396,8 +397,7 @@ func (p *page) words(r row) string {
 	return ""
 }
 
-// Lines under the list about the row in hand, never what the row or the first line says: an option as Settings explains it, the facts
-// Lines under the rows about the row in hand: option detail or server status.
+// Lines under the rows about the selected row: the option detail or the server status
 func (p *page) detail(r row) []string {
 	switch {
 	case r.setting != nil:
@@ -450,7 +450,7 @@ func retry(srv *lspv1.Server) string {
 	return "Will retry after icebath restarts."
 }
 
-// Buttons for the row in hand: what enter does, remove on a server you added or reset on a changed option, then add
+// Buttons for the selected row: what enter does, remove on a server you added or reset on a changed option, then add
 func (p *page) hints(i int) []wm.Hint {
 	add := wm.Hint{Action: "hub.add", Label: "add"}
 	if i < 0 || i >= len(p.rows) {
@@ -476,8 +476,8 @@ func (p *page) hints(i int) []wm.Hint {
 	return []wm.Hint{{Action: "hub.use", Label: "open"}, add}
 }
 
-// What enter does on a row: changes an option, installs a server not installed or opens the page of any other, adds a server, does the act
-// of the row or opens the advanced options
+// What enter does on a row: changes an option, installs a missing server or opens the page for any other server, adds a server,
+// runs the row action or opens the advanced options
 func (p *page) use(l *cards.List, r row) tea.Cmd {
 	switch {
 	case r.setting != nil:

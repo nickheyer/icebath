@@ -13,6 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/mcp"
 	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 const allPaid = "All keyless web providers are pinned to paid tiers."
@@ -27,27 +28,33 @@ func FreeMCP(ctx context.Context, cfg *config.Config, endpoint, tool string, arg
 	defer cancel()
 	result, err := mcp.CallStateless(ctx, cfg.Getenv, endpoint, tool, arguments)
 	if status, ok := errors.AsType[*mcp.HTTPStatusError](err); ok {
-		return "", FreeErrorf("HTTP %d: %s", status.Status, status.Body)
+		// Body is the whole answer, up to 10 MB, so the failure shows its head, on one line and through Redact
+		return "", FreeErrorf("HTTP %d: %s", status.Status, mcp.BodyHead(status.Body))
 	}
 	if err != nil {
-		return "", FreeErrorf("%s", err.Error())
+		return "", FreeErrorf("%s", mcp.BodyHead(err.Error()))
 	}
-	if result.IsError {
-		var texts []string
-		for _, block := range result.Content {
-			if block != nil && block.Text != "" {
-				texts = append(texts, block.Text)
+	// A text block loses its Unicode TAG characters, which a model reads and a person never sees, and a block with nothing else in it
+	// counts as no text
+	var texts []string
+	for _, block := range result.Content {
+		if block == nil {
+			continue
+		}
+		if text := term.StripTags(block.Text); text != "" {
+			if !result.IsError {
+				return text, nil
 			}
+			texts = append(texts, text)
 		}
-		if len(texts) == 0 {
-			return "", FreeErrorf("MCP tool call failed")
-		}
-		return "", FreeErrorf("%s", strings.Join(texts, " "))
 	}
-	if text := result.Text(); text != "" {
-		return text, nil
+	if !result.IsError {
+		return "", FreeErrorf("MCP response did not contain any text content")
 	}
-	return "", FreeErrorf("MCP response did not contain any text content")
+	if len(texts) == 0 {
+		return "", FreeErrorf("MCP tool call failed")
+	}
+	return "", FreeErrorf("%s", mcp.BodyHead(strings.Join(texts, " ")))
 }
 
 // Whether the free ring may answer: the main service is Free, or Automatic

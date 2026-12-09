@@ -9,7 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 )
 
-// Rectangle of whole cells
+// Box is a rectangle measured in whole cells.
 type Box struct {
 	X int `json:"x"`
 	Y int `json:"y"`
@@ -43,7 +43,7 @@ const (
 	Down
 )
 
-// Arrangement of the tiles of a workspace, a master beside a stack or a spiral of splits
+// Mode is the tile arrangement in a workspace: a master area beside a stack, or a spiral of splits.
 type Mode int
 
 const (
@@ -58,7 +58,7 @@ func (m Mode) String() string {
 	return "master"
 }
 
-// Mode named by a string, false for an unknown name
+// ParseMode returns the mode that s names, and false when s is not a mode name.
 func ParseMode(s string) (Mode, bool) {
 	switch s {
 	case "master":
@@ -301,7 +301,8 @@ func shrunk(b Box, share float64) (x, y, w, h float64) {
 	return x, y, w, h
 }
 
-// Box of a share of the target size centered on the origin a card opened from another grows out of
+// grown returns a box that is a share of the target size, centered on the origin box. A card opened from another card grows out of that
+// origin.
 func grown(origin, target Box, share float64) (x, y, w, h float64) {
 	w = float64(target.W) * share
 	h = float64(target.H) * share
@@ -310,7 +311,7 @@ func grown(origin, target Box, share float64) (x, y, w, h float64) {
 	return x, y, w, h
 }
 
-// Split tree of the dwindle arrangement, a leaf holding a tile or a cut holding two subtrees
+// node is a node in the dwindle split tree: a leaf with a tile, or a cut with two subtrees.
 type node struct {
 	leaf     *entry
 	a, b     *node
@@ -389,7 +390,7 @@ func (n *node) splitRange(gr grid) (lo, hi float64) {
 	return lo, hi
 }
 
-// Tiles of the subtree in reading order
+// leaves appends the subtree tiles to out in reading order and returns the result.
 func (n *node) leaves(out []*entry) []*entry {
 	if n == nil {
 		return out
@@ -414,7 +415,7 @@ func (n *node) find(e *entry) *node {
 	return n.b.find(e)
 }
 
-// Sets every cut of the subtree back to an even split
+// even sets every cut in the subtree back to an even split.
 func (n *node) even() {
 	if n == nil || n.leaf != nil {
 		return
@@ -456,7 +457,7 @@ type entry struct {
 	closing bool
 	dirty   bool
 	dim     float64
-	// Row of the screen the first row of the content was last drawn in
+	// top is the screen row where the first content row was last drawn
 	top    int
 	raw    screen
 	tinted screen
@@ -467,27 +468,30 @@ type entry struct {
 	clean   []int8
 	redrawn []int
 	hints   []hintSpan
-	// Actions of the buttons that the bottom edge shows, in order
+	// buttons lists the button actions that the bottom edge shows, in order
 	buttons []string
-	// Button that enter presses now, the first unless tab moved on, and the first one in view
+	// button is the index of the button that enter presses. It is the first button unless tab moved the choice. first is the index of the
+	// first button on screen
 	button, first int
-	// Sheets the card asked to show inside its frame, the first one showing and the rest waiting behind it
+	// sheets lists the sheets that the card asked to show inside its frame. The first sheet shows, and the others wait behind it
 	sheets []*entry
-	// Card a sheet sits in and the card it was attached for, which may be one tab of a group. nil for any other entry
+	// host is the entry that shows this sheet in its frame, and of is the card that asked for the sheet, which may be one tab in a group.
+	// Both are nil when the entry is not a sheet
 	host *entry
 	of   Card
-	// Screen columns of the line of the top edge a click fires the action of, none while it has no action
+	// lineX0 and lineX1 bound the screen columns for the top edge line that fires lineAction on a click. They are zero while lineAction is
+	// empty
 	lineX0, lineX1 int
 	lineAction     string
 	// When a sheet came into view and when a key last went past it to its card while it held keys back
 	shownAt, lastKey time.Time
-	// Drawings of the edges of the frame kept between frames
+	// chrome caches the frame edge drawings between frames
 	chrome chrome
 	// over scrolls the card's view while it draws more rows than its content box gives it
 	over overflow
 }
 
-// Columns one button covers on the bottom edge, in stage coordinates
+// hintSpan is the stage column range that one bottom edge button or legend entry covers, with the action that it fires.
 type hintSpan struct {
 	x0, x1 int
 	id     string
@@ -495,7 +499,7 @@ type hintSpan struct {
 
 func (e *entry) key() string { return keyOf(e.card) }
 
-// Space of cards, tiled in master and stack order with dialogs floating above
+// Workspace is a space for cards, tiled in master and stack order, with floating dialogs above the tiles.
 type Workspace struct {
 	ID     string
 	tiles  []*entry
@@ -544,8 +548,9 @@ func (w *Workspace) find(key string) *entry {
 	return nil
 }
 
-// Entry whose card is c or holds it, the tiles looked through before the floats as entries lists them. Asked for each working window
-// on every frame, so it lists nothing to look
+// holds returns the entry with card c, or the entry with a Holder card that has c. It searches the tiles before the floats, in the same
+// order as entries. The manager calls it for each working window on every frame, so it searches the two slices in place and does not
+// build a list.
 func (w *Workspace) holds(c Card) *entry {
 	for _, among := range [2][]*entry{w.tiles, w.floats} {
 		for _, e := range among {
@@ -576,7 +581,7 @@ func (w *Workspace) remove(e *entry) {
 	}
 }
 
-// Count of the floats of the workspace that are not on their way out
+// liveFloats counts the workspace floats that are not closing.
 func (w *Workspace) liveFloats() int {
 	n := 0
 	for _, e := range w.floats {
@@ -613,7 +618,7 @@ func (w *Workspace) swap(a, b *entry) {
 	}
 }
 
-// Tile whose box lies nearest beyond the edge of e in the direction, nil at the stage edge
+// neighbor returns the tile with the nearest box beyond the edge of e in direction d, or nil when no tile lies that way.
 func (w *Workspace) neighbor(e *entry, d Dir) *entry {
 	var best *entry
 	bestDist := 0
@@ -657,7 +662,7 @@ func overlaps(a, aw, b, bw int) bool {
 }
 
 // at returns the window with the stage point inside its frame, the floats first from the top of the pile. A zoomed tile covers the tiles
-// behind it, so a point outside its frame finds no tile.
+// behind it, so at returns nil when the point is outside the zoomed frame.
 func (w *Workspace) at(x, y int) *entry {
 	for i := len(w.floats) - 1; i >= 0; i-- {
 		if e := w.floats[i]; !e.closing && e.frame().contains(x, y) {
@@ -689,7 +694,7 @@ func (e *entry) frame() Box {
 	return Box{x, y, w, h}
 }
 
-// Slot index of the tile whose resting box holds the stage point, -1 when none does
+// slotAt returns the slot index for the tile with a resting box that contains the stage point, or -1 when no resting box contains it.
 func (w *Workspace) slotAt(x, y int) int {
 	for i, e := range w.tiles {
 		if e.box.contains(x, y) {
@@ -699,7 +704,7 @@ func (w *Workspace) slotAt(x, y int) int {
 	return -1
 }
 
-// Tiles of the workspace that are not on their way out
+// live returns the workspace tiles that are not closing.
 func (w *Workspace) live() []*entry {
 	out := make([]*entry, 0, len(w.tiles))
 	for _, e := range w.tiles {
@@ -765,7 +770,7 @@ func (w *Workspace) insertLeaf(e, at *entry, gr grid) {
 	target.parent, nl.parent = cut, cut
 }
 
-// Drops the leaf of e, its sibling replacing their cut
+// removeLeaf drops the leaf for e and moves its sibling subtree up into the parent position.
 func (w *Workspace) removeLeaf(e *entry) {
 	n := w.tree.find(e)
 	if n == nil {
@@ -801,7 +806,7 @@ func (w *Workspace) flipSplit(e *entry) bool {
 	return true
 }
 
-// Cut whose boundary is the edge of the tile, nil when that edge is the stage edge
+// splitFor returns the cut with a boundary on the given edge of the tile, or nil when that edge is the stage edge.
 func (w *Workspace) splitFor(e *entry, reg region) *node {
 	cur := w.tree.find(e)
 	if cur == nil {
@@ -870,7 +875,7 @@ func (w *Workspace) rebuildTree(stage Box, gr grid) {
 	}
 }
 
-// Orders the tiles as the tree reads them, cards on their way out trailing
+// syncTiles orders the tiles in tree reading order and puts closing cards last.
 func (w *Workspace) syncTiles() {
 	out := w.tree.leaves(nil)
 	for _, e := range w.tiles {

@@ -10,15 +10,16 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// Rows of a failure that show without being unfolded, the sentence that heads them aside
+// failureOpen is the row limit for a failure that shows unfolded. The limit does not count the head sentence
 const failureOpen = 6
 
-// Reads the JSON value the result starts with into the value, past the notes the agent added after it. false when the result holds none,
-// such as one cut short
+// Decode reads the JSON value at the start of the result into the given value and ignores the notes that the agent added after the
+// value. It returns false when the result does not start with a complete JSON object or list, for example when the result was cut short
 func (c Call) Decode(into any) bool {
 	text := strings.TrimSpace(tools.Unwrapped(c.Result))
 	if text == "" || text[0] != '{' && text[0] != '[' {
@@ -27,21 +28,26 @@ func (c Call) Decode(into any) bool {
 	return json.NewDecoder(strings.NewReader(text)).Decode(into) == nil
 }
 
-// Reads the arguments the model gave the call into the value. false when they are no JSON object
+// Args reads the call arguments from the model into the given value, and treats empty arguments as an empty object. It returns false
+// when the arguments are not a JSON object
 func (c Call) Args(into any) bool {
 	return json.Unmarshal([]byte(cmp.Or(strings.TrimSpace(c.Arguments), "{}")), into) == nil
 }
 
-// Rows of text as a window shows them: escape sequences gone, each line as a program that drew over it with carriage returns left it, tabs
-// as spaces, blank lines at its ends dropped. None for blank text
+// Text splits text into the rows that a window shows. It strips escape sequences, keeps only the text after the last carriage return in
+// each line, which is what a terminal shows when a program draws over the line, turns tabs into spaces, trims trailing spaces, and drops
+// blank lines at both ends. The text comes from a tool, a peer or a stored session, so after the carriage return cut each row also goes
+// through term.SanitizeDisplay: the bell, a backspace, a C1 control or an escape sequence that ansi.Strip missed would still act on
+// the terminal, and a byte that is not UTF-8 becomes U+FFFD. Then term.StripToolMetadata removes the bidi controls that would turn the
+// row around and the TAG characters a terminal never shows, which keeps a valid emoji tag sequence whole. It returns nil when text is blank
 func Text(text string) []string {
-	lines := strings.Split(ansi.Strip(strings.ReplaceAll(text, "\r\n", "\n")), "\n")
+	lines := strings.Split(ansi.Strip(strings.ReplaceAll(strings.ToValidUTF8(text, "\uFFFD"), "\r\n", "\n")), "\n")
 	for i, line := range lines {
 		line = strings.TrimRight(line, "\r")
 		if at := strings.LastIndex(line, "\r"); at >= 0 {
 			line = line[at+1:]
 		}
-		lines[i] = strings.TrimRight(render.Untab(line), " ")
+		lines[i] = strings.TrimRight(render.Untab(term.StripToolMetadata(term.SanitizeDisplay(line))), " ")
 	}
 	start := slices.IndexFunc(lines, func(line string) bool { return line != "" })
 	if start < 0 {
@@ -54,7 +60,8 @@ func Text(text string) []string {
 	return lines[start:end]
 }
 
-// Rows of notes the tool added for the model that the user should read too, such as a warning, in the accent tone
+// Notes returns rows in the accent tone for notes that the tool added for the model and that the user should read too, for example a
+// warning
 func Notes(look theme.Theme, notes ...string) []string {
 	var rows []string
 	for _, note := range notes {
@@ -65,10 +72,11 @@ func Notes(look theme.Theme, notes ...string) []string {
 	return rows
 }
 
-// A failed call as the sentence that says why, the lines after the first under it: what the tool told the user of it in Display, otherwise
-// the error its result names, otherwise the message it gives, otherwise its text when that is no JSON. A call that did not fail, whose
-// result its view could not read, reads as where the result went when it was saved to a file for being too long, otherwise as what the tool
-// showed, otherwise as its text when that is no JSON. nil when nothing of it is for a person to read
+// Failure returns the view for a failed call. The sentence that explains the failure is the head, and the remaining lines go under it. The
+// text comes from the tool Display text, then the error in the result, then the result message, then the result text when that text is
+// not JSON. For a call that did not fail and that its view could not read, Failure shows the saved file when the result was too long and
+// went to a file, then the tool display text, then the result text when that text is not JSON. It returns nil when the call has no text
+// that the user can read
 func Failure(call Call, look theme.Theme) *Shown {
 	if !call.Failed {
 		return unread(call, look)
@@ -84,7 +92,8 @@ func Failure(call Call, look theme.Theme) *Shown {
 	return &Shown{Head: render.Bad(strs.Full(lines[0]), look), Rows: rows, Open: len(rows) <= failureOpen}
 }
 
-// Why a call failed in words: what the tool told the user of it, otherwise what its result says, read out of the JSON the error is given in
+// reason returns the words that explain why a call failed: the tool Display text, otherwise the error or message in the result JSON,
+// otherwise the result text when that text is not JSON
 func reason(call Call) string {
 	if display := strings.TrimSpace(call.Display); display != "" && !structured(display) && !strings.HasPrefix(display, "data:") {
 		return display
@@ -109,8 +118,9 @@ func reason(call Call) string {
 	return ""
 }
 
-// What an error value says: a text as it is, the text an error object gives under the names APIs give it, otherwise the object's fields in
-// words. Empty for none
+// said returns the words in an error value: a string unchanged, for an object the text under a common API name such as message, detail or
+// error, otherwise the object fields in words, and for a list the words from each item on separate lines. It returns an empty string when
+// the value has no words
 func said(value any) string {
 	switch v := value.(type) {
 	case nil:
@@ -143,14 +153,15 @@ func said(value any) string {
 	return text
 }
 
-// Whether a text opens as a JSON object or list, whole, cut short or with notes after it, which no person is shown as it is
+// structured reports whether text starts like a JSON object or list, complete, cut short or followed by notes. The user never sees such
+// text unchanged
 func structured(text string) bool {
 	text = strings.TrimSpace(text)
 	return text != "" && (text[0] == '{' || text[0] == '[')
 }
 
-// What the tool showed the user in place of its result when it is text, for a view that shows nothing else of it: its first line the
-// head and the rest under it. nil for none
+// Displayed returns the text that the tool showed the user instead of its result, for a view that shows nothing else about the call. The
+// first line is the head and the remaining lines go under it. It returns nil when the display text is missing, is JSON or is a data URL
 func Displayed(call Call, look theme.Theme) *Shown {
 	display := strings.TrimSpace(call.Display)
 	if display == "" || structured(display) || strings.HasPrefix(display, "data:") {
@@ -167,7 +178,7 @@ func Displayed(call Call, look theme.Theme) *Shown {
 	return &Shown{Head: lines[0], Rows: rows, Open: len(rows) <= contentOpen}
 }
 
-// A result of a call that did not fail that its view could not read
+// unread returns the view for a call that did not fail but has a result that its view could not read
 func unread(call Call, look theme.Theme) *Shown {
 	if shown := spilled(call, look); shown != nil {
 		return shown
@@ -183,8 +194,8 @@ func unread(call Call, look theme.Theme) *Shown {
 	return &Shown{Head: render.Dim(strs.Count(len(lines), "line"), look), Rows: lines, Open: len(lines) <= contentOpen}
 }
 
-// A result saved to a file for being too long for the session, as where it went. nil for a result kept whole, or one whose tool showed the
-// person something of its own in its place
+// Saved returns the view for a result that went to a file because it was too long for the session. It returns nil when the result stayed
+// in the session or when the tool showed the user its own display text instead of the result
 func Saved(call Call, look theme.Theme) *Shown {
 	if call.Display != "" {
 		return nil
@@ -192,9 +203,9 @@ func Saved(call Call, look theme.Theme) *Shown {
 	return spilled(call, look)
 }
 
-// spilled returns a result saved to a file for being too long for the session, regardless of the tool's own display: folded under a head
-// that tells this, its rows the start the model got, and the saved file named, which the window reads and shows in full once the fold
-// opens.
+// spilled returns the view for a result that went to a file because it was too long for the session, even when the tool has its own
+// display text. The view folds under a head that reports the move and the file size. Its rows are the start of the result that the model
+// got, and it keeps the saved file, which the window reads and shows in full once the fold opens
 func spilled(call Call, look theme.Theme) *Shown {
 	path, size, preview, ok := tools.Saved(tools.Unwrapped(call.Result))
 	if !ok {

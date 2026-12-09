@@ -28,6 +28,10 @@ const (
 	TransportBeside  = Key + ".transport_beside"
 	TransportKinds   = Key + ".transport_kinds"
 	TransportLasting = Key + ".transport_lasting"
+	// User IDs of the people who may answer approval prompts in chats, anyone the chat admits when none are named. And whether only they
+	// may, not the person who asked
+	Approvers     = Key + ".approvers"
+	ApproversOnly = Key + ".approvers_only"
 )
 
 // Kinds of approval a channel may take, as Through the channel lists them: the agent's risky commands, code a tool runs that reaches past

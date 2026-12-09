@@ -3,6 +3,7 @@ package aws
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -149,6 +150,52 @@ func TestEndpoints(t *testing.T) {
 				t.Errorf("%s: EndpointRegion(%s) is %q", name, at.URL, region)
 			}
 		}
+	}
+}
+
+// A region that is not an AWS region name never becomes part of a host a request goes to: Resolve refuses it with and without a configured
+// address, a chain with a configured endpoint refuses it, and the hosts of every service, Bedrock's control plane and Mantle among them,
+// are empty for it. A region name still builds its hosts
+func TestRegionsStayOutOfHosts(t *testing.T) {
+	variants := []Variant{{}, {FIPS: true}, {DualStack: true}, {FIPS: true, DualStack: true}}
+	dir := t.TempDir()
+	variables := map[string]string{"AWS_ENDPOINT_URL": "https://all.example.test", "AWS_CONFIG_FILE": filepath.Join(dir, "config"),
+		"AWS_SHARED_CREDENTIALS_FILE": filepath.Join(dir, "credentials")}
+	for _, region := range []string{"x.evil.test/", "evil.test#", "us-east-1.evil.test", "us-east-1/", "us-east-1@evil.test", "us-east-1:8443",
+		"us-east-1?x=", "us-east-1#x", `us-east-1\evil.test`, "US-EAST-1", "-us-east-1", "us-east-1-", "us east 1", "us_east_1", "us-éast-1",
+		"us-east-1\x00", "us-east-1\r\nHost: evil.test", "."} {
+		for _, configured := range []string{"", "https://vpce-1.bedrock-runtime.us-east-1.vpce.amazonaws.com"} {
+			at, err := Resolve(BedrockRuntime, region, Choice{}, configured, "the provider's Base URL")
+			if err == nil || at.URL != "" || !strings.Contains(err.Error(), "is not an AWS region such as us-east-1.") {
+				t.Errorf("the region %q with the address %q gave %q and %v", region, configured, at.URL, err)
+			}
+		}
+		chain := NewChain(Options{NoIMDS: true, Lookup: func(name string) (string, bool) { value, ok := variables[name]; return value, ok }})
+		if at, err := chain.Endpoint(BedrockControl, region); err == nil || at.URL != "" {
+			t.Errorf("a chain with a configured endpoint took the region %q as %q", region, at.URL)
+		}
+		for _, address := range []string{ControlURL(region), MantleURL(region)} {
+			if parsed, err := url.Parse(address); err == nil && parsed.Host != "" {
+				t.Errorf("the region %q gave the address %s", region, address)
+			}
+		}
+		for _, service := range []Service{BedrockRuntime, BedrockControl, BedrockMantle, STS, SSO, SSOOIDC} {
+			for _, v := range variants {
+				if host := service.host(region, v); host != "" {
+					t.Errorf("the region %q gave %s the host %s", region, service.Title, host)
+				}
+			}
+		}
+	}
+	if ControlURL("eu-west-1") != "https://bedrock.eu-west-1.amazonaws.com" || MantleURL("us-east-2") != "https://bedrock-mantle.us-east-2.api.aws/openai/v1" {
+		t.Errorf("a region name gave %s and %s", ControlURL("eu-west-1"), MantleURL("us-east-2"))
+	}
+	if at, err := Resolve(BedrockRuntime, " us-east-1 ", Choice{}, "https://vpce-1.example.test/", "the provider's Base URL"); err != nil ||
+		at.URL != "https://vpce-1.example.test" || at.Region != "us-east-1" {
+		t.Errorf("a configured address with a region name gave %q in %q and %v", at.URL, at.Region, err)
+	}
+	if at, err := Resolve(BedrockRuntime, "", Choice{}, "https://vpce-1.example.test", "the provider's Base URL"); err != nil || at.URL != "https://vpce-1.example.test" {
+		t.Errorf("a configured address without a region gave %q and %v", at.URL, err)
 	}
 }
 

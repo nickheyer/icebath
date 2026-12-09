@@ -20,14 +20,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Pickers of the things the providers screen owns, which every other screen opens through the kit: a model with its provider, a provider,
-// and an account of a provider. What a row of Settings shows for a value and the keys kept beside a setting are asked for every row on
-// every read of the rows, so they are worked out once for each value and key and looked up after
+// pickers returns the pickers that the providers screen owns and every other screen opens through the kit: a model with its provider,
+// a provider, and a provider account. Settings asks for the shown value and the beside keys on every row read, so the pickers compute
+// them once per value and key and look them up afterwards
 func pickers(service providerv1connect.ProviderServiceClient, kept *names, read func(kit *tui.Kit, profile string) tea.Cmd) map[string]tui.Picker {
 	beside := func(key string) []string { return besideKeys.get(key) }
 	return map[string]tui.Picker{
@@ -56,10 +57,11 @@ func pickers(service providerv1connect.ProviderServiceClient, kept *names, read 
 	}
 }
 
-// Most answers a memo keeps before it lets go of them all, so it never grows without end
+// memoKept is the maximum number of answers in a memo. A full memo drops every answer, so it never grows without limit
 const memoKept = 4096
 
-// Answers of a function that depends on what it is asked alone, each worked out the first time it is asked and looked up after
+// memo caches the answers from a function that depends only on its key. It computes each answer on the first request and looks it up
+// after that
 type memo[K comparable, V any] struct {
 	mu   sync.Mutex
 	kept map[K]V
@@ -85,13 +87,13 @@ func (m *memo[K, V]) get(key K) V {
 }
 
 var (
-	// Values held as YAML, decoded: the text a value holds, empty for one that holds no text
+	// decoded caches decoded YAML values: the string in each value, or an empty string when the value has no string
 	decoded = &memo[string, string]{of: decode}
-	// Provider a key of one provider's settings belongs to, by the key
+	// owners maps each single-provider setting key to the provider that owns it
 	owners = &memo[string, string]{of: providerconfig.Owner}
-	// Key of the provider kept beside a model or an account, by the key of the model or the account
+	// besides maps each model or account key to the provider key kept beside it
 	besides = &memo[string, string]{of: providerconfig.Beside}
-	// Keys a picker keeps beside the setting at a key as one choice, by the key
+	// besideKeys maps each setting key to the keys that a picker keeps beside it, which form one choice with the setting
 	besideKeys = &memo[string, []string]{of: func(key string) []string {
 		if other := besides.get(key); other != "" {
 			return []string{other}
@@ -100,7 +102,7 @@ var (
 	}}
 )
 
-// Text a value held as YAML holds, empty for a value that holds no text
+// decode returns the string in a YAML value, or an empty string when the value has no string
 func decode(text string) string {
 	var value any
 	if yaml.Unmarshal([]byte(text), &value) != nil {
@@ -110,7 +112,7 @@ func decode(text string) string {
 	return held
 }
 
-// Value as YAML the ask holds under the key, otherwise under the key a screen asking for itself uses
+// held returns the YAML value in the ask under key, otherwise under own, the key that a screen asking for itself uses
 func held(ask tui.Ask, key, own string) string {
 	text, ok := ask.Values[key]
 	if key == "" || !ok {
@@ -119,13 +121,13 @@ func held(ask tui.Ask, key, own string) string {
 	return text
 }
 
-// Value the ask holds under the key, otherwise under the key a screen asking for itself uses, as text
+// value returns the decoded text in the ask under key, otherwise under own, the key that a screen asking for itself uses
 func value(ask tui.Ask, key, own string) string {
 	return decoded.get(held(ask, key, own))
 }
 
-// Provider a model or an account the ask is about goes with: the one its key belongs to, the one kept beside it, or the one a screen
-// asking for itself hands
+// owner returns the provider for the model or account in the ask: the provider that owns the setting key, then the provider kept beside
+// the key, then the provider that a screen asking for itself passes
 func owner(ask tui.Ask) string {
 	if id := owners.get(ask.Key); id != "" {
 		return id
@@ -133,11 +135,11 @@ func owner(ask tui.Ask) string {
 	return value(ask, besides.get(ask.Key), providerconfig.AskProvider)
 }
 
-// A model and its provider as a row shows them, model · provider. The model alone for a setting of one provider. Nothing while none is
-// picked, which leaves the setting's own words
+// shownModel returns the picked model and its provider in row form, model · provider, or only the model for a single-provider setting.
+// It returns an empty string while no model is picked, so the setting keeps its own text
 func shownModel(kept *names, ask tui.Ask) string {
-	// An item of a list of models names its provider itself, as provider:model, where the part before the colon is a provider of the
-	// profile. A model whose id holds a colon, such as model-a:large, stays one model
+	// Each model list item includes its provider, written as provider:model, where the part before the colon is a profile provider. A
+	// model with a colon in its ID, such as model-a:large, stays one model
 	if ask.Item {
 		id, model := providerconfig.Split(decoded.get(held(ask, ask.Key, "")), func(id string) bool { return kept.has(ask.Profile, id) })
 		if id == "" {
@@ -158,7 +160,7 @@ func shownModel(kept *names, ask tui.Ask) string {
 	return model + " · " + shown
 }
 
-// Whether an item of a list of models names the model of the provider, as Pair writes it, told without writing it
+// paired reports whether a model list item refers to the provider model in the Pair format, without building the item text
 func paired(item, provider, model string) bool {
 	if provider == "" {
 		return item == model
@@ -167,8 +169,8 @@ func paired(item, provider, model string) bool {
 		strings.HasSuffix(item, model)
 }
 
-// Values a pick hands back as YAML: the model under the setting's key and its provider beside it, or under the keys of a screen asking
-// for itself, or one item of a list of models as provider:model. With the effort when one was asked
+// values returns the YAML values that a pick passes back: the model under the setting key and its provider beside it, or both under the
+// keys for a screen asking for itself, or one model list item as provider:model. The effort is included when the ask requests an effort
 func (p *picker) values(row *offer, effort string) map[string]string {
 	quote := func(text string) string {
 		encoded, _ := yaml.Marshal(text)
@@ -194,22 +196,23 @@ func (p *picker) values(row *offer, effort string) map[string]string {
 	return out
 }
 
-// One row of the list, made once and kept as rows that arrive later go before or after it
+// offer is one list row. The picker makes it once and keeps it while later rows go before or after it
 type offer struct {
 	provider *providerv1.Provider
 	model    string
-	// What is known of the model, nil when nothing is
+	// detail has the known model details, or nil when nothing is known
 	detail *providerv1.Model
-	// The row that asks for the name of a model of the provider, with why the provider gave no list of its own when it gave none
+	// typed marks the row that asks for a provider model name, and why has the reason when the provider has no model list
 	typed bool
 	why   string
 	// fetching marks the row a new provider shows while a refresh reads its models.
 	fetching bool
-	// The row that adds a provider of the kind the ask lists the models of, while the profile has none. Its kind, nil for a name that is
-	// no kind, whose row opens the providers
+	// adds marks the row that adds a provider for a kind in the ask list, while the profile has no such provider. addsOf is that kind, or
+	// nil when the ask lists something other than a kind, and then the row opens the providers screen
 	adds   bool
 	addsOf *providerv1.Spec
-	// Lines under the list about the row as last said and the look they were said in, and the words a search reads for it, lower case
+	// lines and look cache the detail lines under the list for this row and their theme, and words caches the lowercase search words for
+	// the row. said and worded report whether each cache is filled
 	lines  []string
 	look   theme.ID
 	said   bool
@@ -217,9 +220,9 @@ type offer struct {
 	worded bool
 }
 
-// The one list of models: every model of every provider that is ready under the name of its provider, searched by typing. A ready
-// provider whose models can't be read listed with why and the row that asks for a model name. A setting of one provider lists that
-// provider's models alone
+// picker is the single model list: every model from every ready provider, grouped under the provider display name and searched by
+// typing. A ready provider with unreadable models shows the reason and the row that asks for a model name. A single-provider setting
+// lists only the models from that provider
 type picker struct {
 	kit     *tui.Kit
 	service providerv1connect.ProviderServiceClient
@@ -231,47 +234,51 @@ type picker struct {
 	list *cards.List
 	// Rows in the order the list shows them
 	rows []*offer
-	// Providers of the profile as last read, and the name the list shows each by, by its name
+	// providers has the profile providers from the last reading, and shown maps each provider name to its display name in the list
 	providers []*providerv1.Provider
 	shown     map[string]string
-	// Names of the providers whose models could not be read, in order
+	// failed lists, in order, the provider names with models that could not be read
 	failed []string
 	// reading is the number of the busy note that counts the providers with models still being read, and readingText is its text
 	reading     int
 	readingText string
-	// Readings started of the models of the providers or of the kind to add, and how many of them have not answered yet
+	// asked counts the started model readings for the providers or for the kind to add, and pending counts the readings without an answer
 	asked, pending int
 	loaded         bool
 	// kept is true while an earlier reading's rows show, which a refresh replaces one provider at a time.
 	kept bool
 	err  error
-	// Asks how hard the picked model thinks before it hands the pick back
+	// efforts reports whether the picker asks for a reasoning effort before it passes the pick back
 	efforts bool
-	// Kinds of provider or names of providers whose models alone are listed, as the ask's Of names them. None for every provider
+	// of has the provider kinds or provider names from the ask Of field, and the list shows only models from those providers. When the
+	// field is empty, the list shows every provider
 	of []string
-	// Reading of the models now, the answers of an earlier one dropped
+	// gen counts the model readings, so the picker drops answers from an earlier reading
 	gen int
-	// Row the list last put in hand itself, so a row a user moved to since is told apart from it
+	// placed is the row that the list last selected on its own, so the picker can distinguish it from a row that the user selects
+	// afterwards
 	placed *offer
-	// Model picked now, provider:model for an item of a list, empty for none. And the provider the ask is about, empty for none
+	// picked is the current model pick, written as provider:model for a list item, and using is the provider for the ask. Each is empty
+	// when unset
 	picked, using string
-	// Row that adds a provider of the kind the ask names, nil while there is none
+	// adder is the row that adds a provider for the kind in the ask, or nil while the list has no such row
 	adder *offer
-	// Changes of the rows so far, and the cells of the rows as last made with what they were made for
+	// version counts the row changes so far. cells, made and madeOK cache the last built cells and the inputs that built them
 	version uint64
 	cells   [][]string
 	made    cellsKey
 	madeOK  bool
 }
 
-// What the cells of the rows were made for: the rows, the look, whether a search shows the provider of each, and whether they show yet
+// cellsKey records the inputs that built the row cells: the row version, the theme, whether a search shows the provider for each row,
+// and whether the rows are visible
 type cellsKey struct {
 	version      uint64
 	look         theme.ID
 	found, shows bool
 }
 
-// Row in hand, nil for none
+// held returns the selected row, or nil when no row is selected
 func (p *picker) held() *offer {
 	if i := p.list.Index(); i >= 0 && i < len(p.rows) {
 		return p.rows[i]
@@ -279,8 +286,8 @@ func (p *picker) held() *offer {
 	return nil
 }
 
-// Draws the rows again once they changed, with the same row in hand as before they did: the row held, which a user moved to or searched
-// for, wherever the rows that arrived put it. Until they move, the model picked now
+// place draws the changed rows again and keeps the same row selected: the held row that the user selected or searched, wherever the new
+// rows put it. Until the user moves the selection, the current pick stays selected
 func (p *picker) place(held *offer) {
 	p.list.Refresh()
 	at := -1
@@ -304,13 +311,14 @@ var pickerKeys = []keys.Action{
 		Default: []string{"ctrl+o"}},
 }
 
-// Columns of the models: the mark of the one in use, the model and its context window, and while a search drops the headings the provider
+// modelColumns lay out the model rows: the mark for the model in use, the model and its context window. foundColumns add the provider
+// while a search drops the headings
 var (
 	modelColumns = []render.Column{{}, {Flex: 1}, {Right: true}}
 	foundColumns = []render.Column{{}, {Flex: 1}, {Right: true}, {}}
 )
 
-// Opens the list over the hub, in a dialog of its own for none, saying it reads the models until the first of them come
+// open opens the list over the hub, or in its own dialog when no hub is given, and shows a reading note until the first models arrive
 func (p *picker) open() tea.Cmd {
 	t := p.kit.Env.Theme
 	_, p.efforts = p.ask.Values[providerconfig.AskEffort]
@@ -336,8 +344,8 @@ func (p *picker) open() tea.Cmd {
 			}
 			return modelColumns
 		},
-		// The rows are made once for each change of them, of the look and of whether a search shows the providers, and handed back as the very
-		// rows while none of those changes, which the list takes as rows that did not change
+		// Rows rebuilds the cells only when the rows, the theme, the search state or the row visibility changes, and returns the same cells
+		// otherwise. The list treats the same cells as unchanged
 		Rows: func() [][]string {
 			key := cellsKey{version: p.version, look: p.kit.Env.Theme.ID(), found: p.list.Query() != "", shows: p.visible()}
 			if !p.madeOK || p.made != key {
@@ -354,8 +362,10 @@ func (p *picker) open() tea.Cmd {
 		Words:  func(i int) string { return p.words(p.rows[i]) },
 		Detail: func(i int) []string { return p.lines(p.rows[i]) },
 		Facts:  func(i int) []render.Fact { return p.facts(p.rows[i]) },
-		Empty:  func() string { return tui.Waiting(p.visible(), p.err, "No model providers connected yet. Press Enter to add one.") },
-		Free:   map[string]bool{"hub.add": true, "hub.refresh": true, "providers.model.logins": true},
+		Empty: func() string {
+			return tui.Waiting(p.visible(), p.err, "No model providers connected yet. Press Enter to add a provider.")
+		},
+		Free: map[string]bool{"hub.add": true, "hub.refresh": true, "providers.model.logins": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(p.rows) {
 				return []wm.Hint{{Action: "hub.add", Label: "add"}, {Action: "hub.refresh", Label: "refresh"}}
@@ -421,13 +431,14 @@ func (p *picker) open() tea.Cmd {
 	return tea.Batch(shown, p.read(false))
 }
 
-// Whether the rows show: once the providers were read and the models of one of them came, or nothing more is read. Until then the list
-// says it reads them beside a spinner
+// visible reports whether the rows show: after the providers are read and either the first provider models arrived, no reading is
+// pending, the earlier rows are kept, or the reading failed. Until then the list shows a reading note beside a spinner
 func (p *picker) visible() bool {
 	return p.loaded && (p.kept || p.err != nil || p.pending == 0 || p.pending < p.asked)
 }
 
-// Cells of every row, the provider of each after it while a search drops the headings. None while the rows do not show yet
+// makeCells returns the cells for every row, with the provider name last while a search drops the headings. It returns nil while the
+// rows are hidden
 func (p *picker) makeCells(found, shows bool) [][]string {
 	if !shows {
 		return nil
@@ -435,7 +446,7 @@ func (p *picker) makeCells(found, shows bool) [][]string {
 	t := p.kit.Env.Theme
 	on, off, forward := p.kit.Mark(true, true), p.kit.Mark(true, false), render.Dim(t.Glyphs.Forward, t)
 	typed := render.Dim("Other model", t)
-	// The provider of each row dimmed for a search, made once for each provider
+	// providers caches the dimmed provider name for search results, built once per provider
 	providers := map[string]string{}
 	cells := make([][]string, len(p.rows))
 	for i, row := range p.rows {
@@ -480,7 +491,7 @@ func (p *picker) lines(row *offer) []string {
 	return row.lines
 }
 
-// Words a search reads for the row besides its cells, lower case as the search reads them, made once
+// words returns the lowercase search words for the row besides its cells, built once
 func (p *picker) words(row *offer) string {
 	if row.worded {
 		return row.words
@@ -500,7 +511,7 @@ func (p *picker) words(row *offer) string {
 	return row.words
 }
 
-// Hands the values back and closes the list: the dialog of its own, otherwise the list over the hub
+// done passes the values back and closes the list: the picker dialog when the picker owns it, otherwise the list over the hub
 func (p *picker) done(values map[string]string) tea.Cmd {
 	if p.own {
 		return tea.Batch(p.hub.Leave(), p.ask.Done(values))
@@ -547,7 +558,7 @@ func (p *picker) read(fresh bool) tea.Cmd {
 				p.err = err
 				p.version++
 				p.list.Refresh()
-				return p.hub.Fail("Your providers could not be read. " + tui.Reason(err))
+				return p.hub.Fail("Your providers could not be read. " + lang.Reason(err))
 			}
 			p.err, p.loaded, p.providers = err, true, response.GetProviders()
 			p.shown = shownNames(p.providers)
@@ -578,7 +589,7 @@ func (p *picker) read(fresh bool) tea.Cmd {
 				}
 				cmds = append(cmds, p.load(entry, gen, fresh))
 			}
-			// None of the providers the ask names is in the profile: one row adds one of that kind
+			// The profile has no provider for the kinds or names in the ask, so a single row offers to add such a provider
 			if err == nil && len(p.of) > 0 && p.pending == 0 {
 				p.asked++
 				p.pending++
@@ -587,7 +598,7 @@ func (p *picker) read(fresh bool) tea.Cmd {
 			p.place(held)
 			cmds = append(cmds, p.progress())
 			if err != nil {
-				cmds = append(cmds, p.hub.Fail("Your providers could not be read. "+tui.Reason(err)))
+				cmds = append(cmds, p.hub.Fail("Your providers could not be read. "+lang.Reason(err)))
 			}
 			return tea.Batch(cmds...)
 		}
@@ -654,8 +665,8 @@ func (p *picker) replace(entry *providerv1.Provider, block []*offer, held *offer
 	return held
 }
 
-// Name each provider is shown by in the list, by its name: its display name, with its name in the profile after it when another provider
-// listed has the same display name
+// shownNames maps each provider name to its list label: the display name, followed by the profile provider name when another listed
+// provider has the same display name
 func shownNames(providers []*providerv1.Provider) map[string]string {
 	same := make(map[string]int, len(providers))
 	for _, entry := range providers {
@@ -672,7 +683,7 @@ func shownNames(providers []*providerv1.Provider) map[string]string {
 	return shown
 }
 
-// Asks for the name of a model of the row's provider, then hands it back
+// typing asks for a model name from the row provider, then passes the typed model back
 func (p *picker) typing(row *offer) tea.Cmd {
 	name := p.named(row.provider)
 	field := cards.Field{Label: "Model", Help: "Enter the exact model ID used by " + name + ".",
@@ -691,8 +702,8 @@ func (p *picker) typing(row *offer) tea.Cmd {
 	})
 }
 
-// Name of a provider as the list shows it: its display name, with its name in the profile after it when another provider listed has the
-// same display name
+// named returns the list label for a provider: the display name, followed by the profile provider name when another listed provider has
+// the same display name
 func (p *picker) named(entry *providerv1.Provider) string {
 	if shown, ok := p.shown[entry.GetName()]; ok {
 		return shown
@@ -700,7 +711,7 @@ func (p *picker) named(entry *providerv1.Provider) string {
 	return entry.GetDisplayName()
 }
 
-// Whether the model is asked how hard to think: every model but one known to take no effort
+// effortful reports whether the picker asks for a reasoning effort for the model: every model except a model known to lack reasoning
 func (p *picker) effortful(row *offer) bool {
 	return row.detail == nil || row.detail.Reasoning == nil || row.detail.GetReasoning()
 }
@@ -729,8 +740,8 @@ func (p *picker) facts(row *offer) []render.Fact {
 	return append(modelFacts(row.detail), render.Fact{Label: "Account", Value: account})
 }
 
-// Second step of a pick: how hard the model thinks, the one in use marked, reasoning off where the model allows it, or the effort left as
-// it is. Going back returns to the models
+// effortList is the second pick step: the reasoning effort for the model, with the effort in use marked, reasoning off when the model
+// allows that, and a Keep row that leaves the effort unchanged. Going back returns to the models
 func (p *picker) effortList(row *offer) *cards.List {
 	t := p.kit.Env.Theme
 	type level struct{ title, value, about string }
@@ -802,9 +813,10 @@ func (p *picker) effortList(row *offer) *cards.List {
 	return efforts
 }
 
-// Adds the models of the provider: those picked for it, otherwise every one it lists, its default model first and the rest by name, then
-// the row that asks for a model name for a provider with no list of its own or a server of your own, saying why its list is missing. The
-// rows are made and ordered off the UI thread and go in among those of the other providers at their place
+// load adds the provider models: the models picked for the model list, or every listed model for a single-provider setting or when no
+// model is picked. The default model comes first and the rest follow by name. Then comes the row that asks for a model name when the
+// provider has no list or runs on a local server, and that row shows why the list is missing. The picker builds and sorts the rows off
+// the UI thread and inserts them among the other provider rows in order
 func (p *picker) load(entry *providerv1.Provider, gen int, fresh bool) tea.Cmd {
 	only := owners.get(p.ask.Key) != ""
 	return tui.Async(func() func() tea.Cmd {
@@ -819,7 +831,7 @@ func (p *picker) load(entry *providerv1.Provider, gen int, fresh bool) tea.Cmd {
 		switch {
 		case len(offered) > 0 && !only:
 		case err != nil:
-			why = tui.Reason(err)
+			why = lang.Reason(err)
 		default:
 			offered, why = response.GetModels(), response.GetUnlisted()
 		}
@@ -851,14 +863,14 @@ func (p *picker) load(entry *providerv1.Provider, gen int, fresh bool) tea.Cmd {
 			}
 			// A refresh puts the new rows where the old ones were, and the selection stays on its model.
 			held := p.replace(entry, block, p.held())
-			// The list is drawn again whether it is searched or not, as it acts on the rows by their place among them
+			// The list is drawn again whether or not it is searched, because it acts on the rows by their position
 			p.place(held)
 			return p.progress()
 		}
 	})
 }
 
-// Puts the rows of one provider among the rest: the provider picked now first, the others by name as shown and then by name
+// insert places one provider's rows among the rest: the current pick provider first, then the others by display name and then by name
 func (p *picker) insert(entry *providerv1.Provider, block []*offer) {
 	at := len(p.rows)
 	for i, row := range p.rows {
@@ -871,7 +883,7 @@ func (p *picker) insert(entry *providerv1.Provider, block []*offer) {
 	p.version++
 }
 
-// Order of two providers in the list: the one picked now first, then by name as shown, then by name
+// order compares two providers for the list: the current pick provider first, then by display name, then by name
 func (p *picker) order(a, b *providerv1.Provider) int {
 	return cmp.Or(compareTrue(a.GetName() == p.using, b.GetName() == p.using), strings.Compare(a.GetDisplayName(), b.GetDisplayName()),
 		strings.Compare(a.GetName(), b.GetName()))
@@ -900,9 +912,9 @@ func providersOf(kit *tui.Kit, service providerv1connect.ProviderServiceClient, 
 		return func() tea.Cmd {
 			switch {
 			case err != nil && hub != nil:
-				return hub.Fail(tui.Reason(err))
+				return hub.Fail(lang.Reason(err))
 			case err != nil:
-				return wm.Notify(tui.Reason(err), wm.Error)
+				return wm.Notify(lang.Reason(err), wm.Error)
 			case hub != nil:
 				hub.Over(note)
 			}
@@ -918,7 +930,7 @@ func pickProvider(kit *tui.Kit, service providerv1connect.ProviderServiceClient,
 		for _, entry := range response.GetProviders() {
 			choices = append(choices, tui.Choice{ID: entry.GetName(), Title: entry.GetDisplayName(), Detail: entry.GetState()})
 		}
-		// With no provider to list, that is said rather than an empty list opened
+		// Without providers to list, the picker shows a message instead of an empty list
 		if len(choices) == 0 {
 			return said(kit, hub, "This profile has no providers yet. Add a provider in Providers.")
 		}
@@ -928,7 +940,7 @@ func pickProvider(kit *tui.Kit, service providerv1connect.ProviderServiceClient,
 	})
 }
 
-// pickAccount lists the accounts of the ask's provider to pick an account, with Rotation first when an account is in rotation, and returns
+// pickAccount lists the ask provider accounts to pick an account, with Rotation first when an account is in rotation, and returns
 // the picked account's name. The provider's own Account setting also offers Sequential, its default value.
 func pickAccount(kit *tui.Kit, service providerv1connect.ProviderServiceClient, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 	id := owner(ask)
@@ -949,7 +961,7 @@ func pickAccount(kit *tui.Kit, service providerv1connect.ProviderServiceClient, 
 				choices = append(choices, tui.Choice{ID: account.GetName(), Title: account.GetTitle(), Detail: account.GetState()})
 			}
 		}
-		// With no account to list, why is said rather than an empty list opened
+		// Without accounts to list, the picker shows the reason instead of an empty list
 		if len(choices) == 0 {
 			return said(kit, hub, noAccounts(response.GetProviders(), id))
 		}
@@ -980,7 +992,7 @@ func said(kit *tui.Kit, hub *cards.Hub, text string) tea.Cmd {
 	return kit.WM.Toast(text, wm.Warn, wm.DefaultToastTTL)
 }
 
-// Text as YAML, null for none
+// quoted returns text as a YAML string, or null when text is empty
 func quoted(text string) string {
 	if text == "" {
 		return "null"
@@ -994,8 +1006,8 @@ func (p *picker) lists(entry *providerv1.Provider) bool {
 	return slices.Contains(p.of, entry.GetSpec()) || slices.Contains(p.of, entry.GetName())
 }
 
-// Reads the kinds of provider to find the first kind the ask names, then lists the one row that adds a provider of it, or that opens the
-// providers when it names no kind
+// offerAdding reads the provider kinds to find the first kind in the ask, then lists one row that adds a provider with that kind, or
+// that opens the providers screen when the ask lists something other than a kind
 func (p *picker) offerAdding(gen int) tea.Cmd {
 	kind := p.of[0]
 	return tui.Async(func() func() tea.Cmd {
@@ -1023,7 +1035,7 @@ func (p *picker) offerAdding(gen int) tea.Cmd {
 	})
 }
 
-// Kind of provider the add row adds, nil while there is no such row or it names no kind
+// lacking returns the provider kind for the add row, or nil while the list has no add row or the row has no kind
 func (p *picker) lacking() *providerv1.Spec {
 	if p.adder == nil {
 		return nil
@@ -1042,7 +1054,7 @@ func (p *picker) lack() string {
 	return "This profile has no " + p.adder.addsOf.GetDisplayName() + " provider yet."
 }
 
-// Words of the add row: adding a provider of the kind, or opening the providers for a name that is no kind
+// addWords returns the add row text: adding a provider with the kind, or opening the providers screen for a name that is not a kind
 func (p *picker) addWords(row *offer) string {
 	if row.addsOf == nil {
 		return "Open your providers"
@@ -1050,7 +1062,7 @@ func (p *picker) addWords(row *offer) string {
 	return "Add " + row.addsOf.GetDisplayName()
 }
 
-// Opens the providers on adding one of the kind the row names, or on their page for none
+// addKind opens the providers screen to add a provider with the row kind, or opens the providers page when the row has no kind
 func (p *picker) addKind(row *offer) tea.Cmd {
 	if row.addsOf == nil {
 		return p.kit.Open(Screen, profile.Join(p.ask.Profile, ""))

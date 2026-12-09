@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -16,6 +17,10 @@ type Guard struct {
 	// Checks a write as Check does and makes it itself, true when it did. false leaves it to the generic one, which a refusal stops. Nil
 	// leaves every write Check takes to the generic one
 	Write func(cfg *Config, key string, value any) (bool, error)
+	// Checks and makes a write as Write does, and says something of it to the person, such as the keys a change of an address left behind:
+	// the note goes to what hears the notes of the settings the write was made through (Noting) once the write is made. Used in place of
+	// Write when set
+	Noted func(cfg *Config, key string, value any) (note string, done bool, err error)
 	// Checks that the entry under the key may be given the name to, and gives it that name itself, true when it did, such as an owner that
 	// keeps more than the settings under the name. false leaves it to the generic rename, which a refusal stops. Nil checks the entry under
 	// its new name with Check, as it reads once it is renamed, and leaves the rename to the generic one
@@ -31,6 +36,21 @@ func (c *Config) Guard(prefix string, guard Guard) {
 		c.guards = map[string]Guard{}
 	}
 	c.guards[strings.TrimSpace(prefix)] = guard
+}
+
+// Settings whose writes hand each note a guard gives with a write it made to note (Guard.Noted): how a surface that makes a change says
+// beside it what the owner of the key said of it. A nil note hands them to no one
+func (c *Config) Noting(note func(text string)) *Config {
+	noting := *c
+	noting.noting = note
+	return &noting
+}
+
+// Hands a note of a guard to what hears the notes of these settings, nothing for an empty note or no one hearing
+func (c *Config) note(text string) {
+	if text != "" && c.noting != nil {
+		c.noting(text)
+	}
 }
 
 // Guard of the key, false when none owns it
@@ -74,44 +94,40 @@ var ErrGone = errors.New("config: the table is gone")
 
 // Sets the fields of the table under the prefix, nil taking one out, every other field as the file holds it at the moment of the write:
 // the file is held from before the table is read until it is written, so no other write of the table, here or in another process, lands
-// between them. ErrGone when the table is not there
+// between them. The table is the file's own, as Edit hands it, so no value the administrator pins and no value of a session's layer is
+// written into the file with it. ErrGone when the file holds no table there
 func (v View) Merge(fields map[string]any) error {
 	if v.config == nil || v.bare {
 		return errors.New("config: nothing to keep under " + v.prefix)
 	}
-	joined, end := v.config.together()
-	defer end()
-	store, err := joined.store(v.prefix)
-	if err != nil {
-		return err
-	}
-	if _, err := joined.holding(store); err != nil {
-		return err
-	}
-	stored, _ := joined.Stored(v.prefix).(map[string]any)
-	if stored == nil {
-		return ErrGone
-	}
-	entry := make(map[string]any, len(stored)+len(fields))
-	for name, value := range stored {
-		entry[name] = value
-	}
-	for name, value := range fields {
-		if value == nil {
-			delete(entry, name)
-		} else {
-			entry[name] = value
+	return v.config.editAt(v.within, v.prefix, func(held any) (any, error) {
+		stored, _ := held.(map[string]any)
+		if stored == nil {
+			return nil, ErrGone
 		}
-	}
-	return joined.write(v.within, v.prefix, entry)
+		entry := make(map[string]any, len(stored)+len(fields))
+		maps.Copy(entry, stored)
+		for name, value := range fields {
+			if value == nil {
+				delete(entry, name)
+			} else {
+				entry[name] = value
+			}
+		}
+		return entry, nil
+	})
 }
 
 // Gives the entry under the key the name to, the last part of the key put in its place, as a user asks for it: through the guard that owns
 // the key, which checks it and may make the rename itself, otherwise checked under its new name by the guard's Check and made as Move makes
-// it. Through a reading, what the reading kept is dropped before and after it, so the guard decides by the settings as they are
+// it. Through a reading, what the reading kept is dropped before and after it, so the guard decides by the settings as they are. Refused
+// with an *IgnoredError while this run leaves the settings files out
 func (c *Config) Rename(key, to string) error {
 	c.readAgain()
 	defer c.readAgain()
+	if c.Ignored() {
+		return &IgnoredError{}
+	}
 	key = c.Key(key)
 	if err := KeyName(to); err != nil {
 		return err
@@ -123,7 +139,9 @@ func (c *Config) Rename(key, to string) error {
 				return err
 			}
 		case guard.Check != nil:
-			if err := guard.Check(c, key[:strings.LastIndex(key, ".")+1]+to, c.Raw(key)); err != nil {
+			renamed := splitKey(key)
+			renamed[len(renamed)-1] = to
+			if err := guard.Check(c, joinKey(renamed), c.Raw(key)); err != nil {
 				return err
 			}
 		}
@@ -136,10 +154,14 @@ func (c *Config) Rename(key, to string) error {
 // formatting, its anchor and every reference in it, Remote Config moves it in one change. Refused as Set refuses a write of either name: a
 // lock of either, the administrator pinning anything under the old name, which would stay under it, and a config.yaml that does not read
 // or parse. And refused when another entry holds the new name already. Nothing for an entry the settings hold nothing under. A rename
-// through a reading is decided by the settings as they are, what the reading kept dropped before and after it
+// through a reading is decided by the settings as they are, what the reading kept dropped before and after it. Refused with an
+// *IgnoredError while this run leaves the settings files out
 func (c *Config) Move(key, to string) error {
 	c.readAgain()
 	defer c.readAgain()
+	if c.Ignored() {
+		return &IgnoredError{}
+	}
 	look := c.planner()
 	path := look.path(key)
 	if err := writableKey(path); err != nil {
@@ -177,17 +199,30 @@ func (c *Config) Move(key, to string) error {
 }
 
 // Saves a value a user asked for under the key, nil removing it: through the guard that owns the key, which checks it and may make the
-// write itself, otherwise as Set does. Through a reading, what the reading kept is dropped before and after it, so the guard decides by the
-// settings as they are
+// write itself, otherwise as Set does. A note the guard gives with the write goes to what hears the notes of these settings (Noting) once
+// the write is made. Through a reading, what the reading kept is dropped before and after it, so the guard decides by the settings as they
+// are. Refused with an *IgnoredError while this run leaves the settings files out, before any guard is asked
 func (c *Config) Change(key string, value any) error {
 	c.readAgain()
 	defer c.readAgain()
+	if c.Ignored() {
+		return &IgnoredError{}
+	}
 	key = c.Key(key)
 	guard, ok := c.guard(key)
 	if !ok {
 		return c.Set(key, value)
 	}
 	switch {
+	case guard.Noted != nil:
+		note, done, err := guard.Noted(c, key, value)
+		if err == nil && !done {
+			err = c.Set(key, value)
+		}
+		if err == nil {
+			c.note(note)
+		}
+		return err
 	case guard.Write != nil:
 		if done, err := guard.Write(c, key, value); done || err != nil {
 			return err

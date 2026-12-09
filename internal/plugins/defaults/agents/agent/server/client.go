@@ -3,10 +3,8 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"net"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -52,8 +50,9 @@ func (r *run) shell() *tools.Client {
 
 // Freezes the shell of the client with the session as the first message it is sent comes with it: its variables kept by the rules of a
 // client on this machine when the connection and the machine's name prove it is one, otherwise by those of a remote one. A session that
-// already holds messages or a client keeps what it has, but a clone, which holds its source's messages and none of its client, takes the
-// shell of the client that sends it its first message
+// already holds messages or a client keeps what it has, so a later client_env never replaces the shell it froze, but a clone, which
+// holds its source's messages and none of its client, takes the shell of the client that sends it its first message. A shell the
+// session's create froze is told to the session with its first message, the way a shell frozen here is
 func (a *Agent) freeze(ctx context.Context, id string, variables map[string]string, host string) error {
 	if len(variables) == 0 {
 		return nil
@@ -70,10 +69,17 @@ func (a *Agent) freeze(ctx context.Context, id string, variables map[string]stri
 	if err != nil {
 		return err
 	}
-	if r.shell() != nil || session.GetMessages() > 0 && session.GetRelation() != sessions.RelationBranch {
+	if kept := r.shell(); kept != nil {
+		// A client that the session's create froze is told to the session with its first message, as one frozen here is
+		if session.GetMessages() == 0 {
+			a.greet(r, kept, session.GetDirectory())
+		}
 		return nil
 	}
-	local := onThisMachine(ctx, host)
+	if session.GetMessages() > 0 && session.GetRelation() != sessions.RelationBranch {
+		return nil
+	}
+	local := sessions.OnThisMachine(ctx, host)
 	settings := a.settings(r)
 	client, err := tools.FreezeClient(variables, local, settings.GetStringSlice(terminalconfig.ClientEnvPassthrough))
 	if err != nil {
@@ -83,34 +89,32 @@ func (a *Agent) freeze(ctx context.Context, id string, variables map[string]stri
 		return err
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if r.client != nil {
+		r.mu.Unlock()
 		return nil
 	}
 	r.client = client
-	if !local {
-		a.notify(r, remoteClientNote)
-	} else if note := projectPlugins(settings, client, session.GetDirectory()); note != "" {
-		a.notify(r, note)
-	}
+	r.mu.Unlock()
+	a.greet(r, client, session.GetDirectory())
 	return nil
 }
 
-// Whether the client runs on this machine: in this process, or connected from this machine's loopback and naming this machine
-func onThisMachine(ctx context.Context, host string) bool {
-	info, ok := connect.CallInfoForServerContext(ctx)
-	if !ok || info.PeerAddr == "" {
-		return true
+// greet tells the session, once, what the shell of its client means for it: that a client on another machine does not lend its
+// programs, or that the project's own plugins the client asked for are not loaded. Whether the client runs on this machine is what its
+// shell froze, so a shell the create froze for a remote client is told as remote whatever connection sends the first message
+func (a *Agent) greet(r *run, client *tools.Client, directory string) {
+	settings := a.settings(r)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.greeted {
+		return
 	}
-	address, _, err := net.SplitHostPort(info.PeerAddr)
-	if err != nil {
-		address = info.PeerAddr
+	r.greeted = true
+	if !client.Local {
+		a.notify(r, remoteClientNote)
+	} else if note := projectPlugins(settings, client, directory); note != "" {
+		a.notify(r, note)
 	}
-	if ip := net.ParseIP(address); ip == nil || !ip.IsLoopback() {
-		return false
-	}
-	name, err := os.Hostname()
-	return err == nil && host != "" && strings.EqualFold(host, name)
 }
 
 // Notice for a session whose client asked for the project's own plugins in a folder that has some, which the server never loads; empty

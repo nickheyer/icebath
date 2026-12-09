@@ -10,14 +10,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Places the vault key can move to, as the move asks for them
+// toKeychain and toFile are the vault key destinations that MoveKeyRequest.To accepts
 const (
 	toKeychain = "keychain"
 	toFile     = "file"
 )
 
-// Opens the page of the vault key: where it is kept as a sentence, then moving it to the keychain or to a file, each after a question that
-// says what happens to the key
+// keyPage opens the vault key page: a sentence about where the key is kept, then the moves to the keychain or to a file. Each move first
+// asks a question that explains what happens to the key
 func (p *page) keyPage() tea.Cmd {
 	t := p.kit.Env.Theme
 	var moves []string
@@ -61,8 +61,8 @@ func (p *page) keyPage() tea.Cmd {
 	return p.hub.Push(view)
 }
 
-// Where the key can move from where it is: to the keychain from a file, to a file from the keychain or while the keychain still holds a
-// copy, and either way before there is a key
+// moves returns the moves open to the key from its current place: to the keychain from a file, to a file from the keychain or while the
+// keychain still has a copy, and either way before a key exists
 func (p *page) moves() []string {
 	key := p.state.GetKey()
 	var moves []string
@@ -75,7 +75,7 @@ func (p *page) moves() []string {
 	return moves
 }
 
-// Title of a move of the key
+// moveTitle returns the row title for a key move
 func moveTitle(to string) string {
 	if to == toKeychain {
 		return "Move it to the keychain"
@@ -121,7 +121,7 @@ func (p *page) keyFacts() []render.Fact {
 	return []render.Fact{{Label: "File", Value: file}, {Label: "Keychain entry", Value: entry}, {Label: "System keychain", Value: key.GetKeychain()}}
 }
 
-// Question before a move of the key, saying what happens to it
+// moveQuestion returns the question before a key move, which explains what happens to the key
 func (p *page) moveQuestion(to string) cards.Question {
 	if p.state.GetKey().GetStorage() == "none" {
 		if to == toKeychain {
@@ -136,7 +136,7 @@ func (p *page) moveQuestion(to string) cards.Question {
 	return cards.Question{Text: "Move the vault key to a file beside the vault? The keychain entry is deleted once the file opens the vault.", Verb: "Move"}
 }
 
-// Moves the vault key, saying where it is now
+// moveKey moves the vault key and reports where the key is after the move
 func (p *page) moveKey(to string) tea.Cmd {
 	return p.change("Moving the vault key...", func() (string, error) {
 		key, err := p.service.MoveKey(p.kit.Env.Ctx, &vaultv1.MoveKeyRequest{Profile: p.profile, To: to})

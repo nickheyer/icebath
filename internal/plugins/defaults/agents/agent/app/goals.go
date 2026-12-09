@@ -12,12 +12,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen of the standing goals of the profile's sessions
+// Screen listing the standing goals in the profile's sessions
 const goalScreen = "goals"
 
 // The goal's state in a word
@@ -40,10 +41,11 @@ func goalHeld(goal *agentv1.Goal) bool {
 	return goal.GetStatus() == agentconfig.GoalActive || goal.GetStatus() == agentconfig.GoalPaused
 }
 
-// What the judge found the last time it checked the goal, with why, empty before its first check
+// The judge's finding and its reason from the last time it checked the goal, empty before its first check. The reason is a model's words,
+// so it goes through safeLine
 func goalJudged(goal *agentv1.Goal) string {
 	found := map[string]string{"done": "done", "continue": "not done yet", "blocked": "blocked", "wait": "waiting on something"}[goal.GetLastVerdict()]
-	switch reason := goal.GetLastReason(); {
+	switch reason := safeLine(goal.GetLastReason()); {
 	case found != "" && reason != "":
 		return "The judge found it " + found + ": " + strs.Sentence(reason)
 	case found != "":
@@ -66,7 +68,7 @@ func goalTimes(goal *agentv1.Goal) string {
 	return strs.Capital(strings.Join(parts, " · "))
 }
 
-// What a goal carries, in words: turns, subgoals, gates
+// A goal's counts in words: turns, subgoals, gates
 func goalCounts(goal *agentv1.Goal) string {
 	parts := []string{fmt.Sprintf("%d of %d turns", goal.GetTurnsUsed(), goal.GetMaxTurns())}
 	if n := len(goal.GetSubgoals()); n > 0 {
@@ -78,8 +80,7 @@ func goalCounts(goal *agentv1.Goal) string {
 	return strings.Join(parts, " · ")
 }
 
-// The goal line of a window as last drawn: the goal it shows, as the session's state last held it, with the width and the look it was drawn
-// at
+// A window's goal line as last drawn: the goal it shows from the session's last state, with the width and the look used to draw it
 type goalLine struct {
 	goal  *agentv1.Goal
 	width int
@@ -88,7 +89,7 @@ type goalLine struct {
 }
 
 // The row above the prompt that shows the session's goal, none while it has no goal set. The dock asks for it on every frame, so it is
-// drawn again only once the state names another goal, the width or the look changed
+// drawn again only once the state has another goal, the width or the look changed
 func (c *chat) goalRow(w int) []string {
 	goal := c.log.state.GetGoal()
 	if goal == nil {
@@ -99,19 +100,20 @@ func (c *chat) goalRow(w int) []string {
 	if kept := c.goalRows; kept != nil && kept.goal == goal && kept.width == w && kept.look == t.ID() {
 		return kept.rows
 	}
+	// The goal, what it waits on and why it paused are stored text
 	line := goalWord(goal) + " goal · " + goalCounts(goal)
 	switch {
 	case goal.GetWaiting() != "":
-		line += " · waits on " + goal.GetWaiting()
+		line += " · waits on " + safeLine(goal.GetWaiting())
 	case goal.GetStatus() == agentconfig.GoalPaused && goal.GetPausedReason() != "":
-		line += " · " + goal.GetPausedReason()
+		line += " · " + safeLine(goal.GetPausedReason())
 	}
-	rows := atLead(render.Cool(t.Glyphs.Bullet, t), render.Cool(line+" · ", t)+strs.Line(goal.GetText()), w, nil)
+	rows := atLead(render.Cool(t.Glyphs.Bullet, t), render.Cool(line+" · ", t)+safeLine(goal.GetText()), w, nil)
 	c.goalRows = &goalLine{goal: goal, width: w, look: t.ID(), rows: rows}
 	return rows
 }
 
-// The Goals screen: every standing goal of the profile's sessions, each opening a page to see it whole, change it, pause, resume or clear
+// The Goals screen: every standing goal in the profile's sessions, each opening a page to see it whole, change it, pause, resume or clear
 // it, change its subgoals and gates, and open its session
 func (d *desk) goalList() tui.Screen {
 	return tui.Screen{
@@ -140,12 +142,12 @@ type goalBoard struct {
 	hub     *cards.Hub
 	list    *cards.List
 	goals   []*agentv1.Goal
-	// Process that runs the session of each goal, as the session store names it, read with the goals
+	// Process running each goal's session, by session id, read from the session store with the goals
 	owners map[string]*sessionsv1.Owner
 	all    bool
 	loaded bool
 	failed error
-	// Count that moves with every change of what the rows show, and of the reads asked for, an answer to an older read dropped
+	// moved counts changes to what the rows show. asked counts the reads asked for, so an answer to an older read is dropped
 	moved uint64
 	asked int
 	// The note under the list says the goals are being read again, until the read asked for last is in
@@ -201,7 +203,7 @@ func (b *goalBoard) reread() tea.Cmd {
 	return b.load()
 }
 
-// Who runs the goal's session when this terminal may not write it, empty when it may
+// Who runs the goal's session when this terminal may not write it, empty when this terminal may write it
 func (b *goalBoard) runBy(goal *agentv1.Goal) string {
 	return b.desk.runByOf(goal.GetSessionId(), b.owners[goal.GetSessionId()])
 }
@@ -213,7 +215,7 @@ func (b *goalBoard) load() tea.Cmd {
 	asked := b.asked
 	return tui.Async(func() func() tea.Cmd {
 		response, err := b.desk.agents.Goals(kit.Env.Ctx, &agentv1.GoalsRequest{Profile: profile, All: all})
-		// The processes that run the sessions of the goals, which a store that can't be read leaves unsaid
+		// The processes that run the goals' sessions, left unsaid when the store can't be read
 		owners := map[string]*sessionsv1.Owner{}
 		var ids []string
 		for _, goal := range response.GetGoals() {
@@ -243,12 +245,12 @@ func (b *goalBoard) load() tea.Cmd {
 			// Goals already listed stay listed when they could not be read again, and a failed read raises its reason as a toast
 			if err != nil && b.goals != nil {
 				b.list.Refresh()
-				return b.hub.Fail(tui.Reason(err))
+				return b.hub.Fail(lang.Reason(err))
 			}
 			b.loaded, b.failed = err == nil, err
 			if err != nil {
 				b.list.Refresh()
-				return b.hub.Fail(tui.Reason(err))
+				return b.hub.Fail(lang.Reason(err))
 			}
 			b.goals, b.owners = response.GetGoals(), owners
 			b.list.Refresh()
@@ -271,7 +273,7 @@ func (b *goalBoard) row(goal *agentv1.Goal) pageRow {
 		group = "Cleared"
 	}
 	session := b.session(goal)
-	detail := []string{strs.Line(goal.GetText()), session + " · " + goalCounts(goal) + "."}
+	detail := []string{safeLine(goal.GetText()), session + " · " + goalCounts(goal) + "."}
 	for _, line := range []string{goalJudged(goal), goalTimes(goal)} {
 		if line != "" {
 			detail = append(detail, line)
@@ -281,26 +283,26 @@ func (b *goalBoard) row(goal *agentv1.Goal) pageRow {
 		detail = append(detail, render.Warm(said+" You can view it or clone it.", b.desk.kit.Env.Theme))
 		session += ", " + b.desk.runnerOf(goal.GetSessionId(), b.owners[goal.GetSessionId()])
 	}
-	return pageRow{group: group, cells: []string{strs.Line(goal.GetText()), goalWord(goal), session}, detail: detail,
+	return pageRow{group: group, cells: []string{safeLine(goal.GetText()), goalWord(goal), session}, detail: detail,
 		words: goal.GetText() + " " + goal.GetSessionTitle(), hints: []wm.Hint{{Action: "hub.use", Label: "open"}},
 		use: func(*cards.List) tea.Cmd { return b.hub.Push(b.page(goal)) }}
 }
 
-// What a change of a goal answers: what the user is told, and the goal as it stands after, nil once it has none
+// Answer to a goal change: the text shown to the user, and the goal after the change, nil once the session has no goal
 type goalChange struct {
 	said string
 	goal *agentv1.Goal
 }
 
-// Page of one goal: what it is and how it stands, its contract, subgoals and gates, and what can be done with it
+// A page for one goal: what it is and its state, its contract, subgoals and gates, and what can be done with it
 func (b *goalBoard) page(goal *agentv1.Goal) *cards.List {
 	kit := b.desk.kit
-	// The goal's session runs on the profile the board lists the goals of
+	// The goal's session runs on the board's profile
 	ctx, id, on := kit.Env.Ctx, goal.GetSessionId(), b.profile
 	var list *cards.List
 	// Count that moves as the goal the page shows changes
 	var moved uint64
-	// Runs a change of the goal off the app's loop, the page showing the goal as it stands after
+	// Runs a goal change off the app's loop, then shows the changed goal on the page
 	change := func(call func() (goalChange, error)) tea.Cmd {
 		b.hub.Busy("Saving...")
 		return tui.Call(b.hub, call, func(changed goalChange) tea.Cmd {
@@ -318,12 +320,12 @@ func (b *goalBoard) page(goal *agentv1.Goal) *cards.List {
 		return kit.Ask(b.hub, title, field, "Save", func(text string) tea.Cmd { return change(done(text)) })
 	}
 	list = pageList(kit, pageSpec{
-		title: strs.Line(goal.GetText()),
+		title: safeLine(goal.GetText()),
 		key:   goalScreen + ":" + id,
-		intro: func() []string { return []string{goal.GetText()} },
+		intro: func() []string { return []string{safe(goal.GetText())} },
 		made:  func() uint64 { return moved + b.desk.registry.version },
 		rows: func() []pageRow {
-			// A goal of a session this terminal may not write is read, and its session viewed or cloned, never changed
+			// A goal in a session this terminal may not write is read, and its session viewed or cloned, never changed
 			fixed := b.runBy(goal) != ""
 			held := goalHeld(goal) && !fixed
 			state := []string{goalState(goal)}
@@ -333,12 +335,14 @@ func (b *goalBoard) page(goal *agentv1.Goal) *cards.List {
 				}
 			}
 			rows := []pageRow{{group: "State", cells: []string{"State", goalWord(goal), goalCounts(goal)}, detail: state}}
+			// The contract terms, the subgoals and the gate commands are a model's or a user's words, stored with the goal
 			for _, term := range goal.GetContract() {
-				rows = append(rows, pageRow{group: "Completion contract", cells: []string{term.GetTitle(), strs.Line(term.GetText()), ""},
-					detail: []string{term.GetText()}, words: term.GetText()})
+				rows = append(rows, pageRow{group: "Completion contract", cells: []string{safeLine(term.GetTitle()), safeLine(term.GetText()), ""},
+					detail: []string{safe(term.GetText())}, words: term.GetText()})
 			}
 			for i, text := range goal.GetSubgoals() {
-				row := pageRow{group: "Subgoals", cells: []string{fmt.Sprintf("Subgoal %d", i+1), strs.Line(text), ""}, detail: []string{text}, words: text}
+				row := pageRow{group: "Subgoals", cells: []string{fmt.Sprintf("Subgoal %d", i+1), safeLine(text), ""}, detail: []string{safe(text)},
+					words: text}
 				if held {
 					row.hints = []wm.Hint{{Action: "hub.remove", Label: "remove"}}
 					row.remove = func(l *cards.List) tea.Cmd {
@@ -361,8 +365,8 @@ func (b *goalBoard) page(goal *agentv1.Goal) *cards.List {
 				case gate.ExitCode != nil:
 					state = fmt.Sprintf("Failing, try %d of %d", gate.GetAttempts(), gate.GetMaxRetries())
 				}
-				row := pageRow{group: "Quality gates", cells: []string{fmt.Sprintf("Gate %d", i+1), gate.GetCommand(), state},
-					detail: []string{"This command must pass before the goal counts as done: " + gate.GetCommand()}, words: gate.GetCommand()}
+				row := pageRow{group: "Quality gates", cells: []string{fmt.Sprintf("Gate %d", i+1), safeLine(gate.GetCommand()), state},
+					detail: []string{"This command must pass before the goal counts as done: " + safe(gate.GetCommand())}, words: gate.GetCommand()}
 				if held {
 					row.hints = []wm.Hint{{Action: "hub.remove", Label: "remove"}}
 					row.remove = func(l *cards.List) tea.Cmd {
@@ -392,14 +396,14 @@ func (b *goalBoard) page(goal *agentv1.Goal) *cards.List {
 			rows = append(rows, session)
 			switch goal.GetStatus() {
 			case agentconfig.GoalActive:
-				rows = append(rows, action("Pause", "pause", "Stop working toward the goal for now.", func(*cards.List) tea.Cmd {
+				rows = append(rows, action("Pause", "pause", "Stop working toward the goal until you resume it.", func(*cards.List) tea.Cmd {
 					return change(func() (goalChange, error) {
 						response, err := agents.PauseGoal(ctx, &agentv1.PauseGoalRequest{SessionId: id, Profile: on})
 						return goalChange{response.GetSaid(), response.GetGoal()}, err
 					})
 				}))
 				if goal.GetWaiting() != "" {
-					rows = append(rows, action("Continue", "continue", "Go on toward the goal now, without waiting on "+goal.GetWaiting()+".",
+					rows = append(rows, action("Continue", "continue", "Go on toward the goal now, without waiting on "+safeLine(goal.GetWaiting())+".",
 						func(*cards.List) tea.Cmd {
 							return change(func() (goalChange, error) {
 								response, err := agents.UnwaitGoal(ctx, &agentv1.UnwaitGoalRequest{SessionId: id, Profile: on})
@@ -421,7 +425,7 @@ func (b *goalBoard) page(goal *agentv1.Goal) *cards.List {
 			rows = append(rows,
 				action("Change", "change", "Reset the goal and turn count. Keep its contract, subgoals and quality gates.",
 					func(*cards.List) tea.Cmd {
-						return ask("Goal", "Goal", goal.GetText(), "Its completion contract, subgoals and quality gates are not changed.",
+						return ask("Goal", "Goal", safe(goal.GetText()), "Its completion contract, subgoals and quality gates are not changed.",
 							func(text string) func() (goalChange, error) {
 								return func() (goalChange, error) {
 									response, err := agents.SetGoal(ctx, &agentv1.SetGoalRequest{SessionId: id, Text: text, Profile: on, Keep: true})
@@ -490,13 +494,13 @@ func (b *goalBoard) page(goal *agentv1.Goal) *cards.List {
 	return list
 }
 
-// How the goal stands, in a sentence or two
+// The goal's state, in a sentence or two
 func goalState(goal *agentv1.Goal) string {
 	switch {
 	case goal.GetWaiting() != "":
-		return "The goal waits on " + goal.GetWaiting() + "."
+		return "The goal waits on " + safeLine(goal.GetWaiting()) + "."
 	case goal.GetStatus() == agentconfig.GoalPaused && goal.GetPausedReason() != "":
-		return "The goal is paused because " + strs.Sentence(goal.GetPausedReason())
+		return "The goal is paused because " + strs.Sentence(safeLine(goal.GetPausedReason()))
 	case goal.GetStatus() == agentconfig.GoalPaused:
 		return "The goal is paused."
 	case goal.GetStatus() == agentconfig.GoalDone:

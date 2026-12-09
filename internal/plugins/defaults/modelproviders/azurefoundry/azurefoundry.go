@@ -2,7 +2,6 @@ package azurefoundry
 
 import (
 	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/azurefoundry/app"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/azurefoundry/credentials"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/azurefoundry/models"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/azurefoundry/packages"
@@ -14,6 +13,5 @@ func Register(registries *plugins.Registries) {
 	packages.Register(registries.Packages)
 	credentials.Register(registries.Credentials, registries.Config, registries.Packages)
 	models.Register(registries.Models)
-	app.Register(registries.Connectors)
 	registerCli(registries.SignIns)
 }

@@ -36,6 +36,6 @@ func Register(cfg *config.Config) {
 		Title:    "Yuanbao",
 		About:    "Your Tencent Yuanbao bot",
 		Order:    165,
-		Settings: slices.Concat(settings, access.Settings(Key, Shape)),
+		Settings: gatewayconfig.Private(slices.Concat(settings, access.Settings(Key, Shape))),
 	}})
 }

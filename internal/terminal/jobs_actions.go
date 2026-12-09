@@ -281,7 +281,9 @@ func (r *Jobs) Kill(ctx context.Context, cfg *config.Config, session, id, source
 		return &Report{Status: "error", Error: fmt.Sprintf("The background process %s was not fully stopped, because its systemd scope %s did not stop.", j.ID, j.unit), SessionID: j.ID,
 			ScopeStopFailed: j.unit, ProcessRunning: !j.Exited()}
 	}
+	// The end of the output the scrubber held goes into the receipt before the job reads as ended
 	j.mu.Lock()
+	j.appendLocked("", true)
 	output, cut := j.completionLocked()
 	if consume {
 		r.consume(j.ID)

@@ -3,7 +3,6 @@ package tools
 import (
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -13,8 +12,9 @@ import (
 	"sync"
 	"unicode"
 
+	"github.com/nickheyer/icebath/v2/internal/approvals"
+	"github.com/nickheyer/icebath/v2/internal/config"
 	filesconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/files/config"
-	"github.com/nickheyer/icebath/v2/internal/skills"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
@@ -38,10 +38,6 @@ var blockedProc = []string{"/fd/0", "/fd/1", "/fd/2", "/environ", "/cmdline", "/
 
 // credentialDirs has a home's credential folders, which the file tools never write.
 var credentialDirs = []string{".ssh", ".aws", ".gnupg", ".kube", ".docker", ".azure", ".config/gh", ".config/gcloud"}
-
-// protectedSubpaths has the icebath folder paths that the generic file tools never write: the session store, tokens, vaults and sign-ins.
-var protectedSubpaths = []string{"sessions.db", "sessions.db-wal", "sessions.db-shm", "sessions.db-journal", "state.db", "sessions", "mcp-tokens",
-	"pairing", "vault", "browser-profile", "webapp"}
 
 // readDenied has the icebath subfolders that the file tools never read, with the messages for a folder read and for a file read in it.
 var readDenied = []struct{ dir, folder, file string }{
@@ -428,9 +424,16 @@ func (o *ops) denial(homes []string, p string) string {
 				return "credential"
 			}
 		}
-		for _, sub := range protectedSubpaths {
-			if fsx.Within(p, fsx.Resolved(filepath.Join(dir, sub))) {
+		for _, sub := range config.ProtectedStores {
+			if fsx.Within(p, fsx.Resolved(filepath.Join(dir, filepath.FromSlash(sub)))) {
 				return "credential"
+			}
+			if strings.HasSuffix(sub, ".db") {
+				for _, sidecar := range []string{"-wal", "-shm", "-journal"} {
+					if fsx.Within(p, fsx.Resolved(filepath.Join(dir, filepath.FromSlash(sub+sidecar)))) {
+						return "credential"
+					}
+				}
 			}
 		}
 	}
@@ -495,28 +498,14 @@ func (o *ops) sensitive(raw, resolved string) string {
 
 // Why a write may not land in a skill the user locked, or in the record that keeps the locks. Empty when no skill is locked
 func (o *ops) skillLock(paths []string) string {
-	scope := o.r.skills.Scope(o.cfg, o.call.Env.Cwd)
-	locked, err := scope.LockedDirs()
-	if err != nil || len(locked) == 0 {
+	if o.r.skills == nil {
 		return ""
 	}
-	record := fsx.Resolved(filepath.Join(scope.Dir(), ".usage.json"))
-	names := slices.Sorted(maps.Keys(locked))
-	for _, p := range paths {
-		if p == "" {
-			continue
-		}
-		target := fsx.Resolved(p)
-		if target == record {
-			return "skills/.usage.json holds the user's skill locks, so the agent cannot change it while any skill is locked."
-		}
-		for _, name := range names {
-			if fsx.Within(target, locked[name]) {
-				return skills.LockRefusal(name)
-			}
-		}
+	cwd := o.base
+	if o.call != nil && o.call.Env != nil {
+		cwd = o.call.Env.Cwd
 	}
-	return ""
+	return approvals.SkillPaths(o.r.skills.Scope(o.cfg, cwd), paths)
 }
 
 // instructionFile returns the label for an agent instruction file at the path, by its written form or resolved location. Other files and
@@ -722,7 +711,7 @@ func (o *ops) binaryWrite(raw, resolved string) string {
 const unchangedMessage = "File unchanged since last read. The content from the earlier read_file result in this conversation is still current, so " +
 	"refer to that instead of re-reading."
 
-// Whether content is the file tools' own display text rather than bytes meant for a file: the unchanged stub, or numbered read_file rows
+// Whether content is the file tools' own display text rather than bytes meant for a file: the unchanged message, or numbered read_file rows
 func displayText(content string) bool {
 	if stripped := strings.TrimSpace(content); stripped != "" && strings.Contains(stripped, unchangedMessage) && runes(stripped) <= 2*runes(unchangedMessage) {
 		return true

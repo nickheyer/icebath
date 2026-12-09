@@ -11,12 +11,14 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/nickheyer/icebath/v2/internal/approvals"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	agentlaunch "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/launch"
 	runs "github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/sessions/workers"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
@@ -112,9 +114,11 @@ func (d Driver) Drive(ctx context.Context, job *runs.Run) (runs.Reply, error) {
 			}
 		}
 	}
-	events := make(chan *agentv1.WatchResponse, 1024)
+	// The run follows the session through a backlog, as a window does, so it is never dropped for falling behind and sees every
+	// continuation of the session the reply makes. The channel closes when the session is released
+	events, behind := make(chan *agentv1.WatchResponse), newBacklog()
 	r.mu.Lock()
-	r.watchers[events] = nil
+	r.watchers[events] = behind
 	busy := r.busy
 	r.mu.Unlock()
 	defer func() {
@@ -122,6 +126,9 @@ func (d Driver) Drive(ctx context.Context, job *runs.Run) (runs.Reply, error) {
 		delete(r.watchers, events)
 		r.mu.Unlock()
 	}()
+	// The turn of the run's message runs as an execution of the kind the run asks for: cron for a scheduled job, kanban for a board
+	// worker, compute for any other run
+	kind := workers.Kind(job.Worker)
 	text := strings.TrimSpace(job.Text)
 	word, _, _ := strings.Cut(text, " ")
 	if command, _, ok := a.slash.Command(a.settingsWith(r, asked), text); ok && named.MatchString(word) {
@@ -131,24 +138,41 @@ func (d Driver) Drive(ctx context.Context, job *runs.Run) (runs.Reply, error) {
 			return reply, fmt.Errorf("The run has its own settings for a session it did not create, so it may only send that session skill "+
 				"commands, and /%s is not one. Send it a message instead, or have the run create its own session.", command.Name)
 		}
+		// The turns the command starts run as executions of the run's kind while the run follows them
+		r.mu.Lock()
+		r.worker = kind
+		r.mu.Unlock()
+		defer func() {
+			r.mu.Lock()
+			if r.worker == kind {
+				r.worker = ""
+			}
+			r.mu.Unlock()
+		}()
 		// The turns the command starts, such as a skill's, wait for a failing provider within what the run allows them
 		if err := a.Message(unwatching(wanting(ctx, asked), job), id, text, false, false); err != nil {
 			return reply, err
 		}
-		reply = d.follow(ctx, job, r, events, busy, reply)
+		reply = d.follow(ctx, job, r, events, behind, busy, reply)
 	} else {
 		// The run's message waits its turn behind what the user sent, and the run follows that turn alone: marks of the start and of
 		// the end of the turn are put in their place among what the session publishes to the run, so it is told everything of the turn
 		// and nothing of another
 		t := newTicket()
+		t.worker = kind
 		begun, ended := &agentv1.WatchResponse{}, &agentv1.WatchResponse{}
 		t.opened = func() { mark(r, events, begun) }
 		t.told = func(turnEnd) { mark(r, events, ended) }
+		turnStarted := ""
+		if job.Source == "kanban" {
+			turnStarted = approvals.StartedWake
+		}
+		// The message is admitted for the sender and under the request id the run gives, behind the member check of a room it comes from
 		if err := a.submit(unwatching(ctx, job), id, queued{text: text, display: job.Display, media: job.Media, scope: job.Scope, auto: true,
-			ticket: t, wants: asked}); err != nil {
+			ticket: t, wants: asked, principal: job.Principal, request: job.RequestID, hosted: job.Hosted, started: turnStarted}); err != nil {
 			return reply, err
 		}
-		reply = d.await(ctx, job, r, events, t, begun, ended, reply)
+		reply = d.await(ctx, job, r, events, behind, t, begun, ended, reply)
 	}
 	if made && (job.Unattended || reply.Stopped) {
 		d.release(reply.Session)
@@ -294,7 +318,7 @@ func (d Driver) made(ctx context.Context, job *runs.Run) (string, error) {
 	}
 	title := ""
 	if job.Title != "" {
-		if title, err = store.NextTitle(ctx, job.Profile, job.Title); err != nil {
+		if title, err = store.NextTitle(ctx, job.Profile, sessions.FitTitle(job.Title)); err != nil {
 			return "", err
 		}
 	}
@@ -386,8 +410,18 @@ func carried(message *sessionsv1.Message) int {
 	return n
 }
 
-// Reads the session's events until the reply the run started has ended, a stop of the run stopping the reply first
-func (d Driver) follow(ctx context.Context, job *runs.Run, r *run, events chan *agentv1.WatchResponse, busy bool, reply runs.Reply) runs.Reply {
+// backlogged returns the events waiting in the run's backlog for a run that follows the session, oldest first, and empties it.
+func backlogged(r *run, behind *backlog) []*agentv1.WatchResponse {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return behind.take()
+}
+
+// Reads the session's events from the run's backlog until the reply the run started has ended, a stop of the run stopping the reply
+// first. A session released meanwhile tells what waited in the backlog, and the reply is then read from the store once the session is
+// idle
+func (d Driver) follow(ctx context.Context, job *runs.Run, r *run, events chan *agentv1.WatchResponse, behind *backlog, busy bool,
+	reply runs.Reply) runs.Reply {
 	a := d.Agent
 	started := busy
 	// What the session does is told from a reply that started after the command was sent alone: one running as it was sent is another's
@@ -399,6 +433,52 @@ func (d Driver) follow(ctx context.Context, job *runs.Run, r *run, events chan *
 	var deadline <-chan time.Time
 	// A command that started no reply has ended once it returned
 	quiet := time.After(quietly)
+	// step reads one event of the session, and reports whether the reply ended with it
+	step := func(event *agentv1.WatchResponse) bool {
+		job.Touch()
+		if telling {
+			told(job, event)
+		}
+		switch e := event.GetEvent().(type) {
+		case *agentv1.WatchResponse_Busy:
+			if e.Busy {
+				started, telling = true, true
+			} else if started {
+				return true
+			}
+		case *agentv1.WatchResponse_Notice:
+			switch text := e.Notice; {
+			case text == agentlaunch.Stopped:
+				reply.Stopped = true
+			case strings.HasPrefix(text, agentlaunch.Failed):
+				reply.Failure = strings.TrimPrefix(text, agentlaunch.Failed)
+			case !started && strings.HasPrefix(text, answered):
+				reply.Text = strings.TrimSpace(strings.TrimPrefix(text, answered))
+			}
+		case *agentv1.WatchResponse_Message:
+			if started && e.Message.GetRole() == sessionsv1.Role_ROLE_ASSISTANT && strings.TrimSpace(e.Message.GetText()) != "" {
+				reply.Text = strings.TrimSpace(e.Message.GetText())
+			}
+		case *agentv1.WatchResponse_Continued:
+			if e.Continued != "" {
+				reply.Session = e.Continued
+				job.In(e.Continued)
+			}
+		case *agentv1.WatchResponse_Approvals:
+			if started && job.Unattended && len(e.Approvals.GetPending()) > 0 {
+				reply.Waiting = true
+				reply.Failure = cmp.Or(reply.Failure, "The agent asked for an approval nobody is there to give.")
+				a.Stop(reply.Session)
+			}
+		case *agentv1.WatchResponse_Questions:
+			if started && job.Unattended && len(e.Questions.GetQuestions()) > 0 {
+				reply.Waiting = true
+				reply.Failure = cmp.Or(reply.Failure, "The agent asked a question nobody is there to answer.")
+				a.Stop(reply.Session)
+			}
+		}
+		return false
+	}
 	for {
 		select {
 		case <-stopping:
@@ -406,69 +486,37 @@ func (d Driver) follow(ctx context.Context, job *runs.Run, r *run, events chan *
 			a.Stop(reply.Session)
 			reply.Stopped = true
 			deadline = time.After(stopGrace)
-			continue
 		case <-deadline:
 			return reply
 		case <-quiet:
 			// The session being idle ends the run only once nothing it published waits to be read, as a reply the command started may
 			// have run and ended meanwhile. Till then it is looked at again
-			if !started && d.Idle(reply.Session) && len(events) == 0 {
+			r.mu.Lock()
+			waiting := len(behind.events) > 0
+			r.mu.Unlock()
+			if !started && d.Idle(reply.Session) && !waiting {
 				return reply
 			}
 			if !started {
 				quiet = time.After(quietly)
 			}
-			continue
 		case <-a.ctx.Done():
 			reply.Stopped, reply.Failure = true, "icebath stopped before the reply ended."
 			return reply
-		case event, ok := <-events:
-			if !ok {
-				// The run fell behind the session: what it wrote is read from the store once the reply ended
-				return d.settled(ctx, r, reply)
-			}
-			job.Touch()
-			if telling {
-				told(job, event)
-			}
-			switch e := event.GetEvent().(type) {
-			case *agentv1.WatchResponse_Busy:
-				if e.Busy {
-					started, telling = true, true
-				} else if started {
+		case <-behind.wake:
+			for _, event := range backlogged(r, behind) {
+				if step(event) {
 					return reply
 				}
-			case *agentv1.WatchResponse_Notice:
-				switch text := e.Notice; {
-				case text == agentlaunch.Stopped:
-					reply.Stopped = true
-				case strings.HasPrefix(text, agentlaunch.Failed):
-					reply.Failure = strings.TrimPrefix(text, agentlaunch.Failed)
-				case !started && strings.HasPrefix(text, answered):
-					reply.Text = strings.TrimSpace(strings.TrimPrefix(text, answered))
-				}
-			case *agentv1.WatchResponse_Message:
-				if started && e.Message.GetRole() == sessionsv1.Role_ROLE_ASSISTANT && strings.TrimSpace(e.Message.GetText()) != "" {
-					reply.Text = strings.TrimSpace(e.Message.GetText())
-				}
-			case *agentv1.WatchResponse_Continued:
-				if e.Continued != "" {
-					reply.Session = e.Continued
-					job.In(e.Continued)
-				}
-			case *agentv1.WatchResponse_Approvals:
-				if started && job.Unattended && len(e.Approvals.GetPending()) > 0 {
-					reply.Waiting = true
-					reply.Failure = cmp.Or(reply.Failure, "The agent asked for an approval nobody is there to give.")
-					a.Stop(reply.Session)
-				}
-			case *agentv1.WatchResponse_Questions:
-				if started && job.Unattended && len(e.Questions.GetQuestions()) > 0 {
-					reply.Waiting = true
-					reply.Failure = cmp.Or(reply.Failure, "The agent asked a question nobody is there to answer.")
-					a.Stop(reply.Session)
+			}
+		case <-events:
+			// The session was released: what waited in the backlog is told, and what the reply wrote is read from the store once it ended
+			for _, event := range backlogged(r, behind) {
+				if step(event) {
+					return reply
 				}
 			}
+			return d.settled(ctx, r, reply)
 		}
 	}
 }
@@ -484,6 +532,8 @@ type ticket struct {
 	// started and ended alone. Each called once, r.mu held
 	opened func()
 	told   func(turnEnd)
+	// The kind of execution its turn runs as, which the run that sent its message asks for. Empty for compute
+	worker workers.Kind
 }
 
 // How the turn of a run's message ended: the reply it ended with, why it failed, whether it was stopped or never ran
@@ -491,6 +541,8 @@ type turnEnd struct {
 	reply   string
 	err     error
 	stopped bool
+	// Why the turn was stopped from outside, one of the stop causes of the hooks, empty when nothing that stopped it named one
+	halted string
 	// Kind of the provider's failure the turn ended on, empty for a turn that did not fail on its provider. The provider, and when it
 	// said it takes requests again, zero when it named no time
 	cause    string
@@ -516,8 +568,8 @@ func (t *ticket) began(stop context.CancelFunc) {
 }
 
 // mark puts the sign among what the session publishes to the watcher, after everything published before it, with r.mu held. A watcher
-// with a backlog, such as an editor's window, gets it in the backlog. Any other watcher that is too far behind is dropped and gets nothing
-// more.
+// with a backlog, such as an editor's window or a run that follows its message, gets it in the backlog. Any other watcher that is too far
+// behind is dropped and gets nothing more.
 func mark(r *run, events chan *agentv1.WatchResponse, sign *agentv1.WatchResponse) {
 	behind, watching := r.watchers[events]
 	switch {
@@ -574,16 +626,18 @@ func (a *Agent) cancelTicket(r *run, t *ticket, cause string) {
 // Follows the turn of the run's message to its end, the turns of what the user sent the session before and after it left alone: what
 // the session published between the marks of the start and of the end of the turn is the turn's, every bit of it told before the run is
 // over. A stop of the run stops that turn or takes the message out while it waits, and a prompt nobody answers stops it when the run is
-// unattended
-func (d Driver) await(ctx context.Context, job *runs.Run, r *run, events chan *agentv1.WatchResponse, t *ticket,
+// unattended. The events come through the run's backlog, and a session released meanwhile tells what waited there, after which the
+// ticket alone tells how the turn starts and ends
+func (d Driver) await(ctx context.Context, job *runs.Run, r *run, events chan *agentv1.WatchResponse, behind *backlog, t *ticket,
 	begun, ended *agentv1.WatchResponse, reply runs.Reply) runs.Reply {
 	a := d.Agent
 	running := false
 	stopping := ctx.Done()
 	var deadline <-chan time.Time
-	// What the ticket alone tells of the start and the end of the turn, read once the run fell behind the session and lost its events
+	// What the ticket alone tells of the start and the end of the turn, read once the session was released and the run lost its events
 	var started <-chan struct{}
 	var over <-chan turnEnd
+	wake := behind.wake
 	finish := func(end turnEnd) runs.Reply {
 		reply.Session = r.sessionID()
 		reply.Text = cmp.Or(strings.TrimSpace(end.reply), reply.Text)
@@ -592,10 +646,54 @@ func (d Driver) await(ctx context.Context, job *runs.Run, r *run, events chan *a
 		switch {
 		case end.stopped:
 			reply.Stopped = true
+			// A turn that lost the lease of its conversation or that the liveness watchdog stopped tells its run why, as a stop the run
+			// made itself does
+			if end.halted == hooks.StopLeaseLost || end.halted == hooks.StopStalled {
+				reply.Failure = cmp.Or(reply.Failure, hooks.StopReason(end.halted)+".")
+			}
 		case end.err != nil:
 			reply.Failure = cmp.Or(reply.Failure, strings.TrimPrefix(end.err.Error(), agentlaunch.Failed))
 		}
 		return reply
+	}
+	// step reads one event of the session, and reports whether the turn ended with it
+	step := func(event *agentv1.WatchResponse) bool {
+		job.Touch()
+		switch event {
+		case begun:
+			running = true
+			return false
+		case ended:
+			return true
+		}
+		if !running {
+			return false
+		}
+		told(job, event)
+		switch e := event.GetEvent().(type) {
+		case *agentv1.WatchResponse_Message:
+			if e.Message.GetRole() == sessionsv1.Role_ROLE_ASSISTANT && strings.TrimSpace(e.Message.GetText()) != "" {
+				reply.Text = strings.TrimSpace(e.Message.GetText())
+			}
+		case *agentv1.WatchResponse_Continued:
+			if e.Continued != "" {
+				reply.Session = e.Continued
+				job.In(e.Continued)
+			}
+		case *agentv1.WatchResponse_Approvals:
+			if job.Unattended && len(e.Approvals.GetPending()) > 0 {
+				reply.Waiting = true
+				reply.Failure = cmp.Or(reply.Failure, "The agent asked for an approval nobody is there to give.")
+				a.cancelTicket(r, t, hooks.StopUnattended)
+			}
+		case *agentv1.WatchResponse_Questions:
+			if job.Unattended && len(e.Questions.GetQuestions()) > 0 {
+				reply.Waiting = true
+				reply.Failure = cmp.Or(reply.Failure, "The agent asked a question nobody is there to answer.")
+				a.cancelTicket(r, t, hooks.StopUnattended)
+			}
+		}
+		return false
 	}
 	for {
 		select {
@@ -614,50 +712,23 @@ func (d Driver) await(ctx context.Context, job *runs.Run, r *run, events chan *a
 			job.Touch()
 		case end := <-over:
 			return finish(end)
-		case event, ok := <-events:
-			if !ok {
-				// The run fell behind the session. The ticket still tells how the turn starts and ends
-				events, over = nil, t.ended
-				if !running {
-					started = t.started
+		case <-wake:
+			for _, event := range backlogged(r, behind) {
+				if step(event) {
+					// The ticket was told how the turn ended before the mark was put
+					return finish(<-t.ended)
 				}
-				continue
 			}
-			job.Touch()
-			switch event {
-			case begun:
-				running = true
-				continue
-			case ended:
-				// The ticket was told how the turn ended before the mark was put
-				return finish(<-t.ended)
+		case <-events:
+			// The session was released: what waited in the backlog is told, and the ticket still tells how the turn starts and ends
+			for _, event := range backlogged(r, behind) {
+				if step(event) {
+					return finish(<-t.ended)
+				}
 			}
+			events, wake, over = nil, nil, t.ended
 			if !running {
-				continue
-			}
-			told(job, event)
-			switch e := event.GetEvent().(type) {
-			case *agentv1.WatchResponse_Message:
-				if e.Message.GetRole() == sessionsv1.Role_ROLE_ASSISTANT && strings.TrimSpace(e.Message.GetText()) != "" {
-					reply.Text = strings.TrimSpace(e.Message.GetText())
-				}
-			case *agentv1.WatchResponse_Continued:
-				if e.Continued != "" {
-					reply.Session = e.Continued
-					job.In(e.Continued)
-				}
-			case *agentv1.WatchResponse_Approvals:
-				if job.Unattended && len(e.Approvals.GetPending()) > 0 {
-					reply.Waiting = true
-					reply.Failure = cmp.Or(reply.Failure, "The agent asked for an approval nobody is there to give.")
-					a.cancelTicket(r, t, hooks.StopUnattended)
-				}
-			case *agentv1.WatchResponse_Questions:
-				if job.Unattended && len(e.Questions.GetQuestions()) > 0 {
-					reply.Waiting = true
-					reply.Failure = cmp.Or(reply.Failure, "The agent asked a question nobody is there to answer.")
-					a.cancelTicket(r, t, hooks.StopUnattended)
-				}
+				started = t.started
 			}
 		}
 	}
@@ -809,9 +880,10 @@ func (d Driver) Note(ctx context.Context, session, text string) error {
 		message := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: text}
 		err := store.Append(ctx, r.sessionID(), message)
 		if err == nil {
+			settings := a.settings(r)
 			r.mu.Lock()
 			r.shown = max(r.shown, message.GetId())
-			r.publish(messageEvent(message))
+			r.publish(messageEvent(a.showMessage(settings, message)))
 			r.mu.Unlock()
 		}
 		r.writing.Unlock()

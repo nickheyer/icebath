@@ -65,7 +65,7 @@ func (u *Updater) notice(ctx context.Context) {
 		return
 	}
 	in := install.Current()
-	o := owed{Update: newID(), Install: id, Program: in.Program, From: last.Build, To: b, Steps: []string{stepDatabases, stepPrograms}}
+	o := owed{Update: updateID(), Install: id, Program: in.Program, From: last.Build, To: b, Steps: []string{stepDatabases, stepPrograms}}
 	o.Digest, _ = fsx.Digest(o.Program)
 	if err := u.keepOwed(o); err != nil {
 		log.Warn().Err(err).Msg("A new program's owed first-start steps could not be written")

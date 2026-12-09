@@ -22,6 +22,7 @@ import (
 	petv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/pet/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/pet/v1/petv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/pet"
+	"github.com/nickheyer/icebath/v2/pkg/pictures"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/gfx"
 	"github.com/nickheyer/icebath/v2/pkg/ui/space"
@@ -61,7 +62,7 @@ func (s *settings) width(value string)   { s.cols = max(cast.ToInt(held(value)),
 // drawing takes the Rendering setting's value, automatic when it is empty, so the pet's pictures and the protocol worked out for them
 // always follow the same mode.
 func (s *settings) drawing(value string) {
-	s.way = cmp.Or(strings.ToLower(text(value)), petconfig.DrawAuto)
+	s.way = cmp.Or(strings.ToLower(text(value)), pictures.Auto)
 }
 
 // sleep takes the Sleep delay setting's value in minutes, and keeps the delay before it when the value is not a valid duration.
@@ -163,7 +164,7 @@ type companion struct {
 func newCompanion(conn *connect.Client) *companion {
 	return &companion{service: petv1connect.NewPetServiceClient(conn), settings: configv1connect.NewConfigServiceClient(conn),
 		looks: map[lookKey]*look{}, making: map[lookKey]bool{}, pages: map[*hatchPage]bool{}, state: pet.Idle, head: -1,
-		set: settings{scale: pet.DefaultScale, way: petconfig.DrawAuto, nap: petconfig.DefaultSleep, look: true}}
+		set: settings{scale: pet.DefaultScale, way: pictures.Auto, nap: petconfig.DefaultSleep, look: true}}
 }
 
 // start takes the kit as the app starts, acts on the settings and follows the profile's running hatch.
@@ -247,7 +248,7 @@ func (c *companion) load() tea.Cmd {
 }
 
 // off reports whether the pet is put away or set to draw with no method at all.
-func (c *companion) off() bool { return !c.set.on || c.set.way == petconfig.DrawOff }
+func (c *companion) off() bool { return !c.set.on || c.set.way == pictures.Off }
 
 // forget drops the pet read last, because no pet is installed.
 func (c *companion) forget() tea.Cmd {
@@ -309,7 +310,7 @@ func (c *companion) visible() bool {
 // protocol returns the protocol that the kit picks for the pet's Rendering setting: the requested protocol when the terminal draws it,
 // the terminal's best protocol for automatic, and None for text blocks.
 func (c *companion) protocol() gfx.Protocol {
-	if c.set.way == petconfig.DrawOff {
+	if c.set.way == pictures.Off {
 		return gfx.None
 	}
 	return c.kit.Env.Graphics.Pick(c.set.way).Protocol
@@ -532,10 +533,10 @@ func (c *companion) report() tea.Cmd {
 	g := c.kit.Env.Graphics
 	drawn := c.proto.String()
 	switch {
-	case !c.set.on || c.set.way == petconfig.DrawOff:
-		drawn = petconfig.DrawOff
+	case !c.set.on || c.set.way == pictures.Off:
+		drawn = pictures.WayOff
 	case c.proto == gfx.None:
-		drawn = petconfig.DrawText
+		drawn = pictures.WayBlocks
 	}
 	var draws []string
 	for _, p := range []gfx.Protocol{gfx.KittyCells, gfx.KittyPlaced, gfx.ITerm, gfx.Sixel} {

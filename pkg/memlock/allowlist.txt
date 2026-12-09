@@ -1,0 +1,3 @@
+# Critical sections that still do storage I/O under a memlock, one per line in the form that memlock.Held returns:
+# <lock name> <file>:<function>
+# The list has no entries and may only shrink. Read storage before taking the lock instead of adding a line.

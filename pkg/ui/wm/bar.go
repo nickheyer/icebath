@@ -20,7 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// What a workspace or a waiting item reports, later signals needing the user more
+// Signal is the state that a workspace or a waiting item reports. A later signal needs the user more urgently.
 type Signal int
 
 const (
@@ -42,16 +42,16 @@ type SpaceLabeler interface {
 	SpaceLabel() string
 }
 
-// Item waiting on the user, shown in the field until its action serves it
+// Notice is an item that waits on the user. The field shows the notice until its action serves it.
 type Notice struct {
 	Text   string
 	Signal Signal
-	// Items queued behind this one
+	// More counts the items queued behind this notice
 	More   int
 	Action string
 }
 
-// Color role of a dial
+// SegmentStyle is the color role for a dial.
 type SegmentStyle int
 
 const (
@@ -73,24 +73,24 @@ type Segment struct {
 	Key    string
 }
 
-// Everything the app shows on the bar
+// Status is everything the app shows on the bar.
 type Status struct {
-	// Signal of each card that reports one. The chip of a space flags the cards that wait on the user
+	// Cards maps each card that reports a signal to that signal. A space chip flags the cards that wait on the user
 	Cards  map[Card]Signal
 	Notice Notice
 	// Dials are least important first, dropped from the left when the bar runs out of room. A dropped dial with a key is reported to the app
 	// (BarHides), which shows what it says elsewhere, so nothing leaves the screen without a place
 	Dials []Segment
-	// Ongoing sessions of this terminal, in order of start. Hidden counts additional sessions not listed directly on the bar. Open opens
-	// the one with the key. More names the command that lists them all
+	// Sessions lists the active sessions in this terminal in start order. Hidden counts additional sessions that the bar does not list.
+	// Open opens the session with the given key. More is the command that lists every session
 	Sessions []Entry
 	Hidden   int
 	Open     func(key string) tea.Cmd
 	More     string
 }
 
-// One ongoing session on the bar: its key, its title, its mark, whether it is the session in front, the colour of its family by order of
-// start, and the sessions started under it, each a small mark after it
+// Entry is one active session on the bar: its key, title and signal, whether it is the front session, its family color index in start
+// order, and the sessions started under it, which show as small marks after the entry.
 type Entry struct {
 	Key      string
 	Title    string
@@ -100,7 +100,7 @@ type Entry struct {
 	Children []Child
 }
 
-// Session started under the session of an entry
+// Child is a session started under the session that an Entry shows.
 type Child struct {
 	Key      string
 	Title    string
@@ -109,7 +109,7 @@ type Child struct {
 	Front    bool
 }
 
-// Whether two lists of entries show the same
+// sameEntries reports whether two entry lists show the same sessions.
 func sameEntries(a, b []Entry) bool {
 	return slices.EqualFunc(a, b, func(x, y Entry) bool {
 		return x.Key == y.Key && x.Title == y.Title && x.Signal == y.Signal && x.Front == y.Front && x.Family == y.Family &&
@@ -147,13 +147,13 @@ type chip struct {
 	parts []chipPart
 }
 
-// Dial placed on the bar
+// dial is a Segment placed on the bar at column x, w columns wide.
 type dial struct {
 	x, w int
 	seg  Segment
 }
 
-// Kind of bar part under the pointer
+// barKind identifies the kind of bar part under the pointer.
 type barKind int
 
 const (
@@ -169,7 +169,7 @@ const (
 	barBell
 )
 
-// Bar part under the pointer with the index of its chip, dial or session part
+// barSpot is the bar part under the pointer, with the index for its chip, dial or session part.
 type barSpot struct {
 	kind barKind
 	i    int
@@ -212,7 +212,7 @@ const (
 	chipNotch
 )
 
-// Piece of a chip label with its role
+// chipPart is a chip label piece with its role.
 type chipPart struct {
 	text string
 	role chipRole
@@ -246,7 +246,7 @@ func partsWidth(parts []chipPart) int {
 	return w
 }
 
-// Mark of a signal, the spinner frame of the moment while working and nothing while idle
+// signalMark returns the mark for a signal: the current spinner frame while working, and an empty string while idle.
 func (m *Model) signalMark(s Signal) string {
 	g := m.theme.Glyphs
 	switch s {
@@ -262,7 +262,7 @@ func (m *Model) signalMark(s Signal) string {
 	return ""
 }
 
-// Color a signal is painted in, a waiting approval beating with the urgency pulse
+// signalColor returns the paint color for a signal. A waiting approval beats with the urgency pulse.
 func (m *Model) signalColor(s Signal) color.Color {
 	t := m.theme
 	switch s {
@@ -278,7 +278,7 @@ func (m *Model) signalColor(s Signal) color.Color {
 	return t.TextDim
 }
 
-// Status the app reports for this frame, empty while it reports none
+// barStatus returns the status that the app reports for this frame, or an empty Status when the app has no report function.
 func (m *Model) barStatus() Status {
 	if m.report == nil {
 		return Status{}
@@ -286,9 +286,10 @@ func (m *Model) barStatus() Status {
 	return m.report()
 }
 
-// What the bar was last fitted from: the width and margin, the theme, the keys and the language its words come from, the spinner frame
-// while something works, the spaces in order with the lane of each, the waiting item, the dials as padded and how many the app reported,
-// the field an open palette wants, and the fit kept from the frame before
+// barFit records the inputs that the last bar fit used: the width, the margin, the active space, the theme, the key and language
+// versions, the spaces in order with each lane, the waiting item, the padded dials and the dial count that the app reported, the session
+// entries and the hidden count, whether a palette is open in the field and the field width it wants, the bell width, and the fit kept
+// from the previous frame.
 type barFit struct {
 	ok                           bool
 	width, gap, active, reported int
@@ -304,8 +305,8 @@ type barFit struct {
 	shape                        barShape
 }
 
-// Reports whether the bar was last fitted from what it would be fitted from now, the fit it kept included, otherwise takes what it is
-// fitted from now as what it was fitted from
+// holds reports whether the current inputs and the kept fit match the inputs for the last fit. Otherwise it records the current inputs
+// and returns false.
 func (f *barFit) holds(m *Model, st Status, lanes map[*Workspace]Lane, dials []Segment) bool {
 	f.now = f.now[:0]
 	for _, ws := range m.spaces {
@@ -457,13 +458,13 @@ func (m *Model) noticeField(s barShape, lanes map[*Workspace]Lane, dials []Segme
 	return max(s.field, min(m.fieldWant(), free))
 }
 
-// Has the bar fitted again before the next frame, its status or what it lays out having changed
+// BarChanged makes the bar fit again before the next frame. The app calls it after the bar status or the bar layout inputs change.
 func (m *Model) BarChanged() {
 	m.barGen++
 	m.owed = true
 }
 
-// Columns the bar keeps free before it gives room back
+// barSlack is the number of free columns that the bar needs before it gives room back.
 const barSlack = 4
 
 // dialKey identifies a dial from frame to frame: its action and its key, otherwise its style and its place counted from the right.
@@ -473,15 +474,17 @@ type dialKey struct {
 	from        int
 }
 
-// Widest a dial has been while shown, its text as last padded to that width, and the count of the fit that last saw it
+// dialWidth records the maximum width for a dial while shown, its last text, that text padded to the maximum width, and the fit count
+// that last saw the dial.
 type dialWidth struct {
 	w            int
 	text, padded string
 	seen         uint64
 }
 
-// Dials padded to the widest each has been while shown, so their texts changing width never moves what stands beside them. A dial whose
-// text stayed the same keeps the text it was padded to, so a frame pads nothing again
+// steadyDials pads each dial to the maximum width it has had while shown, so a dial text that changes width never moves the pieces beside
+// the dial. A dial with unchanged text keeps its padded text, so a frame does not pad it again. steadyDials forgets the widths for dials
+// that this fit did not see.
 func (m *Model) steadyDials(dials []Segment) []Segment {
 	if m.dialWidths == nil {
 		m.dialWidths = map[dialKey]dialWidth{}
@@ -567,7 +570,7 @@ func (m *Model) fitBar(width int, lanes map[*Workspace]Lane, dials []Segment, se
 	}
 }
 
-// Levels the sessions on the bar fold to as room runs out
+// The session folding levels set, in order, how far the bar folds its sessions while room runs out.
 const (
 	sessionsTitles = iota
 	sessionsUrgent
@@ -731,8 +734,8 @@ func (m *Model) sized(s sessionSpot) sessionSpot {
 	return s
 }
 
-// Mark of a session part: the spinner frame of the moment while it works, otherwise the mark of its signal. An idle parent uses a hollow
-// ring and an idle child uses a distinct glyph by relation (fork/branch, subagent, spawned, or default note).
+// sessionMark returns the mark for a session part: the spinner glyph for frame while it works, otherwise its signal mark. An idle parent
+// uses a hollow ring and an idle child uses a distinct glyph by relation (fork/branch, subagent, spawned, or default note).
 func (m *Model) sessionMark(kind barKind, relation string, s Signal, frame int) string {
 	g := m.theme.Glyphs
 	switch {
@@ -905,12 +908,12 @@ func (m *Model) underField(x0, x1 int) bool {
 	return x0 < fx+fw+1+barGap && x1 > fx-1-barGap
 }
 
-// Column and width the field is painted at this frame, between its caps
+// fieldBox returns the column and width for painting the field this frame, between its caps.
 func (m *Model) fieldBox() (int, int) {
 	return int(math.Round(m.fieldX.Pos)), int(math.Round(m.fieldW.Pos))
 }
 
-// Palette open as the overlay, which types into the field, nil while none is
+// docked returns the palette open as the overlay, which types into the field, or nil when no palette is open.
 func (m *Model) docked() *Palette {
 	if m.overlay == nil {
 		return nil
@@ -919,19 +922,18 @@ func (m *Model) docked() *Palette {
 	return p
 }
 
-// Mark, words, queued count and key a closed field shows
+// fieldText is what a closed field shows: the mark and its tint, the words, the queued count and the key.
 type fieldText struct {
 	mark  string
 	tint  color.Color
 	words string
 	more  string
 	key   string
-	// Color of the key, the tint when unset
+	// keyTint is the key color. The key uses tint when keyTint is unset
 	keyTint color.Color
 }
 
-// Words, count and key of the closed field as last made, with the waiting item and the versions of the keys and the language they were
-// made from
+// fieldWords caches the closed field words, count and key, with the waiting item and the key and language versions that produced them.
 type fieldWords struct {
 	ok          bool
 	notice      Notice
@@ -940,8 +942,9 @@ type fieldWords struct {
 	key         string
 }
 
-// Waiting item the app raised, otherwise the empty field of the palette with the key that opens it. Its mark and tint follow the moment,
-// the spinner and the pulse. Its words, count and key are made again only once the item, the keys or the language changed
+// closedField returns what the closed field shows: the waiting item that the app raised, otherwise the empty palette field with the key
+// that opens the palette. The mark and tint follow the current spinner frame and pulse. closedField rebuilds the words, count and key
+// only after the item, the keys or the language changed.
 func (m *Model) closedField() fieldText {
 	t := m.theme
 	n := m.notice
@@ -1035,7 +1038,7 @@ func (m *Model) barAt(x int) barSpot {
 	return barSpot{}
 }
 
-// Column right after the last chip, where the new chip starts
+// chipsEnd returns the column right after the last chip, where the new chip starts.
 func (m *Model) chipsEnd() int {
 	if n := len(m.chips); n > 0 {
 		return m.chips[n-1].x + m.chips[n-1].w
@@ -1056,10 +1059,10 @@ func (m *Model) stepBar(dt float64) bool {
 	return moving
 }
 
-// Foreground of a dial style
+// styleColor returns the foreground color for a dial style.
 func (m *Model) styleColor(s SegmentStyle) color.Color { return segmentColor(m.theme, s) }
 
-// Foreground a theme paints a color role in
+// segmentColor returns the foreground color that a theme uses for a color role.
 func segmentColor(t theme.Theme, s SegmentStyle) color.Color {
 	switch s {
 	case Dim:
@@ -1078,13 +1081,13 @@ func segmentColor(t theme.Theme, s SegmentStyle) color.Color {
 	return t.Text
 }
 
-// Colors the chips are painted in this frame, mixed once for all their cells: the wash of the highlight, the raised surface under the
-// pointer and the beat of an urgent chip
+// chipInks has the chip colors for this frame, mixed once for every chip cell: the highlight wash, the raised surface under the pointer
+// and the urgent chip beat.
 type chipInks struct {
 	tint, raised, beat color.Color
 }
 
-// Colors the chips are painted in this frame
+// chipColors mixes the chip colors for this frame.
 func (m *Model) chipColors() chipInks {
 	t := m.theme
 	return chipInks{tint: m.chipTint(), raised: theme.Mix(t.Bg, t.Steel, 0.4), beat: theme.Mix(t.TextDim, t.Pulse, m.beat())}
@@ -1133,7 +1136,7 @@ func (m *Model) chipStyle(i int, c chip, role chipRole, lit bool, inks chipInks)
 	return st
 }
 
-// Background of the active chip, a faint ice wash or the steel of a palette that cannot blend
+// chipTint returns the active chip background: a faint ice wash, or the steel color for a plain theme that cannot blend colors.
 func (m *Model) chipTint() color.Color {
 	t := m.theme
 	if t.Plain {
@@ -1142,7 +1145,7 @@ func (m *Model) chipTint() color.Color {
 	return theme.Mix(t.Bg, t.Ice, 0.12)
 }
 
-// Writes text one grapheme per cell from column x styled by column and returns the column after it
+// write writes s one grapheme per cell from column x, styles each cell by its column, and returns the column after the text.
 func (m *Model) write(buf screen, x, y int, s string, style func(x int) uv.Style) int {
 	for s != "" && x < m.width {
 		g, w := ansi.FirstGraphemeCluster(s, ansi.GraphemeWidth)
@@ -1159,7 +1162,7 @@ func (m *Model) write(buf screen, x, y int, s string, style func(x int) uv.Style
 	return x
 }
 
-// One style for every cell
+// flat returns a style function that gives every cell the same style.
 func flat(st uv.Style) func(int) uv.Style { return func(int) uv.Style { return st } }
 
 // paintBar draws the chips with the gliding highlight, the new chip and the sessions, the dials and the bell at the right, then the field
@@ -1210,7 +1213,7 @@ func sameColor(a, b color.Color) bool {
 	return r1 == r2 && g1 == g2 && b1 == b2 && a1 == a2
 }
 
-// Colour of a family of sessions, by its order of start, from the theme's accent colours
+// familyColor returns the color for session family i, picked in start order from the theme accent colors.
 func (m *Model) familyColor(i int) color.Color {
 	t := m.theme
 	colors := []color.Color{
@@ -1267,7 +1270,7 @@ func (m *Model) paintSessions(buf screen, inks chipInks) {
 	if g := t.Glyphs.Spinner; len(g) > 0 {
 		frame = int(m.phase*spinRate) % len(g)
 	}
-	// A piece starts after the part that ends the one before it
+	// A piece starts after the part that ends the previous piece
 	hotPiece, piece := -1, 0
 	for i, s := range m.sessions {
 		if i > 0 && m.sessions[i-1].trail {
@@ -1395,7 +1398,7 @@ func (m *Model) paintDials(buf screen) {
 	}
 }
 
-// Surface of the field, tinted by a waiting item and raised under the pointer while closed
+// fieldBg returns the field surface color, tinted by a waiting item and raised under the pointer while the field is closed.
 func (m *Model) fieldBg() color.Color {
 	t := m.theme
 	bg := t.Surface
@@ -1506,7 +1509,7 @@ func (m *Model) paintInput(buf screen, p *Palette, left, right int, bg color.Col
 	m.caret = x + c.caret
 }
 
-// inputKey lists what the open palette's field is drawn from.
+// inputKey lists the inputs for drawing the open palette field.
 type inputKey struct {
 	p      *Palette
 	look   uint64
@@ -1517,13 +1520,13 @@ type inputKey struct {
 	whole  bool
 }
 
-// Text of the field of the open palette as last drawn, and the column of its caret
+// laidInput caches the open palette field as last drawn, and the caret column.
 type laidInput struct {
 	row   strip[inputKey]
 	caret int
 }
 
-// Piece of text with its style
+// span is a piece of text with its style.
 type span struct {
 	text string
 	st   uv.Style
@@ -1537,7 +1540,7 @@ func spansWidth(ss []span) int {
 	return w
 }
 
-// Text at the right of the open field, the match count of a picker
+// inputTail returns the text for the right end of the open field, which is the picker match count.
 func (m *Model) inputTail(p *Palette, bg color.Color) []span {
 	if len(p.items) == 0 || p.Tally() == "" {
 		return nil

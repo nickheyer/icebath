@@ -14,26 +14,28 @@ import (
 	botsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/bots/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/bots/v1/botsv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// Screen of the bots
+// Bots screen ID
 const Screen = "bots"
 
-// Keymap context of the rows of the roster and of the page of a bot
+// Keymap context for roster rows and bot pages
 const botsContext = "bots"
 
-// How often the roster is read again while it is the view on top, and the page of a bot while it is
+// How often the roster is read again while it is the view on top, and how often a bot page is read again while it is on top
 const (
 	listEvery = 2 * time.Second
 	pageEvery = time.Second
 )
 
-// How a message stands, as the service names it
+// Message status values the service sends
 const (
 	queued    = "queued"
 	running   = "running"
@@ -80,23 +82,23 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// What the screens of the bots share: the service, the kit they were opened on, and the session that opens in a window once the dialog
-// of the bots left, with the profile it runs on, empty for none
+// Shared state for the bots screens: the service client, the kit given at the first open, and the session to open in a window once the
+// bots dialog closes, with its profile. The session fields stay empty while no session waits to open
 type desk struct {
 	kit     *tui.Kit
 	service botsv1connect.BotsServiceClient
 	opening struct{ profile, id string }
 }
 
-// Opens the session named in a window of its own once the dialog of the bots left, so the window takes the keys: called each time the hub
-// loses the focus, the session asked for opened once
+// Opens the waiting session in its own window after the bots dialog closes, so that window takes the keys. The hub calls this each time it
+// loses the focus, and the waiting session opens only once
 func (d *desk) opened() tea.Cmd {
 	opening := d.opening
 	d.opening.profile, d.opening.id = "", ""
 	return d.kit.OpenSession(opening.profile, opening.id)
 }
 
-// The desk on the kit it was first opened on
+// Returns the desk, storing the kit on the first call
 func (d *desk) at(kit *tui.Kit) *desk {
 	if d.kit == nil {
 		d.kit = kit
@@ -104,7 +106,8 @@ func (d *desk) at(kit *tui.Kit) *desk {
 	return d
 }
 
-// Session of the window in front as the screen opens, which words of /bots are run for. Empty when no window is open
+// Returns the focused window's session when the screen opens. Words typed after /bots run against that session. Empty when no window is
+// open
 func front(kit *tui.Kit) string {
 	if sessions := kit.Sessions(); len(sessions) > 0 {
 		return sessions[0]
@@ -112,8 +115,8 @@ func front(kit *tui.Kit) string {
 	return ""
 }
 
-// Calls the service off the UI loop and says what came of it along the bottom of the hub. What follows the change, such as reading the
-// roster again, runs after it whether it went through or not, so what shows is what holds
+// Calls the service off the UI loop and reports the outcome along the bottom of the hub. The follow-up step, such as reading the roster
+// again, runs after the call whether it succeeded or failed, so the screen always shows the current state
 func act[R any](d *desk, hub *cards.Hub, busy string, call func(ctx context.Context) (R, error), said func(got R) string,
 	then func() tea.Cmd) tea.Cmd {
 	hub.Busy(busy)
@@ -123,7 +126,7 @@ func act[R any](d *desk, hub *cards.Hub, busy string, call func(ctx context.Cont
 		return func() tea.Cmd {
 			var note tea.Cmd
 			if err != nil {
-				note = hub.Fail(tui.Reason(err))
+				note = hub.Fail(lang.Reason(err))
 			} else {
 				note = hub.Done(said(got))
 			}
@@ -135,18 +138,19 @@ func act[R any](d *desk, hub *cards.Hub, busy string, call func(ctx context.Cont
 	})
 }
 
-// Opens the Bot Session of the bot in the window, made when it has none: the dialog of the bots leaves and the window goes to the session
+// Opens the bot's Bot Session in the window. The service creates the session first when needed, then the bots dialog closes and the
+// window switches to the session
 func (d *desk) chat(hub *cards.Hub, bot *botsv1.Bot) tea.Cmd {
 	if bot.GetPeer() != "" {
 		return hub.Fail("This bot's session is on the remote icebath. Send it a message from here.")
 	}
-	hub.Busy("Opening the session for @" + bot.GetHandle() + "...")
+	hub.Busy("Opening the session for @" + plain(bot.GetHandle()) + "...")
 	ctx := d.kit.Env.Ctx
 	return tui.AsyncTo(hub, func() func() tea.Cmd {
 		chat, err := d.service.Chat(ctx, &botsv1.ChatRequest{Bot: bot.GetHandle()})
 		return func() tea.Cmd {
 			if err != nil {
-				return hub.Fail(tui.Reason(err))
+				return hub.Fail(lang.Reason(err))
 			}
 			hub.Quiet()
 			d.opening.profile, d.opening.id = chat.GetProfile(), chat.GetSession()
@@ -155,9 +159,9 @@ func (d *desk) chat(hub *cards.Hub, bot *botsv1.Bot) tea.Cmd {
 	})
 }
 
-// Asks for a message to the bot and sends it, saying how it stands once sent
+// Asks for a message to the bot and sends it, then reports the message status
 func (d *desk) send(hub *cards.Hub, bot *botsv1.Bot, then func() tea.Cmd) tea.Cmd {
-	return d.kit.Ask(hub, "Message to @"+bot.GetHandle(), cards.Field{Label: "Message",
+	return d.kit.Ask(hub, "Message to @"+plain(bot.GetHandle()), cards.Field{Label: "Message",
 		Help: "Sent as if typed in the bot's Bot Session."}, "Send",
 		func(text string) tea.Cmd {
 			return act(d, hub, "Sending...", func(ctx context.Context) (*botsv1.SendResponse, error) {
@@ -168,12 +172,12 @@ func (d *desk) send(hub *cards.Hub, bot *botsv1.Bot, then func() tea.Cmd) tea.Cm
 		})
 }
 
-// Puts the Bot Session of the bot aside once the user says yes
+// Archives the bot's Bot Session once the user confirms
 func (d *desk) fresh(hub *cards.Hub, list *cards.List, bot *botsv1.Bot, then func() tea.Cmd) tea.Cmd {
 	if bot.GetPeer() != "" {
 		return hub.Fail("A peer bot's Bot Session can only be archived on that icebath.")
 	}
-	list.Confirm(cards.Question{Text: "Archive the Bot Session for @" + bot.GetHandle() + "? Its next message starts a new one.",
+	list.Confirm(cards.Question{Text: "Archive the Bot Session for @" + plain(bot.GetHandle()) + "? Its next message starts a new one.",
 		Verb: "Archive"}, func() tea.Cmd {
 		return act(d, hub, "Archiving...", func(ctx context.Context) (*botsv1.FreshResponse, error) {
 			return d.service.Fresh(ctx, &botsv1.FreshRequest{Bot: bot.GetHandle()})
@@ -187,7 +191,7 @@ func (d *desk) fresh(hub *cards.Hub, list *cards.List, bot *botsv1.Bot, then fun
 	return nil
 }
 
-// Lifts the pause of the loop guard of the bot
+// Lifts the loop guard pause on the bot
 func (d *desk) unpause(hub *cards.Hub, bot *botsv1.Bot, then func() tea.Cmd) tea.Cmd {
 	if bot.GetPeer() != "" {
 		return hub.Fail("A peer bot's loop guard can only be changed on that icebath.")
@@ -202,7 +206,20 @@ func (d *desk) unpause(hub *cards.Hub, bot *botsv1.Bot, then func() tea.Cmd) tea
 	}, then)
 }
 
-// Time of a stamp, zero for none
+// drawable returns text from the bots service, a bot, a teammate or a peer that is safe to draw with its line breaks kept.
+// term.SanitizeDisplay removes the escape sequences and control characters that could restyle the screen or hide a line behind a
+// carriage return, and term.StripToolMetadata removes the bidi controls that would turn the text around and the TAG characters a terminal
+// never shows.
+func drawable(text string) string {
+	return term.StripToolMetadata(term.SanitizeDisplay(text))
+}
+
+// plain returns such text as one line that is safe to draw, as drawable makes it, with every run of spaces and line breaks as one space.
+func plain(text string) string {
+	return strs.Line(drawable(text))
+}
+
+// Converts a stamp to a time, giving the zero time for a nil stamp
 func timeOf(stamp *timestamppb.Timestamp) time.Time {
 	if stamp == nil {
 		return time.Time{}
@@ -210,7 +227,7 @@ func timeOf(stamp *timestamppb.Timestamp) time.Time {
 	return stamp.AsTime()
 }
 
-// How long ago a time was, short: minutes, hours or days. Empty for none
+// How long ago a stamp was, in short form: minutes, hours or days. Empty when the stamp is nil or zero
 func ago(stamp *timestamppb.Timestamp) string {
 	at := timeOf(stamp)
 	if at.IsZero() {
@@ -226,7 +243,7 @@ func ago(stamp *timestamppb.Timestamp) string {
 	}
 }
 
-// How a message stands, in a few words
+// Describes a message status in a few words
 func standing(message *botsv1.Message) string {
 	switch message.GetStatus() {
 	case queued:
@@ -253,10 +270,11 @@ func going(message *botsv1.Message) bool {
 	return message.GetStatus() == queued || message.GetStatus() == running
 }
 
-// How the bot stands, in a few words: what it does, what waits for it and whether its loop guard holds
+// Describes the bot status in a few words: whether it is answering, how many messages wait, when its loop guard pause ends and its
+// current task. A peer bot gets its peer name instead
 func state(bot *botsv1.Bot) string {
 	if bot.GetPeer() != "" {
-		return "on the peer " + bot.GetPeer()
+		return "on the peer " + plain(bot.GetPeer())
 	}
 	standing := bot.GetStanding()
 	var parts []string
@@ -271,13 +289,14 @@ func state(bot *botsv1.Bot) string {
 	if paused := timeOf(standing.GetPaused()); !paused.IsZero() {
 		parts = append(parts, "loop guard holds until "+paused.Local().Format("15:04"))
 	}
-	if working := standing.GetWorking(); working != "" {
+	if working := plain(standing.GetWorking()); working != "" {
 		parts = append(parts, "working on "+working)
 	}
 	return strings.Join(parts, ", ")
 }
 
-// Mark of how the bot stands: cool while it answers, warm while a message waits or its loop guard holds, dim at rest
+// Status mark for the bot: hollow and dim for a peer bot or an idle bot, the alarm color while its loop guard pauses it, cool while it
+// answers and warm while messages wait
 func mark(bot *botsv1.Bot, t theme.Theme) string {
 	g := t.Glyphs
 	standing := bot.GetStanding()
@@ -294,7 +313,7 @@ func mark(bot *botsv1.Bot, t theme.Theme) string {
 	return render.Dim(g.Hollow, t)
 }
 
-// Mark of how a message stands
+// Status mark for a message
 func messageMark(message *botsv1.Message, t theme.Theme) string {
 	g := t.Glyphs
 	switch message.GetStatus() {

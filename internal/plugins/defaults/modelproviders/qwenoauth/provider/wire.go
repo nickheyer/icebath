@@ -7,9 +7,10 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Version of Qwen Code whose identity the Qwen Portal expects, and the host of the portal
+// qwenCode is the Qwen Code version with the identity that the Qwen Portal expects, and portalHost is the portal host
 const (
 	qwenCode   = "0.14.1"
 	portalHost = "portal.qwen.ai"
@@ -87,14 +88,14 @@ func normalized(content []any) []any {
 	return nil
 }
 
-// Pictures the portal reads at full resolution
+// extraBody asks the portal to read pictures at full resolution
 func extraBody(*provider.Call) map[string]any {
 	return map[string]any{"vl_high_resolution_images": true}
 }
 
 // Session metadata the portal groups a conversation's requests under
 func shape(call *provider.Call) (map[string]any, map[string]any) {
-	if !provider.BaseHostMatches(call.Route.BaseURL, portalHost) {
+	if !httpx.BaseHostMatches(call.Route.BaseURL, portalHost) {
 		return nil, nil
 	}
 	session := call.SessionID
@@ -104,16 +105,16 @@ func shape(call *provider.Call) (map[string]any, map[string]any) {
 	return nil, map[string]any{"metadata": map[string]any{"sessionId": session, "promptId": uuid.NewString()}}
 }
 
-// Qwen Code's identity, which the portal takes requests from
+// headers returns the Qwen Code identity headers for portal requests. The portal accepts requests only from this identity
 func headers(call *provider.Call) map[string]string {
-	if !provider.BaseHostMatches(call.Route.BaseURL, portalHost) {
+	if !httpx.BaseHostMatches(call.Route.BaseURL, portalHost) {
 		return nil
 	}
 	agent := "QwenCode/" + qwenCode + " (" + runtime.GOOS + "; " + machine() + ")"
 	return map[string]string{"User-Agent": agent, "X-DashScope-CacheControl": "enable", "X-DashScope-UserAgent": agent, "X-DashScope-AuthType": "qwen-oauth"}
 }
 
-// Hardware name of this machine as its operating system gives it
+// machine returns the hardware name that the operating system reports for this machine
 func machine() string {
 	switch runtime.GOARCH {
 	case "amd64":

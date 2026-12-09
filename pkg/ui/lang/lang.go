@@ -1,5 +1,5 @@
-// Package lang gives the kit the language of the window it draws in: its words for every text the window shows, its casing and the way
-// it is written. One window speaks one language at a time. The server speaks each request's own, never this one
+// Package lang gives the kit the window language: its words for every text the window shows, its casing and its writing direction. One
+// window speaks one language at a time. The server words each request in the request language and never in the window language
 package lang
 
 import (
@@ -7,24 +7,25 @@ import (
 	"sync/atomic"
 
 	base "github.com/nickheyer/icebath/v2/pkg/lang"
+	"github.com/nickheyer/icebath/v2/pkg/rpcerr"
 )
 
-// Language the window speaks, English while it has named none
+// window is the window language. It is English until the window selects a language
 var window atomic.Pointer[base.Language]
 
-// Count of the changes to how text is made: the language and the key namer, which text kept for drawing is kept by
+// version counts the changes to the language and the key namer, and the text cached for drawing is keyed by this count
 var version atomic.Uint64
 
 // Count of the changes to the language and the key namer so far, so text drawn from them is made again only once it moved
 func Version() uint64 { return version.Load() }
 
-// Has the window speak the language from now on
+// Use makes the window speak the language l
 func Use(l *base.Language) {
 	window.Store(l)
 	version.Add(1)
 }
 
-// Language the window speaks, English while it has named none
+// Window returns the window language, or English until the window selects a language
 func Window() *base.Language {
 	if l := window.Load(); l != nil {
 		return l
@@ -32,26 +33,29 @@ func Window() *base.Language {
 	return base.English
 }
 
-// A message said in the window's language, its {key:action.id} placeholders naming the keys bound now
+// T returns a message in the window's language, with each {key:action.id} slot showing the current keys for that action
 func T(english string, args ...any) string { return Keys(Window().T(english, args...)) }
 
-// A message whose words follow a count, said in the window's language
+// N returns a message in the window's language with words that follow count
 func N(count any, one, other string, args ...any) string {
 	return Keys(Window().N(count, one, other, args...))
 }
 
-// A message whose English is said two ways, said in the window's language the way the context names
+// As returns a message in the window's language for an English text with two senses, in the sense that context selects
 func As(context, english string, args ...any) string {
 	return Keys(Window().As(context, english, args...))
 }
 
-// The text in the window's language, its {key:action.id} placeholders naming the keys bound now
+// Say returns the text in the window's language, with each {key:action.id} slot showing the current keys for that action
 func Say(text base.Text) string { return Keys(Window().Say(text)) }
 
-// The error as a user reads it in the window's language
+// Error words the error for a user in the window's language
 func Error(err error) string { return Window().Error(err) }
 
-// An error a user reads, its English as written and its words said in the window's language where Error shows it
+// Reason words a failed call in the window's language. A refusal from a service gives its message alone.
+func Reason(err error) string { return rpcerr.In(Window(), err) }
+
+// Errorf makes an error for a user. Its English text stays verbatim, and Error words it in the window's language
 func Errorf(english string, args ...any) error { return base.Errorf(english, args...) }
 
 // Registry copy in the window's language: what the language says under the structural name kind:id:field, otherwise under the English
@@ -59,22 +63,24 @@ func Copy(kind, id, field, english string) string {
 	return Keys(Window().Copy(kind+":"+id+":"+field, english))
 }
 
-// The text in capitals by the casing of the window's language, Turkish and Azerbaijani keeping the dot of their i
+// Upper writes the text in capitals with the casing rules for the window's language, so Turkish and Azerbaijani keep the dot on their i
 func Upper(text string) string { return Window().Upper(text) }
 
 // Whether the window's language is written right to left
 func RightToLeft() bool { return Window().RightToLeft() }
 
-// Function of the application naming the keys that fire an action, set once its keymap is loaded
+// keyNamer points to the application function that returns the keys that fire an action. The application sets it once its keymap is
+// loaded
 var keyNamer atomic.Pointer[func(id string) string]
 
-// Sets the function that names the keys of an action for the {key:action.id} placeholders of texts
+// InstallKeys sets the function that returns the key names for an action, which fill the {key:action.id} slots in texts
 func InstallKeys(name func(id string) string) {
 	keyNamer.Store(&name)
 	version.Add(1)
 }
 
-// The text with every {key:action.id} placeholder replaced by the keys bound to that action, so a text names a key the way it is bound now
+// Keys replaces every {key:action.id} slot in the text with the keys bound to that action, so a text shows the current binding for each
+// key
 func Keys(text string) string {
 	name := keyNamer.Load()
 	if name == nil || !strings.Contains(text, "{key:") {

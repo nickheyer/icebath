@@ -3,6 +3,7 @@ package provider
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -10,12 +11,13 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Turns the use of a credential the provider finds outside its accounts off or on: a variable holding a key, or the sign-in another
-// program keeps on this computer, by its name, which an item of the list answers to as it is written or as it reads. The one control of
-// that choice, kept in the provider's list of what it leaves out, which nothing else writes, changed from the list as written so that
-// every other item stays as the user wrote it. Whether it changed
+// SetOutside turns off or on a credential that the provider finds outside its accounts: a variable with a key, or the sign-in that
+// another program keeps on this computer. The source is the name of the variable or program, and a list item matches it in its written
+// form or in its expanded form. The choice lives in the provider's Ignored list, which nothing else writes. Only that item changes, and
+// every other item keeps the form the user wrote. It reports whether the list changed
 func (r *Registry) SetOutside(cfg *config.Config, id, source string, on bool) (bool, error) {
 	instance, ok := r.Instance(cfg, id)
 	source = strings.TrimSpace(source)
@@ -41,8 +43,9 @@ func (r *Registry) SetOutside(cfg *config.Config, id, source string, on bool) (b
 	return true, instance.Settings.Set(providerconfig.Ignored, ignored)
 }
 
-// Items of a list of names as written, every ${NAME} kept, less those that answer to the test as written or as read for use, item by item
-// with the list as read. And whether any did
+// listed returns the written list without the items that match. An item matches when named reports true for its written text or for
+// the expanded text at the same place in read. A kept item stays in its written form with every ${NAME} in it. It also reports whether
+// any item matched
 func listed(written any, read []string, named func(item string) bool) ([]string, bool) {
 	var left []string
 	found := false
@@ -56,8 +59,8 @@ func listed(written any, read []string, named func(item string) bool) ([]string,
 	return left, found
 }
 
-// Keeps the key an account read from a variable in the account itself, which stops reading the variable, in one write. The limits it ran
-// into stay, as the key is the same
+// KeepKey writes the key that an account read from a variable into the account itself, in one write, and the account stops reading the
+// variable. The account keeps the limits it ran into because the key does not change
 func (r *Registry) KeepKey(cfg *config.Config, id, name, key string) error {
 	instance, ok := r.Instance(cfg, id)
 	if !ok || !slices.Contains(instance.Accounts, name) {
@@ -74,13 +77,14 @@ func (r *Registry) KeepKey(cfg *config.Config, id, name, key string) error {
 	})
 }
 
-// Whether a credential found outside the accounts is one the provider uses, by the variable or program it comes from
+// Takes reports whether the provider uses a credential found outside its accounts. The source is the name of the variable or program that
+// gives the credential
 func (i Instance) Takes(source string) bool {
 	return !slices.Contains(i.Settings.GetStringSlice(providerconfig.Ignored), strings.TrimSpace(source))
 }
 
-// Turns an account's taking turns on or off, in one write with the provider's choice of account: the choice changes only when the last
-// account that takes turns stops while the provider takes turns, which makes it try every account in order again
+// SetTurns turns rotation on or off for an account. The same write updates the provider's account choice: when the last account in
+// rotation leaves it while the provider rotates its accounts, the choice is cleared, and the provider tries every account in order again
 func (r *Registry) SetTurns(cfg *config.Config, id, name string, on bool) error {
 	instance, ok := r.Instance(cfg, id)
 	if !ok || !slices.Contains(instance.Accounts, name) {
@@ -108,8 +112,9 @@ func (r *Registry) SetTurns(cfg *config.Config, id, name string, on bool) error 
 	})
 }
 
-// Address of the provider's server, which must start http:// or https:// once it is read and is kept as written without a slash at its end;
-// empty puts the kind's own back, refused for a kind that has none
+// SetAddress writes the server address for the provider. The address must start with http:// or https:// after its variables are
+// expanded, and the written form is kept without a trailing slash. An empty address removes the setting, so the provider uses its
+// kind's default address. An empty address is refused when the kind has no default address
 func (r *Registry) SetAddress(cfg *config.Config, id, address string) error {
 	instance, ok := r.Instance(cfg, id)
 	if !ok {
@@ -128,14 +133,14 @@ func (r *Registry) SetAddress(cfg *config.Config, id, address string) error {
 	return instance.Settings.Set(providerconfig.BaseURL, address)
 }
 
-// Why text can't be the address of a server, nil when it can
+// Address returns the reason that text can't be a server address, or nil when the text is a usable address
 func Address(address string) error {
 	return addressOf(address, address)
 }
 
-// Why an address as a user wrote it can't be the address of a server, judged by what it reads as, each ${NAME} read as the variable it
-// names in the profile's environment, and named as it is written. A variable it names that is not set is said to be, never the value of
-// one that is
+// WrittenAddress returns the reason that an address in the user's written form can't be a server address, or nil when it is usable. The
+// check reads each ${NAME} from the profile's environment, and the refusal shows the written form. A refusal also lists each variable
+// in the address that is not set, and never shows the value of a variable that is set
 func WrittenAddress(cfg *config.Config, address string) error {
 	read, _ := cfg.Expanded(address).(string)
 	err := addressOf(strings.TrimRight(strings.TrimSpace(read), "/"), address)
@@ -148,19 +153,21 @@ func WrittenAddress(cfg *config.Config, address string) error {
 	return err
 }
 
-// Why the address read can't be the address of a server, naming it as it is written
+// addressOf returns the reason that the expanded address read can't be a server address, and shows the written form in the refusal. A
+// usable address starts with http:// or https://, has an origin with a host and a valid port (BaseOrigin), and parses as a URL for
+// Go's HTTP client
 func addressOf(read, written string) error {
 	if !strings.HasPrefix(read, "http://") && !strings.HasPrefix(read, "https://") {
 		return fmt.Errorf("%q can't be an address. Start it with http:// or https://.", written)
 	}
-	if BaseHost(read) == "" {
+	if _, err := url.Parse(read); err != nil || httpx.BaseOrigin(read).Host == "" {
 		return fmt.Errorf("%q is not a server address. Write it as http://host:port/path.", written)
 	}
 	return nil
 }
 
-// Offers the provider's models in the model list, or none: its one Models setting, which holds NoModels first for none and keeps the
-// models picked after it as written, offered again once it is listed again
+// SetOffered shows or hides the provider's models in the model list. The provider's Models setting starts with NoModels while the models
+// are hidden, and the picked models after that entry stay unchanged, so the same models come back when they are shown again
 func (r *Registry) SetOffered(cfg *config.Config, id string, on bool) error {
 	instance, ok := r.Instance(cfg, id)
 	if !ok {
@@ -179,7 +186,7 @@ func (r *Registry) SetOffered(cfg *config.Config, id string, on bool) error {
 	return instance.Settings.Set(providerconfig.Models, picked)
 }
 
-// Whether the model list offers the provider's models
+// Offered reports whether the model list offers the provider's models
 func (i Instance) Offered() bool {
 	return !i.Hidden
 }

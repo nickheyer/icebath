@@ -1373,7 +1373,7 @@ func (v *Verbs) reopenReview(c *call) (string, error) {
 // Sends the task waiting for review back to its implementer, the reason kept as a comment with what it holds of secrets masked: what
 // became of it, false when it was refused
 func (v *Verbs) sentBack(ctx context.Context, store *board.Store, actor, id, reason string) (string, bool, error) {
-	reason = strings.TrimSpace(redact.File(strings.TrimSpace(reason), false))
+	reason = strings.TrimSpace(redact.Text("", strings.TrimSpace(reason), redact.Mode{Force: true, Read: true, Secret: true}))
 	_, err := store.ReopenReview(ctx, id, reason, actor)
 	failed := "cannot reopen " + id + " (not in review?)"
 	if said, ok := v.refused(ctx, store, err, id, "no such task: "+id, failed, "cannot reopen "+id); ok {

@@ -16,11 +16,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Rows of the list of archives after the archives
+// The archive list shows these rows after the archives: create a backup, restore a file, check the databases and open the snapshots.
+// rows is the number of these rows.
 const (
 	rowTake = iota
 	rowImport
@@ -141,7 +143,7 @@ func (a *archives) archives() []*backupv1.Archive {
 	return a.listed.GetArchives()
 }
 
-// Archive on row i, nil for the rows after the archives
+// at returns the archive on row i, or nil when row i comes after the archives.
 func (a *archives) at(i int) *backupv1.Archive {
 	if i < 0 || i >= len(a.archives()) {
 		return nil
@@ -166,7 +168,7 @@ func (a *archives) scheduleFacts() []render.Fact {
 	}
 	next, failed := "", ""
 	if at := a.listed.GetNext(); at != nil && kind != "Off" {
-		next = render.Relative(at.AsTime())
+		next = strs.Relative(at.AsTime())
 	}
 	if last := a.listed.GetLast(); last != nil && last.GetFailure() != "" {
 		failed = render.Warm(strs.Full(last.GetFailure()), a.kit.Env.Theme)
@@ -175,7 +177,7 @@ func (a *archives) scheduleFacts() []render.Fact {
 		{Label: "Next", Value: next}, {Label: "Last failure", Value: failed}}
 }
 
-// Words of why an archive was taken
+// reason returns the label for the cause of a backup: scheduled, before an update, before a restore, or manual.
 func reason(why string) string {
 	switch why {
 	case "schedule":
@@ -188,7 +190,7 @@ func reason(why string) string {
 	return "Manual"
 }
 
-// Words of who signed a backup, and how they look
+// signer returns the styled label that says who signed a backup: good for this installation or a trusted key, warm for any other signer.
 func (a *archives) signer(signer string) string {
 	t := a.kit.Env.Theme
 	switch signer {
@@ -210,7 +212,7 @@ func (a *archives) cells(one *backupv1.Archive) []string {
 	if one.GetProblem() != "" {
 		return []string{one.GetName(), "", "", render.Warm("Unreadable", t)}
 	}
-	return []string{render.Relative(one.GetMade().AsTime()), render.Dim(reason(one.GetReason()), t), strs.Size(float64(one.GetSize())),
+	return []string{strs.Relative(one.GetMade().AsTime()), render.Dim(reason(one.GetReason()), t), strs.Size(float64(one.GetSize())),
 		a.signer(one.GetSigner())}
 }
 
@@ -258,7 +260,7 @@ func (a *archives) load() tea.Cmd {
 			a.hub.Over(a.reading)
 			if err != nil {
 				a.list.Refresh()
-				return a.hub.Fail(tui.Reason(err))
+				return a.hub.Fail(lang.Reason(err))
 			}
 			a.listed = listed
 			a.list.Refresh()
@@ -285,15 +287,15 @@ func (a *archives) menu(one *backupv1.Archive) tea.Cmd {
 	})
 }
 
-// Asks what of the backup to write back, then runs the restore: everything it holds, one profile under its name or another, or only what
-// every profile shares
+// restore asks which backup parts to write back, then runs the restore: everything in the backup, one profile under its own name or a new
+// name, or only the data that every profile shares.
 func (a *archives) restore(path, title string, profiles []string, shared bool) tea.Cmd {
 	r := &restoring{kit: a.kit, hub: a.hub, service: a.service, title: title, request: &backupv1.RestoreRequest{Path: path},
 		ended: a.load}
 	return pickParts(r, profiles, shared)
 }
 
-// Asks the parts of a backup a restore writes back, the name of one profile written back under another, and the user's word
+// pickParts asks which backup parts the restore writes back, a new name when a single profile is restored, and then the user's go-ahead.
 func pickParts(r *restoring, profiles []string, shared bool) tea.Cmd {
 	choices := []tui.Choice{{ID: "", Title: "Everything", Detail: "All profiles and shared data"}}
 	for _, name := range profiles {
@@ -353,7 +355,7 @@ func (a *archives) bring() tea.Cmd {
 	})
 }
 
-// What a verification found, read whole off the UI loop
+// verified runs a verification off the UI loop, reads its event stream to the end and returns the final result.
 func verified(kit *tui.Kit, service backupv1connect.BackupServiceClient, request *backupv1.VerifyRequest) (*backupv1.Done, error) {
 	stream, err := service.Verify(kit.Env.Ctx, request)
 	if err != nil {
@@ -407,7 +409,7 @@ func (a *archives) take() tea.Cmd {
 	})
 }
 
-// Takes the backup on a job page, the archive's path the last line
+// create takes the backup on a job page and reports the archive path when the backup ends.
 func (a *archives) create(request *backupv1.CreateRequest) tea.Cmd {
 	return a.kit.Job(a.hub, "Create backup", func(out tui.Output) tui.Outcome {
 		out.Status("Starting the backup")
@@ -469,7 +471,7 @@ func (a *archives) verify(one *backupv1.Archive) tea.Cmd {
 	}, a.load)
 }
 
-// Words of who signed a backup in a sentence
+// signerWords describes who signed a backup in lowercase words that fit inside a sentence.
 func signerWords(signer string) string {
 	switch signer {
 	case "own":
@@ -484,7 +486,7 @@ func signerWords(signer string) string {
 	return "not signed"
 }
 
-// Tone of a line about who signed a backup
+// tone returns the line tone for a backup signer: good for this installation or a trusted installation, a warning for any other signer.
 func tone(signer string) tui.Tone {
 	if signer == "own" || signer == "trusted" {
 		return tui.ToneGood

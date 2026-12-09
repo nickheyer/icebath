@@ -1,0 +1,13 @@
+# Traditional Chinese words of the agent server: refused messages, the answers of /continue and the notice of a filtered message
+"A reply in this session was cut off when icebath stopped, so the session waits for you. Send /continue to pick the reply up where it stopped, or /discard to drop it.": "icebath 停止時，此聊天中的一則回覆被中斷了，因此聊天正在等你處理。傳送 /continue 可從中斷處繼續該回覆，傳送 /discard 則將其捨棄。"
+"%s Send it again once the session catches up.": "%s請等聊天處理完累積的訊息後再傳送一次。"
+"This session already has %d message waiting for its turn, so this one was not queued. ⟨plural⟩ This session already has %d messages waiting for their turns, so this one was not queued.":
+  other: "此聊天中已有 %d 則訊息在排隊等候，因此這則訊息沒有加入佇列。"
+"The session is busy with another turn or a summary, so this message did not run. Send it again once that finishes.": "聊天正忙於另一則回覆或一次摘要，因此這則訊息沒有被處理。請在其完成後再傳送一次。"
+"Couldn't resume the interrupted reply: %w": "無法繼續被中斷的回覆：%w"
+"The interrupted reply is already resuming.": "被中斷的回覆已在繼續中。"
+"This session has no interrupted reply to resume.": "此聊天中沒有可繼續的中斷回覆。"
+"Resuming the interrupted reply.": "正在繼續被中斷的回覆。"
+"The room refused this message: %s.": "房間拒絕了這則訊息：%s。"
+"The room could not check that its member may still answer, so the message did not run. %s": "房間無法確認其成員是否仍可回覆，因此這則訊息沒有被處理。%s"
+"notice:content_refused:text": "供應商的安全篩選器拒絕了這則訊息，因此模型不會再看到它。請換一個請求試試。"

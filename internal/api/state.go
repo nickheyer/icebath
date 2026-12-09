@@ -14,12 +14,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Most conversations and most answers kept for requests sent again, of one profile, the oldest going first, and how long an answer is
-// kept for a request sent again
+// Most answers kept for requests sent again, of one profile, the oldest going first, and how long an answer is kept for a request sent
+// again
 const (
-	conversationLimit = 2000
-	replayLimit       = 1000
-	replayKept        = 24 * time.Hour
+	replayLimit = 1000
+	replayKept  = 24 * time.Hour
 )
 
 // Folders of the profile's folder of the API that hold what the answers kept said, each answer a file of its own, so what is kept of
@@ -32,18 +31,10 @@ const (
 // What the API keeps of a profile between requests, in the profile's folder. What an answer said is kept beside it, in a file of the
 // answer's own
 type kept struct {
-	// Session each conversation of a program goes on in, by the key of the conversation
-	Conversations map[string]conversation `json:"conversations,omitempty"`
 	// Answers kept for a request that is sent again under the same idempotency key
 	Replays map[string]replay `json:"replays,omitempty"`
 	// Answers of the responses API a later request can go on from, by their ids
 	Responses map[string]*answered `json:"responses,omitempty"`
-}
-
-// Where a conversation goes on
-type conversation struct {
-	Session string    `json:"session"`
-	At      time.Time `json:"at"`
 }
 
 // An answer kept for a request sent again
@@ -124,9 +115,6 @@ func (a *API) load(cfg *config.Config) *kept {
 	if data, err := os.ReadFile(statePath(cfg)); err == nil {
 		json.Unmarshal(data, out)
 	}
-	if out.Conversations == nil {
-		out.Conversations = map[string]conversation{}
-	}
 	if out.Replays == nil {
 		out.Replays = map[string]replay{}
 	}
@@ -155,7 +143,6 @@ func (a *API) keep(cfg *config.Config, change func(state *kept)) error {
 	defer a.state.Unlock()
 	state := a.load(cfg)
 	change(state)
-	trim(state.Conversations, conversationLimit, func(c conversation) time.Time { return c.At })
 	trim(state.Replays, replayLimit, func(r replay) time.Time { return r.At })
 	// What each new answer said goes into its own file, and the files of the answers that went are let go of
 	for name, found := range state.Replays {

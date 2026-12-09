@@ -11,16 +11,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/clip"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Words a kind of run is called by
+// kinds maps each run kind to its label on screen
 var kinds = map[packagesv1.Kind]string{packagesv1.Kind_KIND_INSTALL: "Install", packagesv1.Kind_KIND_REMOVE: "Remove",
 	packagesv1.Kind_KIND_CHECK: "Check", packagesv1.Kind_KIND_UPDATE: "Update", packagesv1.Kind_KIND_PIN: "Pin", packagesv1.Kind_KIND_CLEAN: "Clean"}
 
-// How a run ended, in a word
+// ended returns one word for how a run ended
 func ended(run *packagesv1.Run, t theme.Theme) string {
 	switch {
 	case run.GetFinished() == nil:
@@ -31,7 +32,7 @@ func ended(run *packagesv1.Run, t theme.Theme) string {
 	return render.Bad("Failed", t)
 }
 
-// What a run was about, as a line
+// about returns the programs that a run covered on one line, or All programs when the run has no program names
 func about(run *packagesv1.Run) string {
 	if names := run.GetNames(); len(names) > 0 {
 		return strs.And(names)
@@ -39,8 +40,9 @@ func about(run *packagesv1.Run) string {
 	return "All programs"
 }
 
-// Page of the past runs of the profile, newest first, read as it opens. Each opens what it did. Its rows, one a run however many ran, are
-// made once the runs are read and again only for another look or day, a run of today showing its time and one of another day its date
+// history opens the page with the past runs for the profile, newest first, and reads the runs when the page opens. Opening a run shows what
+// it did. The page builds one row per run after the read and builds the rows again only when the look or the day changes. A run from today
+// shows its time, and an older run shows its date
 func (p *page) history() tea.Cmd {
 	var runs []*packagesv1.Run
 	loaded := false
@@ -62,7 +64,7 @@ func (p *page) history() tea.Cmd {
 			}
 			made, look, day = make([][]string, len(runs)), t.ID(), today
 			for i, run := range runs {
-				made[i] = []string{kinds[run.GetKind()], render.When(run.GetStarted().AsTime()), ended(run, t), render.Dim(about(run), t)}
+				made[i] = []string{kinds[run.GetKind()], strs.When(run.GetStarted().AsTime()), ended(run, t), render.Dim(about(run), t)}
 			}
 			return made
 		},
@@ -87,7 +89,7 @@ func (p *page) history() tea.Cmd {
 			loaded, failure, runs, made = true, err, reply.GetRuns(), nil
 			view.Refresh()
 			if err != nil {
-				return p.hub.Fail(tui.Reason(err))
+				return p.hub.Fail(lang.Reason(err))
 			}
 			return nil
 		}
@@ -95,7 +97,7 @@ func (p *page) history() tea.Cmd {
 	return tea.Batch(p.hub.Push(view), read)
 }
 
-// Page of what one run did: how it ended, its warnings and refusal, then each step, a failed one opening the log of what failed
+// run opens the page for one run: how it ended, its warnings and refusal, then each step. Opening a step that has a log shows that log
 func (p *page) run(run *packagesv1.Run) tea.Cmd {
 	t := p.kit.Env.Theme
 	steps := run.GetSteps()
@@ -115,7 +117,7 @@ func (p *page) run(run *packagesv1.Run) tea.Cmd {
 			return lines
 		},
 		IntroFacts: func() []render.Fact {
-			return []render.Fact{{Label: "Programs", Value: strs.Capital(about(run))}, {Label: "Started", Value: render.When(run.GetStarted().AsTime())}}
+			return []render.Fact{{Label: "Programs", Value: strs.Capital(about(run))}, {Label: "Started", Value: strs.When(run.GetStarted().AsTime())}}
 		},
 		Columns: []render.Column{{}, {}, {Flex: 1}},
 		Rows: func() [][]string {
@@ -131,7 +133,7 @@ func (p *page) run(run *packagesv1.Run) tea.Cmd {
 		},
 		Detail: func(i int) []string { return []string{strs.Full(steps[i].GetDetail())} },
 		Facts: func(i int) []render.Fact {
-			return []render.Fact{{Label: "Time", Value: render.When(steps[i].GetAt().AsTime())}, {Label: "Log", Value: steps[i].GetLog()}}
+			return []render.Fact{{Label: "Time", Value: strs.When(steps[i].GetAt().AsTime())}, {Label: "Log", Value: steps[i].GetLog()}}
 		},
 		Empty: func() string { return "No steps yet." },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -152,8 +154,8 @@ func (p *page) run(run *packagesv1.Run) tea.Cmd {
 	return p.hub.Push(view)
 }
 
-// Page of the whole output of what failed, read from its log as it opens with a spinner, wrapped once for each width it is read at, with a
-// key that copies where the log is kept
+// log opens the page with the full output from a step log. It reads the log with a spinner when the page opens, wraps the lines once for
+// each new width, and has a key that copies the log path
 func (p *page) log(name, path string) tea.Cmd {
 	var lines, fitted []string
 	width := 0
@@ -186,7 +188,7 @@ func (p *page) log(name, path string) tea.Cmd {
 			fitted = nil
 			if err != nil {
 				// The page stays empty, because the toast says why the log could not be read
-				return p.hub.Fail("The log could not be read: " + strings.TrimSuffix(tui.Reason(err), ".") + ".")
+				return p.hub.Fail("The log could not be read: " + strings.TrimSuffix(lang.Reason(err), ".") + ".")
 			}
 			lines = strings.Split(strings.TrimRight(strings.ReplaceAll(reply.GetText(), "\r\n", "\n"), "\n"), "\n")
 			return nil

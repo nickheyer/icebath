@@ -7,13 +7,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/registry"
 )
 
-// Ways a plugin adds to sign the accounts of its kinds in from the command line
+// Plugin facet that adds ways to sign in accounts at its kinds from the command line
 type Registrant interface {
 	SignIns() []credentials.SignIn
 }
 
-// Registrant that keeps a profile's choice of provider in a setting, such as the agent's provider of new sessions: the key of the setting,
-// which a logout clears when it names the provider logged out of
+// Registrant that keeps a profile's choice of provider in a setting, such as the provider the agent starts new sessions with. Choice
+// returns the setting's key, and a logout clears that setting when its value is the provider being signed out
 type Chooser interface {
 	Choice() string
 }
@@ -34,7 +34,7 @@ func (r *Registry) SignIns() []credentials.SignIn {
 	return ways
 }
 
-// Keys of the settings the registrants keep a profile's choice of provider in, in the order they registered
+// Lists the keys for the settings where registrants keep a profile's choice of provider, in the order the registrants registered
 func (r *Registry) Choices() []string {
 	var keys []string
 	for _, registrant := range r.registrants.All() {
@@ -48,7 +48,7 @@ func (r *Registry) Choices() []string {
 // Sign-ins plugins register, run by auth add
 type SignIns struct {
 	Registry
-	// Variable of the environment a profile has on this computer, which a sign-in typed in this terminal reads for the profile it is of
+	// Looks up a variable in the environment this computer keeps for a profile, for a sign-in typed in this terminal
 	getenv func(profile, name string) string
 }
 
@@ -56,13 +56,13 @@ func New() *SignIns {
 	return &SignIns{}
 }
 
-// Has a sign-in typed in this terminal read the environment this computer keeps of the profile it is of, its .env and secret stores among
-// it, rather than this process's alone
+// Sets where a sign-in typed in this terminal reads a profile's environment on this computer: its variables, its .env and its secret
+// stores, rather than only this process's variables
 func (s *SignIns) Env(getenv func(profile, name string) string) {
 	s.getenv = getenv
 }
 
-// Variable of the environment of the profile a sign-in typed in this terminal is of, this process's when nothing set where to read it
+// Looks up a variable for a sign-in typed in this terminal: in the profile's environment, or in the process environment until Env is set
 func (s *SignIns) Getenv(profile, name string) string {
 	if s.getenv == nil {
 		return os.Getenv(name)

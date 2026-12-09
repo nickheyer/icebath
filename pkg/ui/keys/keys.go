@@ -1,4 +1,4 @@
-// Keybinds every legend, palette and menu derives its keys from, bound per context
+// Package keys defines the keybinds for each context. Every legend, palette and menu takes its keys from this package.
 package keys
 
 import (
@@ -14,59 +14,66 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 )
 
-// Something a key may fire, handled by the manager, the app or the focused card depending on its context
+// Action is something a key can fire. The window manager, the app or the focused card handles it, depending on the action context.
 type Action struct {
 	ID      string
 	Context string
-	// Word shown beside the key in legends
+	// Label is the word shown beside the key in legends
 	Label string
-	// One line for the editor
+	// Doc is the one-line description for the keybind editor
 	Doc     string
 	Default []string
-	// Fires while an overlay holds the input
+	// Overlay reports whether the action fires while an overlay has the input focus
 	Overlay bool
-	// Stays out of the palette, for editing and movement keys
+	// Quiet keeps the action out of the command palette. Editing and movement keys set it.
 	Quiet bool
-	// Why the action may not take a chord of the map, empty when it may, such as a key the terminal keeps for itself or another action holds
-	// where the action is pressed. Asked each time its keys are set, so the refusal is said where the key is recorded
+	// Refuse returns why the action cannot take a chord in the map, or an empty string when the action can take it. For example, the
+	// terminal may keep the key for itself, or another action may have the key where the action fires. The map calls Refuse each time the
+	// action keys are set, so the user sees the refusal where the key is recorded.
 	Refuse func(m *Map, chord string) string
-	// Group is the leader sheet group that lists a Leader context key, shown as the group's name before its rows. The empty group is for
-	// icebath's own keys, and the menu group, which the sheet lists last, is for the sheet's own controls.
+	// Group is the leader sheet group that lists a Leader context key. The sheet shows the group name above the group rows. The empty
+	// group is for icebath's own keys, and the menu group, which the sheet lists last, is for the sheet's own controls.
 	Group string
 }
 
-// Legend word of the action in the window's language, the registered word where the language has none
+// LabelText returns the action legend word in the window language, or the registered word when the language has no translation
 func (a Action) LabelText() string { return lang.Copy("key", a.ID, "label", a.Label) }
 
-// One line description of the action in the window's language, the registered line where the language has none
+// DocText returns the one-line action description in the window language, or the registered line when the language has no translation
 func (a Action) DocText() string { return lang.Copy("key", a.ID, "doc", a.Doc) }
 
-// Keybinds in force, with the registry they are drawn from
+// Map contains the active keybinds and the action registry behind them
 type Map struct {
 	actions  []Action
 	index    map[string]int
 	binds    map[string][]string
 	byChord  map[string]map[string]string
 	contexts []string
-	// Terminal reports ctrl and shift on a letter apart from ctrl alone, as the kitty keyboard protocol does
+	// shiftApart reports whether the terminal distinguishes ctrl+shift on a letter from plain ctrl, like the kitty keyboard protocol
 	shiftApart bool
-	// Chords of actions taken out of the registry while they held keys of their own, given back should the action come again
+	// vi reports whether every message box that binds the map takes vi keys
+	vi bool
+	// parked keeps the custom chords for each removed action. Register restores them when the action returns.
 	parked map[string][]string
-	// Default keys the registry left out of an action, because another action of its context has them or no action may take them
+	// refused lists the default keys that the registry left out of an action, because another action in the same context has them or no
+	// action can take them
 	refused []Refusal
-	// Count of the changes to the actions and their keys, which legends painted from the map are kept by
+	// version counts the changes to the actions and their keys. Legends drawn from the map compare it to decide when to redraw.
 	version uint64
-	// Legend of each action as last spelled, kept until an action or a key changes. Read from any goroutine through lang
+	// shown caches the legend text for each action until an action or a key changes. Display reads the cache from any goroutine through
+	// lang, so a mutex guards it.
 	shown struct {
 		sync.Mutex
 		display map[string]string
 	}
 }
 
-// Count of the changes to the actions and their keys so far, so a legend drawn from the map is drawn again only once it moved
+// Version returns the number of changes to the actions and their keys so far. A legend drawn from the map redraws only after the version
+// changes.
 func (m *Map) Version() uint64 { return m.version }
 
-// Notes a change to the actions or their keys: the chord index is built again when next asked, and every legend spelled again
+// changed records a change to the actions or their keys. It drops the chord index, which the next lookup rebuilds, and clears the cached
+// legends.
 func (m *Map) changed() {
 	m.byChord = nil
 	m.version++
@@ -75,10 +82,10 @@ func (m *Map) changed() {
 	m.shown.Unlock()
 }
 
-// Sent to every card once a bind changed, so inputs rebuild the bindings they hold
+// ChangedMsg goes to every card after a bind changes, so inputs rebuild their bindings
 type ChangedMsg struct{}
 
-// Map holding every registered action at its default keys
+// Default returns a map with every action in the registry at its default keys
 func Default() *Map {
 	m := &Map{index: map[string]int{}, binds: map[string][]string{}}
 	for _, a := range registry {
@@ -87,7 +94,8 @@ func Default() *Map {
 	return m
 }
 
-// Adds a keymap context the file and the editor know, refusing a taken name
+// AddContext adds a keymap context with a description for the keymap file and the keybind editor. It returns an error when the name or the
+// description is empty or the name is already registered.
 func AddContext(name, doc string) error {
 	if name == "" || doc == "" {
 		return errors.New("keys: a context needs a name and a description")
@@ -99,8 +107,8 @@ func AddContext(name, doc string) error {
 	return nil
 }
 
-// Refusal is a key that an action did not get, and why: Holder is the action of its context that has the key, and is empty when no
-// action may take the key there.
+// Refusal is a key that an action did not get, and the reason. Holder is the action in the same context that has the key, and is empty
+// when no action can take the key there.
 type Refusal struct {
 	Action, Chord, Holder, Why string
 }
@@ -109,7 +117,7 @@ type Refusal struct {
 func (m *Map) Refused() []Refusal { return slices.Clone(m.refused) }
 
 // Button reports whether the chord is a key that only a window's buttons take: a number key. Enter, esc, y and n press a button through
-// the action bound to them, and a number presses the button that shows it, so no action of a window's contexts takes a number.
+// the action bound to them, and a number presses the button that shows that number, so no action in a window context takes a number key.
 func Button(chord string) bool {
 	p, err := parse(chord)
 	return err == nil && p.mods == 0 && p.name == "" && p.r >= '0' && p.r <= '9'
@@ -124,8 +132,8 @@ var osReserved = map[string]bool{
 	"ctrl+shift+c": true, "ctrl+shift+v": true,
 }
 
-// barred returns why no action of the context may take the chord, and empty text when one may. OS-reserved shortcuts are never bound,
-// and a number key belongs to a window's buttons everywhere but after the leader.
+// barred returns why no action in the context can take the chord, or an empty string when an action can take it. OS-reserved shortcuts
+// are never bound, and a number key belongs to the window buttons everywhere except after the leader.
 func barred(context, chord string) string {
 	if osReserved[chord] {
 		return "that shortcut belongs to the operating system or terminal"
@@ -136,9 +144,9 @@ func barred(context, chord string) string {
 	return ""
 }
 
-// Refuses returns why the action can't take the chord, as a clause that reads after "because", and empty text when it can. No action of
-// a window's contexts takes a number key, and an action may refuse keys by a rule of its own (Action.Refuse). A key that another action
-// has is not refused here: Holder names that action, so the key can be moved.
+// Refuses returns why the action cannot take the chord, as a clause that reads after "because", or an empty string when the action can
+// take it. No action in a window context takes a number key, and an action can refuse keys with its own rule (Action.Refuse). Refuses
+// does not refuse a key that another action has: Holder returns that action, so the key can move.
 func (m *Map) Refuses(id, chord string) string {
 	a, ok := m.Action(id)
 	if !ok {
@@ -157,7 +165,8 @@ func (m *Map) Refuses(id, chord string) string {
 	return ""
 }
 
-// defaulted returns the id of another action of the same context that has the chord among its default keys, and empty text when none has.
+// defaulted returns the id for another action in the same context that has the chord among its default keys, or an empty string when no
+// such action exists.
 func (m *Map) defaulted(id, context, chord string) string {
 	for _, other := range m.actions {
 		if other.ID != id && other.Context == context && slices.Contains(other.Default, chord) {
@@ -168,9 +177,9 @@ func (m *Map) defaulted(id, context, chord string) string {
 }
 
 // Register adds an action to the registry at its default keys, and replaces an action with the same id. A context never has one key on
-// two actions: a default key that another action of the context has by default, or that no action may take, is taken out of the action's
-// defaults, and a default key that another action has through a user's own bind is left unbound until that action releases it. Register
-// returns the keys it left out.
+// two actions: Register drops a default key when another action in the context has that key by default or no action can take it. A
+// default key that another action has through a custom user bind stays unbound until that action releases it. An action that Remove took
+// out with custom keys gets those keys back. Register returns the keys it left out.
 func (m *Map) Register(a Action) []Refusal {
 	if a.Context == "" {
 		a.Context = Global
@@ -227,15 +236,15 @@ func (m *Map) Register(a Action) []Refusal {
 	return left
 }
 
-// Puts the chords of an action in place under the lock a legend is spelled under, since legends are spelled from any goroutine through lang
+// bind sets the chords for an action under the legend cache lock, because lang reads legends from any goroutine
 func (m *Map) bind(id string, chords []string) {
 	m.shown.Lock()
 	m.binds[id] = chords
 	m.shown.Unlock()
 }
 
-// Takes an action out of the registry, such as one of a screen that is gone, keeping the keys it held in place of its defaults for when
-// it comes back
+// Remove takes an action out of the registry, for example an action from a closed screen. When the action has custom keys, Remove keeps
+// them so that Register restores them if the action returns.
 func (m *Map) Remove(id string) {
 	i, ok := m.index[id]
 	if !ok {
@@ -259,7 +268,7 @@ func (m *Map) Remove(id string) {
 	m.changed()
 }
 
-// Keys of the actions taken out of the registry that held keys of their own, by action
+// Parked returns the custom keys for each removed action, by action id
 func (m *Map) Parked() map[string][]string {
 	out := map[string][]string{}
 	for id, chords := range m.parked {
@@ -268,10 +277,10 @@ func (m *Map) Parked() map[string][]string {
 	return out
 }
 
-// Every action in registry order
+// Actions returns every action in registry order
 func (m *Map) Actions() []Action { return slices.Clone(m.actions) }
 
-// Action with the id
+// Action returns the action with the given id, and false when no action has that id
 func (m *Map) Action(id string) (Action, bool) {
 	i, ok := m.index[id]
 	if !ok {
@@ -280,13 +289,13 @@ func (m *Map) Action(id string) (Action, bool) {
 	return m.actions[i], true
 }
 
-// Contexts in registry order
+// Contexts returns the contexts in registry order
 func (m *Map) Contexts() []string { return slices.Clone(m.contexts) }
 
-// Chords bound to the action, none when it is unbound
+// Keys returns the chords bound to the action, or nil when the action is unbound
 func (m *Map) Keys(id string) []string { return slices.Clone(m.binds[id]) }
 
-// First chord bound to the action, empty when it is unbound
+// First returns the first chord bound to the action, or an empty string when the action is unbound
 func (m *Map) First(id string) string {
 	if b := m.binds[id]; len(b) > 0 {
 		return b[0]
@@ -294,9 +303,9 @@ func (m *Map) First(id string) string {
 	return ""
 }
 
-// First chord of the action the terminal can send, formatted for a legend, empty when there is none. Spelled once until the keys change.
-// Spelled under the lock the chords are put in place under, so a legend asked for from another goroutine reads them whole and is never
-// kept from before a change
+// Display returns the first action chord that the terminal can send, formatted for a legend, or an empty string when the terminal cannot
+// send any chord for the action. Display caches the text until the keys change. It works under the same lock that bind uses, so a legend
+// requested from another goroutine reads complete chords and never shows a stale key.
 func (m *Map) Display(id string) string {
 	m.shown.Lock()
 	defer m.shown.Unlock()
@@ -314,7 +323,7 @@ func (m *Map) Display(id string) string {
 	return text
 }
 
-// Every chord of the action the terminal can send, formatted and space separated
+// DisplayAll returns every action chord that the terminal can send, formatted and separated by spaces
 func (m *Map) DisplayAll(id string) string {
 	out := []string{}
 	for _, c := range m.Sendable(id) {
@@ -323,7 +332,7 @@ func (m *Map) DisplayAll(id string) string {
 	return strings.Join(out, " ")
 }
 
-// Records whether the terminal reports ctrl and shift on a letter apart from ctrl alone
+// SetShiftApart records whether the terminal distinguishes ctrl+shift on a letter from plain ctrl
 func (m *Map) SetShiftApart(on bool) {
 	if on != m.shiftApart {
 		m.shown.Lock()
@@ -333,11 +342,23 @@ func (m *Map) SetShiftApart(on bool) {
 	}
 }
 
-// Whether the terminal reports modified keys apart, as the kitty keyboard protocol does
+// ShiftApart reports whether the terminal distinguishes modified keys, like the kitty keyboard protocol
 func (m *Map) ShiftApart() bool { return m.shiftApart }
 
-// Why this terminal cannot send the chord, empty when it can: ctrl and shift on a letter and modified enter, tab or backspace need a
-// terminal reporting modified keys apart, and command/super chords are never bound over OS shortcuts
+// Vi reports whether vi keys are on in every message box that binds the map
+func (m *Map) Vi() bool { return m.vi }
+
+// SetVi turns vi keys on or off in every message box that binds the map. A change counts as a change to the keys, so every box rebinds.
+func (m *Map) SetVi(on bool) {
+	if on != m.vi {
+		m.vi = on
+		m.changed()
+	}
+}
+
+// Unsendable returns why this terminal cannot send the chord, or an empty string when it can. ctrl+shift on a letter, enter or backspace
+// with ctrl or shift, and ctrl+tab need a terminal that distinguishes modified keys, and return "kitty" otherwise. A super chord, the
+// command key on a Mac, always returns "cmd" because the terminal emulator and the OS keep those shortcuts.
 func (m *Map) Unsendable(chord string) string {
 	p, err := parse(chord)
 	if err != nil {
@@ -356,7 +377,7 @@ func (m *Map) Unsendable(chord string) string {
 	return ""
 }
 
-// Chords of the action the terminal can send
+// Sendable returns the action chords that the terminal can send
 func (m *Map) Sendable(id string) []string {
 	var out []string
 	for _, c := range m.binds[id] {
@@ -367,9 +388,10 @@ func (m *Map) Sendable(id string) []string {
 	return out
 }
 
-// SetDefault changes the action's default keys. The action keeps the keys a user bound in their place, and takes the new keys only while
-// it has its old defaults. A key that another action of the context has by default, or that no action may take, is left out of the new
-// defaults, and a key that another action has through a user's own bind is left unbound. SetDefault reports the first key it left out.
+// SetDefault changes the action default keys. When the user bound custom keys for the action, the action keeps them, and it takes the new
+// keys only while it still has its old defaults. SetDefault leaves a key out of the new defaults when another action in the context has
+// that key by default or no action can take it. A key that another action has through a custom user bind stays unbound. SetDefault
+// returns an error for the first key it left out.
 func (m *Map) SetDefault(id string, chords []string) error {
 	a, ok := m.Action(id)
 	if !ok {
@@ -417,7 +439,7 @@ func (m *Map) SetDefault(id string, chords []string) error {
 	return taken
 }
 
-// Id of another action in the same context holding the chord, empty when it is free
+// Holder returns the id for another action in the same context that has the chord bound, or an empty string when the chord is free
 func (m *Map) Holder(id, chord string) string {
 	a, ok := m.Action(id)
 	if !ok {
@@ -431,7 +453,8 @@ func (m *Map) Holder(id, chord string) string {
 	return ""
 }
 
-// Replaces every chord of the action with the given ones, refused when one is held by another action of its context or the action refuses it
+// Set replaces the action chords with chords. It returns an error and changes nothing when a chord does not parse, belongs to the
+// operating system or a window button, is bound to another action in the same context, or fails the action Refuse rule.
 func (m *Map) Set(id string, chords []string) error {
 	a, ok := m.Action(id)
 	if !ok {
@@ -463,18 +486,18 @@ func (m *Map) Set(id string, chords []string) error {
 	return nil
 }
 
-// Binds the action to the one chord
+// Rebind binds the action to the single chord
 func (m *Map) Rebind(id, chord string) error { return m.Set(id, []string{chord}) }
 
-// Adds a chord to the action
+// Add adds the chord to the action keys
 func (m *Map) Add(id, chord string) error {
 	return m.Set(id, append(m.Keys(id), chord))
 }
 
-// Leaves the action without keys
+// Unbind removes every key from the action
 func (m *Map) Unbind(id string) error { return m.Set(id, nil) }
 
-// Returns the action to its default keys
+// Reset returns the action to its default keys
 func (m *Map) Reset(id string) error {
 	a, ok := m.Action(id)
 	if !ok {
@@ -483,7 +506,7 @@ func (m *Map) Reset(id string) error {
 	return m.Set(id, a.Default)
 }
 
-// Returns every action to its default keys
+// defaults returns every action to its default keys
 func (m *Map) defaults() {
 	for _, a := range m.actions {
 		m.bind(a.ID, slices.Clone(a.Default))
@@ -491,7 +514,7 @@ func (m *Map) defaults() {
 	m.changed()
 }
 
-// Reports whether the action holds its default keys
+// AtDefault reports whether the action has its default keys
 func (m *Map) AtDefault(id string) bool {
 	a, ok := m.Action(id)
 	return ok && slices.Equal(m.binds[id], a.Default)
@@ -506,7 +529,7 @@ func (m *Map) rebuild() {
 			m.byChord[a.Context] = ctx
 		}
 		for _, c := range m.binds[a.ID] {
-			// A context has a key on one action only, which every way of binding keeps, so the first action to list a key has it
+			// Every binding path keeps each key on one action per context, so the first action that lists a key gets it
 			if _, held := ctx[c]; !held {
 				ctx[c] = a.ID
 			}
@@ -514,7 +537,8 @@ func (m *Map) rebuild() {
 	}
 }
 
-// Actions bound to the key press by context, a shifted key no chord names looked up as the key alone
+// Lookup returns the actions bound to the key press in the given contexts. When no action matches a shifted named key, Lookup tries the
+// key without shift.
 func (m *Map) Lookup(contexts []string, msg tea.KeyPressMsg) []string {
 	out := m.lookup(contexts, Chords(msg))
 	if len(out) == 0 {
@@ -533,7 +557,7 @@ func (m *Map) lookup(contexts []string, chords []string) []string {
 		return nil
 	}
 	var out []string
-	// The contexts in their order and the global one after them, each once
+	// The loop visits the contexts in order, then the global context, and skips a repeated context
 	for i := 0; i <= len(contexts); i++ {
 		ctx := Global
 		if i < len(contexts) {
@@ -551,7 +575,7 @@ func (m *Map) lookup(contexts []string, chords []string) []string {
 	return out
 }
 
-// Actions of the contexts in registry order, the global ones last
+// InContexts returns the actions for each given context in turn, each in registry order, and then the global actions
 func (m *Map) InContexts(contexts []string) []Action {
 	var out []Action
 	for _, ctx := range append(slices.Clone(contexts), Global) {
@@ -568,7 +592,8 @@ var modOrder = []string{"ctrl", "alt", "shift", "super", "hyper"}
 
 var modBits = map[string]tea.KeyMod{"ctrl": tea.ModCtrl, "alt": tea.ModAlt, "shift": tea.ModShift, "super": tea.ModSuper, "hyper": tea.ModHyper}
 
-// Spellings folded onto the modifiers, meta among them since terminals report the same key as either alt or meta
+// modAliases maps other modifier spellings to the canonical modifiers. meta maps to alt because terminals report the same key as either
+// alt or meta.
 var modAliases = map[string]string{"control": "ctrl", "c": "ctrl", "option": "alt", "opt": "alt", "a": "alt", "s": "shift", "cmd": "super", "win": "super", "logo": "super", "mod": "alt", "meta": "alt", "m": "alt"}
 
 var special = map[string]rune{
@@ -582,7 +607,7 @@ var special = map[string]rune{
 
 var keyAliases = map[string]string{"escape": "esc", "return": "enter", "pgdn": "pgdown", "pagedown": "pgdown", "pageup": "pgup", "del": "delete", "ins": "insert", "bs": "backspace", "spc": "space", "plus": "+", "minus": "-", "comma": ",", "period": ".", "slash": "/", "backslash": "\\", "equal": "=", "equals": "="}
 
-// Keypad codes folded onto the keys they stand for
+// keypad maps keypad codes to the matching main keys
 var keypad = map[rune]rune{tea.KeyKpEnter: tea.KeyEnter, tea.KeyKpUp: tea.KeyUp, tea.KeyKpDown: tea.KeyDown, tea.KeyKpLeft: tea.KeyLeft, tea.KeyKpRight: tea.KeyRight, tea.KeyKpPgUp: tea.KeyPgUp, tea.KeyKpPgDown: tea.KeyPgDown, tea.KeyKpHome: tea.KeyHome, tea.KeyKpEnd: tea.KeyEnd, tea.KeyKpInsert: tea.KeyInsert, tea.KeyKpDelete: tea.KeyDelete, tea.KeyKpBegin: tea.KeyBegin, tea.KeyKpEqual: '=', tea.KeyKpMultiply: '*', tea.KeyKpPlus: '+', tea.KeyKpComma: ',', tea.KeyKpMinus: '-', tea.KeyKpDecimal: '.', tea.KeyKpDivide: '/', tea.KeyKp0: '0', tea.KeyKp1: '1', tea.KeyKp2: '2', tea.KeyKp3: '3', tea.KeyKp4: '4', tea.KeyKp5: '5', tea.KeyKp6: '6', tea.KeyKp7: '7', tea.KeyKp8: '8', tea.KeyKp9: '9'}
 
 var specialNames = func() map[rune]string {
@@ -593,17 +618,18 @@ var specialNames = func() map[rune]string {
 	return out
 }()
 
-// Symbols the shift key produces on a US layout, so shift+= and + name the same chord
+// shifted maps each key to the symbol that shift produces on a US layout, so shift+= and + are the same chord
 var shifted = map[rune]rune{'`': '~', '1': '!', '2': '@', '3': '#', '4': '$', '5': '%', '6': '^', '7': '&', '8': '*', '9': '(', '0': ')', '-': '_', '=': '+', '[': '{', ']': '}', '\\': '|', ';': ':', '\'': '"', ',': '<', '.': '>', '/': '?'}
 
-// Modifier and key of a chord, the key a special name or one printable rune
+// parts is a parsed chord: its modifiers and its key, which is a special key name or one printable rune
 type parts struct {
 	mods tea.KeyMod
 	name string
 	r    rune
 }
 
-// Canonical chord, meta folded onto alt, letters lower case under shift and US symbols onto their shifted form
+// canon returns the canonical chord. It folds meta onto alt, writes a capital letter as shift and the lowercase letter, and turns shift
+// and a US symbol into the shifted symbol.
 func canon(mods tea.KeyMod, name string, r rune) string {
 	if mods&tea.ModMeta != 0 {
 		mods = mods&^tea.ModMeta | tea.ModAlt
@@ -636,7 +662,7 @@ func canon(mods tea.KeyMod, name string, r rune) string {
 	return sb.String()
 }
 
-// Canonical form of a chord written by a person, such as Alt+Shift+L, G, ctrl+pgdn or alt++
+// Parse returns the canonical form for a chord that the user wrote, such as Alt+Shift+L, G, ctrl+pgdn or alt++
 func Parse(s string) (string, error) {
 	p, err := parse(s)
 	if err != nil {
@@ -706,7 +732,7 @@ func parse(s string) (parts, error) {
 	return p, nil
 }
 
-// Every canonical chord a key press may stand for, the shifted symbol and the base layout key included
+// Chords returns every canonical chord that a key press can mean, including the shifted symbol and the base layout key
 func Chords(msg tea.KeyPressMsg) []string {
 	var out []string
 	add := func(mods tea.KeyMod, code rune) {
@@ -747,7 +773,8 @@ func Chords(msg tea.KeyPressMsg) []string {
 	return out
 }
 
-// Press of a named key such as backspace without its shift, false for a printable key or one without shift
+// Unshifted returns a named key press, such as shift+backspace, with shift removed. It returns false when the key is printable or the
+// press has no shift.
 func Unshifted(msg tea.KeyPressMsg) (tea.KeyPressMsg, bool) {
 	if msg.Mod&tea.ModShift == 0 {
 		return msg, false
@@ -773,7 +800,8 @@ func IsModifier(msg tea.KeyPressMsg) bool {
 	return false
 }
 
-// Chord a key press is stored as when captured, an Option typed character as its alt chord and the shifted symbol over the base key
+// Captured returns the chord to store for a captured key press. A character typed with Option becomes its alt chord, and the shifted
+// symbol wins over the base key. It returns false when the press is a lone modifier or has no chord.
 func Captured(msg tea.KeyPressMsg) (string, bool) {
 	if IsModifier(msg) {
 		return "", false
@@ -788,7 +816,7 @@ func Captured(msg tea.KeyPressMsg) (string, bool) {
 	return chords[0], true
 }
 
-// Key press a terminal reports for the chord, a shifted letter carrying its capital as text
+// Press returns the key press that a terminal reports for the chord. A shifted letter has its capital letter as text.
 func Press(chord string) tea.KeyPressMsg {
 	p, err := parse(chord)
 	if err != nil {
@@ -815,7 +843,8 @@ func Press(chord string) tea.KeyPressMsg {
 	return k
 }
 
-// Chord as legends and the file spell it, a shifted letter as its capital, other keys by name and the command key as cmd on a Mac
+// Format returns the chord text for legends and the keymap file. A shifted letter becomes its capital, other keys appear by name, and
+// the super key appears as cmd on a Mac.
 func Format(chord string) string {
 	if chord == "" {
 		return ""
@@ -833,7 +862,8 @@ func Format(chord string) string {
 	return canon(p.mods, p.name, p.r)
 }
 
-// Two chords as a pair such as j/k, arrows in reading order, either alone when the other is unbound
+// Pair returns two chords as a pair such as j/k, with arrows in reading order. When one chord is unbound, Pair returns only the other
+// chord.
 func Pair(a, b string) string {
 	fa, fb := Format(a), Format(b)
 	switch {
@@ -847,12 +877,12 @@ func Pair(a, b string) string {
 	return fa + "/" + fb
 }
 
-// Puts every action back on its default keys
+// ResetAll returns every action to its default keys
 func (m *Map) ResetAll() {
 	m.defaults()
 }
 
-// Canonical forms of chords written by a person, failing on the first that does not parse
+// parseAll returns the canonical forms for chords that the user wrote. It fails on the first chord that does not parse.
 func parseAll(chords []string) ([]string, error) {
 	out := make([]string, 0, len(chords))
 	for _, c := range chords {

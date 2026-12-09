@@ -21,7 +21,7 @@ func Register(cfg *config.Config) {
 			Env: []string{"GOOGLE_CHAT_SUBSCRIPTION_NAME", "GOOGLE_CHAT_SUBSCRIPTION"}},
 		{Key: Project, Title: "Project", About: "Google Cloud project containing the subscription.",
 			Help: "Leave empty to use the service account's project.", Default: "", Empty: true,
-			Env: []string{"GOOGLE_CHAT_PROJECT_ID", "GOOGLE_CLOUD_PROJECT"}},
+			Env: []string{ProjectEnv, CloudProjectEnv}},
 	}
 	// Google Chat shows no sign of writing of its own, so a message of these words stands for one until the reply takes its place
 	settings = append(settings, gatewayconfig.Common(Name, "Google Chat", gatewayconfig.Has{Words: true,
@@ -53,12 +53,13 @@ func Register(cfg *config.Config) {
 		config.Setting{Key: TokenURL, Title: "Token address", About: "Google OAuth token URL.",
 			Default: DefaultTokenURL, Starts: []string{"http://", "https://"}, Env: []string{"GOOGLE_CHAT_TOKEN_URL"}, Advanced: true},
 	)
+	// Google Cloud's project stays open to commands, and Google Chat's terminal facet keeps its own project variable from them
 	cfg.Register(config.Sections{{
 		Key:      Key,
 		Parent:   gatewayconfig.Key,
 		Title:    "Google Chat",
 		About:    "Your Google Workspace Chat app",
 		Order:    95,
-		Settings: slices.Concat(settings, access.Settings(Key, Shape)),
+		Settings: gatewayconfig.Private(slices.Concat(settings, access.Settings(Key, Shape)), CloudProjectEnv),
 	}})
 }

@@ -45,7 +45,7 @@ type transports struct {
 
 func Register(registry *approvals.Registry, kinds *extensions.Registry) {
 	kinds.Register(extensions.Parts{Take: []extensions.Kind{{Noun: "way approvals are asked", Spec: &protocolv1.ApprovalTransport{},
-		Grant: grant, Trust: trust}}})
+		Grant: grant, Trust: trust, Private: true}}})
 	registry.Register(&transports{host: kinds.Host()})
 }
 

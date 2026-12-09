@@ -26,7 +26,7 @@ type flanking struct {
 	top, bottom int
 }
 
-// Rows that what plugins show take above the transcript and under it, for the window in view alone
+// around returns the rows that plugin boxes take above and under the transcript. Only the visible window shows them.
 func (c *chat) around(w int) (top, bottom []string) {
 	if c.desk.front != c || c.desk.around.Empty() {
 		return nil, nil
@@ -155,8 +155,8 @@ func (c *chat) aroundMouse(msg tea.MouseMsg) bool {
 	return true
 }
 
-// Cell of the screen the window's content starts at, told before it is drawn, so what plugins show beside the transcript learns where it
-// stands
+// Origin records the screen cell where the window content starts, before the window is drawn, and gives the plugin boxes beside the
+// transcript their screen position.
 func (c *chat) Origin(x, y int) {
 	c.flanked.origin = [2]int{x, y}
 	if c.desk.front != c || c.desk.around.Empty() {

@@ -94,7 +94,7 @@ func (s Setting) described() []string {
 	if s.Kind() == Duration {
 		lines = append(lines, "In "+s.UnitName()+", or a length in s, m or h.")
 	}
-	if takes := s.Takes(); takes != "" && (s.Kind() != Duration || s.Min != nil || s.Max != nil) {
+	if takes := s.Takes(); takes != "" && (s.Kind() != Duration || s.Min != nil || s.Max != nil || s.Unlimited) {
 		lines = append(lines, strs.Capital(takes)+".")
 	}
 	if len(s.Env) > 0 {

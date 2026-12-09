@@ -19,8 +19,9 @@ type checks struct {
 	tools *tools.Tools
 }
 
-// What the agent's tools let out or run that they should not: keys left in what they show the model, folders so wide that the code
-// checkers run the programs of any project in them, and tools that run code while a user turned the terminal off
+// What the agent's tools let out or run that they should not: keys left in what they show the model, phone numbers left in replies and
+// chat messages, folders so wide that the code checkers run the programs of any project in them, and tools that run code while a user
+// turned the terminal off
 func Register(host *security.Security, tl *tools.Tools) {
 	host.Register(checks{tools: tl})
 }
@@ -28,6 +29,7 @@ func Register(host *security.Security, tl *tools.Tools) {
 func (c checks) Checks(*config.Config) []security.Check {
 	return []security.Check{
 		{Name: "tools.redact", Title: "Keys tools show the model", Run: redact},
+		{Name: "tools.phones", Title: "Phone numbers in replies", Run: phones},
 		{Name: "tools.trusted", Title: "Folders trusted with code", Run: trusted},
 		{Name: "tools.code", Title: "Tools that run code", Run: c.code},
 	}
@@ -104,7 +106,11 @@ func redact(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 			"in the transcript and may be repeated in a reply or a chat.",
 		Fix: "Turn Redact on in the tools settings."}
 	_, setting, _ := cfg.Setting(toolsconfig.RedactSecrets)
-	if source, variable := cfg.Source(setting); source == config.FromEnvironment {
+	switch source, variable := cfg.Source(setting); source {
+	case config.FromManaged:
+		finding.Fix = cfg.Pinner() + " turns Redact off for this computer. Ask them to turn it on."
+		return []security.Finding{finding}, nil
+	case config.FromEnvironment:
 		finding.Fix = "Take " + variable + " out of the environment icebath starts in, or set it to true."
 		return []security.Finding{finding}, nil
 	}
@@ -114,6 +120,30 @@ func redact(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 			return "", err
 		}
 		return "Redact is on.", nil
+	}
+	return []security.Finding{finding}, nil
+}
+
+// Whether phone numbers in the model's replies are kept as written, in the transcript and in every message sent to a chat app
+func phones(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
+	if cfg.GetBool(toolsconfig.RedactPhones) {
+		return nil, nil
+	}
+	finding := security.Finding{Severity: security.Low, Title: "Phone numbers in replies reach chat apps unmasked",
+		About: "The Phone numbers setting is off, so a phone number the agent writes in a reply is kept in the transcript as written " +
+			"and sent that way to the chat apps the agent answers in. Keys and every other secret stay masked.",
+		Fix: "Turn Phone numbers on in the tools settings."}
+	_, setting, _ := cfg.Setting(toolsconfig.RedactPhones)
+	if source, _ := cfg.Source(setting); source == config.FromManaged {
+		finding.Fix = cfg.Pinner() + " turns Phone numbers off for this computer. Ask them to turn it on."
+		return []security.Finding{finding}, nil
+	}
+	finding.Repairs = "Turns Phone numbers on."
+	finding.Repair = func(context.Context) (string, error) {
+		if err := cfg.Set(toolsconfig.RedactPhones, true); err != nil {
+			return "", err
+		}
+		return "Phone numbers in replies and chat messages are masked.", nil
 	}
 	return []security.Finding{finding}, nil
 }

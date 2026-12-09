@@ -1,5 +1,5 @@
-// Page of Web search in the settings menu: Free, Automatic and the services under how they stand, what each is used for, the page of each with
-// its plan and its key or address, the options of web search and the sites it never opens
+// Web search page in the settings menu: Free, Automatic and the services grouped by status, what each is used for, a page per service with
+// its plan and its key or address, the web search options and the sites it never opens
 package app
 
 import (
@@ -21,15 +21,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen of Web search, the page of its area
+// Web search screen ID, also used as the page for its settings area
 const Screen = "web"
 
-// Titles of the main choices that name no service
+// Titles for the two main choices that are not services: Free and Automatic
 var mainTitles = map[string]string{webconfig.Free: "Free", webconfig.Auto: "Automatic"}
 
 type screens struct{}
@@ -59,12 +60,12 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// The page of Web search for one profile, and what every page inside it reads
+// Web search page for one profile, and the state every page inside it reads
 type page struct {
 	kit      *tui.Kit
 	service  webv1connect.WebServiceClient
 	settings configv1connect.ConfigServiceClient
-	// Profile whose services are shown, the one in use when empty
+	// Profile to show services for, or empty to mean the profile in use
 	profile string
 	hub     *cards.Hub
 	root    *cards.List
@@ -78,15 +79,15 @@ type page struct {
 	err      error
 	// A view was opened over the first view, which reads again once it is back on top
 	opened bool
-	// Reads of the services asked for so far and the newest of them taken, so a read that answers after a later one is dropped
+	// Count of service reads asked so far, and the newest read taken, so a read that answers after a later read is dropped
 	reads, heard int
-	// The read the user asked for, its spinner shown until it is in. Zero for none
+	// Read the user asked for, which shows a spinner until it lands. Zero when no such read is pending
 	asked int
 }
 
-// Row of the first view: Free or Automatic, a service, an option, the row of the blocked sites, or the row of the advanced options
+// Row in the first view: Free or Automatic, a service, an option, the blocklist row, or the advanced options row
 type row struct {
-	// main is free or auto on the rows of those choices.
+	// main is free or auto on the rows for those choices.
 	main     string
 	service  *webv1.Backend
 	setting  *configv1.Setting
@@ -134,8 +135,8 @@ func (p *page) open(target string) tea.Cmd {
 		Facts:  func(i int) []render.Fact { return p.options.Facts(shown[i].setting) },
 		Empty:  func() string { return tui.Waiting(p.loaded, p.err, "") },
 		Free:   map[string]bool{"hub.refresh": true},
-		// Read again as a view over it closes, which may have changed how the services stand, such as Free. The options changed there are
-		// kept as they were changed, so they are not read again
+		// Reads again when a view over it closes, since that view may have changed the service status, for example by choosing Free.
+		// Options changed there are already up to date, so they are not read again
 		OnFocus: func(*cards.List) tea.Cmd {
 			if !p.opened || p.hub.Depth() > 0 {
 				return nil
@@ -201,7 +202,7 @@ func (p *page) open(target string) tea.Cmd {
 	return tea.Batch(cmd, p.load(true, func() tea.Cmd { return p.reach(target) }))
 }
 
-// Rows of the first view, and the cells of the row of the advanced options when there is one
+// Returns the rows for the first view, and the advanced options row cells when that row exists
 func (p *page) rows() ([]row, []string) {
 	if !p.loaded || p.err != nil {
 		return nil, nil
@@ -234,8 +235,8 @@ func rank(s *webv1.Backend) int {
 	return 2
 }
 
-// Options of web search, and the cells of the row of the advanced ones with what it opens. The advanced ones in place, no row, while they
-// are few
+// Returns the web search options, plus the advanced options row cells and what that row opens. While the advanced options are few, they
+// are listed in place without a row
 func (p *page) webOptions() (shown []*configv1.Setting, advanced []string, open func() tea.Cmd) {
 	everyday, rare := p.options.Section(webconfig.Key)
 	if cells, open, ok := p.options.Advanced(webconfig.Key); ok {
@@ -244,12 +245,12 @@ func (p *page) webOptions() (shown []*configv1.Setting, advanced []string, open 
 	return append(everyday, rare...), nil, nil
 }
 
-// mainIn tells whether the main choice is the one given and no pin takes searches or pages from it.
+// mainIn reports whether the main choice is the given one and no pin takes searches or pages from it.
 func (p *page) mainIn(choice string) bool {
 	return p.state.GetBackend() == choice && p.state.GetSearchBackend() == "" && p.state.GetExtractBackend() == ""
 }
 
-// What a main choice is used for now, in the state words. Empty while it is not chosen or the pins take both
+// Describes what a main choice is used for, in the state words. Empty while it is not chosen or the pins take both
 func (p *page) mainState(choice string) string {
 	pinned := [2]bool{p.state.GetSearchBackend() != "", p.state.GetExtractBackend() != ""}
 	switch {
@@ -263,7 +264,7 @@ func (p *page) mainState(choice string) string {
 	return "In use"
 }
 
-// What a main choice does, as the option of the service setting says it
+// Describes what a main choice does, using the description from the matching service setting option
 func (p *page) mainAbout(choice string) string {
 	for _, option := range p.options.Setting(webconfig.Backend).GetOptions() {
 		if option.GetValue() == choice {
@@ -279,7 +280,7 @@ func (p *page) chosen(s *webv1.Backend) bool {
 	return p.state.GetBackend() == name || p.state.GetSearchBackend() == name || p.state.GetExtractBackend() == name
 }
 
-// Cells of a row of the first view, the row of the advanced options having the cells given
+// Returns the cells for a first view row. The advanced options row uses the given cells
 func (p *page) cells(r row, advanced []string) []string {
 	t := p.kit.Env.Theme
 	opens := render.Dim(t.Glyphs.Forward, t)
@@ -300,7 +301,7 @@ func (p *page) cells(r row, advanced []string) []string {
 	return advanced
 }
 
-// State of a service in the words the server gives, in the color of how it stands
+// Service state in the server's words, colored by status
 func stateWords(s *webv1.Backend, t theme.Theme) string {
 	switch {
 	case s.GetSearching() || s.GetReading():
@@ -311,7 +312,8 @@ func stateWords(s *webv1.Backend, t theme.Theme) string {
 	return render.Warm(s.GetState(), t)
 }
 
-// Lines under the rows about the row in hand: what Free or Automatic does and what answers now, what a service is and what it is used for
+// Lines under the rows about the selected row: what Free or Automatic does and which service currently answers, or what a service is and
+// what it is used for
 func (p *page) detail(r row) []string {
 	t := p.kit.Env.Theme
 	switch {
@@ -338,7 +340,7 @@ func (p *page) detail(r row) []string {
 	return nil
 }
 
-// What the service is used for now, a sentence. Empty while it is not in use
+// Describes in a sentence what the service is used for. Empty while it is not in use
 func (p *page) usedFor(s *webv1.Backend) string {
 	switch {
 	case s.GetRotating():
@@ -367,7 +369,8 @@ func (p *page) hints(r row) []wm.Hint {
 	return p.options.Hints(r.setting)
 }
 
-// Goes where the page was opened at: the page of a service named by its name or title, otherwise the services searched for the words
+// Goes to the target the page was opened with: the blocklist page, a service page matched by name or title, otherwise a search over the
+// services for the words
 func (p *page) reach(target string) tea.Cmd {
 	if target == "" {
 		return nil
@@ -401,7 +404,7 @@ func (p *page) load(settings bool, then func() tea.Cmd) tea.Cmd {
 			heard := at > p.heard
 			if heard {
 				p.heard = at
-				// What was read of the services shows whether or not the options can be read after it
+				// The service read is shown whether or not the options can be read after it
 				p.loaded, p.err = true, err
 				if err == nil {
 					p.take(response)
@@ -414,7 +417,7 @@ func (p *page) load(settings bool, then func() tea.Cmd) tea.Cmd {
 			}
 			var failed tea.Cmd
 			if heard && err != nil {
-				failed = p.hub.Fail(tui.Reason(err))
+				failed = p.hub.Fail(lang.Reason(err))
 			}
 			after := func() tea.Cmd {
 				if then == nil || p.err != nil {
@@ -455,13 +458,13 @@ func (p *page) watch(view *cards.List) {
 	p.options.Watch(view)
 }
 
-// Service of the name as last read, nil when it is gone
+// Finds the service with the name in the last read, or nil when it is gone
 func (p *page) find(name string) *webv1.Backend {
 	return p.byName[name]
 }
 
-// Chooses what a service is used for and its plan, or Automatic, saying what is in use for what now, and tells the screens that follow the
-// settings of the profile in use
+// Chooses what a service is used for and its plan, or Automatic, reports what is in use for what, and notifies the screens that follow the
+// active profile's settings
 func (p *page) choose(request *webv1.ChooseRequest) tea.Cmd {
 	request.Profile = p.profile
 	p.hub.Busy("Saving...")
@@ -472,7 +475,7 @@ func (p *page) choose(request *webv1.ChooseRequest) tea.Cmd {
 	})
 }
 
-// Tells the screens that follow the settings of web search what they hold now, for the profile in use
+// Sends the new web search setting values to the screens that follow them, for the profile in use
 func (p *page) changed() tea.Cmd {
 	if p.profile != "" {
 		return nil
@@ -486,7 +489,7 @@ func (p *page) changed() tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// List of option rows over the hub, each drawn, explained and changed as Settings does
+// Pushes a list of option rows over the hub, each drawn, explained and changed the same way the Settings screen does
 func (p *page) optionList(title, key, about string, settings func() []*configv1.Setting) tea.Cmd {
 	var shown []*configv1.Setting
 	var list *cards.List
@@ -525,7 +528,7 @@ func (p *page) optionList(title, key, about string, settings func() []*configv1.
 	return p.hub.Push(list)
 }
 
-// The page of the sites web tools and the browser never open: its switch, the sites, asked one by one as Site, and the list files
+// Blocklist page for the sites web tools and the browser never open: its switch, the sites, asked one by one as Site, and the list files
 func (p *page) blockedPage() tea.Cmd {
 	return p.optionList("Blocklist", Screen+":blocked", "Sites that web tools and the browser never open.", func() []*configv1.Setting {
 		everyday, rare := p.options.Own(webconfig.Blocklist)

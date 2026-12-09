@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -85,7 +86,15 @@ func (s *scripted) Drive(ctx context.Context, run *runner.Run) (runner.Reply, er
 	if err := s.store.Append(ctx, run.Session, kept...); err != nil {
 		return reply, err
 	}
-	return reply, s.store.RecordUsage(ctx, run.Session, sessions.Billing{Model: "test-model"}, "", &sessionsv1.Usage{Input: 11, Output: 7})
+	// The reply's usage goes through the store's usage writer as a model call's does, and lands before the run returns
+	if err := s.store.QueueUsage(ctx, run.Session, sessions.UsageDelta{Tokens: sessions.TokenCounts{Input: 11, Output: 7},
+		Route: &sessions.BillingRoute{Model: "test-model", HasModel: true}}); err != nil {
+		return reply, err
+	}
+	if !s.store.FlushUsage(ctx, sessions.UsageFlushWait) {
+		return reply, errors.New("the usage of the reply did not land")
+	}
+	return reply, nil
 }
 
 func (s *scripted) Note(context.Context, string, string) error { return nil }
@@ -217,6 +226,17 @@ func TestChatCompletions(t *testing.T) {
 	}
 	if told, err := a.transcript(context.Background(), store, changed); err != nil || len(told) != 4 || told[1].text != "Something else" || told[3].text != "You said: Really?" {
 		t.Errorf("the session of the changed conversation holds %+v, %v", told, err)
+	}
+	// The store keeps both as generations of the conversation's key, and a program that tells the first conversation whole again goes on
+	// in its session
+	opening := derived("\x00Be brief.", "Hello")
+	if registered(t, store, cfg, opening, 0) != first || registered(t, store, cfg, opening, 1) != changed {
+		t.Errorf("the generations of the conversation are %q and %q", registered(t, store, cfg, opening, 0), registered(t, store, cfg, opening, 1))
+	}
+	_, headers, got = ask(map[string]any{"messages": talk("system", "Be brief.", "user", "Hello", "assistant", "You said: Hello", "user", "And then?",
+		"assistant", "You said: And then?", "user", "Once more")}, nil)
+	if headers.Get("X-Icebath-Session-Id") != first || answer(t, got) != "You said: Once more" {
+		t.Errorf("the first conversation told whole again went on in %q with %v", headers.Get("X-Icebath-Session-Id"), got)
 	}
 	// A program that names its conversation goes on where the name led before, whatever it tells of what was said, and one that names
 	// a session of the profile goes on in that session

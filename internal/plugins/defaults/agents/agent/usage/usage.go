@@ -3,6 +3,8 @@
 package usage
 
 import (
+	"google.golang.org/protobuf/proto"
+
 	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
@@ -35,13 +37,14 @@ func Sum(first *sessionsv1.Usage, rest ...*sessionsv1.Usage) *sessionsv1.Usage {
 
 // Whether the usage counts nothing
 func Empty(used *sessionsv1.Usage) bool {
-	return used.GetApiCalls() == 0 && used.GetInput()+used.GetOutput()+used.GetCacheRead()+used.GetCacheWrite() == 0
+	return used.GetApiCalls() == 0 && used.GetInput()+used.GetOutput()+used.GetCacheRead()+used.GetCacheWrite()+used.GetReasoning() == 0
 }
 
-// A session's whole usage split by who made the calls: its own model calls, the turns the voice mode model ran counted among them. What
-// each task of the helper models took, the tasks that took nothing left out. And the helpers' together. The whole counts the helpers' calls
-// too
-func Split(whole *sessionsv1.Usage, helpers map[string]*sessionsv1.Usage) (*sessionsv1.Usage, map[string]*sessionsv1.Usage, *sessionsv1.Usage) {
+// A session's usage split by who made the calls: its own model calls, a copy of the session's own counters with every field as they hold
+// it. What each task of the helper models took, and the helpers' together. The session's own counters leave every helper call out, as the
+// store keeps them, so nothing is taken off them. Among the tasks, those the session's own counters count are left out: the turns the voice
+// mode model ran, and a task that took no call and no token, such as what the session's subagents cost it
+func Split(own *sessionsv1.Usage, helpers map[string]*sessionsv1.Usage) (*sessionsv1.Usage, map[string]*sessionsv1.Usage, *sessionsv1.Usage) {
 	byTask := map[string]*sessionsv1.Usage{}
 	aux := &sessionsv1.Usage{}
 	for task, used := range helpers {
@@ -51,5 +54,9 @@ func Split(whole *sessionsv1.Usage, helpers map[string]*sessionsv1.Usage) (*sess
 		byTask[task] = used
 		aux = Sum(aux, used)
 	}
-	return Since(whole, aux), byTask, aux
+	mine := &sessionsv1.Usage{}
+	if own != nil {
+		mine = proto.Clone(own).(*sessionsv1.Usage)
+	}
+	return mine, byTask, aux
 }

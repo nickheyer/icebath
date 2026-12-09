@@ -6,6 +6,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
+// Default of AutoContinueFreshness, which a reader that can't read the setting takes too. It exceeds the 30 minutes runner.idle_limit gives
+// a run by default, so a long reply cut short by a stop is still resumed
+const FreshnessDefault = 60 * time.Minute
+
 func Register(cfg *config.Config, stores func() []config.Option) {
 	cfg.Register(config.Sections{
 		{
@@ -71,7 +75,7 @@ func Register(cfg *config.Config, stores func() []config.Option) {
 			Settings: []config.Setting{
 				{Key: AutoContinueEnabled, Title: "Resume replies", About: "Automatically resume replies interrupted by a server shutdown.", Default: true,
 					Apply: config.Restart},
-				{Key: AutoContinueFreshness, Title: "Resume within", About: "Maximum reply age for automatic recovery.", Default: 15 * time.Minute,
+				{Key: AutoContinueFreshness, Title: "Resume within", About: "Maximum reply age for automatic recovery.", Default: FreshnessDefault,
 					Unit: time.Minute, Apply: config.Restart},
 				{Key: AutoContinueAttempts, Title: "Attempts", About: "Maximum recovery attempts per interrupted reply.", Default: 2,
 					Counts: "tries", Apply: config.Restart},

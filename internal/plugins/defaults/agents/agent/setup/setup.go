@@ -12,9 +12,9 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/server"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/setup"
+	"github.com/nickheyer/icebath/v2/pkg/display"
 	"github.com/nickheyer/icebath/v2/pkg/firstrun"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/ui/toggle"
 )
 
 type steps struct {
@@ -24,8 +24,8 @@ type steps struct {
 	catalog     *models.Registry
 }
 
-// Registers the steps of the agent: the model new sessions think with, which icebath needs, tried with one word before it is said to work,
-// and the agent's own defaults
+// Registers the agent's setup steps: the model new sessions think with, which icebath needs and tries with one word before it counts as
+// working, and the agent's own defaults
 func Register(registry *setup.Registry, agent *server.Agent, providers *provider.Registry, creds *credentials.Registry,
 	catalog *models.Registry) {
 	registry.Register(steps{agent: agent, providers: providers, credentials: creds, catalog: catalog})
@@ -43,8 +43,9 @@ func (s steps) Steps(*config.Config) []setup.Step {
 	}
 }
 
-// Whether new sessions reach a model as the settings and the keys kept stand, read from what is kept alone. With none, what this computer
-// has that a provider can take: keys in the environment, sign-ins of other programs, and the models a server of this computer runs
+// Whether new sessions reach a model with the current settings and saved keys, judged only by what is saved. When none do, the
+// credentials on this computer that a provider can use: keys in the environment, sign-ins from other programs, and the models that local
+// servers run
 func (s steps) model(_ context.Context, cfg *config.Config) firstrun.Found {
 	instance, route, err := s.agent.NewChats(cfg)
 	if err == nil && route.Model != "" {
@@ -90,8 +91,8 @@ func (s steps) offers(cfg *config.Config) []string {
 	return local
 }
 
-// Asks the model new sessions use for one word once the user asked: how long it took and what the try cost, with what the guards of picks
-// say of the model, so the first run says it works only once it answered and the user knows what it costs
+// Asks the model new sessions use for one word once the user asks: how long the reply took, what the try cost, and any warnings that
+// the model pick guards give, so the first run says it works only after it answered and the user knows what it costs
 func (s steps) prove(ctx context.Context, cfg *config.Config) (setup.Proof, error) {
 	tried, err := s.agent.TryNewChats(ctx, cfg)
 	if err != nil {
@@ -123,8 +124,9 @@ func (s steps) Blank(cfg *config.Config) []setup.Blank {
 }
 
 // Which tool calls get a line in the session, by the value of Tool lines
-var progressWords = map[string]string{toggle.ProgressOff: "no tool call gets a line", toggle.ProgressNew: "a tool gets a line as it changes",
-	toggle.ProgressAll: "every tool call gets a line", toggle.ProgressVerbose: "every tool call gets a line with its input"}
+var progressWords = map[string]string{display.ProgressOff: "no tool call gets a line",
+	display.ProgressNew: "a tool gets a line as it changes", display.ProgressAll: "every tool call gets a line",
+	display.ProgressVerbose: "every tool call gets a line with its input"}
 
 // defaults reports which tool calls get a line.
 func (s steps) defaults(_ context.Context, cfg *config.Config) firstrun.Found {

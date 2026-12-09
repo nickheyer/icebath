@@ -471,9 +471,10 @@ func (a *account) lets(chat gateway.Chat, person gateway.Person) bool {
 }
 
 // Environment of the buzz program: the profile's as its commands get it, the home folder the user's own so the program finds what it
-// keeps there, and what the account signs in with, forced through as the credentials they are
+// keeps there, and the relay and what the account signs in with, each forced through, as no command of the profile gets a variable of
+// Buzz's own
 func (a *account) environ() map[string]string {
-	extra := map[string]string{"BUZZ_RELAY_URL": a.relay, "_ICEBATH_FORCE_BUZZ_PRIVATE_KEY": a.key}
+	extra := map[string]string{"_ICEBATH_FORCE_BUZZ_RELAY_URL": a.relay, "_ICEBATH_FORCE_BUZZ_PRIVATE_KEY": a.key}
 	if a.approval != "" {
 		extra["_ICEBATH_FORCE_BUZZ_AUTH_TAG"] = a.approval
 	}

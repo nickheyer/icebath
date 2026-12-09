@@ -9,26 +9,28 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/app"
 	appconfig "github.com/nickheyer/icebath/v2/internal/app/config"
+	"github.com/nickheyer/icebath/v2/pkg/display"
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/toggle"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// The switches of the whole app, the mouse and the busy indicator: each a slash word that turns it, as alpha's, and a setting every window
-// follows at once
+// App-wide switches for the mouse and the busy indicator. Each has a slash word that changes it, the same word alpha uses, and a setting
+// every window follows at once
 type switches struct {
 	settings configv1connect.ConfigServiceClient
-	// Tracking of the mouse as set, and whether the layout of Termux leaves the mouse to Termux, as last heard
+	// Mouse tracking from the setting, and whether the Termux layout gives the mouse to Termux, both from the last change
 	mouse  string
 	termux bool
 }
 
 // mouseSaid has the words a toast uses for each mouse tracking value, the same as the setting's option titles.
-var mouseSaid = map[string]string{wm.MouseAll: "all events", wm.MouseClicks: "clicks and wheel", wm.MouseOff: "off"}
+var mouseSaid = map[string]string{display.MouseAll: "all events", display.MouseClicks: "clicks and wheel", display.MouseOff: "off"}
 
 func (s *switches) screens() []tui.Screen {
 	return []tui.Screen{
@@ -44,7 +46,7 @@ func (s *switches) screens() []tui.Screen {
 			Open:    s.turnMouse,
 			Follows: map[string]func(*tui.Kit, string) tea.Cmd{
 				appconfig.Tracking: func(kit *tui.Kit, value string) tea.Cmd {
-					s.mouse = cmp.Or(scalar(value), wm.MouseClicks)
+					s.mouse = cmp.Or(scalar(value), display.MouseClicks)
 					return s.track(kit)
 				},
 				appconfig.TermuxLayout: func(kit *tui.Kit, value string) tea.Cmd {
@@ -60,18 +62,18 @@ func (s *switches) screens() []tui.Screen {
 			Title: "Busy indicator",
 			Short: "Change spinner symbols",
 			Slash: []string{"indicator"},
-			Usage: "[" + strings.Join(toggle.Indicators, "|") + "]",
+			Usage: "[" + strings.Join(display.Indicators, "|") + "]",
 			Open:  s.turnIndicator,
 			Follows: map[string]func(*tui.Kit, string) tea.Cmd{
 				appconfig.Indicator: func(kit *tui.Kit, value string) tea.Cmd { return kit.Indicate(scalar(value)) },
 			},
 		},
-		// What sends a notification of the desktop, which the one rule of the kit reads as something deserves the user's attention
+		// Events that send a desktop notification. The kit reads this setting in its single rule for things that deserve the user's attention
 		{
 			ID: "notifications",
 			Follows: map[string]func(*tui.Kit, string) tea.Cmd{
 				appconfig.Notify: func(kit *tui.Kit, value string) tea.Cmd {
-					kit.Notifying(cmp.Or(scalar(value), tui.NotifyAll))
+					kit.Notifying(cmp.Or(scalar(value), display.NotifyAll))
 					return nil
 				},
 			},
@@ -79,25 +81,25 @@ func (s *switches) screens() []tui.Screen {
 	}
 }
 
-// Asks the terminal for the tracking of the mouse at once, none under Termux while its layout leaves the mouse to Termux
+// Sets the mouse tracking in the terminal at once. Under Termux, tracking is off while the Termux layout gives the mouse to Termux
 func (s *switches) track(kit *tui.Kit) tea.Cmd {
 	mode := s.mouse
 	if s.termux && proc.Termux() {
-		mode = wm.MouseOff
+		mode = display.MouseOff
 	}
 	kit.WM.SetMouse(mode)
 	return kit.WM.Wake()
 }
 
-// /mouse: the tracking the word asks for, as alpha's takes it, saved for every window and said in one line
+// Handles /mouse: takes the tracking the word asks for, the same way alpha reads it, saves it for every window and reports it in one line
 func (s *switches) turnMouse(kit *tui.Kit, argument string) tea.Cmd {
-	next, ok := toggle.Mouse(argument, cmp.Or(s.mouse, wm.MouseClicks))
+	next, ok := toggle.Mouse(argument, cmp.Or(s.mouse, display.MouseClicks))
 	if !ok {
 		return kit.WM.Toast(strings.TrimSpace(argument)+" is not a mouse mode. Give "+strs.Or(toggle.MouseWords)+".", wm.Warn,
 			wm.DefaultToastTTL)
 	}
 	said := "Mouse tracking is set to " + mouseSaid[next] + "."
-	if s.termux && proc.Termux() && next != wm.MouseOff {
+	if s.termux && proc.Termux() && next != display.MouseOff {
 		said += " The Termux layout setting still leaves taps to Termux, so they open the keyboard."
 	}
 	return s.keep(kit, appconfig.Tracking, strconv.Quote(next), said)
@@ -105,15 +107,15 @@ func (s *switches) turnMouse(kit *tui.Kit, argument string) tea.Cmd {
 
 // /indicator: the busy indicator by its name, or the next one with no word, saved for every window and said in one line
 func (s *switches) turnIndicator(kit *tui.Kit, argument string) tea.Cmd {
-	next, ok := toggle.Indicator(argument, cmp.Or(kit.Indicator(), toggle.IndicatorUnicode))
+	next, ok := toggle.Indicator(argument, cmp.Or(kit.Indicator(), display.IndicatorUnicode))
 	if !ok {
-		return kit.WM.Toast(strings.TrimSpace(argument)+" is not a busy indicator. Give "+strs.Or(toggle.Indicators)+".", wm.Warn,
+		return kit.WM.Toast(strings.TrimSpace(argument)+" is not a busy indicator. Give "+strs.Or(display.Indicators)+".", wm.Warn,
 			wm.DefaultToastTTL)
 	}
 	return s.keep(kit, appconfig.Indicator, strconv.Quote(next), "The busy indicator is "+next+".")
 }
 
-// Saves a setting of the app for every profile and has every window follow it, saying what came of it in a toast
+// Saves an app setting for every profile, makes every window follow it, and shows the result in a toast
 func (s *switches) keep(kit *tui.Kit, key, value, said string) tea.Cmd {
 	return tui.Async(func() func() tea.Cmd {
 		_, err := s.settings.Set(kit.Env.Ctx, &configv1.SetRequest{Key: key, Value: value})
@@ -123,7 +125,7 @@ func (s *switches) keep(kit *tui.Kit, key, value, said string) tea.Cmd {
 		}
 		return func() tea.Cmd {
 			if err != nil {
-				return kit.WM.Toast("The change was not saved. "+strs.Full(tui.Reason(err)), wm.Error, wm.DefaultToastTTL)
+				return kit.WM.Toast("The change was not saved. "+strs.Full(lang.Reason(err)), wm.Error, wm.DefaultToastTTL)
 			}
 			return tea.Batch(kit.Changed(key, now.GetSetting().GetValue()), kit.WM.Toast(said, wm.Success, wm.DefaultToastTTL))
 		}

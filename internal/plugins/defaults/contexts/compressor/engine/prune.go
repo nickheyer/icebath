@@ -44,7 +44,7 @@ const (
 	prunedSkillsHead = "## Pruned Skills"
 	skillSafetyHead  = "## Skill Safety Rule"
 	skillSafetyRule  = skillSafetyHead + "\n" +
-		"A skill placeholder containing `[SKILL_PRUNED]` lost its content in context compression and is inaccessible. " +
+		"A skill that shows only a `[SKILL_PRUNED]` note lost its content in context compression and is inaccessible. " +
 		"Reload it with skill_view(name='...') before acting on anything that depends on it. After reloading, ignore any " +
 		"remaining `[SKILL_PRUNED]` markers for that same skill; they are historical artifacts of earlier compactions."
 	skillSafetySuffix = "\n\n" + skillSafetyRule
@@ -476,8 +476,8 @@ func ghostedSkills(messages []*sessionsv1.Message) []string {
 	return out
 }
 
-// Summary with a section repeating every reload note it lacks
-func withSkillMarkers(summary string, names []string) string {
+// Summary with a section repeating every reload note it lacks, masked for the profile
+func withSkillMarkers(profile, summary string, names []string) string {
 	var missing []string
 	for _, name := range names {
 		if marker := contexts.SkillPrunedMarker(name); !strings.Contains(summary, marker) {
@@ -487,7 +487,7 @@ func withSkillMarkers(summary string, names []string) string {
 	if len(missing) == 0 {
 		return summary
 	}
-	return summary + masked("\n\n"+prunedSkillsHead+"\n"+strings.Join(missing, "\n"))
+	return summary + masked(profile, "\n\n"+prunedSkillsHead+"\n"+strings.Join(missing, "\n"))
 }
 
 // Skills loaded recently, or named by a message of the user in the tail, whose loaded text is never pruned, lower case

@@ -12,6 +12,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -38,22 +39,22 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How one signal goes to the collector, as the screen, the doctor and the report of the install say it
+// Send reports how one signal reaches the collector, for the monitoring screen, the doctor and the install report
 type Send struct {
 	Signal string
-	// Where it goes and by what protocol, as a user reads them
+	// Where and Protocol are the collector address and the protocol, in the form the user reads
 	Where, Protocol string
-	// When the collector last took a send of it, and when one was last tried
+	// Last is when the collector last took a send for the signal, and Tried is when icebath last tried a send
 	Last, Tried time.Time
-	// Why the last try failed, empty once one went
+	// Failure is why the last try failed. It is empty once a send goes through
 	Failure string
-	// Since the process started: sends that failed, and the items the collector took, refused, and those dropped unsent as their send
-	// failed for good
+	// Failures counts the failed sends since the process started. Sent, Refused and Lost count the items that the collector took, the
+	// items that it refused, and the items that icebath dropped after their send failed for good
 	Failures            int
 	Sent, Refused, Lost int64
 }
 
-// How each signal went to the collector, of those tried, in the order of the signals
+// Sends returns the send state for each signal that icebath tried, in signal order
 func (m *Monitoring) Sends() []Send {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -66,8 +67,8 @@ func (m *Monitoring) Sends() []Send {
 	return out
 }
 
-// Notes how a send of the signal went: the items it carried, those the collector refused, and why it failed. The log says a failure as it
-// begins or changes and the send that goes after one, not each failure again
+// noted records how a send for the signal went: the item count, the items that the collector refused, and why the send failed. The log
+// reports a failure when it begins or changes, and reports the first send that goes through after a failure, never each repeated failure
 func (m *Monitoring) noted(target Target, items int, refused int64, err error) {
 	now := time.Now()
 	m.mu.Lock()
@@ -98,33 +99,34 @@ func (m *Monitoring) noted(target Target, items int, refused int64, err error) {
 	}
 }
 
-// What one try of a request came to when it did not go: why, a sentence a user reads, whether a later try may go, and the wait the
-// collector asked for, none when it asked none
+// failure describes a try that did not go through. err is the sentence that the user reads, retry reports whether a later try may go,
+// and after is the wait that the collector requested, or zero without a requested wait
 type failure struct {
 	err   error
 	retry bool
 	after time.Duration
 }
 
-// Most of an answer of the collector that is read
+// answerRead is the size limit, in bytes, for the collector answer that icebath reads
 const answerRead = 64 << 10
 
-// Longest wait between two tries of a request the collector did not say when to try again
+// longestWait caps the wait between two tries when the collector gives no time for the next try
 const longestWait = 30 * time.Second
 
-// The ways requests reach the collector for one run of the export or one test: clients of HTTP and connections of gRPC, each kept while the
-// target it was made for stays the same
+// transport sends the requests for one export run or one test. A request over HTTP gets its client from client, and each gRPC
+// connection stays open while its target keeps the same address, encryption and certificate files
 type transport struct {
 	env   httpx.Env
 	mu    sync.Mutex
 	conns map[string]*grpc.ClientConn
 }
 
+// transport returns a new transport for the environment in the monitoring settings
 func (m *Monitoring) transport() *transport {
 	return &transport{env: m.config.Getenv, conns: map[string]*grpc.ClientConn{}}
 }
 
-// Closes every connection of gRPC
+// close closes every gRPC connection
 func (t *transport) close() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -134,9 +136,9 @@ func (t *transport) close() {
 	}
 }
 
-// Sends the request of the signal to its target, tried again while the collector or the network says a later try may go and the time a
-// batch is tried for lasts, waiting as the collector asks or twice as long each time from a second: how many items the collector refused,
-// or why it did not take them
+// send sends the request for the signal to its target and returns how many items the collector refused, or why it did not take them. It
+// tries again while the collector or the network allows a later try and the retry time for the batch lasts. Between tries it waits for
+// the time that the collector gives, otherwise for twice the last wait, starting from a second
 func (t *transport) send(ctx context.Context, plan Plan, target Target, request proto.Message) (int64, error) {
 	deadline := time.Now().Add(plan.Retry)
 	wait := time.Second
@@ -150,7 +152,7 @@ func (t *transport) send(ctx context.Context, plan Plan, target Target, request 
 		}
 		pause := fail.after
 		if pause == 0 {
-			// A quarter of the wait random, so several icebaths that failed together do not try again together
+			// A random quarter of the wait keeps several icebaths that failed together from trying again together
 			pause = wait - wait/8 + time.Duration(rand.Int64N(int64(wait/4)+1))
 			wait = min(wait*2, longestWait)
 		}
@@ -170,7 +172,7 @@ func (t *transport) send(ctx context.Context, plan Plan, target Target, request 
 	}
 }
 
-// One try of the request, within the time a request has
+// once makes a single try within the time limit for a request
 func (t *transport) once(ctx context.Context, limit time.Duration, target Target, request proto.Message) (int64, *failure) {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
@@ -180,7 +182,8 @@ func (t *transport) once(ctx context.Context, limit time.Duration, target Target
 	return t.posted(ctx, target, request)
 }
 
-// The request posted over HTTP, its body protobuf or JSON as the protocol says, gzipped when the target says so
+// posted posts the request over HTTP with a protobuf or JSON body for the protocol, and gzips the body when the target asks for gzip. A
+// redirect that the client does not follow is a failure that names the redirect address
 func (t *transport) posted(ctx context.Context, target Target, request proto.Message) (int64, *failure) {
 	asJSON := target.Protocol == monitoringconfig.JSON
 	body, err := encoded(request, asJSON)
@@ -209,7 +212,12 @@ func (t *transport) posted(ctx context.Context, target Target, request proto.Mes
 	for name, value := range target.Headers {
 		post.Header.Set(name, value)
 	}
-	answer, err := t.client(target).Do(post)
+	client := t.client(target)
+	if target.TLS != nil {
+		// The client for the target certificates has its own transport, so its idle connections close after this try
+		defer client.CloseIdleConnections()
+	}
+	answer, err := client.Do(post)
 	if err != nil {
 		timedOut := errors.Is(err, context.DeadlineExceeded)
 		if timedOut {
@@ -223,6 +231,11 @@ func (t *transport) posted(ctx context.Context, target Target, request proto.Mes
 		return refusedOf(target.Signal, data, asJSON || strings.Contains(answer.Header.Get("Content-Type"), "json")), nil
 	}
 	fail := &failure{err: fmt.Errorf("The collector at %s answered %s.", target.Shown, answered(answer, data))}
+	if moved, err := answer.Location(); err == nil && answer.StatusCode < 400 {
+		shown := (&url.URL{Scheme: moved.Scheme, Host: moved.Host, Path: moved.Path}).String()
+		fail.err = fmt.Errorf("The collector at %s answered %s and redirected the request to %s, which icebath does not follow. Set the "+
+			"collector address to %s if the collector moved there.", target.Shown, answer.Status, shown, shown)
+	}
 	switch answer.StatusCode {
 	case http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
 		fail.retry = true
@@ -231,10 +244,11 @@ func (t *transport) posted(ctx context.Context, target Target, request proto.Mes
 	return 0, fail
 }
 
-// Client of the target's requests over HTTP: the environment's proxy and authorities, and the certificates the target names
+// client returns the HTTP client for the target requests. It uses the proxy and authorities in the environment and the certificates that
+// the target sets, and it checks each redirect with follow
 func (t *transport) client(target Target) *http.Client {
 	if target.TLS == nil {
-		return &http.Client{Transport: httpx.Transport(t.env)}
+		return &http.Client{Transport: httpx.Transport(t.env), CheckRedirect: follow}
 	}
 	given := target.TLS.Clone()
 	if given.RootCAs == nil {
@@ -242,11 +256,22 @@ func (t *transport) client(target Target) *http.Client {
 	}
 	custom := httpx.Transport(t.env).Clone()
 	custom.TLSClientConfig = given
-	return &http.Client{Transport: custom}
+	return &http.Client{Transport: custom, CheckRedirect: follow}
 }
 
-// answered returns the collector's answer for the user: the status and its whole message, read in OTLP's form (a Google RPC status in the
-// protocol's encoding) or as JSON in any other shape.
+// follow is the redirect check for the requests over HTTP. A redirect that changes the method comes back as the answer: a 301, 302 or 303
+// would turn the post into a GET without the telemetry, and the collector answer to that GET would count the lost items as taken. Every
+// other redirect goes through httpx.Redirect, so the headers, the user info and the telemetry stay on the collector origin, and a 307 or
+// 308 to another origin comes back as the answer
+func follow(next *http.Request, via []*http.Request) error {
+	if next.Method != via[0].Method {
+		return http.ErrUseLastResponse
+	}
+	return httpx.Redirect(next, via)
+}
+
+// answered returns the collector answer for the user: the status and its full message, read in the OTLP form (a Google RPC status in
+// the protocol encoding) or as JSON in any other shape.
 func answered(answer *http.Response, data []byte) string {
 	said := answer.Status
 	status := &rpcstatus.Status{}
@@ -270,7 +295,7 @@ func answered(answer *http.Response, data []byte) string {
 	return said
 }
 
-// How many items of a send the collector says it refused, read from its answer
+// refusedOf returns how many items in a send the collector refused, read from its answer
 func refusedOf(signal string, data []byte, asJSON bool) int64 {
 	if len(data) == 0 {
 		return 0
@@ -301,10 +326,11 @@ func refusedOf(signal string, data []byte, asJSON bool) int64 {
 	return 0
 }
 
-// Codes of gRPC a later try may go after, as OTLP lists them. A refusal for being out of resources only when the collector says when to try
+// retried lists the gRPC codes that allow a later try, from the OTLP list. A refusal for exhausted resources allows a later try only when
+// the collector gives a wait
 var retried = []codes.Code{codes.Canceled, codes.DeadlineExceeded, codes.Aborted, codes.OutOfRange, codes.Unavailable, codes.DataLoss}
 
-// called sends the request over gRPC, on its target's connection.
+// called sends the request over gRPC on the connection for its target.
 func (t *transport) called(ctx context.Context, target Target, request proto.Message) (int64, *failure) {
 	conn, err := t.dial(target)
 	if err != nil {
@@ -354,8 +380,8 @@ func (t *transport) called(ctx context.Context, target Target, request proto.Mes
 	return 0, fail
 }
 
-// The connection of gRPC to the target's address, made the first time it is asked for: encrypted with the environment's authorities and
-// the certificates the target names, unless the target goes plain
+// dial returns the gRPC connection to the target address and makes it on the first request. The connection uses TLS with the environment
+// authorities and the certificates that the target sets, unless the target is plain
 func (t *transport) dial(target Target) (*grpc.ClientConn, error) {
 	key := target.Address + "\x00" + fmt.Sprint(target.Plain) + "\x00" + target.certs
 	t.mu.Lock()
@@ -374,9 +400,10 @@ func (t *transport) dial(target Target) (*grpc.ClientConn, error) {
 		}
 		creds = credentials.NewTLS(given)
 	}
-	// The collector's address is handed unresolved to the dial of every connection of icebath, IPv4 first where the process prefers it. A
-	// dialer of gRPC's own skips its proxy of the environment, so the dial does what gRPC would: through the proxy HTTPS_PROXY names for the
-	// address, NO_PROXY respected, by CONNECT with the proxy's credentials and the user agent gRPC sends, TLS made through the tunnel
+	// The dial passes the collector address unresolved to the icebath dialer, which tries IPv4 first while the process prefers IPv4. A
+	// custom gRPC dialer skips the gRPC proxy from the environment, so this dial does the same work: it goes through the proxy that
+	// HTTPS_PROXY sets for the address, respects NO_PROXY, sends CONNECT with the proxy credentials and the gRPC user agent, and makes
+	// TLS through the tunnel
 	agent := "icebath/" + release()
 	conn, err := grpc.NewClient("passthrough:///"+target.Address, grpc.WithTransportCredentials(creds), grpc.WithUserAgent(agent),
 		grpc.WithContextDialer(func(ctx context.Context, address string) (net.Conn, error) {
@@ -398,7 +425,7 @@ func (t *transport) dial(target Target) (*grpc.ClientConn, error) {
 	return conn, nil
 }
 
-// The collector's address with a port, 443 where it names none, as gRPC's resolver of names gives it
+// collectorPort returns the collector address with a port. It adds port 443 when the address has no port, like the gRPC name resolver
 func collectorPort(address string) string {
 	if _, _, err := net.SplitHostPort(address); err != nil {
 		return net.JoinHostPort(strings.Trim(address, "[]"), "443")

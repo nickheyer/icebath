@@ -10,6 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/clip"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
@@ -111,7 +112,7 @@ func (p *pastes) load() tea.Cmd {
 			}
 			p.list.Refresh()
 			if err != nil {
-				return r.hub.Fail(tui.Reason(err))
+				return r.hub.Fail(lang.Reason(err))
 			}
 			return nil
 		}

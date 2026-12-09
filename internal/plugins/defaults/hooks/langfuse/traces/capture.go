@@ -40,6 +40,8 @@ type capturer struct {
 	chars, depth int
 	known        []string
 	media        bool
+	// Profile the batch is of, whose held values masked content never carries, every profile's when none is named
+	profile string
 	// Trace and observation the values written now are of, as hex, and the field they fill, which an upload names
 	trace, span, field string
 	uploads            []upload
@@ -61,11 +63,11 @@ func (c *capturer) walk(v any, depth int, said, parse bool) any {
 	case nil, bool:
 		return v
 	case content:
-		return c.walk(v.value, depth, true, parse)
+		return c.vouched(c.walk(v.value, depth, true, parse), said)
 	case structured:
 		return c.walk(string(v), depth, said, true)
 	case toolOutput:
-		return c.walk(c.tool(v), depth, true, false)
+		return c.vouched(c.walk(c.tool(v), depth, true, false), said)
 	case *media:
 		return c.reference(v.mime, v.data, "bytes")
 	case string:
@@ -120,6 +122,18 @@ func (c *capturer) walk(v any, depth int, said, parse bool) any {
 	return c.walk(decoded, depth, said, parse)
 }
 
+// What a session said, walked, as every mode but full content lets it leave: every text, key and number in it that holds a credential
+// masked as redact.Structured masks it, the shape kept, so a secret under any key of a tool's arguments or result, or of a message's
+// parts, is masked whole while the safe values beside it stay, a secret a key itself holds is masked in masked content and in metadata
+// alike, and what the redaction cannot vouch for leaves as its content-free mark. Done once, at the outermost value a session said,
+// inside is whether the value lies within one already. Full content leaves it as walked, the profile's own secrets alone masked
+func (c *capturer) vouched(walked any, inside bool) any {
+	if inside || c.mode == langfuseconfig.CaptureFull {
+		return walked
+	}
+	return redact.Structured(c.profile, walked)
+}
+
 // Text a session said as the mode lets it leave: its size alone, otherwise masked by icebath's redaction of what leaves the computer, or
 // with the profile's own secrets alone masked, then cut to size. Text that holds JSON is read as such when asked. A data address of an
 // image is its media
@@ -151,13 +165,14 @@ func (c *capturer) cut(text string) string {
 }
 
 // A map: a file read shortened to the lines of its start and end, media in the shapes models take written as references, otherwise its keys
-// in order, at most fifty, each value walked one level down. In masked text a value of a key that names a secret is never sent
+// in order, at most fifty, each value walked one level down and each key with the profile's secrets masked, as a session can make a key of
+// any text. In masked text a value of a key that names a secret is never sent
 func (c *capturer) object(v map[string]any, depth int, said bool) any {
 	if said {
 		if shortened, ok := shorten(v, "", nil); ok {
 			return c.walk(shortened, depth, true, false)
 		}
-		if found, ok := c.embedded(v); ok {
+		if found, ok := c.embedded(v, depth); ok {
 			return found
 		}
 	}
@@ -168,12 +183,12 @@ func (c *capturer) object(v map[string]any, depth int, said bool) any {
 			out["_truncated_items"] = len(keys) - items
 			break
 		}
-		value := v[key]
+		value, named := v[key], redact.Known(key, c.known...)
 		if said && c.mode == langfuseconfig.CaptureSanitized && redact.SecretName(key) && filled(value) {
-			out[key] = "[REDACTED]"
+			out[named] = "[REDACTED]"
 			continue
 		}
-		out[key] = c.walk(value, depth+1, said, false)
+		out[named] = c.walk(value, depth+1, said, false)
 	}
 	return out
 }
@@ -205,8 +220,9 @@ func (c *capturer) list(v []any, depth int, said bool) any {
 }
 
 // Media in the shapes models and their clients take, written as a reference with its upload kept: a block of a type base64 or media with
-// its kind and data, or inline data with its kind. false for a map that holds none
-func (c *capturer) embedded(v map[string]any) (any, bool) {
+// its kind and data, or inline data with its kind. What else the block holds is walked as what a session said. false for a map that holds
+// none
+func (c *capturer) embedded(v map[string]any, depth int) (any, bool) {
 	kind, _ := v["type"].(string)
 	data, isText := v["data"].(string)
 	for _, shape := range [][2]string{{"base64", "media_type"}, {"media", "mime_type"}} {
@@ -218,7 +234,7 @@ func (c *capturer) embedded(v map[string]any) (any, bool) {
 		if err != nil {
 			return nil, false
 		}
-		out := maps.Clone(v)
+		out := c.aside(v, depth, "type", shape[1], "data")
 		out["data"] = c.reference(mime, raw, "base64_data_uri")
 		return out, true
 	}
@@ -239,13 +255,27 @@ func (c *capturer) embedded(v map[string]any) (any, bool) {
 		if err != nil {
 			return nil, false
 		}
-		inner := maps.Clone(inline)
+		inner := c.aside(inline, depth+1, "mime_type", "mimeType", "data")
 		inner["data"] = c.reference(mime, raw, "base64_data_uri")
-		out := maps.Clone(v)
+		out := c.aside(v, depth, key)
 		out[key] = inner
 		return out, true
 	}
 	return nil, false
+}
+
+// Copy of a block of media as a trace shows it: the keys named, which say what the media is or hold it, as they are, and every other key
+// walked as what a session said, with the profile's secrets masked in its name
+func (c *capturer) aside(v map[string]any, depth int, kept ...string) map[string]any {
+	out := make(map[string]any, len(v))
+	for key, value := range v {
+		if slices.Contains(kept, key) {
+			out[key] = value
+			continue
+		}
+		out[redact.Known(key, c.known...)] = c.walk(value, depth+1, true, false)
+	}
+	return out
 }
 
 // Whether text is a reference to media Langfuse keeps already

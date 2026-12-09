@@ -25,24 +25,25 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Label in the prompt that stands for the image in the file it names, attached to the message as it is sent. The model reads the label
-// with the message, so it knows the file the image came from
+// imageLabel matches a prompt label for the image in the file at its path. The image is attached to the message when the message is sent.
+// The model reads the label with the message, so it knows the source file for the image
 var imageLabel = regexp.MustCompile(`\[\[ Image: ([^\n]+?) \]\]`)
 
-// Label of the image in the file at the path
+// labelOf returns the prompt label for the image in the file at path
 func labelOf(path string) string {
 	return "[[ Image: " + path + " ]]"
 }
 
 const (
-	// Largest image file a message takes, and the most pixels it may be
+	// maxImage is the maximum image file size in bytes for a message, and maxPixels is the maximum pixel count for the image
 	maxImage  = 20 << 20
 	maxPixels = 100_000_000
-	// What a message that is only an image asks of the model, as alpha asked it, said in the window's language
+	// imageQuestion is the question that a message with only an image asks the model, translated into the window language
 	imageQuestion = "What do you see in this image?"
 )
 
-// Image types the model reads as they are, by the format the decoder names, and those made PNG before they go
+// imageReads maps each decoder format name that the model reads unchanged to its media type, and imageMade lists the formats that become
+// PNG before they go
 var (
 	imageReads = map[string]string{"png": "image/png", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"}
 	imageMade  = map[string]bool{"bmp": true, "tiff": true}
@@ -75,7 +76,8 @@ func inspect(path string) (string, int, int, error) {
 	return format, config.Width, config.Height, nil
 }
 
-// The image in the file as the message carries it: as it is in a type the model reads, made PNG from BMP or TIFF
+// readImage returns the image in the file in the form the message carries: unchanged in a type that the model reads, or converted to PNG
+// from BMP or TIFF
 func readImage(path string) (Attachment, error) {
 	format, _, _, err := inspect(path)
 	if err != nil {
@@ -110,18 +112,20 @@ func readFailure(err error) error {
 	return lang.Errorf("Could not read the file.")
 }
 
-// What a drop put in the prompt in place of what the terminal typed, what it attached by name and why what it named was refused
+// dropped is the result of a drop: the text that replaces the typed paths in the prompt, the attached names, and the reason for each
+// refused path
 type dropped struct {
 	text     string
 	attached []string
 	notes    []string
-	// PDFs dropped, whose pages the app puts in once the drop is in (pdf.go)
+	// pdfs has the dropped PDFs. The app puts their pages in once the drop is in (pdf.go)
 	pdfs []string
 }
 
-// What the paths of a paste name: each image a label that attaches it, each other file and each folder what Mention writes for it, the
-// path as it was written where Mention writes nothing, and the rest of the line after them. false when the paste is no drop. A paste of
-// several lines is one only when nothing but paths is in it, so a pasted text that starts with a path stays text
+// dropOf turns the paths in a paste into prompt text: a label that attaches each image, the text that Mention writes for each other file
+// and each folder, the path unchanged where Mention writes nothing, and the rest of the line after the paths. It returns false when the
+// paste is not a drop. A paste with several lines is a drop only when it has nothing but paths, so a pasted text that starts with a path
+// stays text
 func (c *Composer) dropOf(content, base string) (dropped, bool) {
 	drop := filedrop.Detect(content, base)
 	if drop == nil || strings.ContainsAny(strings.TrimSpace(content), "\r\n") && drop.Rest != "" {
@@ -129,7 +133,8 @@ func (c *Composer) dropOf(content, base string) (dropped, bool) {
 	}
 	var out dropped
 	var parts []string
-	// A file or a folder as Mention writes it, said among what was attached. The path as it was where Mention writes nothing
+	// mention returns the text that Mention writes for a file or a folder and lists the name among the attached names. Where Mention writes
+	// nothing, it returns the path unchanged
 	mention := func(path string, folder bool) (string, bool) {
 		if c.Mention != nil {
 			if written := c.Mention(path, folder); written != "" {
@@ -187,9 +192,9 @@ func (c *Composer) dropOf(content, base string) (dropped, bool) {
 	return out, true
 }
 
-// Takes a paste that looks like the paths of files dropped on the terminal: the paste goes in as text at once, then what its paths name is
-// read off the UI loop and put in place of it as one more edit, so undo takes it back to the paths as text. The prompt left alone when it
-// changed meanwhile
+// drop takes a paste that looks like file paths dropped on the terminal. The paste goes in as text at once, then the composer reads what
+// its paths refer to off the UI loop and puts the result in place of the paths as one more edit, so undo takes it back to the paths as
+// text. The composer does not touch the prompt when it changed meanwhile
 func (c *Composer) drop(msg tea.PasteMsg) tea.Cmd {
 	before := c.snap()
 	var cmd tea.Cmd
@@ -207,7 +212,8 @@ func (c *Composer) drop(msg tea.PasteMsg) tea.Cmd {
 			}
 			runes := []rune(pasted)
 			text := found.text
-			// What the drop puts in stands apart from the words around it, so a reference it writes is read as one
+			// The composer separates the drop text from the words around it with spaces, so a reference that the drop writes stays a separate
+			// word
 			if start > 0 && !unicode.IsSpace(runes[start-1]) {
 				text = " " + text
 			}
@@ -237,8 +243,8 @@ func (c *Composer) drop(msg tea.PasteMsg) tea.Cmd {
 	})
 }
 
-// Start and end, in characters, of what after holds in place of what before held: what the two share at their start and at their end left
-// out
+// inserted returns the start and end rune offsets in after for the text that replaced part of before. The prefix and suffix that both
+// strings share stay outside that span
 func inserted(before, after string) (int, int) {
 	a, b := []rune(before), []rune(after)
 	start := 0
@@ -252,7 +258,8 @@ func inserted(before, after string) (int, int) {
 	return start, len(b) - tail
 }
 
-// Whether a message sent from the prompt carries images to read first: a label of one, or the path of one typed at its start
+// carriesImages reports whether a message sent from the prompt has images to read first: an image label, or an image path typed at its
+// start
 func (c *Composer) carriesImages(text string) bool {
 	if !c.Drops {
 		return false
@@ -266,7 +273,7 @@ func (c *Composer) carriesImages(text string) bool {
 
 // sendImages sends the message with its images, read off the UI loop: the images referenced by its labels, and an image path typed at its
 // start. A terminal that does not paste text as a paste types a dropped path instead, so that path is replaced by a label, and the rest
-// becomes the message, or alpha's question when nothing follows. The images are read from the message as typed, then its paste chips are
+// becomes the message, or imageQuestion when nothing follows. The images are read from the message as typed, then its paste chips are
 // expanded. An image that can't be read is reported in a notice, and the message is sent without it. The same applies to a file attached
 // to a recalled prompt that can no longer be read
 func (c *Composer) sendImages(session, text string, files []Attachment, chips []Chip) tea.Cmd {
@@ -303,7 +310,7 @@ func (c *Composer) sendImages(session, text string, files []Attachment, chips []
 	}
 }
 
-// Images the labels of the prompt attach, by name
+// labelled returns the names of the images that the prompt labels attach
 func (c *Composer) labelled() []string {
 	var names []string
 	for _, found := range imageLabel.FindAllStringSubmatch(c.ta.Value(), -1) {

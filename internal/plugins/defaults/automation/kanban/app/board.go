@@ -19,11 +19,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Board every folder of boards has, which can't be removed
+// Board slug present in every boards folder, which can't be removed
 const defaultBoard = "default"
 
 // waitsOn lists what a blocked task may wait on, by the kind the board keeps.
@@ -33,7 +34,8 @@ var waitsOn = []cards.Choice{{Value: "needs_input", Label: "Input", Meaning: "A 
 	{Value: "capability", Label: "Capability", Meaning: "An agent able to do it"},
 	{Value: "transient", Label: "Retry", Meaning: "A failure that may pass"}}
 
-// Reasoning efforts a new task's worker may run at, the profile's own first, each named as the settings name it
+// Reasoning efforts a new task's worker may run at, least first, with the titles the settings use. Leaving the field unset keeps the
+// profile's own effort
 func efforts() []cards.Choice {
 	var choices []cards.Choice
 	for _, option := range provider.EffortChoices() {
@@ -42,8 +44,8 @@ func efforts() []cards.Choice {
 	return choices
 }
 
-// When a wake time as typed falls: a time such as 2026-12-01T09:00:00Z, or a length from now such as 2h or 3d. The zero time for none,
-// false for text that is neither or a time gone by
+// When a typed wake time falls: a time such as 2026-12-01T09:00:00Z, or a length from now such as 2h or 3d. The zero time when the text
+// is blank, and false for text that is neither or for a past time
 func wakeOf(text string) (time.Time, bool) {
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -58,7 +60,7 @@ func wakeOf(text string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// What is wrong with a wake time as typed, empty for one to come or none
+// Problem with a typed wake time. Empty when the text is a future time, a delay or blank
 func wake(value string) string {
 	if _, ok := wakeOf(value); !ok {
 		return "Enter a future RFC 3339 timestamp or a delay such as 30m, 2h or 3d."
@@ -66,35 +68,42 @@ func wake(value string) string {
 	return ""
 }
 
-// Asks first along the bottom of the list when a worker runs the task now, as the change stops it, then makes the change
+// Asks first along the bottom of the list when a live worker runs the task, because the change stops that worker, then makes the change
 func (p *page) stopping(task *kanbanv1.Row, on *cards.List, verb string, change func() tea.Cmd) tea.Cmd {
 	if task.GetStatus() != running || !task.GetLive() {
 		return change()
 	}
-	on.Confirm(cards.Question{Text: "Moving " + task.GetTitle() + " will stop its running worker.", Verb: verb}, change)
+	on.Confirm(cards.Question{Text: "Moving " + plain(task.GetTitle()) + " will stop its running worker.", Verb: verb}, change)
 	return p.hub.PopTo(on)
 }
 
-// Moves the task to a column it can go to now. It is read whole first, so only the moves it can make are offered, and a move that keeps
-// more than the move itself asks for it
+// moveChoices returns a choice for each move a task can make: the column it goes to, with what the board says the move does as the detail,
+// safe to draw
+func (p *page) moveChoices(moves []*kanbanv1.Move) []tui.Choice {
+	choices := make([]tui.Choice, len(moves))
+	for i, move := range moves {
+		choices[i] = tui.Choice{ID: move.GetVerb(), Title: p.label(move.GetTo()), Detail: drawable(move.GetAbout())}
+	}
+	return choices
+}
+
+// Moves the task to a column it can go to now. The full task is read first, so only the moves it can make are offered, and a move that
+// keeps more than the move itself asks for it
 func (p *page) move(id string, on *cards.List) tea.Cmd {
 	return p.read(id, func(read *kanbanv1.TaskResponse) tea.Cmd {
 		task, moves := read.GetTask(), read.GetMoves()
 		if len(moves) == 0 {
 			return p.hub.Fail(task.GetTitle() + " can't move from " + p.label(task.GetStatus()) + ".")
 		}
-		choices := make([]tui.Choice, len(moves))
-		for i, move := range moves {
-			choices[i] = tui.Choice{ID: move.GetVerb(), Title: p.label(move.GetTo()), Detail: move.GetAbout()}
-		}
-		return p.kit.Pick(p.hub, "Move "+task.GetTitle()+" to", "Move", choices, "", func(choice tui.Choice) tea.Cmd {
+		return p.kit.Pick(p.hub, "Move "+plain(task.GetTitle())+" to", "Move", p.moveChoices(moves), "", func(choice tui.Choice) tea.Cmd {
 			at := slices.IndexFunc(moves, func(move *kanbanv1.Move) bool { return move.GetVerb() == choice.ID })
 			if at < 0 {
 				return nil
 			}
 			move := moves[at]
-			// Said of the column the task landed in, which the board may choose over the one asked, such as todo for a block while a
-			// parent is open. A task the helper model writes up in the background stays in triage until it is written
+			// Outcome text reports the column the task landed in, which the board may pick instead of the asked column, for example the to-do
+			// column for a block while a parent is open. A task the helper model writes up in the background stays in triage until it is
+			// written
 			said := func(changed *kanbanv1.TaskResponse) string {
 				switch now := changed.GetTask(); {
 				case now.GetStatus() == task.GetStatus() && move.GetVerb() == specify:
@@ -102,7 +111,7 @@ func (p *page) move(id string, on *cards.List) tea.Cmd {
 				case now.GetStatus() == task.GetStatus():
 					return task.GetTitle() + " stays in " + p.label(now.GetStatus()) + "."
 				case now.GetStatus() == scheduled && now.GetUntil() != nil:
-					return "Moved " + task.GetTitle() + " to " + p.label(scheduled) + ", waking " + render.Relative(timeOf(now.GetUntil())) + "."
+					return "Moved " + task.GetTitle() + " to " + p.label(scheduled) + ", waking " + strs.Relative(timeOf(now.GetUntil())) + "."
 				default:
 					return "Moved " + task.GetTitle() + " to " + p.label(now.GetStatus()) + "."
 				}
@@ -112,9 +121,10 @@ func (p *page) move(id string, on *cards.List) tea.Cmd {
 	})
 }
 
-// Fields a move asks before it is made, none for one made at once: why, for the moves that keep a reason, with when a scheduled task wakes
-// and what a blocked one waits on. What was done, for a completion, whether the move or the done key makes it, and the summary of a review
-// asked for. What a review sends back for, and what an unblocked task waited for, each kept as a comment its worker reads
+// Form fields a move needs before it is made. A move made at once has no form. A block asks why and what the task waits on, a schedule
+// asks why and when the task wakes, and any other move that keeps a reason asks why. A completion asks for the resolution, whether the move
+// or the done key makes it, and a review request asks for a summary. A sent-back review asks for the changes and an unblock asks for the
+// answer. Both are kept as comments the worker reads
 func (p *page) asks(move *kanbanv1.Move) []cards.Field {
 	why := cards.Field{ID: "reason", Label: "Why"}
 	switch move.GetVerb() {
@@ -137,7 +147,7 @@ func (p *page) asks(move *kanbanv1.Move) []cards.Field {
 	return nil
 }
 
-// Makes the move of the task, after a form of what the move asks when it asks anything
+// Makes the task's move, after a form for the fields the move asks when it asks anything
 func (p *page) moving(task *kanbanv1.Row, move *kanbanv1.Move, said func(changed *kanbanv1.TaskResponse) string, on *cards.List) tea.Cmd {
 	request := &kanbanv1.MoveRequest{Profile: p.profile, Board: p.board, Id: task.GetId(), Verb: move.GetVerb()}
 	fields := p.asks(move)
@@ -148,7 +158,7 @@ func (p *page) moving(task *kanbanv1.Row, move *kanbanv1.Move, said func(changed
 	var form *cards.Form
 	form = cards.NewForm(p.kit.Env, cards.FormSpec{
 		Title:  to,
-		Intro:  []string{strs.Full(move.GetAbout())},
+		Intro:  []string{strs.Full(drawable(move.GetAbout()))},
 		Fields: fields,
 		Submit: to,
 		Pick:   p.choose,
@@ -174,7 +184,7 @@ func (p *page) moved(task *kanbanv1.Row, request *kanbanv1.MoveRequest, said fun
 	})
 }
 
-// Marks the task done, or reopens a done or archived one, as its moves allow
+// Marks the task done, or reopens a done or archived task, whichever its moves allow
 func (p *page) toggle(id string, on *cards.List) tea.Cmd {
 	return p.read(id, func(read *kanbanv1.TaskResponse) tea.Cmd {
 		task := read.GetTask()
@@ -191,7 +201,7 @@ func (p *page) toggle(id string, on *cards.List) tea.Cmd {
 // Asks for a comment and adds it to the task
 func (p *page) comment(task *kanbanv1.Row, on *cards.List) tea.Cmd {
 	field := cards.Field{ID: "comment", Label: "Comment", Help: "Kept on the task for its worker and whoever reads it"}
-	return p.kit.Ask(p.hub, task.GetTitle(), field, "Comment", func(text string) tea.Cmd {
+	return p.kit.Ask(p.hub, plain(task.GetTitle()), field, "Comment", func(text string) tea.Cmd {
 		return p.change(on, "Saving...", func() (*kanbanv1.TaskResponse, error) {
 			return p.service.Comment(p.kit.Env.Ctx, &kanbanv1.CommentRequest{Profile: p.profile, Board: p.board, Id: task.GetId(), Text: text})
 		}, saying("Added a comment to "+task.GetTitle()+"."))
@@ -207,7 +217,7 @@ func (p *page) assignees(current string) []string {
 	return names
 }
 
-// linking returns every project a new task may join, the board's own first, archived or not.
+// linking returns every project new tasks may join, the board's own project first, archived or not.
 func (p *page) linking() []cards.Choice {
 	var choices []cards.Choice
 	if own := p.view.GetProject(); own != "" {
@@ -215,33 +225,30 @@ func (p *page) linking() []cards.Choice {
 	}
 	for _, place := range p.view.GetProjects() {
 		if place.GetId() != p.view.GetProject() {
-			choices = append(choices, cards.Choice{Value: place.GetId(), Label: place.GetTitle()})
+			choices = append(choices, cards.Choice{Value: place.GetId(), Label: plain(place.GetTitle())})
 		}
 	}
 	return choices
 }
 
-// Title of the project the board shown is bound to, archived ones too, its id when the project is gone. Empty for none
+// Title for the shown board's bound project, even an archived project, or its id when the project is gone, safe to draw on one line. Empty
+// when the board has no project
 func (p *page) bound() string {
-	return cmp.Or(p.view.GetProjectTitle(), p.view.GetProject())
+	return plain(cmp.Or(p.view.GetProjectTitle(), p.view.GetProject()))
 }
 
-// Picks the profile the task goes to. The empty key takes the task off every profile, so it waits for one. The worker of a running task
-// is stopped first, after the question, and the profile it has already is left as it is
+// Picks the profile the task goes to. The empty key takes the task off every profile, so it waits for one. A running task's worker is
+// stopped first, after the question, even when the task keeps the profile it already has
 func (p *page) assign(task *kanbanv1.Row, on *cards.List) tea.Cmd {
-	var choices []tui.Choice
-	for _, name := range p.assignees(task.GetAssignee()) {
-		choices = append(choices, tui.Choice{ID: name, Title: name})
-	}
-	// to is the profile the task goes to, empty for none
+	// to is the profile the task goes to, empty to unassign it
 	give := func(to string) tea.Cmd {
 		stop := task.GetStatus() == running
 		if !stop && to == task.GetAssignee() {
 			return nil
 		}
-		told, goes := task.GetTitle()+" now goes to "+to+".", "goes to "+to
+		told := task.GetTitle() + " now goes to " + to + "."
 		if to == "" {
-			told, goes = task.GetTitle()+" is unassigned.", "is unassigned"
+			told = task.GetTitle() + " is unassigned."
 		}
 		save := func() tea.Cmd {
 			return p.change(on, "Saving...", func() (*kanbanv1.TaskResponse, error) {
@@ -252,20 +259,40 @@ func (p *page) assign(task *kanbanv1.Row, on *cards.List) tea.Cmd {
 		if !stop {
 			return save()
 		}
-		question := task.GetTitle() + " is running with no worker holding it. It is put back, and " + goes + "."
-		if task.GetLive() {
-			question = "A worker is running " + task.GetTitle() + " now. It is stopped, and the task " + goes + "."
-		}
-		on.Confirm(cards.Question{Text: question, Verb: "Assign"}, save)
+		on.Confirm(handing(task, to), save)
 		return p.hub.PopTo(on)
 	}
 	ask := tui.Ask{Empty: func() tea.Cmd { return give("") }}
-	return p.kit.PickAsked(p.hub, ask, "Assign "+task.GetTitle(), nil, "Assign", choices, task.GetAssignee(), func(choice tui.Choice) tea.Cmd {
-		return give(choice.ID)
-	})
+	return p.kit.PickAsked(p.hub, ask, "Assign "+plain(task.GetTitle()), nil, "Assign", p.people(task.GetAssignee()), task.GetAssignee(),
+		func(choice tui.Choice) tea.Cmd {
+			return give(choice.ID)
+		})
 }
 
-// Opens a long list of choices of a form's field in a picker, the one chosen kept in the field
+// people returns a choice for each profile a task can be given to, the one it names kept, each name safe to draw
+func (p *page) people(current string) []tui.Choice {
+	var choices []tui.Choice
+	for _, name := range p.assignees(current) {
+		choices = append(choices, tui.Choice{ID: name, Title: plain(name)})
+	}
+	return choices
+}
+
+// handing is the question asked along the bottom of the list before a running task goes to the profile to, or to none for an empty to,
+// which stops its worker or puts it back
+func handing(task *kanbanv1.Row, to string) cards.Question {
+	title, goes := plain(task.GetTitle()), "goes to "+plain(to)
+	if to == "" {
+		goes = "is unassigned"
+	}
+	question := title + " is running with no worker holding it. It is put back, and " + goes + "."
+	if task.GetLive() {
+		question = "A worker is running " + title + " now. It is stopped, and the task " + goes + "."
+	}
+	return cards.Question{Text: question, Verb: "Assign"}
+}
+
+// Opens the choices for a form field in a picker and commits the chosen value to the field
 func (p *page) choose(f *cards.Form, field cards.Field) tea.Cmd {
 	choices := make([]tui.Choice, len(field.Choices))
 	for i, choice := range field.Choices {
@@ -286,10 +313,10 @@ func whole(value string) string {
 	return ""
 }
 
-// The form of a new task, or of the task given: its title, details and priority, and for a new one who takes it, the tasks it waits on,
-// the skills it loads, the effort it runs at, whether it waits in triage for a write-up first and the project it is linked to while there
-// are projects. The tasks given as those it waits on are filled in. It takes no second send while the board has not answered, and stays
-// open with what was typed when the board refused
+// Task form for a new task or the given task: its title, details, priority and writable folders, and for a new task the assignee, the
+// tasks it waits on, the skills it loads, the effort it runs at, whether it waits in triage for a write-up first, and the project it is
+// linked to while there are projects. The tasks given in after are filled in as its dependencies. The form refuses a second send until
+// the board answers, and stays open with the typed values when the board refuses
 func (p *page) form(task *kanbanv1.Row, on *cards.List, after []string) tea.Cmd {
 	if task != nil {
 		return p.formOf(task, on, after, nil)
@@ -311,42 +338,8 @@ func (p *page) formOf(task *kanbanv1.Row, on *cards.List, after []string, skills
 	if creating {
 		task = &kanbanv1.Row{}
 	}
-	fields := []cards.Field{
-		{ID: "title", Label: "Title", Value: task.GetTitle(), Required: true},
-		{ID: "body", Label: "Details", Value: task.GetBody(), Help: "What done looks like, links, anything the worker needs"},
-		{ID: "priority", Label: "Priority", Kind: cards.FieldNumber, Value: strconv.Itoa(int(task.GetPriority())),
-			Help: "Tasks with a higher number go first", Check: whole},
-		{ID: "writable", Label: "Writable folders", Kind: cards.FieldList, Value: cards.ItemsValue(task.GetWritable()), Path: cards.PathFolder,
-			More: true, Adding: "Add a folder", Help: "Folders the worker may write to."},
-	}
-	if creating {
-		var people []cards.Choice
-		for _, name := range p.assignees("") {
-			people = append(people, cards.Choice{Value: name, Label: name})
-		}
-		// The board's tasks it may wait on, shown by title.
-		var tasks []cards.Choice
-		for _, row := range p.rows {
-			tasks = append(tasks, cards.Choice{Value: row.GetId(), Label: row.GetTitle(), Meaning: row.GetStatus()})
-		}
-		fields = append(fields,
-			cards.Field{ID: "assignee", Label: "Assignee", Kind: cards.FieldChoice, Choices: people, Unset: true,
-				Help: "Profile that picks the task up"},
-			cards.Field{ID: "parents", Label: "Depends on", Kind: cards.FieldList, Value: cards.ItemsValue(after), Choices: tasks,
-				More: len(after) == 0, Help: "Tasks it waits on. It starts once they are done."},
-			cards.Field{ID: "skills", Label: "Skills", Kind: cards.FieldList, Choices: skills, More: true, Adding: "Add a skill",
-				Help: "Skills for the worker to load"},
-			cards.Field{ID: "effort", Label: "Effort", Kind: cards.FieldChoice, Choices: efforts(), Unset: true, More: true,
-				Help: "How hard the worker's model thinks"},
-			cards.Field{ID: "triage", Label: "Spec first", Kind: cards.FieldBool, Value: "false", More: true,
-				Help: "Park it in triage so a helper model writes it up first"})
-		if len(p.view.GetProjects()) > 0 || p.view.GetProject() != "" {
-			fields = append(fields, cards.Field{ID: "project", Label: "Project", Kind: cards.FieldChoice, Value: p.view.GetProject(),
-				Choices: p.linking(), Unset: true, More: true,
-				Help: "The task's project. The worker uses a worktree in the project's repository, or the project's main folder"})
-		}
-	}
-	title, submit := "Edit "+task.GetTitle(), "Save"
+	fields := p.taskFields(task, creating, after, skills)
+	title, submit := "Edit "+plain(task.GetTitle()), "Save"
 	if creating {
 		title, submit = "New task", "Add task"
 	}
@@ -379,19 +372,8 @@ func (p *page) formOf(task *kanbanv1.Row, on *cards.List, after []string, skills
 					return p.service.Save(p.kit.Env.Ctx, request)
 				}, saying("Added "+name+"."))
 			}
-			request := &kanbanv1.SaveRequest{Profile: p.profile, Board: p.board, Id: task.GetId()}
-			if name != task.GetTitle() {
-				request.Title = proto.String(name)
-			}
-			if body != strings.TrimSpace(task.GetBody()) {
-				request.Body = proto.String(body)
-			}
-			if rank != int(task.GetPriority()) {
-				request.Priority = proto.Int32(int32(rank))
-			}
-			if folders := cards.ItemsOf(values["writable"]); !slices.Equal(folders, task.GetWritable()) {
-				request.Writable = &kanbanv1.Folders{Folders: folders}
-			}
+			request := edited(task, values)
+			request.Profile, request.Board = p.profile, p.board
 			if request.Title == nil && request.Body == nil && request.Priority == nil && request.Writable == nil {
 				return p.hub.PopTo(on)
 			}
@@ -403,11 +385,79 @@ func (p *page) formOf(task *kanbanv1.Row, on *cards.List, after []string, skills
 	return p.hub.Push(form)
 }
 
-// Asks the task's new title and gives it to the task
+// taskFields returns the fields of a task's form, of a new task's when creating: its title, details, priority and writable folders, and
+// for a new task the assignee, the tasks it waits on with after filled in, the skills it loads picked from those given, the effort, the
+// write-up first and the project while there are projects. A field opens with the task's stored text made safe to draw, a field the user
+// leaves as it opened changes nothing (edited), and every choice and every item outside the choices reads safe to draw, while the values
+// the form sends stay as they are stored
+func (p *page) taskFields(task *kanbanv1.Row, creating bool, after []string, skills []cards.Choice) []cards.Field {
+	fields := []cards.Field{
+		{ID: "title", Label: "Title", Value: plain(task.GetTitle()), Required: true},
+		{ID: "body", Label: "Details", Value: drawable(task.GetBody()), Help: "What done looks like, links, anything the worker needs"},
+		{ID: "priority", Label: "Priority", Kind: cards.FieldNumber, Value: strconv.Itoa(int(task.GetPriority())),
+			Help: "Tasks with a higher number go first", Check: whole},
+		{ID: "writable", Label: "Writable folders", Kind: cards.FieldList, Value: cards.ItemsValue(task.GetWritable()), Path: cards.PathFolder,
+			Says: plain, More: true, Adding: "Add a folder", Help: "Folders the worker may write to."},
+	}
+	if !creating {
+		return fields
+	}
+	var people []cards.Choice
+	for _, name := range p.assignees("") {
+		people = append(people, cards.Choice{Value: name, Label: plain(name)})
+	}
+	// The board's tasks it may wait on, shown by title.
+	var tasks []cards.Choice
+	for _, row := range p.rows {
+		tasks = append(tasks, cards.Choice{Value: row.GetId(), Label: plain(row.GetTitle()), Meaning: plain(row.GetStatus())})
+	}
+	fields = append(fields,
+		cards.Field{ID: "assignee", Label: "Assignee", Kind: cards.FieldChoice, Choices: people, Unset: true, Says: plain,
+			Help: "Profile that picks the task up"},
+		cards.Field{ID: "parents", Label: "Depends on", Kind: cards.FieldList, Value: cards.ItemsValue(after), Choices: tasks, Says: plain,
+			More: len(after) == 0, Help: "Tasks it waits on. It starts once they are done."},
+		cards.Field{ID: "skills", Label: "Skills", Kind: cards.FieldList, Choices: safeChoices(skills), Says: plain, More: true,
+			Adding: "Add a skill", Help: "Skills for the worker to load"},
+		cards.Field{ID: "effort", Label: "Effort", Kind: cards.FieldChoice, Choices: efforts(), Unset: true, More: true,
+			Help: "How hard the worker's model thinks"},
+		cards.Field{ID: "triage", Label: "Spec first", Kind: cards.FieldBool, Value: "false", More: true,
+			Help: "Park it in triage so a helper model writes it up first"})
+	if len(p.view.GetProjects()) > 0 || p.view.GetProject() != "" {
+		fields = append(fields, cards.Field{ID: "project", Label: "Project", Kind: cards.FieldChoice, Value: p.view.GetProject(),
+			Choices: p.linking(), Unset: true, Says: plain, More: true,
+			Help: "The task's project. The worker uses a worktree in the project's repository, or the project's main folder"})
+	}
+	return fields
+}
+
+// edited returns the save request from the values of the form of a task that exists, with only what the user changed: the title, the
+// details, the priority and the writable folders. A title or details left as the form opened them, safe to draw, change nothing, so a task
+// never changes only because the form showed it
+func edited(task *kanbanv1.Row, values map[string]string) *kanbanv1.SaveRequest {
+	name, body := strings.TrimSpace(values["title"]), strings.TrimSpace(values["body"])
+	rank, _ := strconv.Atoi(cmp.Or(strings.TrimSpace(values["priority"]), "0"))
+	request := &kanbanv1.SaveRequest{Id: task.GetId()}
+	if name != plain(task.GetTitle()) {
+		request.Title = proto.String(name)
+	}
+	if body != strings.TrimSpace(drawable(task.GetBody())) {
+		request.Body = proto.String(body)
+	}
+	if rank != int(task.GetPriority()) {
+		request.Priority = proto.Int32(int32(rank))
+	}
+	if folders := cards.ItemsOf(values["writable"]); !slices.Equal(folders, task.GetWritable()) {
+		request.Writable = &kanbanv1.Folders{Folders: folders}
+	}
+	return request
+}
+
+// Asks the task's new title and gives it to the task. The title opens safe to draw, and a title left as it opened changes nothing
 func (p *page) rename(task *kanbanv1.Row, on *cards.List) tea.Cmd {
-	field := cards.Field{Label: "Title", Value: task.GetTitle(), Select: true, Help: "One line naming the work"}
-	return p.kit.Ask(p.hub, "Rename "+task.GetTitle(), field, "Rename", func(title string) tea.Cmd {
-		if title == strings.TrimSpace(task.GetTitle()) {
+	shown := plain(task.GetTitle())
+	field := cards.Field{Label: "Title", Value: shown, Select: true, Help: "One line naming the work"}
+	return p.kit.Ask(p.hub, "Rename "+shown, field, "Rename", func(title string) tea.Cmd {
+		if title == shown {
 			return nil
 		}
 		return p.change(on, "Saving...", func() (*kanbanv1.TaskResponse, error) {
@@ -417,19 +467,27 @@ func (p *page) rename(task *kanbanv1.Row, on *cards.List) tea.Cmd {
 	})
 }
 
-// Archives the task after the question, or deletes an archived one for good, its page closing with it
-func (p *page) remove(task *kanbanv1.Row, on *cards.List) tea.Cmd {
-	gone := task.GetStatus() == archived
-	question := cards.Question{Text: "Archive the task " + task.GetTitle() + "?", Verb: "Archive"}
-	busy, said := "Archiving...", "Archived "+task.GetTitle()+"."
+// removing is the question asked along the bottom of the list before the task is archived, or before an archived task is deleted for good
+func removing(task *kanbanv1.Row) cards.Question {
+	title := plain(task.GetTitle())
+	question := cards.Question{Text: "Archive the task " + title + "?", Verb: "Archive"}
 	switch {
-	case gone:
-		question = cards.Question{Text: "Delete " + task.GetTitle() + "?", Verb: "Delete", Deletes: true}
-		busy, said = "Deleting...", "Deleted "+task.GetTitle()+"."
+	case task.GetStatus() == archived:
+		question = cards.Question{Text: "Delete " + title + "?", Verb: "Delete", Deletes: true}
 	case task.GetStatus() == running && task.GetLive():
 		question.Text += " The worker running it stops."
 	}
-	on.Confirm(question, func() tea.Cmd {
+	return question
+}
+
+// Archives the task after the question, or deletes an archived task for good and closes its open page
+func (p *page) remove(task *kanbanv1.Row, on *cards.List) tea.Cmd {
+	gone := task.GetStatus() == archived
+	busy, said := "Archiving...", "Archived "+task.GetTitle()+"."
+	if gone {
+		busy, said = "Deleting...", "Deleted "+task.GetTitle()+"."
+	}
+	on.Confirm(removing(task), func() tea.Cmd {
 		p.hub.Busy(busy)
 		return tui.Call(p.hub, func() (*kanbanv1.RemoveResponse, error) {
 			return p.service.Remove(p.kit.Env.Ctx, &kanbanv1.RemoveRequest{Profile: p.profile, Board: p.board, Id: task.GetId(), Delete: gone})
@@ -450,12 +508,12 @@ func (p *page) remove(task *kanbanv1.Row, on *cards.List) tea.Cmd {
 	return p.hub.PopTo(on)
 }
 
-// Opens the session the newest worker of the task worked in, read whole first
+// Reads the full task, then opens the session its newest worker worked in
 func (p *page) session(id string) tea.Cmd {
 	return p.read(id, p.worker)
 }
 
-// Newest run of the task that has a worker session, nil for none
+// Run with a worker session that started last, nil when no run has a session
 func worked(read *kanbanv1.TaskResponse) *kanbanv1.Run {
 	var newest *kanbanv1.Run
 	for _, run := range read.GetRuns() {
@@ -466,7 +524,7 @@ func worked(read *kanbanv1.TaskResponse) *kanbanv1.Run {
 	return newest
 }
 
-// Opens the session of the task's newest worker in a window of its own, on the profile that ran it
+// Opens the newest worker's session in its own window, on the profile that ran it
 func (p *page) worker(read *kanbanv1.TaskResponse) tea.Cmd {
 	run := worked(read)
 	if run == nil {
@@ -475,7 +533,7 @@ func (p *page) worker(read *kanbanv1.TaskResponse) tea.Cmd {
 	return tea.Batch(p.hub.Leave(), p.kit.OpenSession(run.GetProfile(), run.GetSession()))
 }
 
-// How many tasks each column holds, in board order, the columns holding none left out. Empty for none
+// How many tasks each column has, in board order and then any other status by name, leaving out empty ones. Empty when no task is counted
 func (p *page) tally(counts map[string]int32) string {
 	var parts []string
 	seen := map[string]bool{}
@@ -493,12 +551,12 @@ func (p *page) tally(counts map[string]int32) string {
 	return strings.Join(parts, " · ")
 }
 
-// The page of the boards of this computer: the board shown marked, enter showing the board in hand, and a board made, changed, archived,
+// Boards page for this computer: it marks the board shown, enter shows the selected board, and boards are made, changed, archived,
 // brought back or deleted for good from it
 type shelf struct {
 	p    *page
 	list *cards.List
-	// Every board as last read, the archived ones after the others, whether the archived ones show, and the boards the page lists of them
+	// Every board as last read with archived boards after the rest, whether archived boards show, and the boards the page lists from them
 	boards   []*kanbanv1.Board
 	archived bool
 	shown    []*kanbanv1.Board
@@ -517,7 +575,7 @@ type shelf struct {
 	asked, heard int
 }
 
-// Opens the page of the boards over the board, the one shown in hand
+// Opens the boards page over the board, with the shown board selected
 func (p *page) boards() tea.Cmd {
 	t := p.kit.Env.Theme
 	s := &shelf{p: p}
@@ -598,8 +656,8 @@ func (p *page) boards() tea.Cmd {
 	return tea.Batch(p.hub.Push(s.list), s.load())
 }
 
-// Picks the boards the page lists, once the boards were read or the archived ones shown or hidden: those not archived, then the archived
-// ones while they show
+// Picks the boards the page lists, once the boards were read or archived boards were shown or hidden: boards not archived, then archived
+// boards while they show
 func (s *shelf) sift() {
 	s.shown = s.boards
 	if !s.archived {
@@ -608,7 +666,7 @@ func (s *shelf) sift() {
 	s.gen++
 }
 
-// Board of row i, nil for the row that makes a new one and for no row
+// Board on row i. Nil on the row that makes a new board and when no row is selected
 func (s *shelf) board(i int) *kanbanv1.Board {
 	if i < 1 || i > len(s.shown) {
 		return nil
@@ -616,7 +674,7 @@ func (s *shelf) board(i int) *kanbanv1.Board {
 	return s.shown[i-1]
 }
 
-// Shows the boards again with the cursor on the board of the slug, where it is listed
+// Shows the boards again with the cursor on the board with the given slug, where it is listed
 func (s *shelf) refresh(held string) {
 	s.list.Refresh()
 	if kept := slices.IndexFunc(s.shown, func(board *kanbanv1.Board) bool { return board.GetSlug() == held }); kept >= 0 {
@@ -624,7 +682,7 @@ func (s *shelf) refresh(held string) {
 	}
 }
 
-// Action on the board of the row in hand, nothing on the row that makes a new one or on no row
+// Action on the selected row's board, which does nothing on the row that makes a new board or when no row is selected
 func (s *shelf) with(do func(board *kanbanv1.Board) tea.Cmd) func(*cards.List, int) tea.Cmd {
 	return func(_ *cards.List, i int) tea.Cmd {
 		if board := s.board(i); board != nil {
@@ -634,7 +692,7 @@ func (s *shelf) with(do func(board *kanbanv1.Board) tea.Cmd) func(*cards.List, i
 	}
 }
 
-// Board of the slug as last read, nil for none
+// Board with the given slug as last read, nil when no board has it
 func (s *shelf) find(slug string) *kanbanv1.Board {
 	if at := slices.IndexFunc(s.boards, func(board *kanbanv1.Board) bool { return board.GetSlug() == slug }); at >= 0 {
 		return s.boards[at]
@@ -681,28 +739,37 @@ func (s *shelf) load() tea.Cmd {
 			}
 			s.refresh(held)
 			if err != nil {
-				return p.hub.Fail(tui.Reason(err))
+				return p.hub.Fail(lang.Reason(err))
 			}
 			return nil
 		}
 	})
 }
 
-// Cells of a board's row: the mark of the board shown, its icon and name, its slug with the project it is bound to, and how many tasks it
-// holds
+// Cells for a board row: a mark on the board shown, the icon and name, the slug and bound project, and the task count
 func (s *shelf) cells(board *kanbanv1.Board) []string {
 	p := s.p
 	t := p.kit.Env.Theme
-	name := strings.TrimSpace(board.GetIcon() + " " + cmp.Or(board.GetName(), board.GetSlug()))
+	name := titled(board)
 	tasks := strs.Count(int(board.GetTotal()), "task")
 	if board.GetArchived() {
 		name, tasks = render.Dim(name, t), ""
 	}
-	slug := board.GetSlug()
+	slug := plain(board.GetSlug())
 	if board.GetProject() != "" {
-		slug += " · project " + cmp.Or(board.GetProjectTitle(), board.GetProject())
+		slug += " · project " + plain(cmp.Or(board.GetProjectTitle(), board.GetProject()))
 	}
 	return []string{p.kit.Mark(true, board.GetSlug() == p.board), name, render.Dim(slug, t), render.Dim(tasks, t)}
+}
+
+// titled returns a board's icon and name, or its slug when it has no name, safe to draw on one line
+func titled(board *kanbanv1.Board) string {
+	return strings.TrimSpace(plain(board.GetIcon()) + " " + plain(cmp.Or(board.GetName(), board.GetSlug())))
+}
+
+// named returns a board's name, or its slug when it has no name, safe to draw on one line
+func named(board *kanbanv1.Board) string {
+	return plain(cmp.Or(board.GetName(), board.GetSlug()))
 }
 
 // detail returns the lines under the list about the board of row i: its name and slug, what it is for, and whether it is archived or the
@@ -717,9 +784,8 @@ func (s *shelf) detail(i int) []string {
 		}
 		return nil
 	}
-	name := strings.TrimSpace(board.GetIcon() + " " + cmp.Or(board.GetName(), board.GetSlug()))
-	lines := []string{render.Heading(name, t) + render.Dim(" · "+board.GetSlug(), t)}
-	if description := strings.TrimSpace(board.GetDescription()); description != "" {
+	lines := []string{render.Heading(titled(board), t) + render.Dim(" · "+plain(board.GetSlug()), t)}
+	if description := strings.TrimSpace(drawable(board.GetDescription())); description != "" {
 		lines = append(lines, description)
 	}
 	switch {
@@ -740,13 +806,13 @@ func (s *shelf) facts(i int) []render.Fact {
 	}
 	project := ""
 	if board.GetProject() != "" {
-		project = cmp.Or(board.GetProjectTitle(), board.GetProject())
+		project = plain(cmp.Or(board.GetProjectTitle(), board.GetProject()))
 	}
-	return []render.Fact{{Label: "Repository", Value: board.GetWorkdir()}, {Label: "Project", Value: project},
-		{Label: "Color", Value: board.GetColor()}, {Label: "Tasks", Value: s.p.tally(board.GetCounts())}}
+	return []render.Fact{{Label: "Repository", Value: plain(board.GetWorkdir())}, {Label: "Project", Value: project},
+		{Label: "Color", Value: plain(board.GetColor())}, {Label: "Tasks", Value: s.p.tally(board.GetCounts())}}
 }
 
-// Trailer of the boards: how many are listed, and whether archived ones are among them
+// Boards page trailer: how many boards are listed, and whether archived boards are shown
 func (s *shelf) status() string {
 	if !s.loaded {
 		return ""
@@ -758,7 +824,7 @@ func (s *shelf) status() string {
 	return text
 }
 
-// Buttons for the row in hand, then those of the page
+// Buttons for the selected row, then the page buttons
 func (s *shelf) hints(i int) []wm.Hint {
 	archived := wm.Hint{Action: "kanban.archived"}
 	board := s.board(i)
@@ -777,10 +843,10 @@ func (s *shelf) hints(i int) []wm.Hint {
 	return append(hints, wm.Hint{Action: "hub.add", Label: "new board"}, archived)
 }
 
-// Shows the board, made the one in use where none is named, and closes the page of the boards
+// Shows the board, makes it the board in use where none is named, and closes the boards page
 func (s *shelf) use(board *kanbanv1.Board) tea.Cmd {
 	p := s.p
-	name := cmp.Or(board.GetName(), board.GetSlug())
+	name := named(board)
 	p.hub.Busy("Saving...")
 	return tui.Call(p.hub, func() (*kanbanv1.BoardsResponse, error) {
 		return p.service.UseBoard(p.kit.Env.Ctx, &kanbanv1.UseBoardRequest{Profile: p.profile, Slug: board.GetSlug()})
@@ -790,11 +856,16 @@ func (s *shelf) use(board *kanbanv1.Board) tea.Cmd {
 	})
 }
 
+// restoring is the question asked along the bottom of the boards page before an archived board comes back
+func restoring(board *kanbanv1.Board) cards.Question {
+	return cards.Question{Text: "Bring the board " + named(board) + " back with its tasks?", Verb: "Restore"}
+}
+
 // Brings the archived board back with its tasks, after the question
 func (s *shelf) restore(board *kanbanv1.Board) tea.Cmd {
 	p := s.p
-	name := cmp.Or(board.GetName(), board.GetSlug())
-	s.list.Confirm(cards.Question{Text: "Bring the board " + name + " back with its tasks?", Verb: "Restore"}, func() tea.Cmd {
+	name := named(board)
+	s.list.Confirm(restoring(board), func() tea.Cmd {
 		p.hub.Busy("Saving...")
 		return tui.Call(p.hub, func() (*kanbanv1.BoardsResponse, error) {
 			return p.service.SaveBoard(p.kit.Env.Ctx, &kanbanv1.SaveBoardRequest{Profile: p.profile, Slug: board.GetSlug(), Create: true})
@@ -805,19 +876,27 @@ func (s *shelf) restore(board *kanbanv1.Board) tea.Cmd {
 	return p.hub.PopTo(s.list)
 }
 
+// unboarding is the question asked along the bottom of the boards page before a board is archived, or before an archived board is deleted
+// for good
+func unboarding(board *kanbanv1.Board) cards.Question {
+	name := named(board)
+	if board.GetArchived() {
+		return cards.Question{Text: "Delete the board " + name + " for good? Its tasks, files and logs go with it.", Verb: "Delete",
+			Deletes: true}
+	}
+	return cards.Question{Text: "Archive the board " + name + "? Its tasks go with it, and it can be brought back.", Verb: "Archive"}
+}
+
 // Archives the board after the question, or deletes an archived one for good. The board shown, once gone, gives way to the board in use
 func (s *shelf) remove(board *kanbanv1.Board) tea.Cmd {
 	p := s.p
-	name := cmp.Or(board.GetName(), board.GetSlug())
+	name := named(board)
 	gone := board.GetArchived()
-	question := cards.Question{Text: "Archive the board " + name + "? Its tasks go with it, and it can be brought back.", Verb: "Archive"}
 	busy, said := "Archiving...", "Archived the board "+name+"."
 	if gone {
-		question = cards.Question{Text: "Delete the board " + name + " for good? Its tasks, files and logs go with it.", Verb: "Delete",
-			Deletes: true}
 		busy, said = "Deleting...", "Deleted the board "+name+"."
 	}
-	s.list.Confirm(question, func() tea.Cmd {
+	s.list.Confirm(unboarding(board), func() tea.Cmd {
 		p.hub.Busy(busy)
 		return tui.Call(p.hub, func() (*kanbanv1.BoardsResponse, error) {
 			return p.service.RemoveBoard(p.kit.Env.Ctx, &kanbanv1.RemoveBoardRequest{Profile: p.profile, Slug: board.GetSlug(), Delete: gone})
@@ -831,69 +910,85 @@ func (s *shelf) remove(board *kanbanv1.Board) tea.Cmd {
 	return p.hub.PopTo(s.list)
 }
 
-// The form of a new board, or of the board given: the short name of a new one, its name, and behind more what it is for, its icon, its
-// color, the repository its worktree tasks are made in and the project its new tasks are linked to. A new board is shown once made, and a
-// short name an archived board has brings that board back. It takes no second send while the board has not answered, and stays open with
-// what was typed when refused
-func (s *shelf) form(board *kanbanv1.Board) tea.Cmd {
-	p := s.p
-	creating := board == nil
-	if creating {
-		board = &kanbanv1.Board{}
-	}
+// boardFields returns the fields of a board's form, of a new board's when creating: the short name for a new board, its name, and behind
+// more its description, icon, color, repository, writable folders and the project its new tasks link to. A field opens with the board's
+// stored text made safe to draw, a field the user leaves as it opened changes nothing (boardChanges), and every choice and every item
+// outside the choices reads safe to draw, while the values the form sends stay as they are stored
+func (s *shelf) boardFields(board *kanbanv1.Board, creating bool) []cards.Field {
 	var fields []cards.Field
 	if creating {
 		fields = append(fields, cards.Field{ID: "slug", Label: "Short name", Required: true,
 			Help: "Letters, digits and dashes, used in commands"})
 	}
 	fields = append(fields,
-		cards.Field{ID: "name", Label: "Name", Value: board.GetName()},
-		cards.Field{ID: "description", Label: "Description", Value: board.GetDescription(), More: true},
-		cards.Field{ID: "icon", Label: "Icon", Value: board.GetIcon(), More: true, Help: "An emoji or one character shown before its name"},
-		cards.Field{ID: "color", Label: "Color", Value: board.GetColor(), More: true, Help: "A hex color"},
-		cards.Field{ID: "workdir", Label: "Repository", Value: board.GetWorkdir(), Path: cards.PathFolder, More: true,
+		cards.Field{ID: "name", Label: "Name", Value: plain(board.GetName())},
+		cards.Field{ID: "description", Label: "Description", Value: drawable(board.GetDescription()), More: true},
+		cards.Field{ID: "icon", Label: "Icon", Value: plain(board.GetIcon()), More: true, Help: "An emoji or one character shown before its name"},
+		cards.Field{ID: "color", Label: "Color", Value: plain(board.GetColor()), More: true, Help: "A hex color"},
+		cards.Field{ID: "workdir", Label: "Repository", Value: drawable(board.GetWorkdir()), Path: cards.PathFolder, More: true,
 			Help: "Repository its worktree tasks are made in"},
 		cards.Field{ID: "writable", Label: "Writable folders", Kind: cards.FieldList, Value: cards.ItemsValue(board.GetWritable()),
-			Path: cards.PathFolder, More: true, Adding: "Add a folder", Help: "Folders its tasks may write to."})
+			Path: cards.PathFolder, Says: plain, More: true, Adding: "Add a folder", Help: "Folders its tasks may write to."})
 	if len(s.projects) > 0 || board.GetProject() != "" {
 		var places []cards.Choice
 		for _, place := range s.projects {
-			places = append(places, cards.Choice{Value: place.GetId(), Label: place.GetTitle()})
+			places = append(places, cards.Choice{Value: place.GetId(), Label: plain(place.GetTitle())})
 		}
-		// A project archived or gone since the board was bound to it is shown as the board names it, until another is chosen
+		// A project archived or gone since the board was bound to it is still offered with the title the board stored, or its id, until
+		// another is chosen
 		if own := board.GetProject(); own != "" && !slices.ContainsFunc(s.projects, func(place *kanbanv1.Project) bool {
 			return place.GetId() == own
 		}) {
-			places = append(places, cards.Choice{Value: own, Label: cmp.Or(board.GetProjectTitle(), own)})
+			places = append(places, cards.Choice{Value: own, Label: plain(cmp.Or(board.GetProjectTitle(), own))})
 		}
 		fields = append(fields, cards.Field{ID: "project", Label: "Project", Kind: cards.FieldChoice, Choices: places,
-			Value: board.GetProject(), Unset: true, More: true, Help: "New tasks on the board are linked to it"})
+			Value: board.GetProject(), Unset: true, Says: plain, More: true, Help: "New tasks on the board are linked to it"})
 	}
-	title, submit := "Edit "+cmp.Or(board.GetName(), board.GetSlug()), "Save"
+	return fields
+}
+
+// boardChanges puts into request what the user changed on a board's form: its name, description, icon, color, repository, project and
+// writable folders. A text left as the form opened it, safe to draw, changes nothing, so a board never changes only because the form
+// showed it
+func boardChanges(board *kanbanv1.Board, values map[string]string, request *kanbanv1.SaveBoardRequest) {
+	for _, change := range []struct {
+		to  **string
+		id  string
+		was string
+	}{{&request.Name, "name", plain(board.GetName())}, {&request.Description, "description", strings.TrimSpace(drawable(board.GetDescription()))},
+		{&request.Icon, "icon", plain(board.GetIcon())}, {&request.Color, "color", plain(board.GetColor())},
+		{&request.Workdir, "workdir", strings.TrimSpace(drawable(board.GetWorkdir()))}, {&request.Project, "project", board.GetProject()}} {
+		if value := strings.TrimSpace(values[change.id]); value != change.was {
+			*change.to = proto.String(value)
+		}
+	}
+	if folders := cards.ItemsOf(values["writable"]); !slices.Equal(folders, board.GetWritable()) {
+		request.Writable = &kanbanv1.Folders{Folders: folders}
+	}
+}
+
+// Board form for a new board or the given board: the short name for a new board, its name, and, behind more, its description, icon, color,
+// worktree repository, writable folders and the project its new tasks link to. A new board is shown once made, and a short name that
+// belongs to an archived board brings that board back. The form refuses a second send until the board answers, and stays open with the
+// typed values when refused
+func (s *shelf) form(board *kanbanv1.Board) tea.Cmd {
+	p := s.p
+	creating := board == nil
+	if creating {
+		board = &kanbanv1.Board{}
+	}
+	title, submit := "Edit "+named(board), "Save"
 	if creating {
 		title, submit = "New board", "Create board"
 	}
 	form := cards.NewForm(p.kit.Env, cards.FormSpec{
 		Title:  title,
-		Fields: fields,
+		Fields: s.boardFields(board, creating),
 		Submit: submit,
 		Done: func(f *cards.Form, values map[string]string) tea.Cmd {
 			slug := cmp.Or(board.GetSlug(), strings.ToLower(strings.TrimSpace(values["slug"])))
 			request := &kanbanv1.SaveBoardRequest{Profile: p.profile, Slug: slug, Create: creating, Use: creating}
-			for _, change := range []struct {
-				to  **string
-				id  string
-				was string
-			}{{&request.Name, "name", board.GetName()}, {&request.Description, "description", board.GetDescription()},
-				{&request.Icon, "icon", board.GetIcon()}, {&request.Color, "color", board.GetColor()},
-				{&request.Workdir, "workdir", board.GetWorkdir()}, {&request.Project, "project", board.GetProject()}} {
-				if value := strings.TrimSpace(values[change.id]); value != change.was {
-					*change.to = proto.String(value)
-				}
-			}
-			if folders := cards.ItemsOf(values["writable"]); !slices.Equal(folders, board.GetWritable()) {
-				request.Writable = &kanbanv1.Folders{Folders: folders}
-			}
+			boardChanges(board, values, request)
 			name := cmp.Or(strings.TrimSpace(values["name"]), board.GetName(), slug)
 			said := "Saved the board " + name + "."
 			switch known := s.find(slug); {
@@ -916,7 +1011,7 @@ func (s *shelf) form(board *kanbanv1.Board) tea.Cmd {
 				return func() tea.Cmd {
 					f.SetBusy(false)
 					if err != nil {
-						return p.hub.Fail(tui.Reason(err))
+						return p.hub.Fail(lang.Reason(err))
 					}
 					done := p.hub.Done(told(said, saved.GetMessage()))
 					if !creating {

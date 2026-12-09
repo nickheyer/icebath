@@ -65,8 +65,10 @@ func (c checks) place(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 		}
 		return []doctor.Finding{{Status: doctor.Good, Text: "Pages open in " + cloud.Title}}, nil
 	}
+	// The address with each credential query parameter, long path token and user info password masked, where a cloud browser may carry
+	// its key
 	if shown := c.tools.Shown(cfg); shown != "" {
-		return []doctor.Finding{{Status: doctor.Good, Text: "Pages open in the browser attached at " + shown}}, nil
+		return []doctor.Finding{{Status: doctor.Good, Text: "Pages open in the browser attached at " + tools.Masked(cfg, shown)}}, nil
 	}
 	if found := c.browser.Resolved(cfg); found != "" {
 		return []doctor.Finding{{Status: doctor.Good, Text: "Pages open in this computer's Chromium", Detail: found}}, nil

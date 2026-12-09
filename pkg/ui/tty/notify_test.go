@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// Environment of a terminal, by its variables
+// env returns a getenv function that reads the given name and value pairs.
 func env(vars ...string) func(string) string {
 	return func(name string) string {
 		for i := 0; i+1 < len(vars); i += 2 {
@@ -18,9 +18,10 @@ func env(vars ...string) func(string) string {
 	}
 }
 
-// alpha's notifications: OSC 9 with control characters stripped to every terminal it does not know, Warp's OSC 777 agent payload beside it
-// where Warp renders it. Here also OSC 777 notify and kitty's OSC 99 where the terminal takes them, none where it shows none, every
-// sequence wrapped for tmux, and a hostile title made harmless in each form
+// TestTheSequencesOfANotification checks the notification sequences. Like alpha, every unrecognized terminal gets OSC 9 with control
+// characters stripped, and Warp also gets the OSC 777 agent payload when Warp renders it. The test also covers OSC 777 notify and kitty
+// OSC 99 for the terminals that take them, no sequence for a terminal without notifications, wrapping for tmux, and a hostile title made
+// harmless in each form.
 func TestTheSequencesOfANotification(t *testing.T) {
 	hostile := Note{Title: "done\x1b]0;owned\x07; rm -rf ~\x9b31m", Body: "The reply is ready.\nok\x00", Event: "stop", Session: "s1",
 		Folder: "/home/ann/work", ID: "n1"}
@@ -52,7 +53,8 @@ func TestTheSequencesOfANotification(t *testing.T) {
 			t.Errorf("%s left a control character in %q", name, got)
 		}
 	}
-	// Warp: alpha's OSC 9 and its agent payload as JSON of ASCII alone, none from a release that advertised the protocol before rendering it
+	// Warp gets the alpha OSC 9 line and the agent payload in ASCII-only JSON, but a release that advertised the protocol before it rendered
+	// payloads gets only the OSC 9 line
 	warp := NotifierOf(env("TERM_PROGRAM", "WarpTerminal", "WARP_CLIENT_VERSION", "v0.2026.04.01.08.24.stable_01",
 		"WARP_CLI_AGENT_PROTOCOL_VERSION", "3"))
 	got := warp.Sequence(Note{Title: "Café", Body: "Ready ✓", Event: "stop", Session: "s1", Folder: "/home/ann/work"})
@@ -66,9 +68,9 @@ func TestTheSequencesOfANotification(t *testing.T) {
 		t.Errorf("a Warp release that does not render payloads gives %+v", old)
 	}
 	if asked := (Notifier{Form: NoteOSC777, Warp: 1}).Sequence(Note{Body: "Approve?", Event: "permission_request"}); strings.Contains(asked, "warp") {
-		t.Errorf("Warp's payload went to a terminal of OSC 777: %q", asked)
+		t.Errorf("the Warp payload went to an OSC 777 terminal: %q", asked)
 	}
-	// Through tmux every sequence is wrapped and its escapes doubled
+	// Through tmux, every sequence is wrapped and its escapes are doubled
 	tmux := NotifierOf(env("TERM", "foot", "TMUX", "/tmp/tmux-1000/default,1,0"))
 	if got := tmux.Sequence(Note{Title: "t", Body: "b"}); got != "\x1bPtmux;\x1b\x1b]777;notify;t;b\x07\x1b\\" {
 		t.Errorf("through tmux: %q", got)

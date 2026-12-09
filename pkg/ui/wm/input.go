@@ -104,7 +104,7 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	if target == nil {
 		target = m.focused()
 	}
-	// Bare modifier presses never clear an active mouse sweep; raw cards (embedded terminals, key recorders) still receive them.
+	// Bare modifier presses never clear an active mouse sweep. Raw cards, such as embedded terminals and key recorders, still receive them.
 	if keys.IsModifier(msg) {
 		if m.leader.on || target == nil || !raw(target.card) {
 			m.unmoved = true
@@ -141,7 +141,8 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 			return cmd
 		}
 	}
-	// The palette key pressed again in an empty palette closes it cleanly; forward only to raw terminal cards that bind it themselves.
+	// The palette key pressed again in an empty palette closes the palette, and a raw card under it, such as an embedded terminal, also
+	// receives that key.
 	if p, open := m.Overlay().(*Palette); open && p.Query() == "" && slices.Contains(m.keys.Lookup([]string{keys.Global}, msg), "palette") {
 		under := m.focused()
 		if under != nil && raw(under.card) {
@@ -165,7 +166,7 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	case s != nil && m.armed(s):
 		target = s
 	case s != nil:
-		// Keys typed as the sheet appears go on to the card they were meant for, each one holding the sheet back a while longer
+		// Keys typed while the sheet appears still reach its card, and every key delays the sheet a little longer
 		s.lastKey = m.now()
 		guard = tea.Batch(sheetTick(sheetBurstGap), m.wake())
 	}
@@ -178,12 +179,12 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	return tea.Batch(guard, m.send(target, msg))
 }
 
-// button handles the keys of the buttons on the target's bottom edge. A button's number, or the key its card gave it, presses that button
-// ahead of every keymap action, so nothing else takes those keys while a button shows them. Tab and shift+tab move between the buttons,
-// left and right too while the card takes no text, and enter presses the button they moved to, or the first when the card has no use for
-// enter itself. Any other key goes back to the first button.
+// button handles the button keys on the target's bottom edge. A button's number, or the key its card gave it, presses that button ahead
+// of every keymap action, so nothing else takes those keys while a button shows them. Tab and shift+tab move between the buttons, and
+// left and right move too while the card does not take text. Enter presses the button they moved to. Without a move, enter presses the
+// first button unless the card binds enter itself. Any other key goes back to the first button.
 func (m *Model) button(target *entry, msg tea.KeyPressMsg) (tea.Cmd, bool) {
-	// A card taking every key as typed, as one recording a key does, gets enter and tab too
+	// A card that takes every key as typed, like a key recorder, gets enter and tab too
 	if raw(target.card) {
 		return nil, false
 	}
@@ -228,11 +229,11 @@ func (m *Model) button(target *entry, msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	return m.wake(), true
 }
 
-// Whether the card binds the key in a context of its own to an action it has a use for
+// binds reports whether the key fires an action that the card binds in its own contexts and answers.
 func (m *Model) binds(target *entry, msg tea.KeyPressMsg) bool { return m.bound(target, msg) != "" }
 
-// bound returns the action that the card binds the key to: the first action bound to the key in a context of the card's own that the card
-// has a use for. It is empty when the card's contexts leave the key to the manager, the global keys or the card's text.
+// bound returns the card action for the key: the first action bound to the key in one of the card's contexts, other than the global
+// context, that the card answers. It is empty when the card's contexts leave the key to the manager, the global keys or the card's text.
 func (m *Model) bound(target *entry, msg tea.KeyPressMsg) string {
 	ctxs := contextsOf(target.card)
 	for _, id := range m.keys.Lookup(ctxs, msg) {
@@ -564,7 +565,7 @@ func (m *Model) contentOf(e *entry) (Box, bool) {
 	return m.contentRect(f), m.shows(e, f)
 }
 
-// Mouse message of the same kind at another position
+// relocate returns msg moved to the position in mo, with the same message kind.
 func relocate(msg tea.MouseMsg, mo tea.Mouse) tea.Msg {
 	switch msg.(type) {
 	case tea.MouseClickMsg:
@@ -1015,7 +1016,8 @@ func (m *Model) ShowOverlay(c Card) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// Drops the overlay and hands input back to the overlay it covered, otherwise to the focused card, the sheet fading out behind the veil
+// Dismiss drops the overlay and gives input back to the sticky overlay it covered, otherwise to the focused card. The dropped overlay
+// shrinks away, and the veil fades out when no covered overlay comes back.
 func (m *Model) Dismiss() tea.Cmd {
 	if m.overlay == nil {
 		return nil
@@ -1146,7 +1148,8 @@ func (m *Model) placeSheet(e *entry, p *Palette) {
 	m.aim(e)
 }
 
-// Action of the legend entry painted under column x of the bottom edge of the entry, empty off any entry
+// hintAt returns the action for the legend entry that the bottom edge paints under column x, or an empty string when no legend entry
+// covers that column.
 func (m *Model) hintAt(e *entry, x int) string {
 	for _, h := range e.hints {
 		if x >= h.x0 && x < h.x1 {
@@ -1156,10 +1159,11 @@ func (m *Model) hintAt(e *entry, x int) string {
 	return ""
 }
 
-// Start of the id an arrow of a button row carries, the number of the button it brings into view after it
+// buttonAt is the ID prefix for an arrow in a button row. The rest of the ID is the number for the button that the arrow brings on screen.
 const buttonAt = "wm.button."
 
-// Runs the command with the id, or fires the action at the entry. An arrow of the button row moves to the button it points at
+// fireAt runs the command with the ID, or fires the action at the entry. An arrow in a button row selects the button with the number in
+// its ID.
 func (m *Model) fireAt(e *entry, id string) tea.Cmd {
 	if at, arrow := strings.CutPrefix(id, buttonAt); arrow {
 		if i, err := strconv.Atoi(at); err == nil && i < len(e.buttons) {
@@ -1176,23 +1180,24 @@ func (m *Model) fireAt(e *entry, id string) tea.Cmd {
 	return m.send(e, ActionMsg{ID: id})
 }
 
-// Sweep of text inside one card's content, in content coordinates, with the modifier keys held at its press
+// selection is a text sweep inside one card's content, in content coordinates, with the modifier keys that were held at the press.
 type selection struct {
 	e              *entry
 	x0, y0, x1, y1 int
 	moved          bool
 	mod            tea.KeyMod
-	// Stage point of the pointer at the last motion, and the tick that scrolls while it rests past the edge
+	// px and py are the pointer's stage point at the last motion, and tick identifies the pending scroll step while the pointer rests past
+	// the edge
 	px, py int
 	tick   int
 	// Card text the sweep scrolls, set when the sweep started on it
 	scroller SweepScroller
 }
 
-// Pause between the scroll steps of a sweep resting past the edge of a card's text
+// sweepRepeatEvery is the pause between scroll steps while a sweep rests past the edge of the card text.
 const sweepRepeatEvery = 60 * time.Millisecond
 
-// Scroll step of a sweep resting past the edge, of the sweep's tick
+// sweepTickMsg asks for one scroll step for the sweep with the matching tick while the sweep rests past the edge.
 type sweepTickMsg struct{ tick int }
 
 // Next scroll step while the pointer rests past the edge of the text the sweep scrolls, none otherwise
@@ -1215,7 +1220,8 @@ func (m *Model) sweepRepeat() tea.Cmd {
 	return tea.Tick(sweepRepeatEvery, func(time.Time) tea.Msg { return sweepTickMsg{tick: tick} })
 }
 
-// Scroll step of a sweep resting past the edge, ignored once the sweep ended or moved on
+// sweepStep scrolls the sweep one step and asks for the next step while the pointer rests past the edge. It skips a stale tick from a
+// sweep that ended or from an earlier step.
 func (m *Model) sweepStep(t sweepTickMsg) tea.Cmd {
 	if m.sel == nil || m.sel.tick != t.tick {
 		return nil
@@ -1224,7 +1230,8 @@ func (m *Model) sweepStep(t sweepTickMsg) tea.Cmd {
 	return tea.Batch(m.sweepRepeat(), m.wake())
 }
 
-// Sent to a card whose text can be swept when a left press and its release fall on one cell of its content with no sweep between, in content coordinates with the modifier keys held and the hyperlink painted on the cell
+// TapMsg goes to a card with sweepable text when a left press and its release land on one content cell with no sweep between them. X and
+// Y are content coordinates, Mod has the modifier keys held at the press or the release, and Link is the hyperlink painted on that cell.
 type TapMsg struct {
 	X, Y int
 	Mod  tea.KeyMod
@@ -1339,7 +1346,7 @@ func (m *Model) extendSelection(x, y int) bool {
 			step, ny = 1, max(bottom-1, top)
 		}
 		if step != 0 {
-			// Text that scrolled under the sweep is drawn again, the card having moved without a message
+			// The card scrolled its text without a message, so the text under the sweep is drawn again
 			if moved := sc.SweepScroll(step); moved != 0 {
 				s.y0 -= moved
 				s.moved, s.e.dirty, scrolled = true, true, true
@@ -1386,7 +1393,7 @@ func (m *Model) front() (*entry, Card) {
 	return target, inner(target.card)
 }
 
-// CopySelection copies the front window's selection, and reports false when it has none.
+// CopySelection copies the front window's selection, and reports false when the window has no selection to copy.
 func (m *Model) CopySelection() (tea.Cmd, bool) {
 	e, c := m.front()
 	copier, ok := c.(Copier)

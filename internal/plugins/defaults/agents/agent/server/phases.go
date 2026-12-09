@@ -11,12 +11,14 @@ import (
 	"time"
 
 	"github.com/rs/zerolog/log"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/contexts"
 	contextsconfig "github.com/nickheyer/icebath/v2/internal/contexts/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -617,12 +619,21 @@ func (a *Agent) prune(ctx context.Context, r *run, settings *config.Config, env 
 	if err != nil || len(history) == 0 {
 		return err
 	}
-	pruned, count := engine.Prune(ctx, env, history, tokens)
-	if count == 0 || same(history, pruned) {
+	pruned, count, patch := engine.Prune(ctx, env, history, tokens)
+	if count == 0 {
 		return nil
 	}
-	if err := a.rewrite(ctx, r, store, env, history, pruned, revision); err != nil {
+	if same(history, pruned) {
+		engine.Pruned(false, false)
+		return nil
+	}
+	stored, kept, err := a.storePruned(ctx, r, store, env, history, pruned, revision, patch)
+	engine.Pruned(stored, kept)
+	if err != nil {
 		log.Debug().Msgf("proactive tool-result prune failed; skipping: %v", err)
+		return nil
+	}
+	if !stored {
 		return nil
 	}
 	log.Info().Msgf("Proactive prune: %s cut to one-line summaries (session=%s, ~%s -> ~%s tokens)", strs.Count(count, "old tool result"),
@@ -632,6 +643,60 @@ func (a *Agent) prune(ctx context.Context, r *run, settings *config.Config, env 
 	a.postCompaction(ctx, settings, env.Session, env.Session, "prune_tool_results", "proactive_prune", contexts.Estimate(history), contexts.Estimate(pruned), 0,
 		nil)
 	return nil
+}
+
+// Stores what a prune shortened, and whether it stored it. Each stored message the prune changed is rewritten where it is stored, its
+// original kept for the user, and every other message stays as it is. A change the store can't name exactly stores the whole pruned list
+// through rewrite instead. Nothing is stored when another writer changed a pruned message after it was read, or changed the transcript in
+// place since the revision the full rewrite holds, because the next step reads the newer transcript. The patch is stored in the write of
+// the in-place rewrite, and kept tells whether it was
+func (a *Agent) storePruned(ctx context.Context, r *run, store sessions.Store, env *contexts.Env, history, pruned []*sessionsv1.Message,
+	revision int64, patch map[string]any) (bool, bool, error) {
+	if changes, inPlace := prunedChanges(history, pruned); inPlace {
+		r.writing.Lock()
+		_, err := store.RewritePruned(ctx, env.Session, changes, patch)
+		r.writing.Unlock()
+		switch {
+		case err == nil:
+			return true, true, nil
+		// A stale row is a kind of unresolved one, so it is told apart first: the full rewrite never stores a transcript another writer
+		// moved past
+		case errors.Is(err, fault.ErrPruneRowStale):
+			log.Info().Msgf("Proactive tool-result prune skipped: a pruned message changed in the store after it was read (session %s)",
+				env.Session)
+			return false, false, nil
+		case !errors.Is(err, fault.ErrPruneRowUnresolved):
+			return false, false, err
+		}
+		log.Info().Msgf("Proactive prune: in-place rewrite refused (%v); using the full rewrite (session %s)", err, env.Session)
+	}
+	if err := a.rewrite(ctx, r, store, env, history, pruned, revision); err != nil {
+		if errors.Is(err, sessions.ErrStale) {
+			log.Info().Msgf("Proactive tool-result prune skipped: the transcript changed in place after it was read (session %s)", env.Session)
+			return false, false, nil
+		}
+		return false, false, err
+	}
+	return true, false, nil
+}
+
+// Each stored message a prune changed, with the message as it was read, and whether the changes can be rewritten where they are stored:
+// the pruned list holds one message for each message read, in the same order, and every message read is stored
+func prunedChanges(history, pruned []*sessionsv1.Message) ([]sessions.PrunedChange, bool) {
+	if len(history) != len(pruned) {
+		return nil, false
+	}
+	var changes []sessions.PrunedChange
+	for i, original := range history {
+		replacement := pruned[i]
+		if original.GetId() <= 0 || replacement == nil || replacement.GetId() != 0 && replacement.GetId() != original.GetId() {
+			return nil, false
+		}
+		if !proto.Equal(original, replacement) {
+			changes = append(changes, sessions.PrunedChange{Original: original, Before: original, Replacement: replacement})
+		}
+	}
+	return changes, true
 }
 
 // Stores messages an engine rewrote without summarising in place of the session's, its originals kept for the user. Refused with

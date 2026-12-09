@@ -9,13 +9,13 @@ import (
 
 func TestProviderKindGroupingAndOrder(t *testing.T) {
 	specs := []*providerv1.Spec{
-		{Name: "alibaba", DisplayName: "Alibaba Cloud"},
+		{Name: "cloud-a", DisplayName: "Cloud A"},
 		{Name: "acp-agent", DisplayName: "ACP agent"},
-		{Name: "openrouter", DisplayName: "OpenRouter", Aggregator: true},
-		{Name: "openai", DisplayName: "OpenAI"},
-		{Name: "anthropic", DisplayName: "Anthropic"},
-		{Name: "gemini", DisplayName: "Google Gemini", DetectedOrigin: providerv1.Origin_ORIGIN_ENVIRONMENT},
-		{Name: "ollama", DisplayName: "Ollama", Local: true},
+		{Name: "router-a", DisplayName: "Router A", Aggregator: true, Rank: 4},
+		{Name: "vendor-b", DisplayName: "Vendor B", Rank: 2},
+		{Name: "vendor-a", DisplayName: "Vendor A", Rank: 1},
+		{Name: "vendor-c", DisplayName: "Vendor C", DetectedOrigin: providerv1.Origin_ORIGIN_ENVIRONMENT, Rank: 3},
+		{Name: "local-a", DisplayName: "Local A", Local: true},
 	}
 
 	sortSpecs(specs)
@@ -27,7 +27,7 @@ func TestProviderKindGroupingAndOrder(t *testing.T) {
 		_, groups[i] = kindGroup(s)
 	}
 
-	wantOrder := []string{"gemini", "anthropic", "openai", "openrouter", "acp-agent", "alibaba", "ollama"}
+	wantOrder := []string{"vendor-c", "vendor-a", "vendor-b", "router-a", "acp-agent", "cloud-a", "local-a"}
 	if !slices.Equal(got, wantOrder) {
 		t.Fatalf("sorted order = %v, want %v", got, wantOrder)
 	}

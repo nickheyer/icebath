@@ -16,9 +16,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/status"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
+	"github.com/nickheyer/icebath/v2/pkg/display"
+	"github.com/nickheyer/icebath/v2/pkg/pictures"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/gfx"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 	"github.com/nickheyer/icebath/v2/pkg/ui/tty"
@@ -37,8 +38,8 @@ func Register(host *status.Status) {
 	host.Register(report{})
 }
 
-// The keys of the terminal app in the full report: the leader key and how long the keys after it wait, and the shortcuts changed from
-// their defaults, those the app leaves out among them
+// Lists the terminal app's keys in the full report: the leader key, the wait for the keys after it, the shortcuts changed from their
+// defaults, including the changed shortcuts the app leaves out, and whether the message box edits with vi keys
 func (report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	if ask.Depth == status.Brief {
 		return nil
@@ -66,22 +67,28 @@ func (report) Sections(_ context.Context, ask status.Ask) []status.Section {
 			shortcuts.Notes = append(shortcuts.Notes, "The saved shortcut for "+r.Action+" is not used. "+r.Why)
 		}
 	}
-	return []status.Section{{Name: Section, Title: title, Order: order, Rows: []status.Row{leader, shortcuts, processName(), notifications(cfg),
+	// Vi keys in the message box of the session and room windows
+	vi := status.Row{Label: "Vi keys", Value: "Off", Mark: status.Off}
+	if cfg.GetBool(appconfig.Vim) {
+		vi = status.Row{Label: "Vi keys", Value: "On", Mark: status.Good}
+	}
+	return []status.Section{{Name: Section, Title: title, Order: order, Rows: []status.Row{leader, shortcuts, vi, processName(), notifications(cfg),
 		images(cfg)}}}
 }
 
-// Words of each value of Images
-var imageWords = map[string]string{gfx.ModeAuto: "Automatic", gfx.ModeKitty: "Kitty graphics", gfx.ModeSixel: "Sixel",
-	gfx.ModeITerm: "iTerm2 images", gfx.ModeBlocks: "Text blocks", gfx.ModeOff: "Off"}
+// Words for each Images value
+var imageWords = map[string]string{pictures.Auto: "Automatic", pictures.Kitty: "Kitty graphics", pictures.Sixel: "Sixel",
+	pictures.ITerm: "iTerm2 images", pictures.Blocks: "Text blocks", pictures.Off: "Off"}
 
 // How long ago a window told what its terminal draws for the report to say it
 const drawnWithin = 30 * 24 * time.Hour
 
-// How images are drawn as Images says, and under it each terminal of this computer a window told of lately: the way it gave and why
+// Reports how images are drawn under the Images setting. Below it comes each terminal on this computer that a window reported lately,
+// with the drawing method and the reason
 func images(cfg *config.Config) status.Row {
 	mode := gfx.Mode(cfg.GetString(toolsconfig.InlineImages))
 	row := status.Row{Label: "Images", Value: imageWords[mode]}
-	if mode == gfx.ModeOff {
+	if mode == pictures.Off {
 		row.Mark = status.Off
 		return row
 	}
@@ -105,17 +112,17 @@ func images(cfg *config.Config) status.Row {
 	return row
 }
 
-// Words of each value of Notifications
-var notifyWords = map[string]string{tui.NotifyAll: "Replies and input", tui.NotifyWaiting: "Input only",
-	tui.NotifyOff: "Off"}
+// Words for each Notifications value
+var notifyWords = map[string]string{display.NotifyAll: "Replies and input", display.NotifyWaiting: "Input only",
+	display.NotifyOff: "Off"}
 
-// What sends a notification of the desktop, and the form the terminal of this process takes it in. Each window's own where this process
-// has no terminal
+// Reports which events send a desktop notification, and the sequence form this process's terminal accepts. When this process has no
+// terminal, each window uses the form for its own terminal
 func notifications(cfg *config.Config) status.Row {
-	mode := cmp.Or(cfg.GetString(appconfig.Notify), tui.NotifyAll)
+	mode := cmp.Or(cfg.GetString(appconfig.Notify), display.NotifyAll)
 	row := status.Row{Label: "Notifications", Value: cmp.Or(notifyWords[mode], mode)}
 	switch {
-	case mode == tui.NotifyOff:
+	case mode == display.NotifyOff:
 		row.Mark = status.Off
 		return row
 	case os.Getenv("TERM") == "" && os.Getenv("TERM_PROGRAM") == "":
@@ -135,7 +142,7 @@ func notifications(cfg *config.Config) status.Row {
 	return row
 }
 
-// What ps and top call the process that reports, as it named itself, or the name of its program file where the system names a process by
+// Name that ps and top show for the reporting process: the title it gave itself, or its program file name on a system that shows
 // nothing else
 func processName() status.Row {
 	name, taken := proc.Titled()

@@ -106,6 +106,9 @@ type EnvSpec struct {
 	About  string `yaml:"about"`
 	URL    string `yaml:"url"`
 	Secret *bool  `yaml:"secret"`
+	// Whether no command the agent runs gets the variable and no passthrough list gives it: as the manifest says, otherwise as the kinds
+	// the extension brings say
+	Private *bool `yaml:"private"`
 }
 
 func (e *EnvSpec) UnmarshalYAML(node *yaml.Node) error {
@@ -139,6 +142,9 @@ type SettingSpec struct {
 	// How a list written as one text splits into its items, by a word of config.SplitNames: words, the default, at commas and spaces;
 	// names at commas and new lines; lines, one item for each. Or arguments, as a shell splits a command line
 	Split string `yaml:"split"`
+	// Whether no command the agent runs gets the variables the setting reads and no passthrough list gives them: as the manifest says,
+	// otherwise as the kinds the extension brings say. Those of a secret setting never reach a command
+	Private *bool `yaml:"private"`
 }
 
 // One value a setting may take: the value alone, or with its title and what it means
@@ -319,6 +325,36 @@ func (m *Manifest) Readable() []string {
 	}
 	slices.Sort(names)
 	return slices.Compact(names)
+}
+
+// Variables the extension declares as its own that no command the agent runs gets: each one it needs, reads when it is set or has a
+// setting read whose declaration keeps it, or that private keeps where the declaration says nothing, private being whether the extension
+// brings a kind whose variables are icebath's alone, and those of each secret setting whatever it says. Those its grants and its MCP
+// servers name are the user's, so none of them is kept
+func (m *Manifest) withheld(private bool) []string {
+	var out []string
+	keep := func(said *bool, names ...string) {
+		if said != nil && *said || said == nil && private {
+			out = append(out, names...)
+		}
+	}
+	for _, spec := range slices.Concat(m.Needs, m.Optional) {
+		keep(spec.Private, spec.Name)
+	}
+	for _, setting := range m.Settings {
+		if setting.secret() {
+			out = append(out, setting.Env...)
+			continue
+		}
+		keep(setting.Private, setting.Env...)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// Whether the setting holds a secret, which its type says
+func (s SettingSpec) secret() bool {
+	return s.Type == "secret" || s.Type == "password"
 }
 
 // Whether the extension runs code of its own

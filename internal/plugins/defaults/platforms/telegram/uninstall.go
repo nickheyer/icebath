@@ -11,6 +11,7 @@ import (
 	telegramgateway "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/telegram/gateway"
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/uninstall"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 type left struct{}
@@ -37,8 +38,10 @@ func (left) Leftovers(ctx context.Context, cfg *config.Config) []uninstall.Lefto
 		switch {
 		case err != nil:
 			log.Warn().Err(err).Str("profile", name).Msg("A profile's Telegram webhook could not be checked for an uninstall")
+			// Webhook hides the token in every failure, and the failure says whether Telegram refused the call, the Bot API server
+			// redirected it or nothing answered
 			out = append(out, uninstall.Leftover{Title: "Telegram webhook", Part: uninstall.Data, Profile: name,
-				Kept: "Telegram did not answer, so it was not checked."})
+				Kept: "The webhook was not checked. " + strs.Full(strs.Line(err.Error()))})
 		case hook != "":
 			out = append(out, uninstall.Leftover{Title: "Telegram webhook", Where: hook, Part: uninstall.Data, Profile: name,
 				Remove: func(ctx context.Context) error { return telegramgateway.DeleteWebhook(ctx, of) }})

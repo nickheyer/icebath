@@ -32,28 +32,29 @@ type inquiry struct {
 	chat    *chat
 	set     *agentv1.Questions
 	active  int
-	row     int          // Row of the open question under the cursor, the last one typing an answer
-	marks   map[int]bool // Ticked choices of the open question
-	cursor  int          // Line of the row under the cursor, kept in view
+	row     int          // Row under the cursor in the open question. The last row starts a typed answer
+	marks   map[int]bool // Ticked choices in the open question
+	cursor  int          // Line with the row under the cursor, which the sheet keeps visible
 	secret  []rune       // Answer typed so far to a question asking for a secret, which is typed here, masked, rather than in the prompt and its history
-	caret   [2]int       // caret is the cursor's line and column
-	typing  bool         // Count that moves with every change of the questions or of where they stand, and their lines as last drawn
-	version int
-	drawn   sheetLines // picks has the choice on each line of the last drawing, -1 for a line without a choice, so a click picks the choice under the pointer
-	picks   []int
+	caret   [2]int       // Line and column for the terminal cursor after the masked secret
+	typing  bool         // Whether the last drawing shows the secret answer row, where the terminal cursor sits
+	version int          // Count that grows with every change to the questions or to their state on the card
+	drawn   sheetLines   // Lines and cursor state from the last drawing, reused while the version, width and look stay the same
+	picks   []int        // Choice index on each line in the last drawing, or -1 on a line without a choice, so a click picks the choice under the pointer
 	scroll  sheetScroll
 }
 
 // maskedRun is the number of mask marks a locked secret shows regardless of its length, so its length is kept from view.
 const maskedRun = 8
 
-// Heading of the card: which question of how many is open, and who asks when another than the agent does, such as an extension
+// Returns the card heading: the open question number out of the total, and the asker when someone other than the agent asks, such as an
+// extension
 func (q *inquiry) Title() string {
 	title := "Question"
 	if len(q.set.GetQuestions()) > 1 {
 		title = fmt.Sprintf("Question %d of %d", q.active+1, len(q.set.GetQuestions()))
 	}
-	if from := q.set.GetFrom(); from != "" {
+	if from := safeLine(q.set.GetFrom()); from != "" {
 		return title + " from " + from
 	}
 	return title
@@ -71,9 +72,9 @@ func (q *inquiry) Contexts() []string        { return []string{questionContext} 
 func (q *inquiry) ClosesItself() bool        { return true }
 func (q *inquiry) FitIn(w, h int) (int, int) { return w, min(len(q.lines(w)), h) }
 
-// Where the questions stand over everything, their window open nowhere: they came up by themselves, so they hold their answer keys back a
-// moment after they appear and while typing goes on, they stay through a click elsewhere until answered, and the wheel turned beside them
-// scrolls the window under the pointer, as alpha's prompts do
+// The questions show over everything while their window is open nowhere. They came up on their own, so they hold their answer keys back a
+// moment after they appear and while typing continues, they stay through a click elsewhere until they are answered, and the wheel turned
+// beside them scrolls the window under the pointer, the same way alpha's prompts behave
 func (q *inquiry) Guarded() bool     { return true }
 func (q *inquiry) Sticky() bool      { return true }
 func (q *inquiry) PassesWheel() bool { return true }
@@ -82,7 +83,7 @@ func (q *inquiry) question() *agentv1.Question {
 	return q.set.GetQuestions()[q.active]
 }
 
-// Rows of the open question: its choices, then the one to type an answer. A secret only the one
+// Counts the open question's rows: its choices, then the row for typing an answer. A secret question has only the typing row
 func (q *inquiry) rows() int {
 	if q.question().GetSecret() {
 		return 1
@@ -212,8 +213,8 @@ func (q *inquiry) choose(row int) tea.Cmd {
 	return q.pick()
 }
 
-// Locks the choice under the cursor, or every choice ticked, or goes to the prompt to type an answer. A secret is locked as typed, none
-// skipping it
+// Locks the choice under the cursor, or every ticked choice, or goes to the prompt to type an answer. A secret is locked exactly as typed,
+// and an empty secret skips the question
 func (q *inquiry) pick() tea.Cmd {
 	if q.question().GetSecret() {
 		secret := string(q.secret)
@@ -242,7 +243,7 @@ func (q *inquiry) ticked() []string {
 	return picked
 }
 
-// Opens the question, its locked answer put back on the rows
+// Opens the question at index and puts its locked answer back on the rows
 func (q *inquiry) show(index int) {
 	count := len(q.set.GetQuestions())
 	q.active = (index%count + count) % count
@@ -263,7 +264,7 @@ func (q *inquiry) show(index int) {
 	}
 }
 
-// Takes the questions as they stand now: a locked answer moves on to the first question still open
+// Takes the current question set. When the open question has a locked answer, the card moves to the first question that is still open
 func (q *inquiry) refresh(set *agentv1.Questions) {
 	if q.set != set {
 		q.set = set
@@ -334,11 +335,17 @@ func (q *inquiry) draw(w int) []string {
 		if i == q.active {
 			tint = paint(render.Heading)
 		}
-		lines = append(lines, atLead(tint(mark), question.GetText(), w, tint)...)
+		// The question, its choices and the answers given are a model's or a user's words, so what is drawn of them goes through safe and
+		// safeLine, while an answer sent back keeps the choice as the model wrote it
+		lines = append(lines, atLead(tint(mark), safe(question.GetText()), w, tint)...)
 		if answered {
 			text, tint := "Skipped", paint(render.Dim)
 			if values := answer.GetValues(); len(values) > 0 {
-				text, tint = strings.Join(values, ", "), paint(render.Good)
+				shown := make([]string, len(values))
+				for k, value := range values {
+					shown[k] = safeLine(value)
+				}
+				text, tint = strings.Join(shown, ", "), paint(render.Good)
 				if question.GetSecret() {
 					text = strings.Repeat(g.Mask, maskedRun)
 				}
@@ -363,6 +370,7 @@ func (q *inquiry) draw(w int) []string {
 		}
 		labels := append(slices.Clone(question.GetChoices()), label)
 		for r := range question.GetChoices() {
+			labels[r] = safeLine(labels[r])
 			if question.GetMultiSelect() {
 				box := g.Todo
 				if q.marks[r] {
@@ -384,10 +392,11 @@ func (q *inquiry) View(w, h int) string {
 	return q.scroll.view(lines, q.picks, q.cursor, w, h, q.chat.kit.Env.Theme)
 }
 
-// Shows the questions the agent waits on in place of the prompt, keeping the one in view as answers come in, and takes them away once settled
+// Shows the pending agent questions in place of the prompt, updates the open card while answers come in, and removes the card once the
+// questions are settled
 func (c *chat) inquire() tea.Cmd {
 	set := c.log.questions
-	// A window that may not write its session answers nothing for it: the terminal that runs the session asks there
+	// A window that may not write to its session does not answer for it. The terminal that runs the session asks the questions there
 	if c.readOnly() {
 		set = nil
 	}
@@ -420,14 +429,14 @@ type answering struct {
 	picked        []string
 }
 
-// Moves the answer to the prompt, the questions coming back once it is sent or left empty
+// Moves the answer to the prompt. The questions come back once the user sends the answer or leaves it empty
 func (c *chat) typeAnswer(picked []string) tea.Cmd {
 	q := c.inquiry
 	if q == nil {
 		return nil
 	}
 	c.typing = &answering{set: q.set.GetId(), question: q.question().GetId(), picked: picked}
-	c.composer.Hint = "Your answer: " + q.question().GetText()
+	c.composer.Hint = "Your answer: " + safeLine(q.question().GetText())
 	c.inquiry = nil
 	return c.kit.WM.DismissCard(q)
 }
@@ -438,7 +447,7 @@ func (c *chat) untype() tea.Cmd {
 	return c.inquire()
 }
 
-// Locks an answer to one question, none skipping it
+// Locks an answer to one question. Nil values skip the question
 func (c *chat) respond(set, question string, values []string) tea.Cmd {
 	if c.readOnly() {
 		return nil
@@ -458,7 +467,7 @@ func (c *chat) respond(set, question string, values []string) tea.Cmd {
 	})
 }
 
-// Dismisses the questions, the answers locked so far kept
+// Dismisses the questions and keeps the answers locked so far
 func (c *chat) dismiss(set string) tea.Cmd {
 	if c.readOnly() {
 		return nil

@@ -8,7 +8,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/security"
 	"github.com/nickheyer/icebath/v2/internal/status"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 )
 
 type report struct {
@@ -19,7 +18,8 @@ func Register(host *status.Status, audit *security.Security) {
 	host.Register(report{security: audit})
 }
 
-// When the security audit of the profile last ran and how many findings stand at each severity, each that stands in the full report
+// Sections returns the security audit status: when the profile audit last ran and how many open findings it has at each severity. The full
+// report also lists each open finding, the dismissed count and every check that could not run
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	row := status.Row{Label: "Security audit"}
 	last, ok := r.security.Last(ask.Config)
@@ -35,7 +35,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 			tally = append(tally, fmt.Sprintf("%d %s", n, severity))
 		}
 	}
-	at := "Audited " + render.Relative(last.At)
+	at := "Audited " + strs.Relative(last.At)
 	switch {
 	case len(tally) == 0:
 		row.Value, row.Mark = at+", nothing unsafe found", status.Good
@@ -64,7 +64,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	return []status.Section{{Name: status.Safety, Rows: []status.Row{row}}}
 }
 
-// How a finding of the severity stands in the report
+// mark returns the status mark for a finding with the given severity
 func mark(severity security.Severity) status.Mark {
 	switch severity {
 	case security.Critical, security.High:

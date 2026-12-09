@@ -39,7 +39,7 @@ func (h *Hub) Publish(ctx context.Context, scope *skills.Scope, skillPath, targe
 		return false, err
 	}
 	if !utf8.Valid(raw) {
-		return false, errors.New("SKILL.md is not valid UTF-8")
+		return false, errors.New("The SKILL.md is not valid UTF-8, so the skill can't be published. Save it as UTF-8 and publish it again.")
 	}
 	fm, _ := skills.Parse(string(bytes.TrimPrefix(raw, []byte("\uFEFF"))))
 	name := filepath.Base(dir)
@@ -51,7 +51,7 @@ func (h *Hub) Publish(ctx context.Context, scope *skills.Scope, skillPath, targe
 		return false, nil
 	}
 	r.line(Heading, "Scanning %s for risks before it is published...", name)
-	result, _, err := r.scan(ctx, dir, "self", "", "")
+	result, _, err := r.scan(ctx, skills.ScanRequest{Dir: dir, Source: "self", Skill: true}, "", "")
 	if err != nil {
 		return false, err
 	}

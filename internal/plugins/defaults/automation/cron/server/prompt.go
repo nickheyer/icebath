@@ -7,7 +7,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/nickheyer/icebath/v2/internal/prompt"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -116,9 +115,5 @@ func statusWords(status string) string {
 
 // Says what in a job's prompt looks like an attempt to take the agent over, empty for nothing
 func Scan(text string) string {
-	if threats := prompt.Threats(text, prompt.Context); len(threats) > 0 {
-		return fmt.Sprintf("The prompt was refused. It matched %s, which looks like an attempt to take the agent over, and a job runs with "+
-			"nobody watching, so it can't carry instructions like those.", strings.Join(threats, ", "))
-	}
-	return ""
+	return scanPrompt(text)
 }

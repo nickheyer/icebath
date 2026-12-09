@@ -66,6 +66,9 @@ type ran struct {
 	cwd string
 	// Given up after a stop or a timeout, the result the agent's own, though the call may have moved the session all the same
 	abandoned bool
+	// What the result says of the call's side effect for the store: unknown when the call timed out after it started, so its effect may
+	// have happened, and none when the call never ran, blocked by a guard or skipped before it started. Empty otherwise
+	effect string
 	// What registrants of the tools add after the result, such as the instruction files of a folder the call first reached, kept apart so
 	// no saving aside of a long result cuts it off
 	added string
@@ -258,7 +261,7 @@ func (x *executor) inTurn(ctx context.Context, calls []*pending, last bool) erro
 				if i > 0 {
 					text = fmt.Sprintf("[Tool execution skipped: %s was not started. %s]", toolName(rest), stopWording)
 				}
-				if err := x.store(rest, ran{text: text, failed: true}, last && i+j == len(calls)-1); err != nil {
+				if err := x.store(rest, ran{text: text, failed: true, effect: "none"}, last && i+j == len(calls)-1); err != nil {
 					return err
 				}
 			}
@@ -327,7 +330,7 @@ func (x *executor) alone(ctx context.Context, p *pending) ran {
 			}
 			cancel()
 			return ran{text: fmt.Sprintf("Error executing tool '%s': timed out after %.1fs", toolName(p), limit.Seconds()), failed: true,
-				abandoned: true}
+				abandoned: true, effect: "unknown"}
 		}
 	}
 }
@@ -407,7 +410,7 @@ func (x *executor) together(ctx context.Context, calls []*pending, last bool) er
 		case result != nil:
 		case timedOut:
 			result = &ran{text: fmt.Sprintf("Error executing tool '%s': timed out after %.1fs", toolName(p), limit.Seconds()), failed: true,
-				abandoned: true}
+				abandoned: true, effect: "unknown"}
 		case stopped:
 			result = &ran{text: fmt.Sprintf("[Tool execution cancelled: %s was skipped. %s]", toolName(p), stopWording), failed: true,
 				abandoned: true}
@@ -530,6 +533,11 @@ func waitFor[T any](w *waiting, fn func() T) T {
 // whose questions to the user count as waiting, its progress shown as it goes. The result folded through the guardrails and, when it comes
 // from outside, handed over as data, with the folder the call moved the session to
 func (x *executor) dispatch(ctx context.Context, p *pending, env tools.Env, waits *waiting) ran {
+	// The call counts as progress of the turn for as long as it runs, as upstream's heartbeat of a running tool does. A call past its time
+	// or of a stopped turn counts no more, also while its tool has not let go yet
+	running := x.r.progress.begin()
+	defer running()
+	defer context.AfterFunc(ctx, running)()
 	name := p.call.GetName()
 	switch {
 	case !p.known:
@@ -544,10 +552,10 @@ func (x *executor) dispatch(ctx context.Context, p *pending, env tools.Env, wait
 	}
 	if paths := prunedArguments(p.def, p.args); len(paths) > 0 {
 		blocked, _ := json.Marshal(map[string]any{"error": prunedArgumentsError, "message": prunedArgumentsMessage, "argument_paths": paths})
-		return ran{text: string(blocked), failed: true}
+		return ran{text: string(blocked), failed: true, effect: "none"}
 	}
 	if v := x.guard.before(name, p.args); v.halts() {
-		return ran{text: blockedResult(v), failed: true}
+		return ran{text: blockedResult(v), failed: true, effect: "none"}
 	}
 	if approve := env.Approve; approve != nil {
 		env.Approve = func(ctx context.Context, action, reason string) error {
@@ -691,7 +699,7 @@ func (x *executor) store(p *pending, result ran, final bool) error {
 		}
 	}
 	return x.commit(&sessionsv1.Message{Role: sessionsv1.Role_ROLE_TOOL, ToolCallId: p.call.GetId(), ToolName: cmp.Or(result.tool, p.call.GetName()),
-		Text: text, Failed: result.failed, Media: result.media, Shown: result.display, Injections: result.injections})
+		Text: text, Failed: result.failed, EffectDisposition: result.effect, Media: result.media, Shown: result.display, Injections: result.injections})
 }
 
 func toolName(p *pending) string {

@@ -6,25 +6,27 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// What the terminal answered of the color of its background, OSC 11, or of its foreground, OSC 10, whole as it sent it: the model takes it
-// in place of Bubble Tea's own reading of it, which scales parts of one or three hex digits wrongly and reads a part that is no number as
-// nothing, and which the program holds back where it reads the answers itself
+// ColorAnswerMsg carries the full terminal reply to a background color query, OSC 11, or a foreground color query, OSC 10, verbatim. The
+// model reads it instead of the Bubble Tea color messages, which scale one digit and three digit hex parts wrongly and read a part that
+// is not a number as nothing. The program drops those Bubble Tea messages wherever it reads the answers itself
 type ColorAnswerMsg struct {
 	Reply      string
 	Foreground bool
 }
 
-// Longest an answer of a color is, past which what started like one is no answer
+// maxAnswer is the maximum length, in bytes, that the scan keeps for an unfinished color answer. A longer unfinished sequence is not a
+// color answer
 const maxAnswer = 256
 
-// Watches what the terminal sends for the answers of a color, handing each to the program whole as it passes: an answer split between two
-// reads is held until its end comes, and one that never ends within its length is let go of
+// colorScan watches the terminal input for color answers and sends each full answer to the program while the bytes pass. An answer split
+// between two reads waits until its end arrives, and the scan stops waiting on an answer with no end within maxAnswer bytes
 type colorScan struct {
 	send func(tea.Msg)
 	held []byte
 }
 
-// Looks through what was read for answers of a color, holding the start of one whose end has not come yet
+// scan looks through chunk, after any bytes kept from the last read, for color answers. It keeps the start of an answer that has no end
+// in the data so far
 func (s *colorScan) scan(chunk []byte) {
 	data := append(s.held, chunk...)
 	s.held = nil

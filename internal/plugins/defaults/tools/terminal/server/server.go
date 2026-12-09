@@ -1,5 +1,3 @@
-// Lines a user runs in a window after a !: run in their own shell in the session's folder on the machine the server runs on, what each
-// prints told as it comes, its secrets masked, and kept beside the session for its transcript, never read by the model
 package server
 
 import (
@@ -14,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -35,22 +34,39 @@ import (
 // window reads back whole. A longer output is marked Cut, and the window says in one plain line that icebath kept only its end
 const longest = 8000
 
-// Longest the output of a line that ended is read on, for what is left in the pipe, before a process it left running is no longer waited on
+// drain is how long the server keeps reading the pipe after a line ends, for output still in it, before it stops waiting for a process
+// that the line left running
 const drain = time.Second
 
-// Longest a piece of output with no line break waits before it is told, such as a prompt
+// flush is how long a piece of output without a line break waits before the window receives it, for example a prompt
 const flush = 200 * time.Millisecond
 
+// heldMost is how much raw output the window holds back while it may still become part of a secret, past which all it holds is masked
+// and sent at once. sentKept is how much of the output already sent stays before what is held, from a line start, so the masking of what
+// follows reads the line it is on
+const (
+	heldMost = 64 << 10
+	sentKept = 4 << 10
+)
+
+// outputFile is the shell output file name that each session keeps in the shell-output folder
+var outputFile = sessions.Filename{After: ".jsonl"}
+
+// service runs the lines that a user types after ! in a window. Each line runs in the user's shell, in the session folder on the
+// machine that runs the server. The window receives the output while it arrives, masked the way the profile masks the output of a
+// command, and the session keeps each line and its output, as the window received it, in its shell output file for the transcript. The
+// model never reads them.
 type service struct {
 	config   *config.Config
 	sessions *sessions.Registry
 	terminal *terminal.Terminal
-	// Writes to the files of the sessions' lines, one at a time
+	// mu serializes the writes to the shell output files
 	mu sync.Mutex
 }
 
 func Register(registry *server.Registry, cfg *config.Config, stores *sessions.Registry, host *terminal.Terminal) {
 	registry.Register(&service{config: cfg, sessions: stores, terminal: host})
+	stores.Register(leaves{})
 }
 
 func (s *service) Mount(services *connect.Server) {
@@ -94,8 +110,7 @@ func (s *service) Run(ctx context.Context, request *linesv1.RunRequest, stream l
 		line.Error = "This session's folder is not on this computer, so the line was not run."
 		return stream.Send(&linesv1.RunEvent{Kind: &linesv1.RunEvent_Done{Done: line}})
 	}
-	// The profile's environment as its commands get it, which carries the profile of the session so an icebath the line starts works on that
-	// profile
+	// The profile environment for its commands carries the session profile, so an icebath that the line starts works on that profile
 	env := s.terminal.ChildEnv(cfg, map[string]string{"TERM": "dumb", "NO_COLOR": "1", "PAGER": "cat", "GIT_PAGER": "cat"})
 	cmd := shellCommand(request.GetShell(), request.GetLine(), env)
 	cmd.Dir = folder
@@ -111,16 +126,20 @@ func (s *service) Run(ctx context.Context, request *linesv1.RunRequest, stream l
 	terminal.RegisterChild(cfg, p.Pid(), "a line the user ran in a window")
 	var output strings.Builder
 	var sent error
+	// The output is masked as the output of the line's command: the values of secret assignments too when the line dumps the
+	// environment or prints a file that holds secrets
+	shown := &window{scrub: func(text string) string { return terminal.Redact(cfg, text, request.GetLine(), false) },
+		send: func(text string) {
+			output.WriteString(text)
+			if sent == nil {
+				sent = stream.Send(&linesv1.RunEvent{Kind: &linesv1.RunEvent_Output{Output: text}})
+			}
+		}}
 	read := make(chan struct{})
 	go func() {
 		defer close(read)
-		pieces(p.Output(), func(piece string) {
-			piece = redact.Text(piece, false, redact.Ends)
-			output.WriteString(piece)
-			if sent == nil {
-				sent = stream.Send(&linesv1.RunEvent{Kind: &linesv1.RunEvent_Output{Output: piece}})
-			}
-		})
+		pieces(p.Output(), shown.add)
+		shown.settle(true)
 	}()
 	select {
 	case <-ctx.Done():
@@ -138,7 +157,8 @@ func (s *service) Run(ctx context.Context, request *linesv1.RunRequest, stream l
 	line.Code = int32(code)
 	line.Output, line.Cut = tail(output.String())
 	if id := request.GetSessionId(); id != "" {
-		if err := s.keep(cfg, id, line); err != nil {
+		// A line that the user stopped still keeps its output
+		if err := s.keep(context.WithoutCancel(ctx), cfg, id, line); err != nil {
 			line.Error = "The line ran, but it was not kept with the session. The error was: " + strs.Sentence(err.Error())
 		}
 	}
@@ -148,7 +168,7 @@ func (s *service) Run(ctx context.Context, request *linesv1.RunRequest, stream l
 	return stream.Send(&linesv1.RunEvent{Kind: &linesv1.RunEvent_Done{Done: line}})
 }
 
-// Channel closed once the process ends
+// wait returns a channel that closes once the process ends
 func wait(p *terminal.HostProc) <-chan struct{} {
 	done := make(chan struct{})
 	go func() {
@@ -158,8 +178,8 @@ func wait(p *terminal.HostProc) <-chan struct{} {
 	return done
 }
 
-// The user's shell running the line: the one given when the search path of the profile's environment has it, otherwise the one that
-// environment names, otherwise sh. Cmd on Windows
+// shellCommand returns the command that runs the line in the user's shell: the given shell when the search path in the profile
+// environment has it, otherwise the shell that the environment sets in SHELL, otherwise sh. On Windows the line runs in cmd
 func shellCommand(shell, line string, env map[string]string) *exec.Cmd {
 	if runtime.GOOS == "windows" {
 		return exec.Command(packages.Lookup("cmd", env), "/C", line)
@@ -176,7 +196,8 @@ func shellCommand(shell, line string, env map[string]string) *exec.Cmd {
 	return exec.Command(packages.Lookup("sh", env), "-c", line)
 }
 
-// Reads what the process prints and hands it on a line at a time, a piece that ends in no line break once it waited a moment
+// pieces reads the process output and calls each with every line, and with a piece that has no line break once that piece waited for
+// flush
 func pieces(out *os.File, each func(piece string)) {
 	reader := bufio.NewReaderSize(out, 64<<10)
 	var pending strings.Builder
@@ -197,24 +218,115 @@ func pieces(out *os.File, each func(piece string)) {
 	}
 }
 
-// End of the output that is kept, and whether more came before it
+// window takes the output of a line as it arrives and sends it on masked by scrub, but only as far as nothing after it can still make it
+// part of a secret (redact.Settled): a key that two reads split never shows its head, a label such as password: waits for its value, and
+// a private key printed line by line is held to its END line and masked whole. What it sent it can't take back
+type window struct {
+	scrub func(text string) string
+	send  func(text string)
+	// The masked output already sent, from a line start, then the raw output held back
+	text string
+	// Where the part of text already sent ends
+	sent int
+}
+
+// add takes the next piece of output and sends what of it is settled, all it holds once that is more than heldMost
+func (w *window) add(piece string) {
+	w.text += piece
+	w.settle(len(w.text)-w.sent > heldMost)
+}
+
+// settle sends what of the output is settled, and all of it when done
+func (w *window) settle(done bool) {
+	if w.sent == len(w.text) {
+		return
+	}
+	before := w.text[:w.sent]
+	text, end := redact.Settled(w.text, before, done, w.scrub)
+	// Masking the rest of a line once the output ends may mask its part already sent another way, which the window can't take back: the
+	// window then gets the masked line from where the two differ, so nothing of it is lost
+	from := w.sent
+	if !strings.HasPrefix(text, before) {
+		from = parted(text, before)
+	}
+	if end > from {
+		w.send(text[from:end])
+	}
+	w.text, w.sent = text, end
+	// What was sent long ago is let go, from a line start where there is one, so the work for each piece stays small
+	if w.sent > 2*sentKept {
+		cut := w.sent - sentKept
+		if line := strings.IndexByte(w.text[cut:w.sent], '\n'); line >= 0 {
+			cut += line + 1
+		}
+		for cut < w.sent && !utf8.RuneStart(w.text[cut]) {
+			cut++
+		}
+		w.text, w.sent = w.text[cut:], w.sent-cut
+	}
+}
+
+// parted returns how many bytes the two texts start with alike, back to the start of a character
+func parted(a, b string) int {
+	n := 0
+	for n < len(a) && n < len(b) && a[n] == b[n] {
+		n++
+	}
+	for n > 0 && n < len(a) && !utf8.RuneStart(a[n]) {
+		n--
+	}
+	return n
+}
+
+// tail returns the end of the output that the session keeps, and whether more output came before it
 func tail(output string) (string, bool) {
 	kept := strs.Tail(output, longest)
 	return kept, len(kept) < len(output)
 }
 
-// File of the lines a person ran in a session, in the profile's folder of shell output
-func file(cfg *config.Config, session string) string {
-	return filepath.Join(cfg.ProfileDir(cfg.Profile()), "shell-output", session+".jsonl")
+// outputs returns the profile folder for the shell output files, one file for each session
+func outputs(cfg *config.Config) string {
+	return filepath.Join(cfg.ProfileDir(cfg.Profile()), "shell-output")
 }
 
-// Adds the line to its session's file
-func (s *service) keep(cfg *config.Config, session string, line *linesv1.Line) error {
+// file returns the shell output file for the session, and false when the session id would put the file outside the shell-output folder
+func file(cfg *config.Config, session string) (string, bool) {
+	name, ok := outputFile.For(session)
+	return filepath.Join(outputs(cfg), name), ok
+}
+
+// leaves declares the shell output file that each session keeps, so the file goes when a delete or a prune removes the session. An
+// archive keeps the file
+type leaves struct{}
+
+// Stores returns an empty map, because the plugin does not keep sessions.
+func (leaves) Stores() map[string]sessions.Store { return nil }
+
+// Leaves returns the layout for the shell output files in the profile that cfg sets.
+func (leaves) Leaves(cfg *config.Config) []sessions.Artifacts {
+	return []sessions.Artifacts{{Dir: outputs(cfg), Files: []sessions.Filename{outputFile}}}
+}
+
+// keep appends the line to the shell output file for the session, on the profile that has the session when the line ends. The settings
+// that the line started with stand in when the store can't be read. A session id that would put the file outside the shell-output folder
+// is refused, and so is a session that the store does not have any more, and nothing is written
+func (s *service) keep(ctx context.Context, cfg *config.Config, session string, line *linesv1.Line) error {
+	if _, ok := file(cfg, session); !ok {
+		return errors.New("This session id would put its shell output file outside the shell-output folder.")
+	}
 	data, err := json.Marshal(entryOf(line))
 	if err != nil {
 		return err
 	}
-	path := file(cfg, session)
+	// A move to another profile waits for the write, and the line goes to the profile that has the session now
+	defer s.sessions.Writing()()
+	switch current, err := s.sessions.Profile(ctx, cfg, session); {
+	case errors.Is(err, sessions.ErrNotFound):
+		return errors.New("The session was deleted while the line ran.")
+	case err == nil:
+		cfg = current
+	}
+	path, _ := file(cfg, session)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -231,7 +343,7 @@ func (s *service) keep(cfg *config.Config, session string, line *linesv1.Line) e
 	return f.Close()
 }
 
-// One line of a session's file
+// entry is one JSON line in a shell output file
 type entry struct {
 	At      time.Time `json:"at"`
 	Command string    `json:"command"`
@@ -253,7 +365,11 @@ func (s *service) List(ctx context.Context, request *linesv1.ListRequest) (*line
 		return nil, err
 	}
 	response := &linesv1.ListResponse{}
-	data, err := os.ReadFile(file(cfg, request.GetSessionId()))
+	path, ok := file(cfg, request.GetSessionId())
+	if !ok {
+		return response, nil
+	}
+	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return response, nil
 	}

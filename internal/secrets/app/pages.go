@@ -7,14 +7,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
-// Pages inside Secret stores that a search of Settings finds: the order of the stores, the page of each store, the parts of a store, and
-// the variables of a store that fills named ones. A part comes before its store, so a setting of the part opens the part
+// storePages lists the pages inside Secret stores that a Settings search finds: the store order, each store page, the store parts, and the
+// variables page for a store that fills named variables. A part comes before its store, so a part setting opens the part
 func storePages(kit *tui.Kit, service secretsv1connect.SecretServiceClient, stores []Store, name string) []tui.Page {
 	response, err := service.Sources(kit.Env.Ctx, &secretsv1.SourcesRequest{Profile: name, Bare: true})
 	if err != nil {
 		return nil
 	}
-	pages := []tui.Page{{Title: "Order", About: "The order the stores are asked in", Words: "order first store", Argument: OrderOf,
+	pages := []tui.Page{{Title: "Order", About: "The order in which icebath asks the stores", Words: "order first store", Argument: OrderOf,
 		Keys: []string{secretsconfig.Sources}}}
 	for _, source := range response.GetSources() {
 		label, store := source.GetLabel(), source.GetName()

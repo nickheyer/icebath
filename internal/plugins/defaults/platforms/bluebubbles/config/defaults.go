@@ -40,6 +40,6 @@ func Register(cfg *config.Config) {
 		Title:    "iMessage",
 		About:    "Messages through a BlueBubbles server on your Mac",
 		Order:    70,
-		Settings: slices.Concat(settings, access.Settings(Key, Shape)),
+		Settings: gatewayconfig.Private(slices.Concat(settings, access.Settings(Key, Shape))),
 	}})
 }

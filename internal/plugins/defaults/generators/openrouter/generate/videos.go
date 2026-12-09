@@ -406,6 +406,8 @@ func (s *Services) runVideo(ctx context.Context, job *generation.Job, route prov
 }
 
 // request sends one videos API request through the environment's proxy, with a limit on each wait, and returns the status and the body.
+// The client follows redirects with httpx.Redirect, so the OpenRouter key and the request body stay on the OpenRouter origin. A redirect
+// that the rule stops, or one without a Location, fails with its status.
 func request(ctx context.Context, env httpx.Env, method, address string, headers map[string]string, body []byte, limit time.Duration) (int, []byte, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -423,7 +425,7 @@ func request(ctx context.Context, env httpx.Env, method, address string, headers
 	transport := httpx.Transport(env).Clone()
 	transport.ResponseHeaderTimeout, transport.TLSHandshakeTimeout, transport.ForceAttemptHTTP2 = limit, limit, true
 	defer transport.CloseIdleConnections()
-	response, err := (&http.Client{Transport: transport}).Do(req)
+	response, err := (&http.Client{Transport: transport, CheckRedirect: httpx.Redirect}).Do(req)
 	if err != nil {
 		if ctx.Err() == nil {
 			return 0, nil, err
@@ -431,6 +433,10 @@ func request(ctx context.Context, env httpx.Env, method, address string, headers
 		return 0, nil, fmt.Errorf("Read timed out after %s: %w", limit, err)
 	}
 	defer response.Body.Close()
+	if response.StatusCode >= 300 && response.StatusCode < 400 {
+		return response.StatusCode, nil, fmt.Errorf("OpenRouter answered with a redirect, HTTP %d, that icebath did not follow.",
+			response.StatusCode)
+	}
 	raw, err := generation.Idle(response.Body, limit, cancel)
 	return response.StatusCode, raw, err
 }

@@ -17,14 +17,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen of the services
+// ServicesScreen identifies the Services screen
 const ServicesScreen = "services"
 
-// Keymap context of the rows of the services
+// servicesContext is the keymap context for the service rows
 const servicesContext = "services"
 
 var serviceKeys = []keys.Action{
@@ -37,7 +38,7 @@ var serviceKeys = []keys.Action{
 		Default: []string{"r"}},
 }
 
-// The screen of the services, which reads the health of the server it talks to beside them
+// servicesScreen returns the Services screen, which lists the services beside the connected server health
 func servicesScreen(service runnerv1connect.RunnerServiceClient, health serverv1connect.ServerServiceClient) tui.Screen {
 	return tui.Screen{
 		ID:      ServicesScreen,
@@ -54,7 +55,8 @@ func servicesScreen(service runnerv1connect.RunnerServiceClient, health serverv1
 	}
 }
 
-// The services of every icebath of this computer and the health of the one the app talks to, read again while they are shown
+// services is the list of services in every icebath on this computer, with the connected server health, read again while the list is on
+// screen
 type services struct {
 	kit     *tui.Kit
 	service runnerv1connect.RunnerServiceClient
@@ -68,7 +70,7 @@ type services struct {
 	err    error
 	// Count of the reads asked and the newest one shown, so a read that answers after a later one is dropped
 	asked, heard int
-	// Count of the times what was read changed, and the rows of the list as last made from it
+	// gen counts the changes in the read data, and table keeps the list rows from the last build
 	gen      int
 	table    table
 	watching bool
@@ -151,14 +153,14 @@ func (s *services) open() tea.Cmd {
 			"services.once": func(_ *cards.List, i int) tea.Cmd { return s.control(s.rows[i], runner.VerbOnce) },
 			"services.restart": func(l *cards.List, i int) tea.Cmd {
 				row := s.rows[i]
-				l.Confirm(cards.Question{Text: "Start " + row.GetTitle() + " again?", Verb: "Restart"}, func() tea.Cmd {
+				l.Confirm(cards.Question{Text: "Start " + plain(row.GetTitle()) + " again?", Verb: "Restart"}, func() tea.Cmd {
 					return s.control(row, runner.VerbRestart)
 				})
 				return nil
 			},
 			"services.down": func(l *cards.List, i int) tea.Cmd {
 				row := s.rows[i]
-				l.Confirm(cards.Question{Text: "Stop " + row.GetTitle() + " in every icebath on this computer?", Verb: "Stop"},
+				l.Confirm(cards.Question{Text: "Stop " + plain(row.GetTitle()) + " in every icebath on this computer?", Verb: "Stop"},
 					func() tea.Cmd { return s.control(row, runner.VerbDown) })
 				return nil
 			},
@@ -175,11 +177,12 @@ func (s *services) open() tea.Cmd {
 	return tea.Batch(cmd, s.load(), s.watch())
 }
 
-// Heading of the icebath a service runs in
+// where returns the group heading for the icebath that runs a service: This icebath, another icebath server with its process ID, or a
+// window with its process ID
 func where(row *runnerv1.Service) string {
 	switch {
 	case !row.GetElsewhere():
-		return "Installed version"
+		return "This icebath"
 	case row.GetServer():
 		return "icebath server, process " + strconv.Itoa(int(row.GetPid()))
 	}
@@ -192,17 +195,17 @@ func (s *services) status() string {
 	case s.well == nil:
 		return ""
 	case s.well.GetWell():
-		return "Well, serving at " + s.well.GetAddress()
+		return "Well, serving at " + plain(s.well.GetAddress())
 	case s.well.GetAddress() == "":
 		return "No health checks"
 	}
 	return "Not well"
 }
 
-// Cells of a row: what the service is, its name, and how it stands
+// cells returns the row cells for a service: its title, its name, and its state, colored by health
 func (s *services) cells(row *runnerv1.Service) []string {
 	t := s.kit.Env.Theme
-	said := strs.Capital(row.GetSaid())
+	said := strs.Capital(plain(row.GetSaid()))
 	state := render.Good(said, t)
 	switch {
 	case row.GetGone() != "" || row.GetLate() || row.GetFailing() >= 3:
@@ -212,22 +215,23 @@ func (s *services) cells(row *runnerv1.Service) []string {
 	case row.GetUnwell() != "":
 		state = render.Warm(said, t)
 	}
-	return []string{row.GetTitle(), render.Dim(row.GetName(), t), state}
+	return []string{plain(row.GetTitle()), render.Dim(plain(row.GetName()), t), state}
 }
 
-// Lines under the list about a service
+// detail returns the lines under the list about a service: what it does, why it is unwell and how its last run ended, each made safe to
+// draw, since a run's failure names its cause
 func (s *services) detail(row *runnerv1.Service) []string {
 	t := s.kit.Env.Theme
-	lines := []string{render.Dim(strs.Full(row.GetAbout()), t)}
-	if why := row.GetUnwell(); why != "" {
+	lines := []string{render.Dim(strs.Full(plain(row.GetAbout())), t)}
+	if why := plain(row.GetUnwell()); why != "" {
 		lines = append(lines, render.Warm(why, t))
 	}
 	if row.GetHeld() {
 		lines = append(lines, render.Dim("A user stopped it, and it stays down in every icebath on this computer until it is brought up.", t))
 	}
 	if last := row.GetLast(); last != nil {
-		ended := "Its last run ended " + render.Relative(last.GetAt().AsTime()) + " after " + strs.Rounded(last.GetRan().AsDuration()) +
-			": " + last.GetCause()
+		ended := "Its last run ended " + strs.Relative(last.GetAt().AsTime()) + " after " + strs.Rounded(last.GetRan().AsDuration()) +
+			": " + plain(last.GetCause())
 		if last.GetKind() == runner.EndStopped {
 			lines = append(lines, render.Dim(ended, t))
 		} else {
@@ -247,17 +251,21 @@ func serviceFacts(row *runnerv1.Service) []render.Fact {
 		deaths = strs.Number(float64(n))
 	}
 	if at := row.GetNext(); at != nil {
-		next = render.Relative(at.AsTime())
+		next = strs.Relative(at.AsTime())
 	}
 	if d := row.GetLimit(); d != nil {
 		limit = strs.Span(d.AsDuration())
 	}
+	profiles := make([]string, len(row.GetProfiles()))
+	for i, name := range row.GetProfiles() {
+		profiles[i] = plain(name)
+	}
 	return []render.Fact{{Label: "Starts", Value: starts}, {Label: "Runs that died", Value: deaths}, {Label: "Starts again", Value: next},
-		{Label: "Stop time limit", Value: limit}, {Label: "Profiles", Value: strs.And(row.GetProfiles())}}
+		{Label: "Stop time limit", Value: limit}, {Label: "Profiles", Value: strs.And(profiles)}}
 }
 
-// Reads the services and the health again. A read that answers after one asked later is dropped, and one that answers what the list
-// holds changes nothing
+// load reads the services and the health again. The page drops a read that answers after a later read, and a read that returns the listed
+// services and health changes nothing
 func (s *services) load() tea.Cmd {
 	s.asked++
 	at := s.asked
@@ -266,7 +274,7 @@ func (s *services) load() tea.Cmd {
 		listed, err := s.service.Services(s.kit.Env.Ctx, &runnerv1.ServicesRequest{})
 		var health *serverv1.HealthResponse
 		if err == nil {
-			// Health that could not be read leaves the line above the list as it was
+			// When the health cannot be read, the status line keeps the earlier health
 			health, _ = s.health.Health(s.kit.Env.Ctx, &serverv1.HealthRequest{})
 		}
 		same := err == nil && proto.Equal(&runnerv1.ServicesResponse{Services: rows}, listed) &&
@@ -278,8 +286,8 @@ func (s *services) load() tea.Cmd {
 			s.heard = at
 			// A failed read raises a toast when the failure is new or the user waits on the read
 			var note tea.Cmd
-			if err != nil && (s.reading != 0 || s.err == nil || tui.Reason(err) != tui.Reason(s.err)) {
-				note = s.hub.Fail(tui.Reason(err))
+			if err != nil && (s.reading != 0 || s.err == nil || lang.Reason(err) != lang.Reason(s.err)) {
+				note = s.hub.Fail(lang.Reason(err))
 			}
 			s.hub.Over(s.reading)
 			s.reading = 0
@@ -300,7 +308,7 @@ func (s *services) load() tea.Cmd {
 	})
 }
 
-// Reads the services again every little while, while the list is in view
+// watch reads the services again every few seconds while the list is on screen
 func (s *services) watch() tea.Cmd {
 	if s.watching {
 		return nil
@@ -325,9 +333,9 @@ func (s *services) tick() tea.Cmd {
 	})
 }
 
-// Asks the service the verb in the icebath it runs in, then reads the services again
+// control sends the verb to the service in the icebath that runs it, then reads the services again
 func (s *services) control(row *runnerv1.Service, verb string) tea.Cmd {
-	s.hub.Busy(strs.Capital(verb) + " " + row.GetTitle() + "...")
+	s.hub.Busy(strs.Capital(verb) + " " + plain(row.GetTitle()) + "...")
 	pid := int32(0)
 	if row.GetElsewhere() {
 		pid = row.GetPid()

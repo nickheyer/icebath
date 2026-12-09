@@ -13,6 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
@@ -33,7 +34,7 @@ func (s *extensions) packsPage() tea.Cmd {
 				loaded, failed = true, err
 				view.Refresh()
 				if err != nil {
-					return s.hub.Fail(tui.Reason(err))
+					return s.hub.Fail(lang.Reason(err))
 				}
 				records = response.GetPacks()
 				return nil
@@ -122,7 +123,7 @@ func (s *extensions) packsPage() tea.Cmd {
 
 // Lines about a pack installed: where it came from and when, what it named and brought, and what it lacks now
 func packAbout(record *extensionsv1.Pack) []string {
-	out := []string{"From " + record.GetSource() + ", installed " + render.When(record.GetInstalled().AsTime()) + "."}
+	out := []string{"From " + record.GetSource() + ", installed " + strs.When(record.GetInstalled().AsTime()) + "."}
 	if author := record.GetAuthor(); author != "" {
 		out = append(out, "By "+author+".")
 	}
@@ -306,7 +307,8 @@ func (s *extensions) packPart(part *extensionsv1.PackPart) entry {
 	return e
 }
 
-// Asks the user's own word for each part that needs it, then the values each part needs, then installs the pack with what they said
+// decidePack asks for the user approval on each part that needs it, then for the values that each part needs, and then installs the pack
+// with the answers
 func (s *extensions) decidePack(f *tui.Flow, r *extensionsv1.PackReview, reload func() tea.Cmd) tea.Cmd {
 	var agreed, anyway []string
 	values := map[string]*extensionsv1.PackValues{}
@@ -413,7 +415,7 @@ func (s *extensions) packSteps(name string, steps []*extensionsv1.PackStep) *car
 		}})
 }
 
-// Lets go of a pack the user turned down
+// cancelPack releases a pack that the user declined
 func (s *extensions) cancelPack(token string) tea.Cmd {
 	delete(s.packsWaiting, token)
 	return tui.Call(s.hub, func() (*extensionsv1.CancelPackResponse, error) {
@@ -421,7 +423,7 @@ func (s *extensions) cancelPack(token string) tea.Cmd {
 	}, func(*extensionsv1.CancelPackResponse) tea.Cmd { return nil })
 }
 
-// Lets go of the packs the page read that the user left without installing or turning down, as the page leaves the screen
+// letGoPacks releases the read packs that the user neither installed nor declined when the page leaves the screen
 func (s *extensions) letGoPacks() tea.Cmd {
 	if len(s.packsWaiting) == 0 {
 		return nil

@@ -4,6 +4,8 @@ package tools
 type Gate struct {
 	// Name the answer is remembered under, for the session or always in the allowlist. The description when empty
 	Key string
+	// Plugin rule that raised the gate, empty when none did
+	Rule string
 	// What it is flagged as, as the user reads it. The key when empty
 	Description string
 	// What would run or change, as shown to the user

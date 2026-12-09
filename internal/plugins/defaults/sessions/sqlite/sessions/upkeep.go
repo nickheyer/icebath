@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"slices"
 	"strconv"
@@ -16,223 +18,22 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/power"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// Share of pages a database must have free before automatic cleanup compacts it
+// vacuumFreelist is the share of free pages that a database must exceed before automatic cleanup compacts it
 const vacuumFreelist = 0.25
 
-// Selection of a prune or archive over alias s: the newest session of each conversation the filter matches, those a live process runs only
-// when asked, archived ones only when asked, pinned ones never unless asked. Every session of a conversation selected goes with it
-func (s *store) selection(f *sessionsv1.Filter, keys []string) ([]string, []any) {
-	where, args := s.where(f, true)
-	where = append(where, "NOT "+continuedSQL("s"))
-	if !f.GetIncludeOwned() && len(keys) > 0 {
-		where = append(where, "s.owner NOT IN ("+marks(len(keys))+")")
-		args = append(args, strings2any(keys)...)
-		if other := slices.DeleteFunc(slices.Clone(keys), func(k string) bool { return k == s.self() }); len(other) > 0 {
-			where = append(where, "s.created_by NOT IN ("+marks(len(other))+")")
-			args = append(args, strings2any(other)...)
-		}
-	}
-	if !f.GetIncludeArchived() {
-		where = append(where, "s.archived = 0")
-	}
-	if !f.GetIncludePinned() {
-		where = append(where, "s.pinned = 0")
-	}
-	return where, args
-}
-
-// Sessions of a selection, least recently active first
-func (s *store) candidates(ctx context.Context, q querier, where []string, args []any) ([]*sessionsv1.Session, error) {
-	rows, err := q.QueryContext(ctx, `SELECT `+columns+` FROM sessions s`+whereSQL(where)+` ORDER BY COALESCE(s.last_activity_at, s.started_at), s.id`, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []*sessionsv1.Session
-	for rows.Next() {
-		session, err := scan(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, session)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	s.owners(out...)
-	return out, nil
-}
-
-// How many sessions the filter matches that a rule spares: those a live process runs and those pinned
-func (s *store) spared(ctx context.Context, q querier, f *sessionsv1.Filter, keys []string) (int32, int32, error) {
-	count := func(change func(f *sessionsv1.Filter)) (int32, error) {
-		copied := cloneFilter(f)
-		change(copied)
-		where, args := s.selection(copied, keys)
-		var n int32
-		err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions s`+whereSQL(where), args...).Scan(&n)
-		return n, err
-	}
-	total, err := count(func(*sessionsv1.Filter) {})
-	if err != nil {
-		return 0, 0, err
-	}
-	var owned, pinned int32
-	if !f.GetIncludeOwned() {
-		all, err := count(func(f *sessionsv1.Filter) { f.IncludeOwned = true })
-		if err != nil {
-			return 0, 0, err
-		}
-		owned = all - total
-	}
-	if !f.GetIncludePinned() {
-		all, err := count(func(f *sessionsv1.Filter) { f.IncludePinned = true })
-		if err != nil {
-			return 0, 0, err
-		}
-		pinned = all - total
-	}
-	return owned, pinned, nil
-}
-
-func cloneFilter(f *sessionsv1.Filter) *sessionsv1.Filter {
-	if f == nil {
-		return &sessionsv1.Filter{}
-	}
-	copied := *f
-	return &copied
-}
-
-// The sessions the filter selects and what the rules spare, read once
-func (s *store) selected(ctx context.Context, f *sessionsv1.Filter, keys []string) ([]*sessionsv1.Session, int32, int32, error) {
-	db, done, err := s.read(ctx)
-	if err != nil {
-		return nil, 0, 0, err
-	}
-	defer done()
-	owned, pinned, err := s.spared(ctx, db, f, keys)
-	if err != nil {
-		return nil, 0, 0, err
-	}
-	where, args := s.selection(f, keys)
-	list, err := s.candidates(ctx, db, where, args)
-	return list, owned, pinned, err
-}
-
-func (s *store) Prune(ctx context.Context, request *sessionsv1.PruneRequest) (*sessionsv1.PruneResponse, error) {
-	f, dryRun := request.GetFilter(), request.GetDryRun()
-	if f.GetIncludeOwned() {
-		return nil, errors.New("Deleting never takes a session a terminal or the server runs now. Archive it instead.")
-	}
-	keys := s.living()
-	out := &sessionsv1.PruneResponse{}
-	var err error
-	if out.Sessions, out.Owned, out.Pinned, err = s.selected(ctx, f, keys); err != nil {
-		return nil, err
-	}
-	if dryRun || len(out.GetSessions()) == 0 {
-		return out, nil
-	}
-	var removed []string
-	err = s.write(ctx, func(tx *sql.Tx) error {
-		where, args := s.selection(f, keys)
-		rows, err := tx.QueryContext(ctx, `SELECT s.id FROM sessions s`+whereSQL(where), args...)
-		if err != nil {
-			return err
-		}
-		tips, err := collect(rows)
-		if err != nil {
-			return err
-		}
-		// A conversation goes whole or stays whole: one with a session another process took up since it was read stays
-		removed = nil
-		for _, tip := range tips {
-			chain, err := lineage(ctx, tx, tip)
-			if err != nil {
-				return err
-			}
-			taken := false
-			for _, id := range chain {
-				if err := s.check(ctx, tx, id, false); err != nil {
-					if _, elsewhere := errors.AsType[*sessions.Elsewhere](err); elsewhere {
-						taken = true
-						break
-					}
-					return err
-				}
-			}
-			if !taken {
-				removed = append(removed, chain...)
-			}
-		}
-		return deleteRows(ctx, tx, removed)
-	})
-	if err != nil {
-		return nil, err
-	}
-	out.Deleted = int32(len(removed))
-	s.changed(removed...)
-	s.deleted(ctx, out.GetSessions(), removed, "prune", "")
-	return out, nil
-}
-
-func (s *store) Archive(ctx context.Context, f *sessionsv1.Filter, dryRun bool) (*sessionsv1.ArchiveResponse, error) {
-	f = cloneFilter(f)
-	f.IncludeArchived, f.IncludePinned = false, false
-	out := &sessionsv1.ArchiveResponse{}
-	var err error
-	if out.Sessions, out.Owned, out.Pinned, err = s.selected(ctx, f, s.living()); err != nil {
-		return nil, err
-	}
-	if dryRun {
-		return out, nil
-	}
-	var ids []string
-	for _, session := range out.GetSessions() {
-		if err := s.archive(ctx, session.GetId(), false); err != nil {
-			// A session another process took up since it was read stays, as the prune leaves it
-			if _, elsewhere := errors.AsType[*sessions.Elsewhere](err); elsewhere {
-				continue
-			}
-			s.deleted(ctx, out.GetSessions(), ids, "archive", "")
-			return nil, err
-		}
-		ids = append(ids, session.GetId())
-	}
-	out.Archived = int32(len(ids))
-	s.deleted(ctx, out.GetSessions(), ids, "archive", "")
-	return out, nil
-}
-
-// Archives the session with its whole conversation, marked as done by the idle sweep when automatic
-func (s *store) archive(ctx context.Context, id string, automatic bool) error {
-	err := s.write(ctx, func(tx *sql.Tx) error {
-		if err := s.check(ctx, tx, id, false); err != nil {
-			return err
-		}
-		chain, err := lineage(ctx, tx, id)
-		if err != nil {
-			return err
-		}
-		// Every part of the conversation is checked: its newest one may run in another live process while an older one was selected
-		for _, member := range chain {
-			if err := s.check(ctx, tx, member, false); err != nil {
-				return err
-			}
-		}
-		_, err = tx.ExecContext(ctx, `UPDATE sessions SET archived = 1, auto_archived = ? WHERE id IN (`+marks(len(chain))+`)`,
-			append([]any{boolInt(automatic)}, strings2any(chain)...)...)
-		return err
-	})
-	if err == nil {
-		s.changed(id)
-	}
-	return err
-}
+// Spacing of the background work of a running server: the housekeeping tick, which takes over the work of processes that ended, compacts
+// the results of settled inputs and retries the rebuild of set-aside search indexes, and the wait between two cleanups, whose steps their
+// own settings space further
+const (
+	upkeepTick = time.Minute
+	tidyEvery  = time.Hour
+)
 
 func (s *store) Stats(ctx context.Context, profile string) (*sessionsv1.StatsResponse, error) {
 	out, err := s.counted(ctx, profile)
@@ -245,21 +46,24 @@ func (s *store) Stats(ctx context.Context, profile string) (*sessionsv1.StatsRes
 	return out, nil
 }
 
-// How many sessions and messages the store keeps of the profile, of every profile for none, and where they came from, with the size of its
-// files
+// counted returns how many sessions and messages the store keeps for the profile, or for every profile when profile is empty, where the
+// sessions came from, the size of the store files, and the statistics of the database file that fileFacts reads
 func (s *store) counted(ctx context.Context, profile string) (*sessionsv1.StatsResponse, error) {
 	db, done, err := s.read(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer done()
-	out := &sessionsv1.StatsResponse{Path: s.path, JournalMode: s.mode, Profile: profile}
-	// Every profile's sessions for none
+	s.mu.Lock()
+	path := s.path
+	s.mu.Unlock()
+	out := &sessionsv1.StatsResponse{Path: path, Profile: profile}
+	// An empty profile counts every profile's sessions
 	of, args := "", []any{}
 	if profile != "" {
 		of, args = " WHERE profile = ?", []any{profile}
 	}
-	// The messages every session stores as its triggers count them, which the messages themselves need not be read for
+	// The triggers keep a stored message count on every session, so the sum does not read the messages themselves
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(stored_messages), 0) FROM sessions`+of, args...).Scan(&out.Sessions,
 		&out.Messages); err != nil {
 		return nil, err
@@ -279,54 +83,290 @@ func (s *store) counted(ctx context.Context, profile string) (*sessionsv1.StatsR
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	for _, file := range []string{s.path, s.path + "-wal", s.path + "-shm"} {
+	for _, file := range []string{path, path + "-wal", path + "-shm"} {
 		if info, err := os.Stat(file); err == nil {
 			out.Bytes += info.Size()
 		}
 	}
+	fileFacts(ctx, path, out)
 	return out, nil
 }
 
-// Cleanup a long-lived server runs as it starts: mending the search index, archiving idle sessions, deleting old ones and compacting the
-// file, each when its setting asks and its spacing allows
+// statsWait is how long each read of a statistic of the database file waits for a connection that holds the database, short enough for a
+// live database whose writer holds the lock
+const statsWait = 2 * time.Second
+
+// fileFact runs read on a connection of its own to the database at path, which can't write, never makes the file and waits statsWait at
+// most for a connection that holds the database, and reports whether the read succeeded. Each statistic comes from a connection of its
+// own, so a statistic whose read fails, the open of its connection included, stays unset and leaves every other one as it reads. The
+// connection counts as open on the file until it closes, so no raw read of the file's bytes in this process runs under it
+func fileFact(ctx context.Context, path string, read func(db *sql.DB) error) bool {
+	uri, err := sqlitex.URI(path, fmt.Sprintf("mode=ro&_pragma=busy_timeout(%d)&_pragma=query_only(1)", statsWait.Milliseconds()))
+	if err != nil {
+		return false
+	}
+	defer trackRepair(path)()
+	db, err := sql.Open("sqlite", uri)
+	if err != nil {
+		return false
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if err := read(db); err != nil {
+		// A key that state_meta does not keep is a statistic the file records none of, which needs no line in the log
+		if !errors.Is(err, sql.ErrNoRows) {
+			log.Debug().Err(err).Str("path", path).Msg("A statistic of the session database could not be read")
+		}
+		return false
+	}
+	return true
+}
+
+// metaNumber reads the state_meta value under the key as a whole number, failing for a key that is not there and for a value that is not
+// a whole number
+func metaNumber(ctx context.Context, q querier, key string) (int64, error) {
+	var raw string
+	if err := q.QueryRowContext(ctx, `SELECT value FROM state_meta WHERE key = ?`, key).Scan(&raw); err != nil {
+		return 0, err
+	}
+	return strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+}
+
+// fileFacts reads the statistics of the database file at path into out, each one read on its own and left unset when its read fails,
+// without the store's connections and without a write lock, so they come back for a live database and for one the store refuses writes
+// to: the page count, the page size and the free pages, the logical size they make, the size of the write-ahead log, which needs no
+// connection and is zero when there is no log, the journal mode the file reports, the search index tables the schema catalog lists, read
+// from the catalog alone so a damaged index never fails them, with SearchTablesUnknown set when that read fails, and the state of the
+// search index rebuild that state_meta keeps
+func fileFacts(ctx context.Context, path string, out *sessionsv1.StatsResponse) {
+	pragma := func(name string) *int64 {
+		var n int64
+		if fileFact(ctx, path, func(db *sql.DB) error { return db.QueryRowContext(ctx, "PRAGMA "+name).Scan(&n) }) {
+			return &n
+		}
+		return nil
+	}
+	out.PageCount, out.PageSize, out.FreelistCount = pragma("page_count"), pragma("page_size"), pragma("freelist_count")
+	if out.PageCount != nil && out.PageSize != nil {
+		logical := *out.PageCount * *out.PageSize
+		out.LogicalSizeBytes = &logical
+	}
+	if info, err := os.Stat(path + "-wal"); err == nil {
+		written := info.Size()
+		out.WalSizeBytes = &written
+	} else if errors.Is(err, fs.ErrNotExist) {
+		none := int64(0)
+		out.WalSizeBytes = &none
+	}
+	var mode string
+	if fileFact(ctx, path, func(db *sql.DB) error { return db.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&mode) }) {
+		out.JournalMode = strings.ToLower(mode)
+	}
+	var tables []string
+	if fileFact(ctx, path, func(db *sql.DB) error {
+		rows, err := db.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (`+marks(len(searchTables))+`)`,
+			nameArgs(searchTables)...)
+		if err != nil {
+			return err
+		}
+		tables, err = collect(rows)
+		return err
+	}) {
+		for _, table := range searchTables {
+			if slices.Contains(tables, table) {
+				out.SearchTables = append(out.SearchTables, table)
+			}
+		}
+	} else {
+		// A list can't be left unset, so a failed read says so apart from a file that holds no search table
+		out.SearchTablesUnknown = true
+	}
+	var teardown bool
+	if fileFact(ctx, path, func(db *sql.DB) error {
+		var err error
+		teardown, err = trashed(ctx, db)
+		return err
+	}) {
+		out.SearchTeardownPending = teardown
+	}
+	out.Rebuild = rebuildFacts(ctx, path)
+}
+
+// rebuildFacts reads the state of the search index rebuild, each part on its own: the id the backfill of the word index got to and the
+// highest id it indexes, each unset when it is not there or is not a whole number, whether rebuild work is pending, and the record of a
+// rebuild of detached indexes that other holders of the file keep waiting, as stored when it reads as a JSON object and empty otherwise.
+// The rebuild has messages left while a backfill of any index has a highest id recorded and has yet to reach it, a highest id that is not
+// a whole number meaning none runs and a progress marker that is not there or not a whole number meaning none was made; a read of that
+// state that fails reads as no messages left
+func rebuildFacts(ctx context.Context, path string) *sessionsv1.Rebuild {
+	out := &sessionsv1.Rebuild{}
+	number := func(key string) *int64 {
+		var n int64
+		if fileFact(ctx, path, func(db *sql.DB) error {
+			var err error
+			n, err = metaNumber(ctx, db, key)
+			return err
+		}) {
+			return &n
+		}
+		return nil
+	}
+	out.Progress, out.HighWater = number(wordBackfill+"_progress"), number(wordBackfill+"_high_water")
+	var pending bool
+	if fileFact(ctx, path, func(db *sql.DB) error {
+		for _, prefix := range []string{wordBackfill, trigramBackfill, bigramBackfill} {
+			raw, marked, err := meta(ctx, db, prefix+"_high_water")
+			if err != nil {
+				return err
+			}
+			high, unread := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+			if !marked || unread != nil {
+				continue
+			}
+			raw, _, err = meta(ctx, db, prefix+"_progress")
+			if err != nil {
+				return err
+			}
+			done, _ := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+			if done < high {
+				pending = true
+				return nil
+			}
+		}
+		return nil
+	}) {
+		out.Pending = pending
+	}
+	var raw string
+	if fileFact(ctx, path, func(db *sql.DB) error {
+		return db.QueryRowContext(ctx, `SELECT value FROM state_meta WHERE key = ? LIMIT 1`, deferralKey).Scan(&raw)
+	}) {
+		if value, err := jsonx.DecodeLoose([]byte(raw)); err == nil {
+			if _, object := value.(*jsonx.Object); object {
+				out.Deferral = raw
+			}
+		}
+	}
+	return out
+}
+
+// nameArgs returns the names as query arguments
+func nameArgs(names []string) []any {
+	out := make([]any, len(names))
+	for i, name := range names {
+		out[i] = name
+	}
+	return out
+}
+
+// Start runs the background work of a long-lived server until ctx ends. It mends the search index. It runs the housekeeping tick at once
+// and then every upkeepTick, so the work of a process that ended is taken over even when no other process begins an epoch or writes one of
+// its sessions. It runs the cleanup at once and then every tidyEvery, so a server that runs for days still archives idle sessions, deletes
+// old sessions and compacts the file, each step only when its setting asks for it and its spacing allows it
 func (s *store) Start(ctx context.Context) {
 	s.mu.Lock()
 	s.background = ctx
 	s.mu.Unlock()
 	go s.mend(ctx)
-	go func() {
-		if err := s.housekeeping(ctx); err != nil {
-			log.Warn().Err(err).Msg("Session database housekeeping failed")
-		}
-		s.notice(ctx)
-	}()
+	go s.upkeep(ctx)
+	go s.tidy(ctx)
 }
 
+// upkeep runs the housekeeping tick of a running server at once and then every upkeepTick until ctx ends. A tick that outlasts the period
+// is followed by the next one at once. It runs apart from the cleanup, which can wait a long time for wall power or for the maintenance
+// lock, so the takeover of a process that ended never waits for it
+func (s *store) upkeep(ctx context.Context) {
+	ticker := time.NewTicker(upkeepTick)
+	defer ticker.Stop()
+	for {
+		s.tick(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// tick runs one housekeeping tick. It takes over the live epoch of every process that ended, with everything that process held, then
+// compacts one bounded batch of the results that settled inputs keep past the retry horizon, and then retries the rebuild of the search
+// indexes that this or another process set aside after damage, as upstream's gateway housekeeping retries the deferred rebuild on every
+// tick. It needs no maintenance lock: each step reads first and writes only when it has work, so a quiet tick writes nothing, and each
+// write checks its rows again, so two processes never take over one epoch or compact one result twice
+func (s *store) tick(ctx context.Context) {
+	if err := s.takeOverEnded(ctx); noteworthy(ctx, err) {
+		log.Warn().Err(err).Msg("Taking over the work of icebath processes that ended failed")
+	}
+	// The results that settled inputs keep past the retry horizon lose their transcript copies, one bounded pass for each tick
+	if n, err := s.CompactSettled(ctx); noteworthy(ctx, err) {
+		log.Warn().Err(err).Msg("Compacting the results of settled inputs failed")
+	} else if n > 0 {
+		log.Debug().Int("compacted", n).Msg("Compacted the results of settled inputs past the retry horizon")
+	}
+	// Indexes that this or another process set aside after damage are made again here once the backoff the store keeps allows, without
+	// waiting for the rebuild lock, so a server that opened the file long ago still recovers full text search; a tick while the indexes
+	// serve reads one state_meta key
+	s.RetrySearchRecovery(ctx)
+}
+
+// tidy runs the cleanup of a running server at once and then every tidyEvery until ctx ends, each run after the one before it ended. After
+// the first run it warns about a search index rebuild left unfinished
+func (s *store) tidy(ctx context.Context) {
+	ticker := time.NewTicker(tidyEvery)
+	defer ticker.Stop()
+	for first := true; ; first = false {
+		if err := s.housekeeping(ctx); noteworthy(ctx, err) {
+			log.Warn().Err(err).Msg("Session database housekeeping failed")
+		}
+		if first {
+			s.notice(ctx)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// noteworthy reports whether the failure of a background step goes to the log. A step cut short by the end of the server says nothing,
+// and neither does a step refused because the store stopped saving, which the store logged when it stopped
+func noteworthy(ctx context.Context, err error) bool {
+	return err != nil && ctx.Err() == nil && !errors.Is(err, sessions.ErrHalted)
+}
+
+// housekeeping runs one cleanup: it archives idle sessions and deletes old sessions, then compacts the file, as the settings ask, and then
+// it collects the saved tool results that removed sessions left behind. One process at a time cleans the store, and a cleanup that finds
+// another one running leaves the work to it
 func (s *store) housekeeping(ctx context.Context) error {
 	file, err := s.file()
 	if err != nil {
 		return err
 	}
 	interval := s.config.GetDuration(sessionsconfig.MinIntervalHours)
-	// One process at a time tidies the store, the others leaving it to that one
-	return sqlitex.Locked(file+".maintenance.lock", 0, func(locked bool) error {
+	// One process at a time tidies the store, and the other processes leave the work to that process
+	return sqlitex.Locked(file+housekeepingLock, 0, func(locked bool) error {
 		if !locked {
 			return nil
 		}
 		if s.config.GetBool(sessionsconfig.AutoArchive) {
-			if err := s.autoArchive(ctx, s.config.GetDuration(sessionsconfig.AutoArchiveDays), interval); err != nil {
+			if err := s.autoArchive(ctx, s.config.GetDuration(sessionsconfig.AutoArchiveDays), interval); noteworthy(ctx, err) {
 				log.Warn().Err(err).Msg("Session auto-archive failed")
 			}
 		}
-		if !s.config.GetBool(sessionsconfig.AutoPrune) {
-			return nil
+		var pruned error
+		if s.config.GetBool(sessionsconfig.AutoPrune) {
+			// How long a session sits unused before it is deleted, the default for a length under 0
+			pruned = s.autoPrune(ctx, s.config.GetDuration(sessionsconfig.RetentionDays), interval)
 		}
-		// How long a session sits unused before it is deleted, the default for a length under 0
-		return s.autoPrune(ctx, s.config.GetDuration(sessionsconfig.RetentionDays), interval)
+		// Every cleanup takes up the saved tool results that removed sessions pointed at, also one that removed nothing, so a candidate that
+		// the collection after a delete could not take goes on a later cleanup
+		tools.CollectSpill(ctx, s.config, s)
+		return pruned
 	})
 }
 
-// A stored time of the database, false when it was never set
+// stamped returns a time stored in the database under the key, and false when the key was never set
 func (s *store) stamped(ctx context.Context, key string) (string, bool, error) {
 	db, done, err := s.read(ctx)
 	if err != nil {
@@ -336,58 +376,7 @@ func (s *store) stamped(ctx context.Context, key string) (string, bool, error) {
 	return meta(ctx, db, key)
 }
 
-// Archives sessions idle for the length given, once per interval. A session a live process runs is never archived by itself
-func (s *store) autoArchive(ctx context.Context, idle, interval time.Duration) error {
-	at := now()
-	if last, ok, err := s.stamped(ctx, "last_auto_archive"); err != nil {
-		return err
-	} else if since, valid := elapsed(at, last, ok); valid && since < interval.Seconds() {
-		return nil
-	}
-	if idle < 0 {
-		return nil
-	}
-	keys := s.living()
-	where := []string{`s.archived = 0 AND NOT ` + continuedSQL("s") + ` AND s.pinned = 0 AND NOT (s.hidden <> 0 AND COALESCE(s.title, '') = ?)
-		AND COALESCE(s.last_activity_at, s.started_at) < ?`}
-	args := []any{sessions.BotChat, at - idle.Seconds()}
-	if len(keys) > 0 {
-		where = append(where, "s.owner NOT IN ("+marks(len(keys))+")")
-		args = append(args, strings2any(keys)...)
-	}
-	db, done, err := s.read(ctx)
-	if err != nil {
-		return err
-	}
-	stale, err := s.candidates(ctx, db, where, args)
-	done()
-	if err != nil {
-		return err
-	}
-	var ids []string
-	for _, session := range stale {
-		if err := s.archive(ctx, session.GetId(), true); err != nil {
-			if _, elsewhere := errors.AsType[*sessions.Elsewhere](err); elsewhere {
-				continue
-			}
-			s.deleted(ctx, stale, ids, "archive", "")
-			return err
-		}
-		ids = append(ids, session.GetId())
-	}
-	s.deleted(ctx, stale, ids, "archive", "")
-	if err := s.write(ctx, func(tx *sql.Tx) error {
-		return setMeta(ctx, tx, "last_auto_archive", strconv.FormatFloat(at, 'f', -1, 64))
-	}); err != nil {
-		return err
-	}
-	if len(ids) > 0 {
-		log.Info().Int("sessions", len(ids)).Dur("idle", idle).Msg("Session auto-archive archived idle sessions")
-	}
-	return nil
-}
-
-// Deletes sessions inactive past the keep time and compacts the file when enough of it is free, once per interval
+// autoPrune deletes sessions inactive past the keep time, then compacts the file when enough of it is free. It runs once per interval
 func (s *store) autoPrune(ctx context.Context, keep, interval time.Duration) error {
 	at := now()
 	if last, ok, err := s.stamped(ctx, "last_auto_prune"); err != nil {
@@ -395,7 +384,8 @@ func (s *store) autoPrune(ctx context.Context, keep, interval time.Duration) err
 	} else if since, valid := elapsed(at, last, ok); valid && since < interval.Seconds() {
 		return nil
 	}
-	// Pruning and compacting rewrite the file, so they wait for the wall as On battery says of indexing. Nothing once icebath stops
+	// Pruning and compacting rewrite the file, so they follow the On battery setting for indexing and wait for wall power. They do not run
+	// when icebath stops during the wait
 	if power.Wait(ctx, s.config, power.Indexing, "Tidying the session database") != nil {
 		return nil
 	}
@@ -413,11 +403,18 @@ func (s *store) autoPrune(ctx context.Context, keep, interval time.Duration) err
 	due := !valid || since >= s.config.GetDuration(sessionsconfig.MinVacuumIntervalDays).Seconds()
 	if s.config.GetBool(sessionsconfig.VacuumAfterPrune) && result.GetDeleted() > 0 && due {
 		ratio, known := s.freelist(ctx)
-		switch holders := foreignHolders(s.path); {
+		// A vacuum and the checkpoint after it retire the log generation that another holder of the file still reads, so it runs only with
+		// no other holder there and, once the store closed its own connections, no other connection writing
+		switch holders := s.vacuumBlockers(s.path); {
 		case len(holders) > 0:
 			log.Debug().Int("holders", len(holders)).Msg("Session auto-maintenance: skipping VACUUM while other processes hold the store")
-		case !known || ratio > vacuumFreelist:
-			if err := s.vacuum(ctx); err != nil {
+		case known && ratio <= vacuumFreelist:
+			log.Debug().Msgf("Session auto-maintenance: skipping VACUUM, only %.1f%% of pages reclaimable (threshold %.0f%%)", ratio*100,
+				vacuumFreelist*100)
+		case s.writerElsewhere(ctx):
+			log.Debug().Msg("Session auto-maintenance: skipping VACUUM while another connection writes to the store")
+		default:
+			if _, err := s.vacuum(ctx); err != nil {
 				log.Warn().Err(err).Msg("Session database VACUUM failed")
 			} else {
 				vacuumed = true
@@ -425,9 +422,6 @@ func (s *store) autoPrune(ctx context.Context, keep, interval time.Duration) err
 					log.Warn().Err(err).Msg("Session database VACUUM failed")
 				}
 			}
-		default:
-			log.Debug().Msgf("Session auto-maintenance: skipping VACUUM, only %.1f%% of pages reclaimable (threshold %.0f%%)", ratio*100,
-				vacuumFreelist*100)
 		}
 	}
 	if err := s.write(ctx, func(tx *sql.Tx) error {
@@ -442,7 +436,7 @@ func (s *store) autoPrune(ctx context.Context, keep, interval time.Duration) err
 	return nil
 }
 
-// Seconds since a stored time, false when unset or unreadable
+// elapsed returns the seconds since a stored time, and false when the time is unset or unreadable
 func elapsed(at float64, raw string, ok bool) (float64, bool) {
 	if !ok || raw == "" {
 		return 0, false
@@ -454,7 +448,7 @@ func elapsed(at float64, raw string, ok bool) (float64, bool) {
 	return at - value, true
 }
 
-// Share of the file's pages that are free, false when it can't be read
+// freelist returns the share of free pages in the file, and false when the page counts cannot be read
 func (s *store) freelist(ctx context.Context) (float64, bool) {
 	db, done, err := s.read(ctx)
 	if err != nil {
@@ -471,27 +465,31 @@ func (s *store) freelist(ctx context.Context) (float64, bool) {
 	return float64(free) / float64(pages), true
 }
 
-// Merges the search indexes and rewrites the file, the write-ahead log checkpointed before and truncated after
-func (s *store) vacuum(ctx context.Context) error {
+// vacuum merges the search indexes, rewrites the file and returns how many indexes it merged. It checkpoints the write-ahead log before
+// the rewrite and truncates the log after it, then records the identity of the file and of its logs again, since the truncate may give the
+// log a new identity that the write path would otherwise take for a lost generation. A file the store refuses writes to is never
+// rewritten: the rewrite reads every page and writes it back, which would spread the damage of a damaged file and change a file that is
+// no longer the one the store opened. A failed merge is logged, and the rewrite still runs
+func (s *store) vacuum(ctx context.Context) (int, error) {
 	if err := s.health(); err != nil {
-		return err
+		return 0, err
 	}
-	db, done, err := s.read(ctx)
+	db, done, err := s.writing(ctx)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer done()
-	s.optimizeIndexes(ctx, db)
+	merged := s.optimizeIndexes(ctx, db)
 	conn, err := db.Conn(ctx)
 	if err != nil {
-		return err
+		return merged, translate(s.path, err)
 	}
 	defer conn.Close()
 	if _, err := conn.ExecContext(ctx, "PRAGMA wal_checkpoint(PASSIVE)"); err != nil {
 		log.Debug().Err(err).Msg("WAL checkpoint (PASSIVE) before VACUUM failed")
 	}
 	if _, err := conn.ExecContext(ctx, "VACUUM"); err != nil {
-		return err
+		return merged, translate(s.path, err)
 	}
 	if _, err := conn.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
 		log.Debug().Err(err).Msg("WAL checkpoint (TRUNCATE) after VACUUM failed")
@@ -500,11 +498,12 @@ func (s *store) vacuum(ctx context.Context) error {
 	if info, err := os.Stat(s.path); err == nil {
 		s.dev, s.ino = identity(s.path, info)
 	}
+	s.recordLog(s.path)
 	s.mu.Unlock()
-	return nil
+	return merged, nil
 }
 
-// Merges each search index into one segment, returning how many were merged
+// optimizeIndexes merges each search index into one segment and returns how many indexes it merged
 func (s *store) optimizeIndexes(ctx context.Context, db *sql.DB) int {
 	if s.isStale(ctx, db) {
 		return 0
@@ -524,7 +523,8 @@ func (s *store) optimizeIndexes(ctx context.Context, db *sql.DB) int {
 	return merged
 }
 
-// Tells the user a search index rebuild of a large database was left unfinished, when the notice is on
+// notice warns the user when the last search index rebuild on a large database was left unfinished, a backfill short of its end or the
+// data tables of a replaced index still waiting to be cleared, and the notice setting is on
 func (s *store) notice(ctx context.Context) {
 	if s.config.GetString(sqliteconfig.FTSOptimizeNotice) == sqliteconfig.Off {
 		return
@@ -538,8 +538,8 @@ func (s *store) notice(ctx context.Context) {
 		return
 	}
 	defer done()
-	if _, _, running, err := progressOf(ctx, db, wordBackfill); err == nil && running {
-		log.Warn().Msg("The last rebuild of the session search index was cut short. Search still works. Run Rebuild search in /storage " +
+	if work, err := s.searchWork(ctx, db); err == nil && (work.resume != "" || work.trash) {
+		log.Warn().Msg("The last session search index rebuild was cut short. Search still works. Run Rebuild search in /storage " +
 			"again to finish it.")
 	}
 }

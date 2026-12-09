@@ -180,13 +180,20 @@ func answers(ctx context.Context, cfg *config.Config, address string) answer {
 	if err != nil {
 		return nobody
 	}
-	response, err := (&http.Client{Transport: &http.Transport{DialContext: httpx.Dialing(&net.Dialer{Timeout: answerWait})}}).Do(request)
+	// The probe asks this one address and follows no redirect. An icebath server answers its health route itself, so a redirect is the
+	// answer of another program, and following it would take a server at another address for the one here. The connection closes with
+	// the answer, so nothing of the probe stays open after it
+	client := &http.Client{
+		Transport:     &http.Transport{DialContext: httpx.Dialing(&net.Dialer{Timeout: answerWait}), DisableKeepAlives: true},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	response, err := client.Do(request)
 	if err != nil {
 		return nobody
 	}
 	response.Body.Close()
 	switch folder := response.Header.Get(server.FolderHeader); {
-	case folder == "":
+	case folder == "" || response.StatusCode >= http.StatusMultipleChoices && response.StatusCode < http.StatusBadRequest:
 		return stranger
 	case folder == server.Folder(cfg.Dir()):
 		return ours

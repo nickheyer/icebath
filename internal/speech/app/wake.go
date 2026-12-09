@@ -21,14 +21,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 	"go.yaml.in/yaml/v3"
 	"google.golang.org/protobuf/proto"
 )
 
-// Row of the page of the wake word: an option, its phrase, its listener, Speech to text while the wake word waits for it, or the row of its
-// advanced options
+// wakeRow is one row on the wake word page: an option, the phrase, the listener, Speech to text while the wake word waits for it, or the
+// advanced options row.
 type wakeRow struct {
 	setting     *configv1.Setting
 	phrase      bool
@@ -37,19 +38,20 @@ type wakeRow struct {
 	advanced    bool
 }
 
-// How the listeners of the wake word stand on this machine with the wake settings of one read of voice: found as voice is read, off the UI
-// loop, since finding it out looks for their builds, their files and their Python sets here
+// listening reports the state of each wake word listener on this machine for the wake settings from one voice read. load finds it while
+// it reads voice, off the UI loop, because the search checks listener builds, files and Python sets on this machine.
 type listening struct {
-	// Every listener, in the order the speech of this machine lists them
+	// engines lists every listener in the order that sp.Engines returns them
 	engines []speech.Engine
-	// How each listener stands, by name
+	// standing maps each listener name to its state
 	standing map[string]voice.Standing
-	// The listener the settings pick and the one Automatic picks, each with whether a listener is called so
+	// chosen is the listener that the settings pick, and automatic is the listener that Automatic picks. known and automated report
+	// whether a listener with the picked name exists.
 	chosen, automatic speech.Engine
 	known, automated  bool
 }
 
-// How the listeners stand with the wake settings on this machine, with the settings of the profile here: off the UI loop
+// listen finds the state of each listener for the wake settings, using the profile config on this machine. It runs off the UI loop.
 func listen(sp *speech.Speech, here *config.Config, w *speechv1.Wake) listening {
 	l := listening{engines: sp.Engines(here), standing: map[string]voice.Standing{}}
 	l.chosen, l.known = voice.Listener(sp, here, w)
@@ -62,16 +64,17 @@ func listen(sp *speech.Speech, here *config.Config, w *speechv1.Wake) listening 
 	return l
 }
 
-// How the listener stands, as it was found
+// of returns the listener state that listen found.
 func (l listening) of(e speech.Engine) voice.Standing { return l.standing[e.Name] }
 
-// Options of the wake word: those of its section but its switch, the advanced ones in place while they are few
+// wakeOptions returns the wake word options from the wake section, without the wake switch. shown includes the advanced options while
+// they are few, and behind contains them when they are many.
 func (p *page) wakeOptions() (shown, behind []*configv1.Setting) {
 	return p.section(speechconfig.Wake, speechconfig.WakeEnabled)
 }
 
-// Rows of the page of the wake word: its switch, its phrase, its listener, Speech to text while that is the step the wake word misses, then
-// its options. The row that does a missing step is always on the page
+// wakeRows lists the rows on the wake word page: the switch, the phrase, the listener, Speech to text while the wake word misses that
+// step, then the options. The row for a missing step is always on the page.
 func (p *page) wakeRows() []wakeRow {
 	if !p.loaded || p.err != nil {
 		return nil
@@ -94,7 +97,7 @@ func (p *page) wakeRows() []wakeRow {
 	return rows
 }
 
-// Opens the page of the wake word over the first view
+// wakePage opens the wake word page over the first view.
 func (p *page) wakePage() tea.Cmd {
 	t := p.kit.Env.Theme
 	var shown []wakeRow
@@ -191,14 +194,14 @@ func (p *page) wakePage() tea.Cmd {
 	return p.hub.Push(list)
 }
 
-// Turning the wake word on with a step missing: nothing turns on, the cursor lands on the row that does the step, and the note says what to
-// do there first, or, while the switch is on already, that the wake word listens once it is done. The switch and /wake on both come here,
-// off the one answer of whether the wake word can listen
+// landWake handles an attempt to turn the wake word on while a step is missing. The wake word stays off, the cursor lands on the row for
+// that step, and the note says what to do there first. With the switch already on, the note says that the wake word starts listening
+// after that step. The switch and /wake on both call landWake, based on one answer to whether the wake word can listen.
 func (p *page) landWake(list *cards.List) tea.Cmd {
 	if list == nil || p.wake.Available {
 		return nil
 	}
-	// A page just opened has not read its rows yet
+	// A freshly opened page has no rows until Refresh reads them
 	list.Refresh()
 	for i, row := range p.wakeRows() {
 		switch {
@@ -213,8 +216,9 @@ func (p *page) landWake(list *cards.List) tea.Cmd {
 	return p.hub.Say(p.wake.First+" first, then turn on Listen.", cards.NoteInfo)
 }
 
-// The step that fixes what keeps the listener in effect from listening, picked by name or by Automatic alike, which its row on the page
-// of the wake word does: installing it, giving it its access key or its model file, or picking another. nil while it can listen
+// listenerFix returns the step that fixes what stops the listener in effect from listening, whether the settings pick it by name or by
+// Automatic. Its row on the wake word page runs that step: install the listener, set its access key or model file, or pick another
+// listener. It returns nil while the listener can listen.
 func (p *page) listenerFix() *step {
 	if !p.listen.known {
 		return &step{verb: "pick", run: func() tea.Cmd { return p.listenersPage("") }}
@@ -268,18 +272,19 @@ func (p *page) wakeCells(row wakeRow) []string {
 	return p.advancedRow(speechconfig.Wake, speechconfig.WakeEnabled)
 }
 
-// Whether the wake settings have it listen somewhere other than this app
+// elsewhere reports whether the wake settings make the wake word listen somewhere other than this app.
 func elsewhere(w *speechv1.Wake) bool {
 	surface := strings.ToLower(strings.TrimSpace(w.GetSurface()))
 	return surface != "" && surface != speechconfig.AutoWake && surface != "tui"
 }
 
-// Whether the wake settings leave the listener to the automatic choice
+// auto reports whether the wake settings leave the listener to the automatic choice.
 func auto(w *speechv1.Wake) bool {
 	return w.GetProvider() == speechconfig.AutoWake
 }
 
-// The phrase the profile set of its own, empty while it holds the default: read from the value of its setting once for each value
+// ownPhrase returns the phrase that the profile set, or an empty string while the profile keeps the default. It decodes the setting value
+// once for each new value.
 func (p *page) ownPhrase() string {
 	value := p.options.Setting(speechconfig.WakePhrase).GetValue()
 	if value != p.phrase.value {
@@ -288,8 +293,8 @@ func (p *page) ownPhrase() string {
 	return p.phrase.own
 }
 
-// The phrase the rows of the page show: the profile's own as it is written, every ${NAME} in it kept, otherwise the one icebath gives it,
-// which names no variable
+// shownPhrase returns the phrase that the page rows show: the profile phrase verbatim, including every ${NAME} in it, otherwise the
+// default phrase from icebath, which has no variables.
 func (p *page) shownPhrase() string {
 	if own := p.ownPhrase(); own != "" {
 		return own
@@ -297,7 +302,7 @@ func (p *page) shownPhrase() string {
 	return p.voice.GetWake().GetPhrase()
 }
 
-// Asks for the wake phrase, empty putting back the one icebath gives it
+// askPhrase asks for the wake phrase. An empty phrase restores the default phrase from icebath.
 func (p *page) askPhrase() tea.Cmd {
 	help := "Empty listens for hey icebath, or hey and the profile's name while Routing is on."
 	var form *cards.Form
@@ -318,21 +323,21 @@ func (p *page) askPhrase() tea.Cmd {
 	return p.hub.Push(form)
 }
 
-// Row of the list of listeners: the automatic choice, or a listener
+// listenerRow is one row in the listener list: the automatic choice, or a listener.
 type listenerRow struct {
 	auto   bool
 	engine speech.Engine
 }
 
-// Wake settings as they would pick the listener automatically
+// automatic returns a copy of the wake settings that picks the listener automatically.
 func automatic(w *speechv1.Wake) *speechv1.Wake {
 	copied := proto.Clone(w).(*speechv1.Wake)
 	copied.Provider = speechconfig.AutoWake
 	return copied
 }
 
-// listenersPage opens the listeners: Automatic, then each listener with its status, the active listener marked. Enter uses a ready
-// listener, otherwise opens its page.
+// listenersPage opens the listeners: Automatic, then each listener with its status, and a mark on the active listener. Enter uses a ready
+// listener, otherwise opens its page. When open is set, the cursor starts on the listener with that name.
 func (p *page) listenersPage(open string) tea.Cmd {
 	t := p.kit.Env.Theme
 	var rows []listenerRow
@@ -390,7 +395,7 @@ func (p *page) listenersPage(open string) tea.Cmd {
 			"hub.use": func(_ *cards.List, i int) tea.Cmd {
 				switch row := rows[i]; {
 				case row.auto && auto(p.voice.GetWake()):
-					// Automatic does what its listener misses by the same step as that listener's page
+					// Automatic fixes the missing step for its listener with the same step that the listener page uses
 					if st := p.listenerFix(); st != nil {
 						return st.run()
 					}
@@ -414,7 +419,7 @@ func (p *page) listenersPage(open string) tea.Cmd {
 	list.ToggleDetail()
 	p.watch(list)
 	cmd := p.hub.Push(list)
-	// The listener named in hand, as a search of Settings that found it opens the listeners
+	// A Settings search that found a listener opens the listeners with its name in open, so the cursor moves to that listener
 	if open != "" {
 		list.Refresh()
 		for i, row := range rows {
@@ -426,7 +431,7 @@ func (p *page) listenersPage(open string) tea.Cmd {
 	return cmd
 }
 
-// Whether enter on a listener uses it: it can listen and it is not the one the settings name
+// listenerUsable reports whether Enter on a listener uses it: the listener can listen and the settings do not already select it by name.
 func (p *page) listenerUsable(e speech.Engine) bool {
 	w := p.voice.GetWake()
 	return p.listen.of(e).Cause == "" && (auto(w) || speech.Normal(w.GetProvider()) != e.Name)
@@ -457,7 +462,7 @@ func (p *page) listenerCells(row listenerRow) []string {
 	return []string{e.Title, p.kit.Mark(true, chosen), state}
 }
 
-// Opens the page of a listener: using it, installing it, its access key, then its own settings
+// listenerPage opens a listener page: use, install, the access key, then the listener settings.
 func (p *page) listenerPage(e speech.Engine) tea.Cmd {
 	t := p.kit.Env.Theme
 	var steps []step
@@ -498,7 +503,7 @@ func (p *page) listenerPage(e speech.Engine) tea.Cmd {
 			case st.title == "Install" && e.Fetch != nil:
 				return []string{"Download " + e.Title + " onto this computer, and show how it goes."}
 			case st.title == "Install":
-				return []string{"Download " + e.Title + " onto this computer, and show how it goes."}
+				return []string{"Install the " + e.Title + " Python set on this computer, and show how it goes."}
 			}
 			return []string{"Stored in your keys file. Picovoice offers free access keys."}
 		},
@@ -541,7 +546,7 @@ func (p *page) listenerPage(e speech.Engine) tea.Cmd {
 	return p.hub.Push(view)
 }
 
-// Rows of the page of a listener as it stands now: what it does, then its own settings
+// listenerSteps lists the current rows on a listener page: its actions, then the listener settings.
 func (p *page) listenerSteps(e speech.Engine) []step {
 	s := p.listen.of(e)
 	steps := p.listenerActs(e, s)
@@ -552,21 +557,23 @@ func (p *page) listenerSteps(e speech.Engine) []step {
 	return steps
 }
 
-// Row of a setting of a listener: a file or a folder looked for on this computer, and the model file it misses asked for in place
+// settingStep returns the row for a listener setting. A file or folder setting opens a path form that checks this computer. When the
+// listener misses its model file, the model setting row becomes the fix step.
 func (p *page) settingStep(e speech.Engine, s voice.Standing, setting *configv1.Setting) step {
 	st := step{setting: setting}
-	// A file or a folder of a listener is read where the wake word listens, on the computer this app runs on, so it is looked for here
+	// The listener reads its files and folders where the wake word listens, on the computer that runs this app, so the form checks the
+	// path here
 	if setting.GetPath() != nil {
 		st.run = func() tea.Cmd { return p.changePath(setting) }
 	}
-	// The model file a listener misses, which its row on the page of the wake word asks for in place
+	// A missing model file makes this row the fix step, which the Listener row on the wake word page runs
 	if setting.GetKey() == e.Model && s.State == voice.NeedsModelFile {
 		st.fixes, st.verb = true, "change"
 	}
 	return st
 }
 
-// What can be done on the page of a listener as it stands: using it, installing it and giving it its access key
+// listenerActs lists the action rows for a listener page in its current state: use, install and set the access key.
 func (p *page) listenerActs(e speech.Engine, s voice.Standing) []step {
 	t := p.kit.Env.Theme
 	w := p.voice.GetWake()
@@ -600,10 +607,11 @@ func (p *page) listenerActs(e speech.Engine, s voice.Standing) []step {
 	return steps
 }
 
-// Changes a setting of a listener that names a file or a folder. The listener reads it on the computer this app runs on, so the path is
-// found here, a leading ~ the home folder of this computer, and must be there before it is kept whole, whichever computer keeps the
-// settings. Empty puts the default back. The text is checked as it is sent. Whether the file or folder is there is looked up off the UI
-// loop, the form waiting meanwhile and saying under its field when it is not
+// changePath changes a listener setting that stores a file or folder path. The listener reads the path on the computer that runs this app,
+// so the form resolves it here, expands a leading ~ to the home folder on this computer, and saves the full path only when the file or
+// folder exists, regardless of the computer that stores the settings. An empty value restores the default. The form checks the text when
+// the user sends it. The existence check runs off the UI loop, and the form waits meanwhile and shows an error under its field when the
+// path is missing.
 func (p *page) changePath(setting *configv1.Setting) tea.Cmd {
 	kind, what := cards.PathFile, "file"
 	if setting.GetPath().GetKind() == configv1.PathKind_PATH_KIND_FOLDER {
@@ -611,7 +619,7 @@ func (p *page) changePath(setting *configv1.Setting) tea.Cmd {
 	}
 	var held string
 	yaml.Unmarshal([]byte(setting.GetValue()), &held)
-	// The whole path the text names on this computer, or what is wrong with how it is written
+	// written returns the full path for the typed text on this computer, or a message that explains the problem with the text
 	written := func(typed string) (string, string) {
 		if typed = strings.TrimSpace(typed); typed == "" {
 			return "", ""
@@ -662,9 +670,9 @@ func (p *page) changePath(setting *configv1.Setting) tea.Cmd {
 	return p.hub.Push(form)
 }
 
-// Installs the Python set of a listener on the computer this app runs on, where the wake word listens and where its listener is looked for,
-// which is not the computer of a server the app is connected to. The steps shown on a job page as it goes, and the wake word that is on
-// starts once it is
+// installHere installs the listener Python set on the computer that runs this app, where the wake word listens and where icebath looks for
+// the listener. That computer can differ from a connected server computer. A job page shows the steps, and when the wake word is on, it
+// starts after the install.
 func (p *page) installHere(title, extra string) tea.Cmd {
 	w, name := p.voice.GetWake(), p.voice.GetProfile()
 	terminal, ctx := packagesapp.Terminal(p.kit), p.kit.Env.Ctx
@@ -680,21 +688,21 @@ func (p *page) installHere(title, extra string) tea.Cmd {
 	})
 }
 
-// Installs a listener whose install is a download onto this computer, the steps shown on a job page as it goes. The wake word that is on
-// starts once it is
+// fetch installs a listener by downloading it onto this computer, with the steps on a job page. When the wake word is on, it starts after
+// the install.
 func (p *page) fetch(e speech.Engine) tea.Cmd {
 	w := p.voice.GetWake()
 	wake := &speech.Wake{Speech: p.sp, Profile: p.voice.GetProfile(), Phrase: w.GetPhrase(), Settings: w.GetSettings()}
 	ctx := p.kit.Env.Ctx
 	return p.installJob("Installing "+e.Title, p.wakeOn(w), func(out tui.Output) tui.Outcome {
 		if err := e.Fetch(ctx, wake, func(line string) { out.Line(line, tui.TonePlain) }); err != nil {
-			return tui.Outcome{Err: errors.New(e.Title + " was not installed. The error was: " + strings.TrimSuffix(tui.Reason(err), ".") + ".")}
+			return tui.Outcome{Err: errors.New(e.Title + " was not installed. The error was: " + strings.TrimSuffix(lang.Reason(err), ".") + ".")}
 		}
 		return tui.Outcome{Note: e.Title + " is installed."}
 	})
 }
 
-// What starts the wake word once its listener is installed, when the wake word is on
+// wakeOn returns the command that starts the wake word after its listener installs, when the wake word is on.
 func (p *page) wakeOn(w *speechv1.Wake) func() tea.Cmd {
 	return func() tea.Cmd {
 		if !w.GetEnabled() {
@@ -704,8 +712,8 @@ func (p *page) wakeOn(w *speechv1.Wake) func() tea.Cmd {
 	}
 }
 
-// Picker of a microphone of this computer: each microphone found, the one picked handed back by name. The empty key leaves the setting
-// unset, which listens on the default one
+// microphones opens a picker for the microphones on this computer and returns the picked microphone by name. The empty key leaves the
+// setting unset, which listens on the default microphone.
 func microphones(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 	t := kit.Env.Theme
 	var found []voice.Microphone
@@ -768,8 +776,8 @@ func microphones(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 		},
 	})
 	list.ToggleDetail()
-	// The wake word listens on the computer this app runs on, as voice input records there, so its microphones are the ones to pick from, not
-	// those of a server the app is connected to on another computer
+	// The wake word listens on the computer that runs this app, like voice input recording, so the picker lists microphones on this
+	// computer and not on a connected server computer
 	read := tui.Async(func() func() tea.Cmd {
 		mics, err := voice.Microphones()
 		return func() tea.Cmd {
@@ -784,7 +792,7 @@ func microphones(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 				}
 			}
 			if err != nil {
-				return hub.Fail("No microphone could be listed. " + strs.Full(tui.Reason(err)))
+				return hub.Fail("No microphone could be listed. " + strs.Full(lang.Reason(err)))
 			}
 			return nil
 		}

@@ -19,38 +19,42 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// How a window shows the calls of one tool, for a tool whose arguments and text are not the best way to read it
+// View sets how a window shows the calls to one tool, for a tool where a custom line and result are easier to read than the raw arguments
+// and text
 type View struct {
-	// Tool shown this way, by name, or the view the tools of one kind name as theirs, such as those of MCP servers
+	// Tool is the tool name for this view, or the shared view name that every tool in a kind sets in its View field, for example the MCP
+	// server tools
 	Tool string
-	// Line next to the tool's title in place of its subject argument. Empty keeps the subject
+	// Line returns the text next to the tool title in place of its subject argument. Empty keeps the subject
 	Line func(call Call) string
-	// What the result is shown as in place of its text. nil keeps the text
+	// Result returns the rows that show the result instead of its text. nil keeps the text
 	Result func(call Call, width int, theme theme.Theme) *Shown
-	// Result shows failed calls too, such as a command's output with how it exited. The failure of a call of any other view reads as the
-	// sentence Failure makes of it
+	// Fails makes Result show failed calls too, for example command output with the exit status. For any other view, a failed call shows
+	// as the sentence from Failure
 	Fails bool
-	// Only the newest call of the tool in a reply shows its result, the others their line alone: for a tool whose every result holds all
-	// it keeps, such as a task list
+	// Latest shows the result only for the newest call to the tool in a reply, and only the line for the other calls. It suits a tool where
+	// every result has the full state, for example a task list
 	Latest bool
-	// Settings the view reads, by key, which a window hands it in Call.Settings as they change
+	// Settings lists the setting keys that the view reads. A window passes their values in Call.Settings and updates them when they change
 	Settings []string
-	// How many tasks of its list a call of a tool that keeps one leaves done, and of how many. false for a call that tells none
+	// Tasks returns how many tasks in its list a call to a task list tool leaves done, and the total. It returns false when the call does
+	// not report tasks
 	Tasks func(call Call) (done, total int, ok bool)
 }
 
-// Call of a tool as a window has it
+// Call is a tool call in the form that a window gets
 type Call struct {
 	Arguments string
-	// Text of the result, empty while the call runs: as the tool returned it, out of the block outside content is handed the model in, and
-	// with the notes the agent added after it, which Decode reads past
+	// Result is the result text, empty while the call runs. A view gets the raw tool output, without the block that wraps outside content
+	// for the model, but with the notes that the agent added after the output. Decode skips those notes
 	Result string
 	Failed bool
-	// The reply the call is part of has ended
+	// Ended reports whether the reply that contains the call has ended
 	Ended bool
-	// What the user is shown of the result in place of its text, such as the change a write made. Empty when the text is all there is
+	// Display is the text that the tool shows the user instead of the result text, for example the change from a write. It is empty when
+	// the result text is all the tool shows
 	Display string
-	// Values of the settings the view reads, by key, as YAML
+	// Settings has the YAML values for the settings that the view reads, by key
 	Settings map[string]string
 }
 
@@ -69,8 +73,8 @@ type Shown struct {
 	// model got. The window reads each file once the fold opens and shows every line in place of its run. It is empty when the rows are the
 	// whole result
 	Kept []KeptText
-	// Pictures among the rows, each drawn before the row it names by the window through the kit's picture element, as its terminal draws
-	// pictures and Images asks. None for rows of text alone
+	// Pictures lists the pictures among the rows. The window draws each picture before its At row with the kit picture element, in the
+	// image format that its terminal supports and the Images setting selects. It is empty when the rows are text only
 	Pictures []*Picture
 }
 
@@ -80,14 +84,16 @@ type KeptText struct {
 	From, To int
 }
 
-// Picture of a result and the row it is drawn before
+// Picture is a picture in a result and the row that it precedes
 type Picture struct {
-	// Small copy of it as PNG or JPEG bytes, and the file of it at full size, which only a window on the machine that made it can read
+	// Data is a small PNG or JPEG copy of the picture, and Path is the full-size file, which only a window on the machine that made the
+	// picture can read
 	Data []byte
 	Path string
-	// The same as base64 text in place of Data, for a picture handed as text: its bytes are decoded off the UI loop, as a picture is laid out
+	// Encoded is the same picture as base64 text instead of Data, for a picture that arrives as text. The window decodes its bytes off the
+	// UI loop while it lays out the picture
 	Encoded string
-	// Row of the result's rows the picture is drawn before, past the last for after them all
+	// At is the index of the result row that the picture precedes. An index past the last row puts the picture after every row
 	At int
 }
 
@@ -95,45 +101,46 @@ type Registrant interface {
 	Views() []View
 }
 
-// What a window docks above its prompt for the session it shows, such as the background processes its commands left running: read again
-// every second and a half while the session works or something docked counts by the second, and otherwise only when the session tells
-// something
+// Dock is a block that a window docks above its prompt for its session, for example the background processes that its commands left
+// running. The window reads it again every second and a half while the session works or a docked item counts by the second, and otherwise
+// only when the session reports a change
 type Dock struct {
-	// Load reads what the dock shows of the window's conversation, off the UI loop, for the profile of the window that shows it, which may be
-	// another than its window's. Sessions has every session the conversation went through, oldest first and the one the window shows now
-	// last, so what the earlier sessions left stays in the dock after a compression continued the conversation in a new session. nil shows
-	// nothing
+	// Load reads the dock content for the window conversation off the UI loop. profile is the profile for the window that shows the
+	// conversation, and each window can use another profile. sessions lists every session that the conversation went through, oldest first,
+	// with the session that the window shows last, so the leftovers from earlier sessions stay in the dock after a compression continued the
+	// conversation in a new session. A nil Load shows nothing
 	Load func(ctx context.Context, profile string, sessions []string) (Docked, error)
 	// Screen is the screen that a click on the dock's head opens, which lists everything the dock shows. It is empty when the head opens
 	// nothing.
 	Screen string
 }
 
-// What a dock shows of a session at a moment
+// Docked is the dock content for a session at one moment
 type Docked interface {
 	// Rows returns the dock's rows at the width: its head, which always shows, and every row it lists under the head, which the window
 	// scrolls beside a scrollbar when they run past the dock's share of rows. A folded dock is only its head. It returns nil when there is
 	// nothing to show. The window asks on the UI loop on every frame it draws, so Rows lays out what Load read without reading anything.
 	Rows(width int, now time.Time, t theme.Theme, folded bool) (head, items []string)
-	// Whether something it shows counts by the second, such as a process still running
+	// Live reports whether something in the dock counts by the second, for example a process that is still running
 	Live(now time.Time) bool
 }
 
-// Registrant that docks rows in the windows, reading them through the connection. A registrant that docks says so by having this too
+// Docker is a registrant that docks rows in the windows and reads them through the connection. A registrant that docks rows implements
+// this interface too
 type Docker interface {
 	Docks(conn *connect.Client) []Dock
 }
 
 type Registry struct {
 	registrants []Registrant
-	// Views of the registrants by the tool each shows, guarded, and the count of registrations they were made at
+	// byTool has the guarded registrant views by tool, made has the registration count when byTool was built, and mu guards both
 	mu     sync.Mutex
 	byTool map[string]View
 	made   uint64
 }
 
-// Registrations into every registry so far: the views a registry keeps by tool are made again once it moved, a registry nested in another
-// included
+// registered counts the registrations into every registry so far, including nested registries. A registry builds its views by tool again
+// after this count changes
 var registered atomic.Uint64
 
 func (r *Registry) Register(registrant Registrant) {
@@ -149,7 +156,7 @@ func (r *Registry) Views() []View {
 	return views
 }
 
-// Docks of every registrant that docks, reading through the connection
+// Docks returns the docks from every Docker registrant, which read through the connection
 func (r *Registry) Docks(conn *connect.Client) []Dock {
 	var docks []Dock
 	for _, registrant := range r.registrants {
@@ -160,8 +167,8 @@ func (r *Registry) Docks(conn *connect.Client) []Dock {
 	return docks
 }
 
-// Places of what a window shows around its transcript: over its four corners, in rows above it and in rows below it, and beside its bottom
-// right in room the window makes for them
+// The place constants set where a window shows things around its transcript: over its four corners, in rows above or below it, and in
+// room that the window makes beside its bottom right
 const (
 	TopLeft     = "top-left"
 	TopRight    = "top-right"
@@ -172,7 +179,8 @@ const (
 	Beside      = "beside"
 )
 
-// Columns of transcript a gutter beside it leaves at least, and the columns and rows a band below it leaves
+// gutterLeaves is the minimum transcript width in columns beside a gutter, and bandLeaves and bandLeavesRows are the minimum transcript
+// columns and rows that remain with a band below the transcript
 const (
 	gutterLeaves   = 72
 	bandLeaves     = 24
@@ -199,8 +207,9 @@ func Room(width, rows, cols, height int) (gutter, band int) {
 	return 0, 0
 }
 
-// Ambient told the screen cell its boxes beside the transcript start at, their top left, each time the window in view is drawn, and when
-// they are not drawn: for an image the terminal places over them by position
+// Seated is an Ambient that learns the screen cell where its boxes beside the transcript start, at their top left, each time the visible
+// window is drawn, and learns when the boxes are not drawn. An ambient uses this to place an image that the terminal draws over the boxes
+// by position
 type Seated interface {
 	Seated(x, y int, shown bool)
 }
@@ -225,26 +234,28 @@ type Pointed interface {
 	Hover(place string, x, y int) bool
 }
 
-// What a window shows around its transcript besides the docks of its session, such as the ambient widgets of extensions. Only the window in
-// view, the one focused last, shows it
+// Ambient is something that a window shows around its transcript besides the session docks, for example extension ambient widgets. Only
+// the visible window, which is the window that the user focused last, shows ambients
 type Ambient interface {
-	// Rows of the place at the width: a stack of boxes for a corner, a transcript of the rows given under it. Whole rows for a dock
+	// Rows returns the rows for the place at the width: a stack of boxes for a corner over a transcript with rows rows, and full-width rows
+	// for a dock
 	Rows(place string, width, rows int, t theme.Theme) []string
-	// Count that moves each time what it shows changed, so the rows drawn of it are drawn again only then
+	// Version returns a count that changes each time the ambient content changes, so the window draws the ambient rows again only then
 	Version() uint64
-	// Moves what turns on its own, such as the spinner of a part whose first lines are on their way, by the seconds passed: whether what
-	// it shows changed. The window in view steps it with its frames
+	// Animate advances the parts that move on their own by dt seconds, for example the spinner for a part while its first lines are on the
+	// way, and reports whether the ambient content changed. The visible window steps it with its frames
 	Animate(dt float64) bool
-	// Whether the frames have to keep coming for it, as while such a spinner turns
+	// Awake reports whether the window must keep drawing frames for the ambient, for example while such a spinner turns
 	Awake() bool
 }
 
-// Registrant that shows things around the windows, reading them through the connection. A registrant that does says so by having this too
+// Ambienter is a registrant that shows things around the windows and reads them through the connection. A registrant that shows things
+// implements this interface too
 type Ambienter interface {
 	Ambient(conn *connect.Client) Ambient
 }
 
-// What every registrant that has one shows around the windows, those of a registry registered into this one with them
+// Ambients returns the Ambient from every Ambienter registrant, including the ambients from each registry registered into this registry
 func (r *Registry) Ambients(conn *connect.Client) []Ambient {
 	var out []Ambient
 	for _, registrant := range r.registrants {
@@ -258,7 +269,8 @@ func (r *Registry) Ambients(conn *connect.Client) []Ambient {
 	return out
 }
 
-// What the ambients show around a window: their rows kept and drawn again only once one of them changed, or at a size or look not drawn yet
+// Surround is the set of ambients that a window shows around its transcript. It keeps their rows and draws them again only after an
+// ambient changed, or for a size or look that it has not drawn
 type Surround struct {
 	ambients []Ambient
 	// seen has each ambient's version for the kept rows, and kept has the rows by place with their size and look. A place keeps only the
@@ -306,10 +318,10 @@ func NewSurround(ambients []Ambient) *Surround {
 	return &Surround{ambients: ambients}
 }
 
-// Whether nothing shows around the windows
+// Empty reports whether no ambient shows around the windows
 func (s *Surround) Empty() bool { return s == nil || len(s.ambients) == 0 }
 
-// Moves what the ambients turn on their own by the seconds passed: whether any of them changed what it shows
+// Animate advances every ambient by dt seconds and reports whether any ambient content changed
 func (s *Surround) Animate(dt float64) bool {
 	if s.Empty() {
 		return false
@@ -323,7 +335,7 @@ func (s *Surround) Animate(dt float64) bool {
 	return moved
 }
 
-// Whether the frames have to keep coming for an ambient
+// Awake reports whether any ambient needs more frames
 func (s *Surround) Awake() bool {
 	return !s.Empty() && slices.ContainsFunc(s.ambients, Ambient.Awake)
 }
@@ -460,7 +472,7 @@ func (s *Surround) Hover(region string, x, y int) bool {
 	return changed
 }
 
-// Whether an ambient changed since its rows were drawn, the versions seen now kept
+// stale reports whether an ambient changed since its rows were drawn, and records the current versions
 func (s *Surround) stale() bool {
 	changed := len(s.seen) != len(s.ambients)
 	if changed {
@@ -489,8 +501,8 @@ func (s *Surround) Band(place string, width int, t theme.Theme) []string {
 }
 
 // Beside returns every ambient's boxes beside a transcript with the width and rows, each ambient's boxes space.Gap blank rows apart from
-// the next ambient's boxes and every row as wide as the widest, and the room they take by Room's measure. When they fit neither way it returns
-// none, and tells every Seated ambient at once that its boxes are not drawn.
+// the next ambient's boxes and every row as wide as the widest, and the room they take by Room's measure. When they fit neither way it
+// returns a nil stack and zero room, and tells every Seated ambient at once that its boxes are not drawn.
 func (s *Surround) Beside(width, rows int, t theme.Theme) (stack []string, gutter, band int) {
 	if s.Empty() {
 		return nil, 0, 0
@@ -618,7 +630,7 @@ func (s *Surround) margined(c cornerAt, width, rows, inset int, t theme.Theme) [
 	return out
 }
 
-// Keys of every setting the views read
+// Settings returns the keys for every setting that the views read, without repeats
 func (r *Registry) Settings() []string {
 	var keys []string
 	for _, view := range r.Views() {
@@ -631,18 +643,19 @@ func (r *Registry) Settings() []string {
 	return keys
 }
 
-// View of the tool, false when it is shown as its text. Its Result reads the result as the tool returned it, and is never handed a failure
-// it does not show, which reads as Failure tells it, nor a result saved to a file for being too long, which reads as Saved tells it, unless
-// the tool put something of its own in Display to show in its place, such as a picture or the content an MCP server handed back. Where it
-// shows nothing, the text the tool put in Display shows as Displayed lays it out. The views are made once and kept by tool, made again only
-// after another registrant came, and what a view makes of a call is kept by what the call holds, so a window that draws a call again, as a
-// resize or a reply going on does, draws it from memory. The pictures it shows the window draws as the kit lays them out
+// View returns the view for the tool, or false when the tool shows as its text. Its Result reads the result without the outside content
+// block. It never gets a failure that the view does not show, because Failure shows that failure. It also never gets a result that went
+// to a file because it was too long, because Saved shows that result, unless the tool set its own Display text instead of the result, for
+// example a picture or the content from an MCP server. When Result shows nothing, Displayed lays out the Display text. The views are built
+// once and kept by tool, and built again only after another registrant arrives. The view output for a call is cached by the call content,
+// so a window that draws a call again, for example on a resize or during an active reply, draws it from memory. The window draws the
+// pictures in a view the way the kit lays them out
 func (r *Registry) View(tool string) (View, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if now := registered.Load(); r.byTool == nil || r.made != now {
 		r.byTool, r.made = map[string]View{}, now
-		// The first view of a tool shows it, as the registrants come
+		// The first view for a tool in registration order wins
 		for _, view := range r.Views() {
 			if _, taken := r.byTool[view.Tool]; !taken {
 				r.byTool[view.Tool] = view.guarded()
@@ -653,8 +666,8 @@ func (r *Registry) View(tool string) (View, bool) {
 	return view, ok
 }
 
-// The view with its Line and Result handed the result as the tool returned it, and its Result only the results it shows. A view of a line
-// alone keeps showing the text. What each makes of a call is kept
+// guarded wraps the view so that Line and Result get the result without the outside content block, and Result gets only the results that
+// it shows. A view with only a Line keeps showing the text. guarded caches the Line and Result output for each call
 func (v View) guarded() View {
 	tool := v.Tool
 	if line := v.Line; line != nil {
@@ -685,9 +698,9 @@ func (v View) guarded() View {
 	return v
 }
 
-// What the view's Result shows of a call, read as the tool returned it: where a result too long for the window went, that it is the same as
-// the one before, the failure of a call the view does not show failed, otherwise what the view shows, otherwise what the tool put in
-// Display
+// showing returns the rows that the view Result shows for a call, with the result taken out of the outside content block. It shows the
+// saved file for a result that was too long for the session, then a note when the result repeats the previous result, then the failure
+// for a failed call that the view does not show, then the view output, and finally the Display text from the tool
 func showing(result func(call Call, width int, look theme.Theme) *Shown, fails bool, call Call, width int, look theme.Theme) *Shown {
 	call.Result = tools.Unwrapped(call.Result)
 	if saved := Saved(call, look); saved != nil {
@@ -705,16 +718,16 @@ func showing(result func(call Call, width int, look theme.Theme) *Shown, fails b
 	return Displayed(call, look)
 }
 
-// Kinds of what is kept of a call
+// kindLine, kindResult and kindArguments are the kinds of cached output for a call
 const (
 	kindLine = iota
 	kindResult
 	kindArguments
 )
 
-// What something kept of a call was made from: its kind, the tool and the width and look it was made at, whether the call failed and its
-// reply ended, a sum of the texts it read with their lengths and a sum of the settings it was handed, so two calls that hold other texts
-// never share what was made of them
+// basis is the cache key for output made from a call: its kind, the tool, the width and look for the output, whether the call failed and
+// its reply ended, a sum of the call texts with their lengths, and a sum of the settings that the call got. Two calls with different texts
+// never share cached output
 type basis struct {
 	kind          int
 	tool          string
@@ -725,12 +738,12 @@ type basis struct {
 	sizes         [3]int
 }
 
-// Seed of the sums of what is kept
+// seed is the hash seed for the cache key sums
 var seed = maphash.MakeSeed()
 
-// What is kept of the call by the view of the tool: the sum of its texts, read once for the very texts of the call before since the window
-// asks for its line and its result one after the other, and of every setting the call is handed, each summed on its own and the sums
-// added, so their order does not matter and a view that reads one it did not name still sees it change
+// keyOf returns the cache key for the call output from the tool view. summed hashes the call texts only once for back-to-back requests
+// with the same texts, because the window asks for the line and then the result. keyOf hashes each setting separately and adds the
+// hashes, so their order does not matter, and a view that reads a setting it did not list still sees that setting change
 func keyOf(kind int, tool string, call Call, width int, look theme.ID) basis {
 	key := basis{kind: kind, tool: tool, width: width, look: look, failed: call.Failed, ended: call.Ended,
 		sizes: [3]int{len(call.Arguments), len(call.Result), len(call.Display)}}
@@ -746,7 +759,8 @@ func keyOf(kind int, tool string, call Call, width int, look theme.ID) basis {
 	return key
 }
 
-// The texts of the call summed last, and their sum. Texts compared with those held cost nothing when they are the very texts
+// last has the call texts that summed hashed last, and their sum. Comparing texts with the stored texts costs nothing when both are the
+// identical strings
 var last struct {
 	sync.Mutex
 	ok                         bool
@@ -754,7 +768,7 @@ var last struct {
 	sum                        uint64
 }
 
-// Sum of the texts of a call
+// summed returns the hash for the call texts
 func summed(call Call) uint64 {
 	last.Lock()
 	defer last.Unlock()
@@ -772,24 +786,26 @@ func summed(call Call) uint64 {
 	return last.sum
 }
 
-// Most of one kind kept in each of the two generations of memory
+// memoryKept is the maximum number of entries for one kind in each memory generation
 const memoryKept = 256
 
-// What was made of calls, kept by what each was made from in two generations: the newer fills, then becomes the older as the older is let
-// go of, and a thing asked for again from the older moves to the newer. It holds at most twice memoryKept, however long the app runs
+// memory caches output made from calls by basis in two generations. The newer generation fills and then becomes the older generation,
+// which drops the previous older generation, and an entry read again from the older generation moves to the newer generation. It keeps at
+// most twice memoryKept entries, however long the app runs
 type memory[T any] struct {
 	mu           sync.Mutex
 	newer, older map[basis]T
 }
 
-// Lines of the views, their results and the arguments laid out under the calls, as made last
+// lined, results and arguments cache the view lines, the view results and the arguments laid out under the calls
 var (
 	lined     memory[string]
 	results   memory[*Shown]
 	arguments memory[[]string]
 )
 
-// What was made from the key, false when nothing kept is
+// get returns the cached output for the key, or false when the cache has no entry for the key. An entry found in the older generation
+// moves to the newer generation
 func (m *memory[T]) get(key basis) (T, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -804,14 +820,14 @@ func (m *memory[T]) get(key basis) (T, bool) {
 	return none, false
 }
 
-// Keeps what was made from the key
+// put caches the output made from the key
 func (m *memory[T]) put(key basis, made T) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.keep(key, made)
 }
 
-// Keeps what was made in the newer generation, which becomes the older once it is full
+// keep stores the output in the newer generation, which becomes the older generation once it is full
 func (m *memory[T]) keep(key basis, made T) {
 	if len(m.newer) >= memoryKept {
 		m.older, m.newer = m.newer, nil
@@ -822,7 +838,7 @@ func (m *memory[T]) keep(key basis, made T) {
 	m.newer[key] = made
 }
 
-// Views plugins register, read by the windows
+// Views is the registry for the views that plugins register and the windows read
 type Views struct {
 	Registry
 }

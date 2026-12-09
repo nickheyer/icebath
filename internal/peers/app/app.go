@@ -15,14 +15,16 @@ import (
 	peersv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/peers/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/peers/v1/peersv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen of the peers
+// Screen is the peers screen ID
 const Screen = "peers"
 
 const peersContext = "peers"
@@ -65,7 +67,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// A run started at a peer from this screen, as it was last read
+// run is a run that this screen started at a peer, with its state from the last read
 type run struct {
 	target string
 	text   string
@@ -73,11 +75,11 @@ type run struct {
 	err    error
 }
 
-// The peers of one profile
+// page lists the peers for one profile
 type page struct {
 	kit     *tui.Kit
 	service peersv1connect.PeersServiceClient
-	// Profile the list was opened on, the one in use when empty
+	// profile selects the profile for the list, and empty means the profile in use
 	profile string
 	hub     *cards.Hub
 	list    *cards.List
@@ -86,7 +88,7 @@ type page struct {
 	err     error
 	// Rows as last made: the peers, then the row that adds one
 	rows []*peersv1.Peer
-	// Runs started from this screen, by the peer they were started at
+	// runs maps each peer name to the runs that this screen started at that peer
 	runs map[string][]*run
 	// reading is the number of the busy note that shows while the peers are read
 	reading int
@@ -102,7 +104,7 @@ func (p *page) open() tea.Cmd {
 		Shared:  []string{peersContext},
 		Primary: "hub.use",
 		// The address other icebaths reach this one at sits in the frame's trailer, so no row moves when the peers are read
-		Status:  func() string { return p.listed.GetReachedAt() },
+		Status:  func() string { return plain(p.listed.GetReachedAt()) },
 		Columns: []render.Column{{}, {Flex: 1}, {}},
 		Rows:    p.cells,
 		Detail: func(i int) []string {
@@ -155,7 +157,7 @@ func (p *page) open() tea.Cmd {
 	return tea.Batch(cmd, p.load())
 }
 
-// An action on the peer of the row, nothing for a row that is none
+// with returns a list action that runs act on the peer in the selected row, and does nothing when the row has no peer
 func (p *page) with(act func(peer *peersv1.Peer) tea.Cmd) func(*cards.List, int) tea.Cmd {
 	return func(_ *cards.List, i int) tea.Cmd {
 		if i < 0 || i >= len(p.rows) {
@@ -180,27 +182,34 @@ func (p *page) load() tea.Cmd {
 			}
 			p.list.Refresh()
 			if err != nil {
-				return p.hub.Fail(tui.Reason(err))
+				return p.hub.Fail(plain(lang.Reason(err)))
 			}
 			return nil
 		}
 	})
 }
 
-// Cells of the rows: the name, where it is, and whether its key is kept
+// plain returns text that a peer sent, or that the profile stores about a peer, as one line that is safe to draw. term.SanitizeDisplay
+// removes the escape sequences and control characters that could clear the screen, retitle the window or hide a line, and every run of
+// spaces and line breaks becomes one space. Requests to the peer still carry the text unchanged.
+func plain(text string) string {
+	return strs.Line(term.SanitizeDisplay(text))
+}
+
+// cells returns the row cells: the peer name, its address and remote profile, and whether its key is stored
 func (p *page) cells() [][]string {
 	t := p.kit.Env.Theme
 	rows := make([][]string, len(p.rows))
 	for i, peer := range p.rows {
-		where := peer.GetUrl()
-		if peer.GetProfile() != "" {
-			where += " · " + peer.GetProfile()
+		where := plain(peer.GetUrl())
+		if there := plain(peer.GetProfile()); there != "" {
+			where += " · " + there
 		}
 		key := render.Good("Key kept", t)
 		if !peer.GetKeyed() {
 			key = render.Warm("No key", t)
 		}
-		rows[i] = []string{peer.GetName(), render.Dim(where, t), key}
+		rows[i] = []string{plain(peer.GetName()), render.Dim(where, t), key}
 	}
 	return rows
 }
@@ -209,12 +218,12 @@ func (p *page) cells() [][]string {
 func (p *page) detail(peer *peersv1.Peer) []string {
 	t := p.kit.Env.Theme
 	var lines []string
-	if note := peer.GetNote(); note != "" {
+	if note := plain(peer.GetNote()); note != "" {
 		lines = append(lines, note)
 	}
 	if !peer.GetKeyed() {
 		lines = append(lines, render.Warm("It has no key. Edit it to enter its profile's key, or put the key in this "+
-			"profile's .env as "+peer.GetVariable()+".", t))
+			"profile's .env as "+plain(peer.GetVariable())+".", t))
 	}
 	return lines
 }
@@ -223,22 +232,23 @@ func (p *page) detail(peer *peersv1.Peer) []string {
 func (p *page) facts(peer *peersv1.Peer) []render.Fact {
 	variable := ""
 	if peer.GetKeyed() {
-		variable = peer.GetVariable()
+		variable = plain(peer.GetVariable())
 	}
 	facts := []render.Fact{{Label: "Key variable", Value: variable}, {Label: "Used by", Value: strs.And(peer.GetNeeds())}}
 	for _, started := range p.runs[peer.GetName()] {
-		facts = append(facts, render.Fact{Label: "Run " + started.stood.GetRun(), Value: runStatus(started) + " · " + strs.Line(started.text)})
+		facts = append(facts, render.Fact{Label: "Run " + plain(started.stood.GetRun()),
+			Value: runStatus(started) + " · " + plain(started.text)})
 	}
 	return facts
 }
 
-// runStatus returns the status of a run started from here, in words.
+// runStatus returns the status of a run started from here, in words. The peer sends the status, so it comes through plain.
 func runStatus(started *run) string {
 	switch {
 	case started.err != nil:
 		return "Status unknown"
 	case started.stood != nil:
-		return strs.Capital(strings.ReplaceAll(started.stood.GetStatus(), "_", " "))
+		return strs.Capital(strings.ReplaceAll(plain(started.stood.GetStatus()), "_", " "))
 	}
 	return "Starting"
 }
@@ -251,7 +261,7 @@ func webAddress(typed string) string {
 	return ""
 }
 
-// The fields of a peer: its name when it is new, its address, the profile there, a note, and its key
+// fields returns the peer fields: the name for a new peer, the address, the remote profile, a note and the key
 func fields(peer *peersv1.Peer, adding bool) []cards.Field {
 	var out []cards.Field
 	if adding {
@@ -277,10 +287,10 @@ func (p *page) add() tea.Cmd {
 		})
 }
 
-// Asks what changes of the peer and keeps it
+// change asks for changes to the peer and saves it
 func (p *page) change(peer *peersv1.Peer) tea.Cmd {
-	flow := p.kit.Flow(p.hub, "Change "+peer.GetName())
-	return flow.Ask("Where "+peer.GetName()+" is and the key its profile takes", fields(peer, false), "Save",
+	flow := p.kit.Flow(p.hub, "Change "+plain(peer.GetName()))
+	return flow.Ask("Where "+plain(peer.GetName())+" is and the key its profile takes", fields(peer, false), "Save",
 		func(values map[string]string) tea.Cmd {
 			return p.save(&peersv1.Peer{Name: peer.GetName(), Url: values["url"], Profile: values["profile"], Note: values["note"]},
 				values["key"], "Changed")
@@ -293,7 +303,7 @@ func (p *page) save(peer *peersv1.Peer, key, done string) tea.Cmd {
 	return tui.Call(p.hub, func() (*peersv1.SaveResponse, error) {
 		return p.service.Save(p.kit.Env.Ctx, &peersv1.SaveRequest{Profile: p.profile, Peer: peer, Key: strings.TrimSpace(key)})
 	}, func(saved *peersv1.SaveResponse) tea.Cmd {
-		note := done + " the peer " + saved.GetPeer().GetName() + "."
+		note := done + " the peer " + plain(saved.GetPeer().GetName()) + "."
 		if !saved.GetPeer().GetKeyed() {
 			note += " Enter its profile's key before using it."
 		}
@@ -303,13 +313,14 @@ func (p *page) save(peer *peersv1.Peer, key, done string) tea.Cmd {
 
 // Asks to take the peer out with its key
 func (p *page) remove(peer *peersv1.Peer) tea.Cmd {
-	p.list.Confirm(cards.Question{Text: "Remove " + peer.GetName() + "?", Verb: "Remove", Deletes: true}, func() tea.Cmd {
-		p.hub.Busy("Removing " + peer.GetName() + "...")
+	name := plain(peer.GetName())
+	p.list.Confirm(cards.Question{Text: "Remove " + name + "?", Verb: "Remove", Deletes: true}, func() tea.Cmd {
+		p.hub.Busy("Removing " + name + "...")
 		return tui.Call(p.hub, func() (*peersv1.RemoveResponse, error) {
 			return p.service.Remove(p.kit.Env.Ctx, &peersv1.RemoveRequest{Profile: p.profile, Name: peer.GetName()})
 		}, func(*peersv1.RemoveResponse) tea.Cmd {
 			delete(p.runs, peer.GetName())
-			return tea.Batch(p.hub.Done("Removed the peer "+peer.GetName()+"."), p.load())
+			return tea.Batch(p.hub.Done("Removed the peer "+name+"."), p.load())
 		})
 	})
 	return nil
@@ -317,16 +328,17 @@ func (p *page) remove(peer *peersv1.Peer) tea.Cmd {
 
 // Asks the peer whether it answers and takes its key, and says what it found
 func (p *page) check(peer *peersv1.Peer) tea.Cmd {
-	p.hub.Busy("Asking " + peer.GetName() + "...")
+	name := plain(peer.GetName())
+	p.hub.Busy("Asking " + name + "...")
 	return tui.Call(p.hub, func() (*peersv1.CheckResponse, error) {
 		return p.service.Check(p.kit.Env.Ctx, &peersv1.CheckRequest{Profile: p.profile, Target: peer.GetName()})
 	}, func(health *peersv1.CheckResponse) tea.Cmd {
+		// The problem can quote what the peer answered, and the profile is the name the peer gives its own profile
 		if problem := health.GetProblem(); problem != "" {
-			return p.hub.Fail(problem)
+			return p.hub.Fail(strs.Filled(plain(problem), "The peer "+name+" could not be checked."))
 		}
-		said := fmt.Sprintf("%s answered in %s (profile %s).", peer.GetName(),
-			strs.Span(time.Duration(health.GetTook())*time.Millisecond),
-			strs.Filled(health.GetProfile(), "unnamed"))
+		said := fmt.Sprintf("%s answered in %s (profile %s).", name, strs.Span(time.Duration(health.GetTook())*time.Millisecond),
+			strs.Filled(plain(health.GetProfile()), "unnamed"))
 		if serves := health.GetServes(); len(serves) > 0 {
 			said += " It can " + strs.And(serves) + "."
 		}
@@ -337,10 +349,11 @@ func (p *page) check(peer *peersv1.Peer) tea.Cmd {
 	})
 }
 
-// Asks what a run at the peer answers, and the profile there when it is not the peer's own, then starts it and shows the runs
+// start asks for the prompt for a run at the peer, plus an optional remote profile and session, then starts the run and shows the runs
 func (p *page) start(peer *peersv1.Peer) tea.Cmd {
-	flow := p.kit.Flow(p.hub, "Run at "+peer.GetName())
-	return flow.Ask("A run at "+peer.GetName()+" answers your message and keeps running while you do something else", []cards.Field{
+	name := plain(peer.GetName())
+	flow := p.kit.Flow(p.hub, "Run at "+name)
+	return flow.Ask("A run at "+name+" answers your message and keeps running while you do something else", []cards.Field{
 		{ID: "text", Label: "Prompt", Required: true},
 		{ID: "profile", Label: "Remote profile", More: true},
 		{ID: "session", Label: "Session there", More: true},
@@ -350,14 +363,14 @@ func (p *page) start(peer *peersv1.Peer) tea.Cmd {
 			target += "/" + there
 		}
 		text := strings.TrimSpace(values["text"])
-		p.hub.Busy("Starting the run at " + target + "...")
+		p.hub.Busy("Starting the run at " + plain(target) + "...")
 		return tui.Call(p.hub, func() (*peersv1.RunResponse, error) {
 			return p.service.Run(p.kit.Env.Ctx, &peersv1.RunRequest{Profile: p.profile, Target: target, Text: text,
 				Session: strings.TrimSpace(values["session"])})
 		}, func(started *peersv1.RunResponse) tea.Cmd {
 			p.runs[peer.GetName()] = append(p.runs[peer.GetName()], &run{target: target, text: text,
 				stood: &peersv1.Standing{Run: started.GetRun(), Status: started.GetStatus(), Session: started.GetSession()}})
-			note := "Started the run " + started.GetRun() + " at " + target + "."
+			note := "Started the run " + plain(started.GetRun()) + " at " + plain(target) + "."
 			if !started.GetDurable() {
 				note += " The peer does not keep its key across a restart."
 			}
@@ -366,16 +379,17 @@ func (p *page) start(peer *peersv1.Peer) tea.Cmd {
 	})
 }
 
-// The runs started at the peer from here, read again while they are shown, each stopped from the list
+// follow shows the runs started at the peer from here, reads them again while they are on screen, and lets the user stop each run from the
+// list
 func (p *page) follow(peer *peersv1.Peer) tea.Cmd {
 	started := p.runs[peer.GetName()]
 	if len(started) == 0 {
-		return p.hub.Say("No run was started at "+peer.GetName()+" from here yet.", cards.NoteInfo)
+		return p.hub.Say("No run was started at "+plain(peer.GetName())+" from here yet.", cards.NoteInfo)
 	}
 	t := p.kit.Env.Theme
 	var list *cards.List
 	list = cards.NewList(p.kit.Env, cards.ListSpec{
-		Title:   "Runs at " + peer.GetName(),
+		Title:   "Runs at " + plain(peer.GetName()),
 		Glyph:   t.Glyphs.Jobs,
 		Key:     Screen + ".runs",
 		Context: cards.HubContext,
@@ -387,10 +401,11 @@ func (p *page) follow(peer *peersv1.Peer) tea.Cmd {
 				if each.err != nil {
 					status = render.Warm(status, t)
 				}
-				rows[i] = []string{strs.Line(each.text), status}
+				rows[i] = []string{plain(each.text), status}
 			}
 			return rows
 		},
+		// The error and the output come from the peer, so they go through term.SanitizeDisplay and keep their line breaks
 		Detail: func(i int) []string {
 			if i < 0 || i >= len(started) || started[i].stood == nil {
 				return nil
@@ -400,10 +415,12 @@ func (p *page) follow(peer *peersv1.Peer) tea.Cmd {
 			if stood.GetWaiting() > 0 {
 				said = append(said, render.Warm(fmt.Sprintf("It waits on %s there.", strs.Count(int(stood.GetWaiting()), "approval")), t))
 			}
-			if failed := stood.GetError(); failed != "" {
-				said = append(said, render.Warm(strs.Full(failed), t))
+			if failed := strings.TrimSpace(term.SanitizeDisplay(stood.GetError())); failed != "" {
+				for _, line := range strings.Split(render.Untab(strs.Full(failed)), "\n") {
+					said = append(said, render.Warm(line, t))
+				}
 			}
-			output := strings.Split(render.Untab(strings.TrimSpace(stood.GetOutput())), "\n")
+			output := strings.Split(render.Untab(strings.TrimSpace(term.SanitizeDisplay(stood.GetOutput()))), "\n")
 			if len(output) == 1 && output[0] == "" {
 				output = nil
 			}
@@ -414,8 +431,8 @@ func (p *page) follow(peer *peersv1.Peer) tea.Cmd {
 				return nil
 			}
 			stood := started[i].stood
-			return []render.Fact{{Label: "Run", Value: stood.GetRun()}, {Label: "At", Value: started[i].target},
-				{Label: "Session", Value: strs.Filled(stood.GetSession(), "Not known yet")}}
+			return []render.Fact{{Label: "Run", Value: plain(stood.GetRun())}, {Label: "At", Value: plain(started[i].target)},
+				{Label: "Session", Value: strs.Filled(plain(stood.GetSession()), "Not known yet")}}
 		},
 		Hints: func(_ *cards.List, i int) []wm.Hint { return []wm.Hint{{Action: "hub.remove", Label: "stop"}} },
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
@@ -424,7 +441,7 @@ func (p *page) follow(peer *peersv1.Peer) tea.Cmd {
 					return nil
 				}
 				each := started[i]
-				l.Confirm(cards.Question{Text: "Stop the run " + each.stood.GetRun() + "?", Verb: "Stop"}, func() tea.Cmd {
+				l.Confirm(cards.Question{Text: "Stop the run " + plain(each.stood.GetRun()) + "?", Verb: "Stop"}, func() tea.Cmd {
 					return p.stop(list, each)
 				})
 				return nil
@@ -435,7 +452,7 @@ func (p *page) follow(peer *peersv1.Peer) tea.Cmd {
 	return tea.Batch(p.hub.Push(list), p.watch(list, started))
 }
 
-// Reads how the runs stand, again every little while as long as their list is shown
+// watch reads the run states again every little while, as long as their list is on screen
 func (p *page) watch(list *cards.List, started []*run) tea.Cmd {
 	// The runs to ask about are taken on the UI loop, and the answers are kept there too
 	ids := make([]string, len(started))
@@ -461,7 +478,7 @@ func (p *page) watch(list *cards.List, started []*run) tea.Cmd {
 					each.stood, each.err = stood[i], nil
 				default:
 					if each.err == nil {
-						fresh = append(fresh, "Run "+ids[i]+"'s status could not be read. "+strs.Full(tui.Reason(failed[i])))
+						fresh = append(fresh, "Run "+plain(ids[i])+"'s status could not be read. "+strs.Full(plain(lang.Reason(failed[i]))))
 					}
 					each.err = failed[i]
 				}
@@ -474,27 +491,25 @@ func (p *page) watch(list *cards.List, started []*run) tea.Cmd {
 			if !p.hub.Holds(list) {
 				return told
 			}
-			return tea.Batch(told, tui.Behind(func() func() tea.Cmd {
-				time.Sleep(refresh)
-				return func() tea.Cmd {
-					if !p.hub.Holds(list) {
-						return nil
-					}
-					return p.watch(list, started)
+			// The next reading waits for the refresh time, and never comes once the app closes
+			return tea.Batch(told, tui.After(p.kit.Env.Ctx, refresh, func() tea.Cmd {
+				if !p.hub.Holds(list) {
+					return nil
 				}
+				return p.watch(list, started)
 			}))
 		}
 	})
 }
 
-// Stops the run and shows how it stands after
+// stop stops the run and shows its state afterward
 func (p *page) stop(list *cards.List, each *run) tea.Cmd {
-	p.hub.Busy("Stopping the run " + each.stood.GetRun() + "...")
+	p.hub.Busy("Stopping the run " + plain(each.stood.GetRun()) + "...")
 	return tui.Call(p.hub, func() (*peersv1.StopResponse, error) {
 		return p.service.Stop(p.kit.Env.Ctx, &peersv1.StopRequest{Profile: p.profile, Target: each.target, Run: each.stood.GetRun()})
 	}, func(stopped *peersv1.StopResponse) tea.Cmd {
 		each.stood = stopped.GetStanding()
 		list.Refresh()
-		return p.hub.Done("Stopping the run " + each.stood.GetRun() + ".")
+		return p.hub.Done("Stopping the run " + plain(each.stood.GetRun()) + ".")
 	})
 }

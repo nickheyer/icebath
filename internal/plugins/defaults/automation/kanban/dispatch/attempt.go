@@ -23,6 +23,8 @@ import (
 	filesconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/files/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
+	"github.com/nickheyer/icebath/v2/internal/sessions/workers"
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
@@ -361,7 +363,10 @@ func (a *attempt) turn(next message, limit time.Duration) (*runner.Run, error) {
 	request := runner.Request{Profile: a.task.Assignee, Source: board.Source, Origin: a.origin, Title: a.task.Title, Session: session,
 		Directory: a.task.Workspace.Path, Text: text, Display: next.display, Media: next.media, Model: a.task.Model,
 		Provider: a.task.Provider, Effort: a.task.Effort, Skills: a.skills, Settings: a.settings(), Scope: a.scope, Unattended: true,
-		Finite: true, Hidden: true, Limit: limit, Idle: workerIdle, Watch: a.watch(steps)}
+		Finite: true, Hidden: true, Limit: limit, Idle: workerIdle, Watch: a.watch(steps),
+		// Each turn of the worker is a kanban execution, and its message is admitted for the task's board. Every turn is an input of its
+		// own, so the agent makes a request id for each
+		Worker: string(workers.KindKanban), Principal: authority.PrincipalKanban.With(a.slug)}
 	ran, err := host.Dispatch(a.quiet, request, func(*runner.Run) { close(ended) })
 	if err != nil {
 		return nil, err

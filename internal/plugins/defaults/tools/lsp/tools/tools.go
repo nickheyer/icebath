@@ -161,7 +161,7 @@ func (m *Manager) Check(_ context.Context, cfg *config.Config, path string, befo
 // offer returns a one-time hint that /lsp can install the file's missing server.
 func (m *Manager) offer(s *service, path, owner string) string {
 	srv := s.serverFor(path)
-	if owner == "" || srv == nil || s.settings.auto || !automatic(srv) {
+	if owner == "" || srv == nil || s.installs() || !automatic(srv) {
 		return ""
 	}
 	if found, err := m.recent(s.cfg).locate(s, srv); err != nil || found != "" {

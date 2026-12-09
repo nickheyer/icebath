@@ -17,7 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 )
 
-// Tool a sample call of a tool names when none is picked
+// Default tool for a sample tool call when no tool is picked
 const sampleTool = "terminal"
 
 // ended returns a line about how a hook command's run ended, or nothing when that is still unknown.
@@ -57,18 +57,18 @@ func (p *page) runLines(run *hooksv1.Run) []string {
 	return render.Blocks(append(blocks, []string{answer})...)
 }
 
-// Page of the hub showing the lines
+// showPage pushes a page showing the lines onto the hub
 func (p *page) showPage(title, key string, lines []string) tea.Cmd {
 	return p.hub.Push(p.linesPage(title, key, lines))
 }
 
-// Page of the lines, to show over the hub or as the last step of a flow
+// linesPage returns a page showing the lines, to push over the hub or to end a flow
 func (p *page) linesPage(title, key string, lines []string) *cards.Page {
 	return cards.NewPage(p.kit.Env, cards.PageSpec{Title: title, Key: key, Lines: func(int) []string { return lines }})
 }
 
-// Runs a hook once on a sample of its event and shows what it printed on a page. A hook of an event about a tool asks first which tool the
-// sample call is for
+// Runs a hook once on a sample event and shows what it printed on a page. A hook on a tool event first asks which tool to use for the
+// sample call
 func (p *page) test(hook *hooksv1.Hook) tea.Cmd {
 	if hook == nil {
 		return nil
@@ -98,7 +98,7 @@ func (p *page) test(hook *hooksv1.Hook) tea.Cmd {
 	if len(choices) == 0 {
 		return run(sampleTool)
 	}
-	// In hand: the first tool its pattern names, otherwise the one a sample call names when none is given
+	// Selected first: the first tool the pattern names, or the sample tool when the hook has no pattern and the sample tool is a choice
 	current := choices[0].ID
 	if hook.GetMatcher() == "" && slices.ContainsFunc(choices, func(choice tui.Choice) bool { return choice.ID == sampleTool }) {
 		current = sampleTool
@@ -108,9 +108,9 @@ func (p *page) test(hook *hooksv1.Hook) tea.Cmd {
 	})
 }
 
-// Runs every hook of an event on a sample of it, in steps: the event, then fields to lay over the sample, typed or left empty, with the
-// tool the sample call is for when the event is about a tool. What each hook printed is the last step, so going back runs it again with
-// other data
+// Runs every hook for an event on a sample event, in steps: the event, then fields to lay over the sample, typed or left empty, plus
+// the tool for the sample call when the event is about a tool. The last step shows what each hook printed, so going back runs it again
+// with other data
 func (p *page) testEvent() tea.Cmd {
 	f := p.kit.Flow(p.hub, "Test an event")
 	held := ""
@@ -121,7 +121,7 @@ func (p *page) testEvent() tea.Cmd {
 	return f.Pick("The event to run the hooks of.", p.eventChoices(p.listing.GetEvents()), held, func(choice tui.Choice) tea.Cmd {
 		event := choice.ID
 		fields := []cards.Field{{ID: "payload", Label: "Your data", Check: object, Help: "Fields laid over the sample, as JSON."}}
-		// An event about a tool takes the tool the sample call is for, left empty to run every hook of the event
+		// An event about a tool also asks for the tool in the sample call. Leaving it empty runs every hook for the event
 		if point, _ := hooks.PointOf(event); point.Tool {
 			tool := cards.Field{ID: "tool", Label: "Tool", Kind: cards.FieldChoice, Unset: true,
 				Help: "Only the hooks for this tool run. Leave empty to run every hook for the event."}
@@ -156,7 +156,7 @@ func (p *page) runEvent(f *tui.Flow, event, tool, payload string) tea.Cmd {
 	})
 }
 
-// What is wrong with fields typed to lay over a sample, nothing for none or a JSON object
+// object returns what is wrong with fields typed to lay over a sample, or nothing when the text is blank or a JSON object
 func object(typed string) string {
 	if strings.TrimSpace(typed) == "" {
 		return ""
@@ -168,7 +168,7 @@ func object(typed string) string {
 	return ""
 }
 
-// Lines telling what a check of one hook found
+// checkLines words what a check found for one hook
 func (p *page) checkLines(c *hooksv1.Checked) []string {
 	t := p.kit.Env.Theme
 	var lines []string
@@ -181,13 +181,13 @@ func (p *page) checkLines(c *hooksv1.Checked) []string {
 	case c.GetAllowed() && !c.GetListed():
 		lines = append(lines, render.Good("It runs without asking you first.", t))
 	case c.GetAllowed():
-		lines = append(lines, render.Good(strs.Line("You allowed it "+render.On(c.GetApprovedAt().AsTime()))+".", t))
+		lines = append(lines, render.Good(strs.Line("You allowed it "+strs.On(c.GetApprovedAt().AsTime()))+".", t))
 	default:
 		lines = append(lines, render.Bad("Not allowed, so it doesn't run.", t))
 	}
 	switch {
 	case c.GetChanged():
-		lines = append(lines, render.Bad(strs.Line("Its script changed "+render.On(c.GetChangedNow().AsTime()))+", after you allowed it.", t))
+		lines = append(lines, render.Bad(strs.Line("Its script changed "+strs.On(c.GetChangedNow().AsTime()))+", after you allowed it.", t))
 	case c.GetCompared():
 		lines = append(lines, render.Good("Unchanged since you allowed it.", t))
 	}

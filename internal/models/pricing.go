@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"math"
 	"math/big"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,10 +13,11 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// IncludedNote is the note of a cost a subscription covers.
+// IncludedNote is the note for a cost that a subscription covers.
 const IncludedNote = "subscription-included, no provider invoice for usage"
 
 // The sources a price comes from.
@@ -36,7 +36,7 @@ const (
 type Cost struct {
 	// USD is nil when the cost is not known.
 	USD *big.Rat
-	// Parts has the USD of each part the price prices: input, output, cache_read, cache_write and request. It is nil when not known.
+	// Parts has the USD for each priced part: input, output, cache_read, cache_write and request. It is nil when not known.
 	Parts map[string]*big.Rat
 	// Status is estimated, included or unknown.
 	Status  string
@@ -119,18 +119,18 @@ func (m *Models) pricing(ctx context.Context, cfg *config.Config, route provider
 }
 
 // listPriced reports whether the models.dev registry's prices apply to the route: always, unless the route's kind bills at list prices
-// only on its own domain and the route's address is not on that domain over https.
+// only on its own domain and the route's address is not on that domain or a subdomain over https on port 443. The address origin comes
+// from httpx.BaseOrigin, so an address without a scheme, with an unusable port or with no host is never on the domain.
 func listPriced(route provider.Route, spec provider.Spec) bool {
 	domain := strings.ToLower(strings.TrimSpace(spec.ListPrices))
 	if domain == "" || route.BaseURL == "" {
 		return true
 	}
-	parsed, err := url.Parse(route.BaseURL)
-	if err != nil || parsed.Scheme != "https" || parsed.Port() != "" && parsed.Port() != "443" {
+	origin := httpx.BaseOrigin(route.BaseURL)
+	if origin.Scheme != "https" || origin.Port != 443 {
 		return false
 	}
-	host := strings.ToLower(parsed.Hostname())
-	return host == domain || strings.HasSuffix(host, "."+domain)
+	return origin.Host == domain || strings.HasSuffix(origin.Host, "."+domain)
 }
 
 // ShownPrice returns the route model's price for showing beside it, at this moment, the same price Cost bills at the standard tier.
@@ -143,8 +143,8 @@ func (m *Models) ShownPrice(cfg *config.Config, route provider.Route) (provider.
 	return found.price.At(time.Now()), ok
 }
 
-// The price at a share of it, as a vendor prices a tier: every rate scaled, those above its threshold too. false for a share or a rate
-// that reads as no number
+// scaledPrice returns the price scaled by a share, the way a vendor prices a tier. It scales every rate, including the rates above the
+// threshold. It returns false when the share or a rate is not a number
 func scaledPrice(price provider.Price, share string) (provider.Price, bool) {
 	by, ok := new(big.Rat).SetString(strings.TrimSpace(share))
 	if !ok {
@@ -302,7 +302,7 @@ func CostLabel(amount *big.Rat) string {
 	return "~$" + fixed(amount, 2)
 }
 
-// Decimal of an amount at the places, halves rounded to even
+// fixed returns the amount as a decimal with the given places, rounding halves to even
 func fixed(r *big.Rat, places int) string {
 	scale := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(places)), nil)
 	scaled := new(big.Rat).Mul(r, new(big.Rat).SetInt(scale))
@@ -335,7 +335,7 @@ func Tokens(n int64) string {
 	return strs.Thousands(n)
 }
 
-// PerMillion returns a price for a million tokens as dollars, empty when the price is no number.
+// PerMillion returns a price for a million tokens in dollars, or an empty string when the price is not a number.
 func PerMillion(price string) string {
 	value, err := strconv.ParseFloat(strings.TrimSpace(price), 64)
 	if err != nil {

@@ -20,6 +20,7 @@ func (specs) Specs() []provider.Spec {
 	base := openaiconfig.BaseURL
 	return []provider.Spec{{
 		Name:               openaiconfig.Name,
+		Rank:               2,
 		SignIn:             true,
 		DisplayName:        openaiconfig.Title,
 		Description:        "OpenAI's models, with an API key or your ChatGPT plan",
@@ -59,7 +60,7 @@ func (specs) Specs() []provider.Spec {
 					config.Option{Value: openaiconfig.Browser, Title: "Browser", About: "Sign in through a browser window on this computer"})},
 			{Key: openaiconfig.Daybreak, Title: "Security research access", About: "Ask Codex for security research access in your own sessions.",
 				Help: "Only sessions in your own terminal ask, and only on a Codex plan that offers this access.", Default: false},
-			{Key: openaiconfig.LargerWindow, Title: "Larger context window", About: "Use the larger context window on models that offer one.",
+			{Key: openaiconfig.LargerWindow, Title: "Larger context window", About: "Use the larger context window on models that offer a larger window.",
 				Help: "Sessions on those models are summarized later. Other models keep their usual window.", Default: false},
 			{Key: openaiconfig.RefreshTimeout, Title: "Renewal time limit", About: "Time limit for a sign-in renewal.", Default: 20 * time.Second,
 				Min: config.Bound(5 * time.Second), Env: []string{openaiconfig.RefreshTimeoutEnv}, Advanced: true},

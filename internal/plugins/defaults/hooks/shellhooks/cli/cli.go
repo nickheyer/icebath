@@ -1,5 +1,5 @@
-// The hooks commands: the shell hooks and webhooks of the profile, adding, changing, allowing and removing them, running hooks on sample
-// events and checking every hook, each through the same function as the page of Hooks
+// The hooks commands list the profile shell hooks and webhooks, add, change, allow and remove them, run hooks on sample events and check
+// every hook. Each command calls the same server function that the Hooks page uses
 package cli
 
 import (
@@ -24,7 +24,6 @@ import (
 	hooksv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/hooks/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/hooks/v1/hooksv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 )
 
 type commands struct{}
@@ -121,7 +120,7 @@ func usage(out io.Writer, cmd *cobra.Command) {
 	}
 }
 
-// Error of a change the server refused, as its message says
+// failed prints the message from a change that the server refused and returns exit code 1. Any other error passes through unchanged
 func failed(cmd *cobra.Command, err error) error {
 	if failure, ok := errors.AsType[*connect.Error](err); ok {
 		fmt.Fprintf(cmd.OutOrStdout(), "✗ %s\n", failure.Message())
@@ -130,7 +129,7 @@ func failed(cmd *cobra.Command, err error) error {
 	return err
 }
 
-// Events a hook may be set on, as a user reads them, for a message
+// eventList returns the hook events in display order, joined for a message
 func eventList(listing *hooksv1.ListResponse) string {
 	names := slices.Clone(listing.GetEvents())
 	slices.SortStableFunc(names, func(a, b string) int { return shellconfig.Place(a) - shellconfig.Place(b) })
@@ -167,7 +166,8 @@ func add(service hooksv1connect.HooksServiceClient) *cobra.Command {
 	return command
 }
 
-// Asks at the terminal whether to allow a hook, as a launch asks. With no terminal to ask in, says where to allow it later
+// consent asks at the terminal whether to allow a hook, the same question a launch asks. Without a terminal, it says where to allow the
+// hook later
 func consent(cmd *cobra.Command, service hooksv1connect.HooksServiceClient, event, command string) error {
 	c := cli.NewConsole(cmd)
 	if !c.Interactive() {
@@ -264,7 +264,8 @@ func allow(service hooksv1connect.HooksServiceClient) *cobra.Command {
 	}
 }
 
-// Webhook the text names: its key, its name or its address. nil with a message when none does
+// findWebhook returns the webhook that matches the text by key, name or address. It prints a message and returns exit code 1 when no
+// webhook matches
 func findWebhook(cmd *cobra.Command, service hooksv1connect.HooksServiceClient, text string) (*hooksv1.Webhook, error) {
 	listing, err := service.List(cmd.Context(), &hooksv1.ListRequest{})
 	if err != nil {
@@ -279,7 +280,7 @@ func findWebhook(cmd *cobra.Command, service hooksv1connect.HooksServiceClient, 
 	return nil, cli.Exit(1)
 }
 
-// Fields of a webhook as the commands name them, by their names in the settings
+// webhookFields maps each webhook field name that the commands accept to its setting name
 var webhookFields = map[string]string{"address": shellconfig.URL, "events": shellconfig.Posted, "name": shellconfig.Name, "tools": shellconfig.Matcher,
 	"time-limit": shellconfig.Timeout, "secret": shellconfig.Secret, "secret-variable": shellconfig.SecretEnv}
 
@@ -387,7 +388,8 @@ func webhooks(service hooksv1connect.HooksServiceClient) *cobra.Command {
 	return root
 }
 
-// Value typed for a field of a webhook as YAML: events as a list, a time limit as a number, the rest as text, an empty value null
+// yamlValue turns a typed webhook field value into YAML: events become a list, a time limit becomes a number, other fields become text,
+// and an empty value becomes null
 func yamlValue(field, typed string) (string, error) {
 	typed = strings.TrimSpace(typed)
 	switch {
@@ -411,7 +413,7 @@ func yamlValue(field, typed string) (string, error) {
 	return strconv.Quote(typed), nil
 }
 
-// Facts of a hook or webhook after its command or address: the tools it runs for, its time limit and how it stands
+// facts returns the details printed after a hook command or webhook address: its tool pattern, its time limit and its state
 func facts(matcher string, timeout int32, standing string) string {
 	parts := []string{}
 	if matcher != "" {
@@ -424,10 +426,11 @@ func facts(matcher string, timeout int32, standing string) string {
 	return strings.Join(parts, " ")
 }
 
-// How a script changed after it was allowed, in a sentence: with the time it had then and the time it has now, when both are known
+// drifted returns a sentence saying that a script changed after it was allowed, with its file time at approval and its current file time
+// when both are known
 func drifted(was, now time.Time) string {
 	said := "The script changed after you allowed it."
-	if then, since := render.When(was), render.When(now); then != "" && since != "" {
+	if then, since := strs.When(was), strs.When(now); then != "" && since != "" {
 		said += " Its time was " + then + " then and is " + since + " now."
 	}
 	return said
@@ -467,7 +470,7 @@ func listed(cmd *cobra.Command, service hooksv1connect.HooksServiceClient) error
 				case hook.GetUnasked():
 					standing = "Allowed, because Run without asking lets every hook run."
 				case hook.GetAllowed() && hook.GetApprovedAt() != nil && !hook.GetChanged():
-					standing = "You allowed it " + render.On(hook.GetApprovedAt().AsTime()) + "."
+					standing = "You allowed it " + strs.On(hook.GetApprovedAt().AsTime()) + "."
 				case !hook.GetAllowed():
 					standing = "Not allowed, so it does not run. /hooks lets it run."
 				}
@@ -528,7 +531,8 @@ func listed(cmd *cobra.Command, service hooksv1connect.HooksServiceClient) error
 	return nil
 }
 
-// Fires every hook of the event once on its sample event, the payload file's fields over it, and prints how each run went
+// tested fires every hook on the event once with the sample event, with the payload file fields laid over it, and prints how each run
+// went
 func tested(cmd *cobra.Command, service hooksv1connect.HooksServiceClient, event, tool, file string) error {
 	out := cmd.OutOrStdout()
 	listing, err := service.List(cmd.Context(), &hooksv1.ListRequest{})
@@ -619,7 +623,7 @@ func printRun(out io.Writer, run *hooksv1.Run) {
 	}
 }
 
-// Takes every allowlist entry of the command off and says how soon running icebaths stop running it
+// revoked removes every allowlist entry for the command and says how soon running icebaths stop running it
 func revoked(cmd *cobra.Command, service hooksv1connect.HooksServiceClient, command string) error {
 	response, err := service.Revoke(cmd.Context(), &hooksv1.RevokeRequest{Command: command})
 	if err != nil {
@@ -664,7 +668,7 @@ func checked(cmd *cobra.Command, service hooksv1connect.HooksServiceClient) erro
 	return nil
 }
 
-// Prints what checking one hook found, the sample run kept for an allowed hook whose script can run
+// doctorOne prints what the check found for one hook. Only an allowed hook with a runnable script has a sample run
 func doctorOne(out io.Writer, check *hooksv1.Checked) {
 	if check.GetRunnable() {
 		fmt.Fprintln(out, "      ✓ The script exists and may run.")
@@ -675,7 +679,7 @@ func doctorOne(out io.Writer, check *hooksv1.Checked) {
 	case check.GetAllowed() && !check.GetListed():
 		fmt.Fprintln(out, "      ✓ It runs without asking you first, as Run without asking or the launch lets it.")
 	case check.GetAllowed():
-		fmt.Fprintf(out, "      ✓ %s.\n", strs.Line("You allowed it "+render.On(check.GetApprovedAt().AsTime())))
+		fmt.Fprintf(out, "      ✓ %s.\n", strs.Line("You allowed it "+strs.On(check.GetApprovedAt().AsTime())))
 	default:
 		fmt.Fprintln(out, "      ✗ You have not allowed it, so it does not run. /hooks lets it run.")
 	}

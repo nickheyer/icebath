@@ -72,7 +72,7 @@ type Relay struct {
 	making sync.Mutex
 	wake   chan struct{}
 	// The roster changed since the prompts of the Bot Sessions were last looked at
-	stale atomic.Bool
+	changed atomic.Bool
 }
 
 // The relay as a service of this icebath
@@ -118,7 +118,7 @@ func (r *Relay) Wake() {
 // Says the roster changed, such as a profile made a bot: the prompts of the Bot Sessions are looked at now rather than within half a minute,
 // and what the peers told of their bots is asked of them again
 func (r *Relay) Changed() {
-	r.stale.Store(true)
+	r.changed.Store(true)
 	r.bots.Forget()
 	r.Wake()
 }
@@ -132,7 +132,7 @@ func (r *Relay) loop(ctx context.Context) {
 			return
 		}
 		r.pass(ctx)
-		if r.stale.Swap(false) || time.Since(ruled) >= rulesEvery {
+		if r.changed.Swap(false) || time.Since(ruled) >= rulesEvery {
 			r.rules(ctx)
 			ruled = time.Now()
 		}
@@ -164,8 +164,8 @@ func (r *Relay) upkeep(ctx context.Context) {
 }
 
 // One look at what is due: deliveries whose icebath went away are settled from the record of their run or put back to wait, those that
-// waited past their queue wait are refused, and each first in its line is claimed and answered here. Nothing is claimed by an icebath in
-// which nothing drives sessions, nor of a profile whose folder moves
+// waited past their queue wait or their lifetime are refused, and each first in its line is claimed and answered here. Nothing is claimed by
+// an icebath in which nothing drives sessions, nor of a profile whose folder moves
 func (r *Relay) pass(ctx context.Context) {
 	if _, ok := r.host.Driver(); !ok {
 		return
@@ -176,6 +176,7 @@ func (r *Relay) pass(ctx context.Context) {
 		return
 	}
 	now := time.Now()
+	due = append(due, r.overdue(ctx, due, now)...)
 	for _, d := range due {
 		if ctx.Err() != nil {
 			return
@@ -184,8 +185,9 @@ func (r *Relay) pass(ctx context.Context) {
 			continue
 		}
 		id := d.ID
-		// One whose icebath went away, or that waited past its queue wait never given to its bot, is taken whatever its place in line
-		expired := d.Status == mail.Queued && d.Run == "" && !d.Until.IsZero() && !now.Before(d.Until)
+		// One whose icebath went away, or that waited past its queue wait or its lifetime never given to its bot, is taken whatever its place
+		// in line
+		expired := d.Status == mail.Queued && d.Run == "" && !d.Until.IsZero() && !now.Before(d.Until) || r.stale(d, now)
 		var taken bool
 		if d.Process != "" && !d.Held(now) || expired {
 			d, taken, err = r.store.Adopt(ctx, id, r.process)
@@ -200,6 +202,27 @@ func (r *Relay) pass(ctx context.Context) {
 			r.take(ctx, d)
 		}
 	}
+}
+
+// Deliveries that waited past their lifetime behind others of their line, never given to their bot and held by no claim, which Due gives
+// only once they come first in their line or their queue wait passed. None of those it gave already
+func (r *Relay) overdue(ctx context.Context, due []mail.Delivery, now time.Time) []mail.Delivery {
+	waiting, err := r.store.Waiting(ctx)
+	if err != nil {
+		log.Warn().Err(err).Msg("The waiting bot messages could not be read")
+		return nil
+	}
+	given := make(map[string]bool, len(due))
+	for _, d := range due {
+		given[d.ID] = true
+	}
+	var out []mail.Delivery
+	for _, d := range waiting {
+		if !given[d.ID] && r.stale(d, now) {
+			out = append(out, d)
+		}
+	}
+	return out
 }
 
 // Whether a delivery is followed here now
@@ -326,4 +349,38 @@ func (r *Relay) queueWait(name string) time.Duration {
 		return 0
 	}
 	return max(r.config.In(name).GetDuration(botsconfig.QueueWait), 0)
+}
+
+// Longest a message, a result or a failure into the Bot Session of the profile, or from the profile to a bot of a peer, waits to be taken
+// up before it is refused as not delivered, whatever is ahead of it. Zero for no limit
+func (r *Relay) lifetime(name string) time.Duration {
+	if name == "" {
+		return 0
+	}
+	return max(r.config.In(name).GetDuration(botsconfig.EnvelopeTTL), 0)
+}
+
+// Whether the delivery waited past its lifetime never given to its bot: one that waits with no run, a message, a result or a failure,
+// never an answer or a note, which bring back what came of an earlier message, older than the lifetime of the profile it waits under while
+// that profile sets one
+func (r *Relay) stale(d mail.Delivery, now time.Time) bool {
+	if d.Status != mail.Queued || d.Run != "" {
+		return false
+	}
+	switch d.Category {
+	case mail.Message, mail.Result, mail.Failure:
+	default:
+		return false
+	}
+	lifetime := r.lifetime(home(d))
+	return lifetime > 0 && now.Sub(d.Created) > lifetime
+}
+
+// Profile of this icebath whose settings bound how long the delivery waits: the one it goes to, or the one that sent it for one carried to
+// a peer
+func home(d mail.Delivery) string {
+	if d.Peer != "" {
+		return d.Author.Profile
+	}
+	return d.Target
 }

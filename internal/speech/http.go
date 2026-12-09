@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/textproto"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -23,14 +24,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Largest reply body a speech service may send
+// BodyCap is the size limit, in bytes, for a reply body from a speech service
 const BodyCap = 16 << 20
 
-// Agent every service of speech is told
+// Agent is the user agent that every speech service receives
 const Agent = "icebath/speech"
 
-// Client through the proxy and authorities of the environment, the profile's, none meaning no proxy and the system's authorities, whose
-// connect, TLS and first byte each get the timeout
+// Client returns a client that goes through the proxy and authorities in the profile environment, or goes direct and trusts only the
+// system authorities when env is nil. The connection, the TLS handshake and the first answer byte each get the timeout. The client
+// follows redirects with httpx.Redirect, so the service headers, API keys among them, never reach another origin, and a redirect off the
+// origin never sends the request body again
 func Client(env httpx.Env, timeout time.Duration) *http.Client {
 	if env == nil {
 		env = func(string) string { return "" }
@@ -38,10 +41,10 @@ func Client(env httpx.Env, timeout time.Duration) *http.Client {
 	transport := httpx.Transport(env).Clone()
 	transport.DialContext = httpx.Dialing(&net.Dialer{Timeout: timeout})
 	transport.TLSHandshakeTimeout, transport.ResponseHeaderTimeout = timeout, timeout
-	return &http.Client{Transport: transport}
+	return &http.Client{Transport: transport, CheckRedirect: httpx.Redirect}
 }
 
-// Body whose reads fail once no byte arrives within the idle window
+// idleBody is a reply body with reads that fail once no byte arrives within the idle window
 type idleBody struct {
 	r    io.ReadCloser
 	idle time.Duration
@@ -68,8 +71,8 @@ func (b idleBody) Read(p []byte) (int, error) {
 
 func (b idleBody) Close() error { return b.r.Close() }
 
-// A request sent with the headers through the proxy and authorities of the environment, the profile's, its connect, first byte and every
-// quiet stretch of its body each bounded by the timeout
+// Send sends a request with the headers through Client. The timeout bounds the connection, the first answer byte and every quiet stretch
+// in the body. A redirect that Client does not follow comes back as the answer, and Failed reports it
 func Send(ctx context.Context, env httpx.Env, method, url string, body []byte, headers map[string]string, timeout time.Duration) (*http.Response, error) {
 	request, err := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(body))
 	if err != nil {
@@ -87,7 +90,7 @@ func Send(ctx context.Context, env httpx.Env, method, url string, body []byte, h
 	return response, nil
 }
 
-// A JSON body posted through the proxy and authorities of the environment, the profile's, with a 60 second bound on each phase
+// PostJSON posts the payload as JSON with the headers through Send, with a 60 second bound on each phase
 func PostJSON(ctx context.Context, env httpx.Env, url string, payload any, headers map[string]string) (*http.Response, error) {
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -100,43 +103,70 @@ func PostJSON(ctx context.Context, env httpx.Env, url string, payload any, heade
 	return Send(ctx, env, http.MethodPost, url, body, merged, 60*time.Second)
 }
 
-// A failed reply worded as HTTP libraries word it, with what the service said
+// StatusError is a failed reply, worded the way HTTP libraries word it, with the service message
 type StatusError struct {
 	Status int
 	Reason string
 	URL    string
 	Body   string
+	// Location is the redirect address when a redirect answer points to another origin, without its user info, query and fragment.
+	// Otherwise it is empty
+	Location string
 }
 
 func (e *StatusError) Error() string {
 	kind := "Client"
-	if e.Status >= 500 {
+	switch {
+	case e.Status >= 500:
 		kind = "Server"
+	case e.Status < 400:
+		kind = "Redirect"
 	}
 	message := fmt.Sprintf("%d %s Error: %s for url: %s", e.Status, kind, e.Reason, e.URL)
+	if e.Location != "" {
+		return message + ": the service redirected the request to " + e.Location +
+			" on another origin, which never gets the request body or the credentials"
+	}
 	if detail := strings.TrimSpace(e.Body); detail != "" {
 		message += ": " + Readable(detail)
 	}
 	return message
 }
 
-// Readable returns the whole text with any bytes that are not UTF-8 shown as �, such as the body of a failed reply.
+// Readable returns the full text with every byte that is not UTF-8 shown as �, for example in the body of a failed reply.
 func Readable(text string) string {
 	return strings.ToValidUTF8(text, "�")
 }
 
-// The failure of a 4xx or 5xx reply, its body read and closed, nil for any other
+// Failed returns the failure for a 3xx, 4xx or 5xx reply after it reads and closes the body. It returns nil when the reply has another
+// status. A 3xx reply reaching the caller is a redirect that the client did not follow: a redirect off the origin with the request body,
+// or a redirect without an address
 func Failed(response *http.Response) error {
-	if response.StatusCode < 400 {
+	if response.StatusCode < 300 {
 		return nil
 	}
 	defer response.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(response.Body, 64<<10))
 	reason := strings.TrimSpace(strings.TrimPrefix(response.Status, strconv.Itoa(response.StatusCode)))
-	return &StatusError{Status: response.StatusCode, Reason: reason, URL: response.Request.URL.String(), Body: string(raw)}
+	return &StatusError{Status: response.StatusCode, Reason: reason, URL: response.Request.URL.String(), Body: string(raw),
+		Location: elsewhere(response)}
 }
 
-// A reply body read under the cap, the reply closed
+// elsewhere returns the redirect address in a redirect answer when that address is on another origin, without its user info, query and
+// fragment. It returns an empty string for every other answer
+func elsewhere(response *http.Response) string {
+	if response.StatusCode < 300 || response.StatusCode > 399 || response.Request == nil {
+		return ""
+	}
+	target, err := response.Location()
+	if err != nil || httpx.SameBaseOrigin(response.Request.URL.String(), target.String()) {
+		return ""
+	}
+	shown := url.URL{Scheme: target.Scheme, Host: target.Host, Path: target.Path}
+	return shown.String()
+}
+
+// Body reads a reply body under the limit, or under BodyCap when the limit is zero or less, and closes the reply
 func Body(response *http.Response, label string, limit int) ([]byte, error) {
 	if limit <= 0 {
 		limit = BodyCap
@@ -152,7 +182,7 @@ func Body(response *http.Response, label string, limit int) ([]byte, error) {
 	return raw, nil
 }
 
-// A JSON object of a reply body read under the cap, empty for an empty body
+// Object reads a reply body under BodyCap as a JSON object. An empty body gives an empty object
 func Object(response *http.Response, label string) (map[string]any, error) {
 	raw, err := Body(response, label, 0)
 	if err != nil {
@@ -168,7 +198,7 @@ func Object(response *http.Response, label string) (map[string]any, error) {
 	return out, nil
 }
 
-// Writes a reply body to a file under the cap, the reply closed
+// Save writes a reply body under BodyCap to the file at path and closes the reply
 func Save(response *http.Response, path, label string) (string, error) {
 	data, err := Body(response, label, 0)
 	if err != nil {
@@ -180,7 +210,8 @@ func Save(response *http.Response, path, label string) (string, error) {
 	return path, os.WriteFile(path, data, 0o644)
 }
 
-// Pieces of a reply body as they arrive, at most size bytes each and exactly size when filled but for the last, the body closed after
+// Chunks yields a reply body in pieces while they arrive, each up to size bytes. With fill set, every piece but the last has exactly size
+// bytes. The body closes after the last piece
 func Chunks(body io.ReadCloser, size int, fill bool) iter.Seq2[[]byte, error] {
 	return func(yield func([]byte, error) bool) {
 		defer body.Close()
@@ -209,20 +240,22 @@ func Chunks(body io.ReadCloser, size int, fill bool) iter.Seq2[[]byte, error] {
 	}
 }
 
-// One field or file of a multipart form
+// Part is one field or file in a multipart form
 type Part struct {
 	Name, Value string
-	// File to upload under the name, with its type, guessed from the extension when empty
+	// File is the file to upload under the name, and Type is its media type. MediaType guesses the type from the extension when Type is
+	// empty
 	File, Type string
 }
 
-// Media types of the audio and video files speech uploads, the same on every machine
+// mediaTypes maps the audio and video file extensions that speech uploads to their media types, so the types match on every machine
 var mediaTypes = map[string]string{
 	".aac": "audio/aac", ".amr": "audio/amr", ".flac": "audio/flac", ".m4a": "audio/mp4", ".mp3": "audio/mpeg", ".oga": "audio/ogg",
 	".ogg": "audio/ogg", ".opus": "audio/opus", ".wav": "audio/vnd.wave", ".mp4": "video/mp4", ".mpeg": "video/mpeg", ".webm": "video/webm",
 }
 
-// Media type of a file by its extension, this machine's table for those speech has none of, application/octet-stream when unknown
+// MediaType returns the media type for a file by its extension. It uses the system table for an extension that mediaTypes lacks, and
+// application/octet-stream for an unknown extension
 func MediaType(path string) string {
 	ext := strings.ToLower(filepath.Ext(path))
 	if kind, ok := mediaTypes[ext]; ok {
@@ -234,7 +267,7 @@ func MediaType(path string) string {
 	return "application/octet-stream"
 }
 
-// Multipart body of the parts and its content type
+// Form builds the multipart body for the parts and returns it with its content type
 func Form(parts []Part) ([]byte, string, error) {
 	var buf bytes.Buffer
 	w := multipart.NewWriter(&buf)
@@ -268,7 +301,7 @@ func Form(parts []Part) ([]byte, string, error) {
 	return buf.Bytes(), w.FormDataContentType(), nil
 }
 
-// A multipart upload through the proxy and authorities of the environment, the profile's, with a bound on each phase
+// Upload posts the parts as a multipart form with the headers through Send, and the timeout bounds each phase
 func Upload(ctx context.Context, env httpx.Env, url string, parts []Part, headers map[string]string, timeout time.Duration) (*http.Response, error) {
 	body, kind, err := Form(parts)
 	if err != nil {
@@ -281,7 +314,7 @@ func Upload(ctx context.Context, env httpx.Env, url string, parts []Part, header
 	return Send(ctx, env, http.MethodPost, url, body, merged, timeout)
 }
 
-// Why a transcription failed, the permission of the file named on its own
+// Failing returns the transcript for a failed transcription. A permission error shows only the file path
 func Failing(err error, path, label string) Transcript {
 	if errors.Is(err, os.ErrPermission) {
 		return Failure("Permission denied: " + path)
@@ -289,7 +322,7 @@ func Failing(err error, path, label string) Transcript {
 	return Failure(label + " failed: " + err.Error())
 }
 
-// Text of a value as JSON gives it
+// Text returns a value as JSON text, and a string unchanged
 func Text(value any) string {
 	switch v := value.(type) {
 	case nil:
@@ -304,7 +337,8 @@ func Text(value any) string {
 	return string(data)
 }
 
-// Bytes of base64 text in the standard or the URL alphabet, white space skipped and the padding optional, as services send audio
+// Base64 decodes base64 text in the standard or the URL alphabet, the way services send audio. It skips white space, and the padding is
+// optional
 func Base64(text string) ([]byte, error) {
 	out := make([]byte, 0, len(text)/4*3+3)
 	var acc uint32
@@ -355,8 +389,8 @@ func Base64(text string) ([]byte, error) {
 	return out, nil
 }
 
-// Bytes of base64 text in the standard alphabet read leniently: any other character dropped and the padding made whole after its first
-// sign. Text cut short of a whole quantum refused
+// Base64Std decodes base64 text in the standard alphabet leniently. It drops every other character and completes the padding after the
+// first padding sign. It refuses text that ends inside a quantum
 func Base64Std(text string) ([]byte, error) {
 	clean := strings.Map(func(r rune) rune {
 		if r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '+' || r == '/' || r == '=' {
@@ -374,7 +408,7 @@ func Base64Std(text string) ([]byte, error) {
 	return data, nil
 }
 
-// Whether a JSON value holds something: not null, false, zero, empty text, an empty list or an empty object
+// Held reports whether a JSON value has content: it is not null, false, zero, empty text, an empty list or an empty object
 func Held(value any) bool {
 	switch v := value.(type) {
 	case nil:
@@ -393,7 +427,7 @@ func Held(value any) bool {
 	return true
 }
 
-// What a JSON value is, as a refusal of a reply of the wrong shape names it
+// Kind returns the kind name that a refusal uses for a JSON value in a reply with the wrong shape
 func Kind(value any) string {
 	switch value.(type) {
 	case nil:

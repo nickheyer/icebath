@@ -176,7 +176,7 @@ func (p *Pipeline) Notified(ctx context.Context, cfg *config.Config, batch []gra
 				continue
 			}
 			now := time.Now().UTC()
-			state.Jobs[newID()] = &Job{Event: key, Change: strs.Filled(n.Change, "graph.notification"), Subscription: n.Subscription,
+			state.Jobs[jobID()] = &Job{Event: key, Change: strs.Filled(n.Change, "graph.notification"), Subscription: n.Subscription,
 				Resource: n.Resource, Status: Received, Created: now, Updated: now, Meeting: MeetingOf(n), Notification: scrubbed(n)}
 			made++
 		}
@@ -205,8 +205,8 @@ func (p *Pipeline) Notified(ctx context.Context, cfg *config.Config, batch []gra
 	return nil
 }
 
-// A new id of a job, alpha's shape
-func newID() string {
+// jobID mints a new job id: teams-job- and twelve random hex digits
+func jobID() string {
 	raw := make([]byte, 6)
 	rand.Read(raw)
 	return "teams-job-" + hex.EncodeToString(raw)
@@ -513,7 +513,7 @@ func (p *Pipeline) Ask(ctx context.Context, cfg *config.Config, ref Meeting) (Jo
 	raw, _ := json.Marshal(map[string]any{"meeting": ref, "asked": time.Now().UTC()})
 	now := time.Now().UTC()
 	// A meeting named by its join address alone is found by it as the job runs
-	job := Job{ID: newID(), Event: "asked:" + strs.Filled(ref.ID, ref.JoinURL) + ":" + now.Format(time.RFC3339Nano), Change: "asked",
+	job := Job{ID: jobID(), Event: "asked:" + strs.Filled(ref.ID, ref.JoinURL) + ":" + now.Format(time.RFC3339Nano), Change: "asked",
 		Status: Received, Created: now, Updated: now, Meeting: ref, Notification: raw}
 	err := Update(ctx, cfg, func(state *State) error {
 		state.Jobs[job.ID] = &job

@@ -108,13 +108,11 @@ func spill(cfg *config.Config, text string) string {
 	return tools.Save(cfg, text, "execute_code_stdout_"+hex.EncodeToString(sum[:])[:12])
 }
 
-// Output as the model may read it: terminal escapes gone, secrets masked when the profile hides them
+// Output as the model may read it: terminal escapes gone first, so none splits a secret, then the values the profile keeps as secrets
+// taken out. When the profile hides secrets, every other secret is masked the way script output is: source and settings a script prints
+// stay readable, and a secret value on a whole line of NAME=value, the shape of an environment dump, is masked
 func clean(cfg *config.Config, text string) string {
-	text = term.StripANSI(text)
-	if !cfg.GetBool(toolsconfig.RedactSecrets) {
-		return text
-	}
-	return redact.Text(text, false, redact.Ends)
+	return redact.Code(cfg.Profile(), term.StripANSI(text), redact.Mode{Off: !cfg.GetBool(toolsconfig.RedactSecrets)})
 }
 
 // Marker ending the output of a run the user stopped, with why when it is known

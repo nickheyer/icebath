@@ -11,7 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// Most rows a found list shows open before it folds
+// openRows is the maximum number of rows that a found list shows open. A longer list starts folded
 const openRows = 12
 
 type views struct{}
@@ -29,14 +29,15 @@ func (views) Views() []toolsapp.View {
 	}
 }
 
-// Words of an action as a user reads them
+// actions maps each tool action to its words for the user
 var actions = map[string]string{"get_state": "what plays", "get_currently_playing": "what plays", "play": "play", "pause": "pause",
 	"next": "next", "previous": "previous", "seek": "seek", "set_repeat": "repeat", "set_shuffle": "shuffle", "set_volume": "volume",
 	"recently_played": "played lately", "list": "list", "transfer": "move playback", "get": "read", "add": "add", "items": "items",
 	"create": "make", "add_items": "add", "remove_items": "remove", "update_details": "change", "reorder": "reorder", "replace_items": "replace",
 	"tracks": "tracks", "save": "save", "remove": "remove", "contains": "saved?"}
 
-// What the call does: its action in words, then what it names
+// line returns the call in words: its action, its kind, the first value set among its query, name, URI and ID arguments, its item count
+// and its volume
 func line(call toolsapp.Call) string {
 	var args map[string]any
 	if !call.Args(&args) {
@@ -102,7 +103,8 @@ func (n named) row(look theme.Theme) string {
 	return row
 }
 
-// What plays, for a read of the player. nil for any other action, whose result reads as it is
+// playback shows what plays when the call reads the player: the current item, a message, or the recently played tracks. It returns nil
+// when the result has another shape, and the window then shows that result unchanged
 func playback(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	var r struct {
 		Playing *bool  `json:"is_playing"`
@@ -141,7 +143,7 @@ func playback(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	return nil
 }
 
-// The devices of the account, the one playing marked
+// devices lists the account devices and marks the device that plays
 func devices(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	var r struct {
 		Devices []struct {
@@ -169,7 +171,7 @@ func devices(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	return &toolsapp.Shown{Head: render.Dim(strs.Count(len(rows), "device"), look), Rows: rows, Open: true}
 }
 
-// What plays and what is queued after it
+// queue shows what plays and the items queued after it
 func queue(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	var r struct {
 		Current *named  `json:"currently_playing"`
@@ -189,7 +191,8 @@ func queue(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	return &toolsapp.Shown{Head: head, Rows: rows, Open: len(rows) <= openRows}
 }
 
-// What a search, a list of playlists or a look at the library found: each item as a row under how many there are
+// found lists the items from a search, a playlist listing or a library read, one row per item under the item count. It returns nil when
+// there are no items
 func found(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	var r map[string]json.RawMessage
 	if !call.Decode(&r) {
@@ -207,7 +210,7 @@ func found(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 			if json.Unmarshal(item, &n) != nil {
 				continue
 			}
-			// A saved item or one of a playlist comes wrapped with when it was added, under the word of its kind
+			// A saved item or a playlist item comes wrapped with the time it was added, under a key for its kind
 			if n.Name == "" {
 				var wrapped struct {
 					Track     *named `json:"track"`

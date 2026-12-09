@@ -15,6 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/transport"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -193,6 +194,7 @@ func repeated(previous, next []rune) int {
 }
 
 // Answers a reply cut at its length: continued, its tool calls asked for again with more room, or the turn ended with what came and why.
+// What the model wrote is kept and sent back to it as the session keeps a reply, the profile's secrets and phone numbers masked as it says.
 // True when the turn asks the model again
 func (a *Agent) truncated(ctx context.Context, store sessions.Store, r *run, settings *config.Config, c *continuation, route provider.Route,
 	response *provider.Response, window, asked int) (bool, error) {
@@ -200,7 +202,8 @@ func (a *Agent) truncated(ctx context.Context, store sessions.Store, r *run, set
 	label := a.providerTitle(settings, route.Provider)
 	end := func(text string) (bool, error) {
 		*c = continuation{}
-		return false, a.answer(ctx, store, r, settings, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: text, FinishReason: "length"})
+		return false, a.answer(ctx, store, r, settings, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: terminal.RedactReply(settings, text),
+			FinishReason: "length"})
 	}
 	if cut != nil && cut.Runaway {
 		log.Warn().Str("session", r.sessionID()).Msg("Response dominated by repeated text, stopping the stream mid-loop.")
@@ -267,8 +270,10 @@ func (a *Agent) truncated(ctx context.Context, store sessions.Store, r *run, set
 		c.noThinking = true
 	}
 	if text != "" {
+		// The fragment is joined as written with what follows it, so text a cut stream sent twice is found at the seam, and the joined reply
+		// is masked where it is kept. The model is sent the fragment masked, as the session keeps a reply
 		c.parts = append(c.parts, fragment{text: text, cut: stream})
-		c.tail = append(c.tail, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: text})
+		c.tail = append(c.tail, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: terminal.RedactReply(settings, text)})
 	}
 	if c.nudges < continueTries && !filled {
 		var dropped []string
@@ -348,7 +353,7 @@ func (e *exhausted) Error() string {
 	default:
 		lead = fmt.Sprintf("%s did not answer after %s.", label, tries)
 	}
-	next := "It looks unavailable for now. Wait a minute and send /retry, or pick another model with /model."
+	next := "It looks unavailable at the moment. Wait a minute and send /retry, or pick another model with /model."
 	if left := time.Until(e.resets); !e.resets.IsZero() && (left >= 2*time.Minute || e.tries == 1 && left > 0) {
 		next = fmt.Sprintf("Its limit lifts at %s, in %s. Send /retry after that, or pick another model with /model.", e.resets.Local().Format("15:04"),
 			strs.About(left))

@@ -10,6 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
@@ -90,7 +91,7 @@ func (p *page) suggest() tea.Cmd {
 				list.Refresh()
 				switch {
 				case err != nil:
-					return p.hub.Fail("Your approval history could not be read: " + strings.TrimSuffix(tui.Reason(err), ".") + ".")
+					return p.hub.Fail("Your approval history could not be read: " + strings.TrimSuffix(lang.Reason(err), ".") + ".")
 				case len(proposals()) > 0:
 					return nil
 				case days == 0:
@@ -152,9 +153,6 @@ func (p *page) suggest() tea.Cmd {
 				return nil
 			}
 			covers := "Allowing it lets every command that matches run without asking."
-			if proposal.GetKind() == "class" {
-				covers = "Allowing it lets this kind of risky action run without asking."
-			}
 			examples := make([]string, len(proposal.GetExamples()))
 			for i, example := range proposal.GetExamples() {
 				examples[i] = render.Dim(example, t)

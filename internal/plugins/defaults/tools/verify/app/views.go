@@ -12,21 +12,22 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// Columns of the tables of a recipe and of a run
+// recipeColumns and runColumns are the table columns for a recipe and for a run
 var (
 	recipeColumns = []render.Column{{Title: "Step"}, {Title: "Runs", Flex: 1}}
 	runColumns    = []render.Column{{Title: "Step"}, {Title: "Result"}, {Title: "Time", Right: true}, {Title: "Command", Flex: 1}}
 )
 
-// How the window shows the tool that verifies a project: the folder and the steps asked for beside its title, the recipe as a table of its
-// steps for a call that only reads it, otherwise how each step went with the last lines of each that failed
+// results shows the project verify tool in the window: the folder and the requested steps beside the title, a recipe table for a call
+// that only reads the recipe, and otherwise the result for each step with the last output lines from each failed step
 type results struct{}
 
 func (results) Views() []toolsapp.View {
 	return []toolsapp.View{{Tool: verifytools.Project, Line: verifyLine, Result: verifyResult, Fails: true}}
 }
 
-// The folder of the project, and what of it the call runs when not every step
+// verifyLine returns the project folder, followed by "recipe" for a call that only reads the recipe, or by the chosen steps when the call
+// does not run every step
 func verifyLine(call toolsapp.Call) string {
 	var args struct {
 		Path       string   `json:"path"`
@@ -58,7 +59,7 @@ func verifyLine(call toolsapp.Call) string {
 	return strings.Join(parts, " · ")
 }
 
-// What the tool answers, as far as the window shows it
+// verified is the part of the tool answer that the window shows
 type verified struct {
 	Source string `json:"source"`
 	Saved  string `json:"saved"`
@@ -93,8 +94,8 @@ type verified struct {
 	} `json:"result"`
 }
 
-// The recipe read, or how each step of the run went, under what the recipe is of. A run the approvals stopped as what the user was told
-// of it, any other failure as its sentence
+// verifyResult shows the recipe that the call read, or the result for each run step, with a head that describes the project. A run that
+// the approvals stopped shows the message that the user saw, and any other failure shows its error sentence.
 func verifyResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	if call.Failed {
 		var refused struct {
@@ -172,7 +173,8 @@ func verifyResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Sho
 	return shown
 }
 
-// Rows of a recipe: each command of its steps by the step it is of, then the command that starts the app, its port and its path
+// recipeTable returns the recipe rows: each step command beside the step word, then the command that starts the app, the app port and the
+// readiness path
 func recipeTable(bootstrap, build, test []string, start string, port int, path string) [][]string {
 	var rows [][]string
 	for _, step := range []struct {
@@ -195,13 +197,13 @@ func recipeTable(bootstrap, build, test []string, start string, port int, path s
 	return rows
 }
 
-// Row of one step of a run: its word, how it went, how long it took and what it ran
+// stepCells returns the table row for one run step: the step word, the result, the time it took and the command it ran
 func stepCells(step string, ok, timedOut bool, seconds float64, command string) []string {
 	return []string{verifytools.Word(step), verifytools.Outcome(ok, timedOut), verifytools.Took(seconds), command}
 }
 
-// printed returns the step's kept output under its heading, every line, and none when it printed nothing. A step that kept only the end of
-// a long output tells that in its first line.
+// printed returns every line in the kept step output under the heading, or nil when the step printed nothing. When a step kept only the
+// end of a long output, the first output line reports that the output was cut.
 func printed(heading, text string, look theme.Theme) []string {
 	lines := toolsapp.Text(text)
 	if len(lines) == 0 {

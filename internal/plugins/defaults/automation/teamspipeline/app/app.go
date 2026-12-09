@@ -15,19 +15,22 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	teamspipelinev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/teamspipeline/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/teamspipeline/v1/teamspipelinev1connect"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen of the summaries of Teams meetings
+// Screen ID for Teams meeting summaries
 const Screen = "teams-pipeline"
 
 const pageContext = "teams-pipeline"
 
-// How often the page reads how the meetings stand while it is shown
+// How often the page reads the meeting status while it is shown
 const refresh = 5 * time.Second
 
 var pageKeys = []keys.Action{
@@ -63,7 +66,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// The page of one profile's meetings, read again while it is shown
+// Meetings page for one profile, read again while it is shown
 type page struct {
 	kit      *tui.Kit
 	service  teamspipelinev1connect.TeamsPipelineServiceClient
@@ -109,7 +112,7 @@ func (p *page) open(words string) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// Time of a stamp, zero for none
+// Time of a stamp, zero when the stamp is nil
 func timeOf(at *timestamppb.Timestamp) time.Time {
 	if at == nil {
 		return time.Time{}
@@ -117,9 +120,22 @@ func timeOf(at *timestamppb.Timestamp) time.Time {
 	return at.AsTime()
 }
 
+// drawable returns text from the meeting service, Microsoft Teams or a meeting's summary that is safe to draw with its line breaks kept.
+// term.SanitizeDisplay removes the escape sequences and control characters that could restyle the screen or hide a line behind a carriage
+// return, and term.StripToolMetadata removes the bidi controls that would turn the text around and the TAG characters a terminal never
+// shows.
+func drawable(text string) string {
+	return term.StripToolMetadata(term.SanitizeDisplay(text))
+}
+
+// plain returns such text as one line that is safe to draw, as drawable makes it, with every run of spaces and line breaks as one space.
+func plain(text string) string {
+	return strs.Line(drawable(text))
+}
+
 // view returns the page's lines at width w: whether summaries are made and through which app, the settings, the subscriptions and the
 // meetings as kit tables, and what keeps it from working. The page is blank while the hub's foot shows the first read's spinner, and shows
-// the kit's static failed text when no read has succeeded.
+// the kit's static failed text when no read has succeeded. Every word from the service reads safe to draw.
 func (p *page) view(w int) []string {
 	t := p.kit.Env.Theme
 	switch {
@@ -134,28 +150,28 @@ func (p *page) view(w int) []string {
 	case s.GetEnabled() && len(s.GetProblems()) > 0:
 		lines = append(lines, render.Bad(t.Glyphs.Fail+" On, and something keeps it from working", t))
 	case s.GetEnabled():
-		lines = append(lines, render.Good(t.Glyphs.Live+" On, through "+s.GetFrom()+"'s app", t))
+		lines = append(lines, render.Good(t.Glyphs.Live+" On, through "+plain(s.GetFrom())+"'s app", t))
 	default:
 		lines = append(lines, render.Dim(t.Glyphs.Hollow+" Off", t))
 	}
-	settings := render.Facts([]render.Fact{{Label: "App", Value: s.GetClient()}, {Label: "Organisation", Value: s.GetTenant()},
-		{Label: "Posts to", Value: s.GetNotify()}, {Label: "Resources", Value: strings.Join(s.GetResources(), ", ")},
-		{Label: "Summary destination", Value: s.GetDeliver()}}, w, t)
+	settings := render.Facts([]render.Fact{{Label: "App", Value: plain(s.GetClient())}, {Label: "Organisation", Value: plain(s.GetTenant())},
+		{Label: "Posts to", Value: plain(s.GetNotify())}, {Label: "Resources", Value: plain(strings.Join(s.GetResources(), ", "))},
+		{Label: "Summary destination", Value: plain(s.GetDeliver())}}, w, t)
 	var subs [][]string
 	for _, sub := range s.GetSubscriptions() {
-		subs = append(subs, []string{sub.GetId(), sub.GetResource(), strings.ReplaceAll(sub.GetStatus(), "_", " "),
-			render.Dim("Ends "+render.Relative(timeOf(sub.GetExpires())), t)})
+		subs = append(subs, []string{plain(sub.GetId()), plain(sub.GetResource()), strings.ReplaceAll(plain(sub.GetStatus()), "_", " "),
+			render.Dim("Ends "+strs.Relative(timeOf(sub.GetExpires())), t)})
 	}
 	var meetings [][]string
 	for _, job := range p.jobs {
-		status := strings.ReplaceAll(job.GetStatus(), "_", " ")
+		status := strings.ReplaceAll(plain(job.GetStatus()), "_", " ")
 		switch job.GetStatus() {
 		case "failed":
 			status = render.Bad(status, t)
 		case "retry_scheduled":
 			status = render.Warm(status+", tries "+strconv.Itoa(int(job.GetTries())), t)
 		}
-		meetings = append(meetings, []string{render.Dim(timeOf(job.GetUpdated()).Local().Format("01-02 15:04"), t), status, job.GetTitle()})
+		meetings = append(meetings, []string{render.Dim(timeOf(job.GetUpdated()).Local().Format("01-02 15:04"), t), status, plain(job.GetTitle())})
 	}
 	table := func(rows [][]string, cols ...render.Column) []string {
 		if len(rows) == 0 {
@@ -165,10 +181,10 @@ func (p *page) view(w int) []string {
 	}
 	var trouble []string
 	for _, problem := range s.GetProblems() {
-		trouble = append(trouble, render.Bad(problem, t))
+		trouble = append(trouble, render.Bad(drawable(problem), t))
 	}
 	for _, warning := range s.GetWarnings() {
-		trouble = append(trouble, render.Warm(warning, t))
+		trouble = append(trouble, render.Warm(drawable(warning), t))
 	}
 	return render.Blocks(lines, settings,
 		render.Section("Subscriptions", table(subs, render.Column{}, render.Column{Flex: 1}, render.Column{}, render.Column{}), t),
@@ -196,14 +212,14 @@ func (p *page) load() tea.Cmd {
 				p.standing, p.jobs = got.GetStanding(), jobs
 			}
 			if told {
-				return p.hub.Fail(tui.Reason(err))
+				return p.hub.Fail(lang.Reason(err))
 			}
 			return nil
 		}
 	})
 }
 
-// Reads how the meetings stand every little while, while the page is in view
+// Reads the meeting status every little while, while the screen is shown
 func (p *page) watch() tea.Cmd {
 	if p.watching {
 		return nil
@@ -228,12 +244,17 @@ func (p *page) tick() tea.Cmd {
 	})
 }
 
-// text returns a page of lines, which the page wraps to its width.
+// text returns a page of the service's lines under title, which the page wraps to its width. The title and every line are made safe to
+// draw, and a carriage return in a line shows as a line break of its own.
 func (p *page) text(title string, lines []string) *cards.Page {
-	return cards.NewPage(p.kit.Env, cards.PageSpec{Title: title, Key: Screen + ":said", Lines: func(int) []string { return lines }})
+	var shown []string
+	for _, line := range lines {
+		shown = append(shown, strings.Split(drawable(line), "\n")...)
+	}
+	return cards.NewPage(p.kit.Env, cards.PageSpec{Title: plain(title), Key: Screen + ":said", Lines: func(int) []string { return shown }})
 }
 
-// Runs words typed after /teams-pipeline on the screen: a short answer along the bottom, a longer one on a page of its own
+// Runs words typed after /teams-pipeline on the screen: a one-line answer along the bottom, a longer answer on its own page
 func (p *page) command(words string) tea.Cmd {
 	return tui.Call(p.hub, func() (*teamspipelinev1.SaidResponse, error) {
 		return p.service.Command(p.kit.Env.Ctx, &teamspipelinev1.CommandRequest{Profile: p.profile, Line: words})
@@ -285,7 +306,7 @@ func (p *page) retry() tea.Cmd {
 		if job.GetStatus() != "failed" && job.GetStatus() != "retry_scheduled" {
 			continue
 		}
-		p.hub.Busy("Trying " + job.GetTitle() + " again...")
+		p.hub.Busy("Trying " + plain(job.GetTitle()) + " again...")
 		return tui.Call(p.hub, func() (*teamspipelinev1.JobResponse, error) {
 			return p.service.Run(p.kit.Env.Ctx, &teamspipelinev1.JobRequest{Profile: p.profile, Id: job.GetId()})
 		}, func(ran *teamspipelinev1.JobResponse) tea.Cmd {
@@ -307,17 +328,22 @@ func (p *page) summary() tea.Cmd {
 		return tui.Call(p.hub, func() (*teamspipelinev1.JobResponse, error) {
 			return p.service.Job(p.kit.Env.Ctx, &teamspipelinev1.JobRequest{Profile: p.profile, Id: job.GetId()})
 		}, func(read *teamspipelinev1.JobResponse) tea.Cmd {
-			lines := strings.Split(read.GetJob().GetSummary(), "\n")
-			for _, place := range read.GetJob().GetDelivered() {
-				lines = append(lines, "To "+place)
-			}
-			return p.hub.Push(p.text(read.GetJob().GetTitle(), lines))
+			return p.hub.Push(p.text(read.GetJob().GetTitle(), summaryLines(read.GetJob())))
 		})
 	}
 	return p.hub.Fail("No meeting summaries yet.")
 }
 
-// Opens the settings of the meetings for the profile of the page
+// summaryLines returns a meeting's summary line by line, then each place it went to. The text page makes them safe to draw
+func summaryLines(job *teamspipelinev1.Job) []string {
+	lines := strings.Split(job.GetSummary(), "\n")
+	for _, place := range job.GetDelivered() {
+		lines = append(lines, "To "+plain(place))
+	}
+	return lines
+}
+
+// Opens the Teams meetings settings for the page's profile
 func (p *page) settings() tea.Cmd {
 	return tea.Batch(p.hub.Leave(), p.kit.Open(configapp.Settings, profile.Join(p.profile, pipelineconfig.Key)))
 }

@@ -8,7 +8,7 @@ import (
 )
 
 // Registers the settings of who may write that every chat app shares, listed on the page of the chat apps, whose own section is
-// registered before them
+// registered before them. Each variable that sets one of them is icebath's alone, so no command the agent runs gets it
 func Register(cfg *config.Config) {
 	person := &config.Entry{Noun: "person"}
 	cfg.Register(config.Sections{{
@@ -21,26 +21,27 @@ func Register(cfg *config.Config) {
 		Settings: []config.Setting{
 			{Key: AllowedUsers, Title: "Allowed users", About: "Users allowed to message the bot across all chat apps.",
 				Help:    "Enter user IDs, handles, phone numbers or email addresses. Use * to allow everyone.",
-				Default: []string{}, Split: config.SplitCommas, Entry: person, Env: []string{"GATEWAY_ALLOWED_USERS"}},
+				Default: []string{}, Split: config.SplitCommas, Entry: person, Env: []string{"GATEWAY_ALLOWED_USERS"}, Private: true},
 			{Key: AllowAll, Title: "Allow everyone", About: "Accept messages from anyone across all chat apps.", Default: false,
-				Env: []string{"GATEWAY_ALLOW_ALL_USERS"}},
+				Env: []string{"GATEWAY_ALLOW_ALL_USERS"}, Private: true},
 			{Key: Strangers, Title: "Unknown users", About: "How to handle direct messages from users without access.",
 				Help: "Apps with a user allowlist issue codes only when pairing is enabled.", Default: Pair,
-				Env: []string{"GATEWAY_UNAUTHORIZED_DM_BEHAVIOR"}, Options: config.Options(
+				Env: []string{"GATEWAY_UNAUTHORIZED_DM_BEHAVIOR"}, Private: true, Options: config.Options(
 					config.Option{Value: Pair, Title: "Pairing code", About: "Send a code for you to approve in icebath"},
 					config.Option{Value: Ignore, Title: "Ignore", About: "Leave the message unanswered"},
 					config.Option{Value: Decline, Title: "Decline", About: "Send the decline message once a day"},
 				)},
 			{Key: DeclineMessage, Title: "Decline message", About: "Reply sent to unknown users when access is declined.",
-				Default: DefaultDecline, Env: []string{"GATEWAY_UNAUTHORIZED_DM_DECLINE_MESSAGE"}},
+				Default: DefaultDecline, Env: []string{"GATEWAY_UNAUTHORIZED_DM_DECLINE_MESSAGE"}, Private: true},
 			{Key: Notify, Title: "Access requests", About: "Notify you when an unknown user messages the bot.",
 				Help: "Notify once per user in icebath with approval instructions. If no code was issued, also notify the app's home chat.", Default: true},
 			{Key: BlockedUsers, Title: "Blocked users", About: "Ignore these users on every chat app, even if another rule allows them.",
 				Help: "Enter user IDs, handles, phone numbers or email addresses.", Default: []string{},
-				Split: config.SplitCommas, Entry: person, Env: []string{"GATEWAY_BLOCKED_USERS"}, Advanced: true},
+				Split: config.SplitCommas, Entry: person, Env: []string{"GATEWAY_BLOCKED_USERS"}, Private: true, Advanced: true},
 			{Key: Admins, Title: "Approvers", About: "Users who can grant or revoke access through a direct message to the bot.",
 				Help:    "Use /pairing in a direct chat. Enter each approver as app:user_id.",
-				Default: []string{}, Split: config.SplitCommas, Entry: person, Env: []string{"GATEWAY_ADMINS"}, Advanced: true},
+				Default: []string{}, Split: config.SplitCommas, Entry: person, Env: []string{"GATEWAY_ADMINS"}, Private: true,
+				Advanced: true},
 			{Key: CodeLifetime, Title: "Code expiry", About: "Time allowed to approve an issued pairing code.",
 				Default: DefaultLifetime, Min: config.Bound(time.Minute), Advanced: true},
 			{Key: CodeInterval, Title: "Code cooldown", About: "Minimum wait before an unknown user receives another code.",

@@ -14,7 +14,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Whether the profile uses a password manager, in the words every page says it in, in the color of how it stands
+// managerWords returns the password manager state in the shared wording that every page uses, colored by the state: In use, Off or Not
+// installed
 func managerWords(source *vaultv1.Source, t theme.Theme) string {
 	switch source.GetState() {
 	case "on":
@@ -25,7 +26,7 @@ func managerWords(source *vaultv1.Source, t theme.Theme) string {
 	return render.Warm("Not installed", t)
 }
 
-// What a row of the page of a password manager does
+// managerAct is the action for a row on a password manager page
 type managerAct int
 
 const (
@@ -35,8 +36,7 @@ const (
 	turnRow
 )
 
-// Row of the page of a password manager: unlocking or locking it, turning it on or off, an option, or the row of its advanced options with
-// its cells
+// managerRow is a row on a password manager page: unlock or lock, turn on or off, an option, or the advanced options row with its cells
 type managerRow struct {
 	act      managerAct
 	setting  *configv1.Setting
@@ -44,13 +44,13 @@ type managerRow struct {
 	cells    []string
 }
 
-// Section of the settings of a password manager
+// managerSection returns the settings section for the named password manager
 func managerSection(name string) string {
 	return vaultconfig.Key + "." + name
 }
 
-// Opens the page of a password manager over the first view: how it stands as a sentence, unlocking or locking it, turning it on or off,
-// then its options
+// managerPage opens a password manager page over the first view: a sentence with the manager state, rows to unlock or lock the manager
+// and to turn it on or off, then its options
 func (p *page) managerPage(name string) tea.Cmd {
 	source := p.source(name)
 	if source == nil {
@@ -212,7 +212,7 @@ func (p *page) managerCells(source *vaultv1.Source, r managerRow) []string {
 	return r.cells
 }
 
-// First line of the page of a password manager: how it stands, as a sentence
+// managerState returns the first line on a password manager page: a sentence with the manager state
 func (p *page) managerState(name string) []string {
 	source := p.source(name)
 	if source == nil {
@@ -232,7 +232,7 @@ func (p *page) managerState(name string) []string {
 	return []string{render.Good("In use.", t) + " Unlocked until icebath exits or the unlock times out."}
 }
 
-// Asks for the master password of a password manager and unlocks it with it
+// unlock asks for the password manager master password and unlocks the manager with it
 func (p *page) unlock(source *vaultv1.Source) tea.Cmd {
 	name, title := source.GetName(), source.GetDisplayName()
 	field := cards.Field{Label: "Password", Kind: cards.FieldSecret,

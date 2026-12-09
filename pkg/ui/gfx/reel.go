@@ -19,7 +19,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/tty"
 )
 
-// Alpha under which a pixel of a sprite is left unpainted by sixel, which draws a pixel or does not
+// sixelOpaque is the alpha threshold for sixel, which either paints a pixel or leaves it unpainted. A sprite pixel with alpha under this
+// threshold stays unpainted
 const sixelOpaque = 128
 
 // sixelBand is the number of pixel rows a sixel band draws: a terminal draws a sixel image in whole bands.
@@ -38,13 +39,15 @@ type Reel struct {
 	// w and h are each frame's pixels. serial tells the reel apart from every other reel in the process.
 	w, h   int
 	serial uint64
-	// Kitty: the image id of each frame, what hands each frame over, and the text of the cells over each frame once asked for
+	// For kitty, ids has the image id for each frame, sends has the bytes that send each frame, and grids has the cell text over each frame
+	// after the first request for it
 	ids   []uint32
 	sends []string
 	grids [][]string
-	// Sixel and iTerm2: each frame as the images written at cells of its box, sixel tiled to the largest image the terminal takes
+	// For sixel and iTerm2, tiles has each frame as images written at cells in its box. Sixel frames are tiled to fit the maximum image
+	// size that the terminal accepts
 	tiles [][]tile
-	// Blank rows the box shows under an image placed by position
+	// blank has the blank box rows that show under an image placed by position
 	blank []string
 
 	mu sync.Mutex
@@ -137,10 +140,10 @@ func (r *Reel) transmit(id uint32, z []byte, w, h int) string {
 	return r.t.Wrap("\x1b_G"+string(keys)+";"+string(first)+"\x1b\\") + string(rest)
 }
 
-// Way the reel draws its frames
+// Protocol returns the drawing protocol for the reel frames
 func (r *Reel) Protocol() Protocol { return r.proto }
 
-// Count of its frames
+// Frames returns the number of frames in the reel
 func (r *Reel) Frames() int {
 	if r.ids != nil {
 		return len(r.ids)
@@ -148,11 +151,11 @@ func (r *Reel) Frames() int {
 	return len(r.tiles)
 }
 
-// Cells across and down the box it draws over
+// Size returns the reel box size in cells
 func (r *Reel) Size() (cols, rows int) { return r.cols, r.rows }
 
-// Rows returns the text for the box's cells while the frame shows: for kitty cells the placeholders that identify the frame's image by
-// its color, for every other way the blank cells the image is drawn over.
+// Rows returns the text for the box cells while the frame shows. For kitty cells, it returns the U+10EEEE cells that identify the frame
+// image by their color. For every other protocol, it returns the blank cells under the image.
 func (r *Reel) Rows(frame int) []string {
 	if r.proto != KittyCells {
 		return r.blank
@@ -161,15 +164,15 @@ func (r *Reel) Rows(frame int) []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.grids[frame] == nil {
-		r.grids[frame] = placeholders(r.ids[frame], r.cols, r.rows)
+		r.grids[frame] = imageCells(r.ids[frame], r.cols, r.rows)
 	}
 	return r.grids[frame]
 }
 
-// placeholders returns rows of kitty placeholder cells that identify an image id: its low three bytes as the cells' color, its high byte
-// as each cell's third mark. Every cell identifies its row and its column, so a run cut at either end still shows the right part of the
-// image.
-func placeholders(id uint32, cols, rows int) []string {
+// This returns rows of kitty U+10EEEE cells that identify the image id: the low three bytes from the id set the cell color, and the high
+// byte is the third mark in each cell. Every cell identifies its row and its column, so a run cut at either end still shows the right part
+// of the image.
+func imageCells(id uint32, cols, rows int) []string {
 	out := make([]string, rows)
 	color := "\x1b[38;2;" + strconv.Itoa(int(id>>16&0xff)) + ";" + strconv.Itoa(int(id>>8&0xff)) + ";" + strconv.Itoa(int(id&0xff)) + "m"
 	msb := int(id >> 24)
@@ -353,7 +356,7 @@ func deletePlacement(id uint32, placement int) string {
 	return "\x1b_Ga=d,d=i,i=" + strconv.FormatUint(uint64(id), 10) + ",p=" + strconv.Itoa(placement) + ",q=2\x1b\\"
 }
 
-// Remainder of i by a positive n, never negative
+// mod returns i modulo n as a value that is never negative, or 0 when n is not positive
 func mod(i, n int) int {
 	if n <= 0 {
 		return 0
@@ -361,7 +364,7 @@ func mod(i, n int) int {
 	return (i%n + n) % n
 }
 
-// Image ids for n images
+// allocN returns image ids for n images
 func (t *Terminal) allocN(n int) []uint32 {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -401,7 +404,8 @@ func (t *Terminal) lost(r *Reel) {
 	t.mu.Unlock()
 }
 
-// Marks the protocol of a reel broken once the terminal refused one of its images, reporting whether that changed what the terminal draws
+// refused marks the reel protocol broken after the terminal refused a reel image, and reports whether that changed what the terminal
+// draws
 func (t *Terminal) refused(r *Reel) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -448,7 +452,8 @@ func sixelTiles(rgba []byte, w, h, cw, ch, registers, most, tallest int) []tile 
 	return tiles
 }
 
-// One sixel image of the part of the pixels, w across, from x0, y0 on, w by h of it, in the colors of the palette
+// sixelImage returns one sixel image for the w by h part of the pixels that starts at x0, y0, in rows stride pixels wide, using the
+// palette colors
 func sixelImage(rgba []byte, stride, x0, y0, w, h int, palette []uint32, index map[uint32]int) []byte {
 	out := make([]byte, 0, w*h/2+len(palette)*20)
 	out = append(out, "\x1bP0;1;q\"1;1;"...)
@@ -516,13 +521,13 @@ func sixelImage(rgba []byte, stride, x0, y0, w, h int, palette []uint32, index m
 	return append(out, "\x1b\\"...)
 }
 
-// A box of colors of a median cut, with how many pixels each color of it has
+// colorBox is a median cut box of colors, with the pixel count for each color in the box
 type colorBox struct {
 	colors []uint32
 	counts []int
 }
 
-// Range of a channel over the colors of the box, by its shift in a color
+// span returns the range for the channel at shift across the box colors
 func (b colorBox) span(shift uint) int {
 	lo, hi := 255, 0
 	for _, c := range b.colors {
@@ -532,8 +537,9 @@ func (b colorBox) span(shift uint) int {
 	return hi - lo
 }
 
-// Palette of at most n colors for the colors counted, and the place in it of each color: the colors themselves when they are no more than
-// n, otherwise the mean of each box a median cut leaves, the box of the widest spread split at the pixel that halves it
+// quantize returns a palette with up to n colors for the counted colors, and the palette index for each color. When there are at most n
+// colors, the palette is the colors themselves. Otherwise, a median cut repeatedly splits the box with the widest channel spread at the
+// pixel that halves the box, and the palette is the weighted mean for each final box
 func quantize(counts map[uint32]int, n int) ([]uint32, map[uint32]int) {
 	colors := make([]uint32, 0, len(counts))
 	for c := range counts {

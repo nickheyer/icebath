@@ -19,6 +19,9 @@ func Register(cfg *config.Config) {
 				Help:  "Applies only to this profile's Bot Session, starting with the next message.", Default: true, Apply: config.NextMessage},
 			{Key: QueueWait, Title: "Queue timeout", About: "Maximum time bot messages can wait in the session queue.",
 				Help: "Expired messages are rejected and the sender can retry. Messages from people and jobs have no queue timeout.", Default: 2 * time.Minute, Empty: true, Min: config.Bound(0), Advanced: true},
+			{Key: EnvelopeTTL, Title: "Message lifetime", About: "Maximum time a message can wait to be taken up.",
+				Help: "A message that waited longer, such as while icebath was not running, is rejected and the sender can retry. Leave empty " +
+					"for no limit.", Default: 15 * time.Minute, Empty: true, Min: config.Bound(0), Advanced: true},
 			{Key: LoopGuard, Title: "Loop protection", About: "Stop repeated exchanges between bots.",
 				Help:    "Reject bot messages for the cooldown period when the message limit is exceeded.",
 				Default: true, Advanced: true},

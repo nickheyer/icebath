@@ -20,17 +20,18 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wheel"
 )
 
-// Bubble Tea's default frame rate, the pace frames are written at
+// frameRate is the Bubble Tea default frame rate in frames per second. tty writes frames at this pace
 const frameRate = 60
 
-// Least time between two compositions of the view: the terminal takes at most one frame in this time, so a view composed sooner would only
-// be replaced by the next one before it is written
+// frameInterval is the minimum time between two view compositions. The terminal takes at most one frame in this time, so a view composed
+// sooner would only be replaced by the next view before tty writes it
 const frameInterval = time.Second / frameRate
 
-// Longest a model may take to end the program after a stop request or the loss of the terminal before the program is ended for it
+// endGrace is the time limit for the model to end the program after a stop request or a lost terminal. After that limit, tty ends the
+// program itself
 const endGrace = 5 * time.Second
 
-// Failure of a program whose terminal went away under it
+// ErrTerminalGone is wrapped in the error from Run when the terminal goes away and the model does not end the program within endGrace
 var ErrTerminalGone = errors.New("tty: the terminal is gone")
 
 // Program is a Bubble Tea program with terminal bytes, modes, size, job control and restore owned by tty.
@@ -60,7 +61,8 @@ type Program struct {
 	forget  func() []byte
 	sweep   func() string
 	lost    sync.Once
-	// The answers of a color reach the model whole from the input read (tap.go), so Bubble Tea's reading of them is held back
+	// colors reports whether the input reader passes full color answers to the model (tap.go), so the filter drops the Bubble Tea color
+	// messages
 	colors bool
 }
 
@@ -70,7 +72,7 @@ func NewProgram(ctx context.Context, model tea.Model) *Program {
 	return p
 }
 
-// Has fn told the timing of every frame written to the terminal, set before Run
+// OnFrame sets fn to receive the timing for every frame that tty writes to the terminal. Set it before Run
 func (p *Program) OnFrame(fn func(FrameStat)) { p.onFrame = fn }
 
 // OnRelease sets the functions that delete the images the pictures gave the terminal. forget returns the exact bytes, which are written
@@ -90,16 +92,17 @@ func (p *Program) Pictures(pics Pictures) {
 	}
 }
 
-// Has fn told the value of a panic in the model before the program reports it and ends, set before Run
+// OnPanic sets fn to receive the value of a panic in the model before the program reports the panic and ends. Set it before Run
 func (p *Program) OnPanic(fn func(any)) { p.onPanic = fn }
 
-// Has fn say the line written to the terminal given back as a stop signal of the operating system suspends the program, as Suspend's line
-// is for a suspend the model asks for. Called on the event loop, set before Run, none when nil
+// SuspendLine sets fn to return the line that tty writes to the terminal it gives back when an operating system stop signal suspends the
+// program. The line argument to Suspend plays the same role for a suspend that the model requests. fn runs on the event loop. Set it
+// before Run. When fn is nil, the suspend writes nothing
 func (p *Program) SuspendLine(fn func() string) { p.line = fn }
 
-// Writes bytes to the terminal ahead of the next frame, in the order they are written, as the text of a raw command is: what pictures hand
-// the terminal goes this way, so what hands an image over never follows what lets it go. Nothing is written before the program runs or
-// once it ended
+// Write writes b to the terminal ahead of the next frame, in call order, the same way the text in a raw command reaches the terminal.
+// Picture output takes this path too, so the bytes that send an image never follow the bytes that delete it. Write drops b before the
+// program runs and after it ends
 func (p *Program) Write(b []byte) (int, error) {
 	select {
 	case <-p.ready:
@@ -134,10 +137,10 @@ func sameWheel(a, b tea.MouseWheelMsg) bool {
 	return a.Button == b.Button && a.X == b.X && a.Y == b.Y && a.Mod == b.Mod
 }
 
-// Model wrapper that hands each view to the renderer and runs exec requests on the event loop. Bubble Tea asks for the view after every
-// message, so a burst of messages, such as the events of a session read back, would compose the whole screen once each. The host composes
-// it at most once a frame instead, the last state of a burst always composed at the next frame, and batches queued same-direction vertical
-// wheel events until the frame boundary without dropping any events.
+// host wraps the model, passes each view to the renderer and runs exec requests on the event loop. The Bubble Tea runtime asks for the
+// view after every message, so a burst of messages, such as replayed session events, would compose the whole screen once per message.
+// The host composes the view at most once a frame instead and always composes the last state of a burst at the next frame. It also
+// batches queued same-direction vertical wheel events until the frame boundary without dropping any events.
 type host struct {
 	inner tea.Model
 	p     *Program
@@ -162,7 +165,8 @@ func (h *host) Init() tea.Cmd {
 	return h.inner.Init()
 }
 
-// Tells the panic listener the value of a panic on its way out of the model, the panic going on to Bubble Tea's own report and restore
+// caught passes the value of a panic on its way out of the model to the panic listener, then panics again so Bubble Tea still reports the
+// panic and restores the terminal
 func (p *Program) caught() {
 	r := recover()
 	if r == nil {
@@ -243,7 +247,8 @@ func (h *host) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		h.p.runExec(req)
 		return h, pre
 	case suspendRequest:
-		// The model hears that the window came back from the shell, as it hears a continue nobody in tty asked for
+		// The model receives a ResumeMsg when the window comes back from the shell, like the message for a continue signal that tty did not
+		// request
 		msg = SuspendRefusedMsg{}
 		if h.p.suspend(req.line) {
 			msg = tea.ResumeMsg{}
@@ -256,8 +261,8 @@ func (h *host) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return h, tea.Batch(pre, cmd)
 }
 
-// Composes the view when a message reached the model since the last one and a frame has passed, or the renderer waits for a view of a new
-// size; sooner, a message is sent to have it composed at the next frame
+// View composes the view when a message reached the model since the last composition and either a frame has passed or the renderer waits
+// for a view in a new size. Before a frame has passed, it schedules a single message that composes the view at the next frame
 func (h *host) View() tea.View {
 	if !h.stale {
 		return tea.View{}
@@ -277,7 +282,7 @@ type cellView interface {
 	DirectLines() ([]uv.Line, uint64)
 }
 
-// Composes the view of the model and hands it to the renderer
+// compose composes the model view and passes it to the renderer
 func (h *host) compose() {
 	defer h.p.caught()
 	began := time.Now()
@@ -316,8 +321,9 @@ func (p *Program) Run() (model tea.Model, err error) {
 	p.r.onRestore = p.guard.restore
 	p.r.onFrame, p.r.onDead = p.onFrame, p.gone
 	p.r.forget, p.r.sweep = p.forget, p.sweep
-	// The stop signals are tty's own, so the model always hears of one and ends the session itself. The answers of a color the terminal
-	// sends reach the model whole as well (tap.go), each handed over beside the reading so the reading never waits on the model
+	// tty handles the stop signals itself, so the model always receives a TerminateMsg and ends the session itself. The input reader also
+	// passes full color answers from the terminal to the model (tap.go) and sends each answer from a new goroutine, so the reader never
+	// waits for the model
 	input, colors := tapped(p.in, func(msg tea.Msg) { go p.Send(msg) }, p.inputEnded)
 	p.colors = colors
 	p.tea = tea.NewProgram(h, tea.WithContext(p.ctx), tea.WithInput(input), tea.WithOutput(p.r), tea.WithoutRenderer(),
@@ -441,7 +447,7 @@ func (p *Program) filter(_ tea.Model, msg tea.Msg) tea.Msg {
 	case tea.ColorProfileMsg:
 		p.r.SetProfile(m.Profile)
 	case tea.TerminalVersionMsg:
-		// A terminal built on xterm.js sends the steps of the mouse wheel at a pace of its own, which every wheel follows from its next step
+		// A terminal built on xterm.js sends mouse wheel steps at a different pace, and every wheel adopts that pace from its next step
 		if strings.HasPrefix(strings.ToLower(m.Name), "xterm.js") {
 			wheel.Xterm()
 		}
@@ -518,7 +524,7 @@ func (p *Program) failLocked(err error) {
 	go p.tea.Kill()
 }
 
-// Stop request of the model with the line written to the terminal it gave back
+// suspendRequest is a stop request from the model, with the line to write to the terminal that the program gives back
 type suspendRequest struct{ line string }
 
 // Gives the terminal back, writes the line and stops the process group for the shell, refused without job control
@@ -529,10 +535,12 @@ func Suspend(line string) tea.Cmd {
 // Answer to a suspend the program refused with the terminal untouched, no shell job control holding its process group
 type SuspendRefusedMsg struct{}
 
-// Stop request of the operating system, an interrupt, a terminate or a hangup, that the model answers by ending the program
+// TerminateMsg is a stop request from the operating system: an interrupt, a terminate or a hangup signal. The model answers it by ending
+// the program
 type TerminateMsg struct{ Signal syscall.Signal }
 
-// Records the first stop request of the operating system and hands it to the model, ending the program for a model that does not in time
+// terminate records the first stop request from the operating system and sends it to the model. When the model does not end the program
+// within endGrace, terminate ends it
 func (p *Program) terminate(s syscall.Signal) {
 	p.mu.Lock()
 	first := p.ended == 0
@@ -587,14 +595,14 @@ func (p *Program) inputEnded(error) {
 	}
 }
 
-// Signal of the operating system that ended the program, zero when it ended on its own
+// Terminated returns the operating system signal that ended the program, or zero when no signal ended the program
 func (p *Program) Terminated() syscall.Signal {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.ended
 }
 
-// Command handed to the program to run on its terminal
+// execRequest asks the program to run a command on its terminal
 type execRequest struct {
 	cmd *exec.Cmd
 	fn  func(error) tea.Msg
@@ -605,7 +613,7 @@ func Exec(cmd *exec.Cmd, fn func(error) tea.Msg) tea.Cmd {
 	return func() tea.Msg { return execRequest{cmd: cmd, fn: fn} }
 }
 
-// Runs an exec request with the terminal released, the child writing to the real terminal and stderr
+// runExec runs an exec request with the terminal released. The child writes to the real terminal and to stderr
 func (p *Program) runExec(req execRequest) {
 	p.mu.Lock()
 	p.execing = true

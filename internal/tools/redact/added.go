@@ -2,32 +2,27 @@ package redact
 
 import (
 	"fmt"
-	"regexp"
-	"regexp/syntax"
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"unicode"
+
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Bounds of what a pattern added to the redaction may cost. Go's regular expressions take time in step with the text and never backtrack;
-// a pattern is refused when it is longer than longestExpr, compiles to more than mostSteps steps, or does not start every match with at
-// least leastLiteral fixed characters, which are looked for before the pattern runs, so a text that holds none costs one search of the
-// text per distinct start. A match is masked only from leastMatch to mostMatch bytes and holding no space, so no pattern hides whole lines.
-// A source adds at most mostPerSource patterns, and all sources together mostAdded
+// Bounds of what a pattern added to the redaction may cost: it is no longer than longestExpr, and the token matcher it joins takes it only
+// when it compiles there, its matches all start with two fixed characters or more, which are looked for before any pattern runs, holding
+// no blank, its alternatives stay inside a group after that start, and it repeats no group that itself repeats without bound. A source
+// adds at most mostPerSource patterns, and all sources together mostAdded
 const (
 	longestExpr   = 256
-	mostSteps     = 2000
-	leastLiteral  = 3
-	leastMatch    = 8
-	mostMatch     = 512
 	mostPerSource = 64
 	mostAdded     = 512
 )
 
-// A pattern of what the redaction masks: a regular expression of Go's syntax, what it masks as a user reads it, and where it comes from,
-// such as the extension that added it. The patterns of one source count together against the most one may add
+// A pattern of what the redaction masks: a regular expression of Go's syntax, lookarounds and comments read too, what it masks as a user
+// reads it, and where it comes from, such as the extension that added it. The patterns of one source count together against the most one
+// may add
 type Pattern struct {
 	Expr   string
 	Title  string
@@ -71,12 +66,16 @@ type Listed struct {
 	Refused string
 }
 
-// The one redaction's host of patterns: those it carries, listed, and those its registrants add, put in force for every text the package
-// masks, after what it carries, so an added pattern only ever masks more
+// The one redaction's host of patterns: those it carries, listed, and those its registrants add, which join the vendor tokens it carries
+// in its token matcher, so a token an added pattern matches is masked as a vendor token is: split by control characters too, glued to an
+// identifier when its body is opaque, and labelled by its fixed start where a file read keeps nothing of it. An added pattern only ever
+// masks more
 type Redaction struct {
 	Registry
-	mu     sync.Mutex
-	listed []Listed
+	// Held through a refresh, so the token matcher in force and the patterns listed come from the same reading of the registrants
+	refreshing sync.Mutex
+	mu         sync.Mutex
+	listed     []Listed
 }
 
 // The host, the patterns the redaction carries its first registrant
@@ -95,11 +94,17 @@ func (r *Redaction) Register(registrant Registrant) {
 	r.Registry.Register(registrant)
 }
 
-// Puts in force what the registrants add now, each pattern judged against the bounds of what one may cost and those refused listed with
-// why: every text the package masks from then on is masked with them too
+// Puts in force what the registrants add now: each pattern, its blanks around it taken off, judged against the bounds of what one may
+// cost, then joined to the token matcher, which refuses those it can't take, and every refused one listed with why. Every text the
+// package masks from then on is masked with them too. A pattern equal to one in force already, carried or added before it, is in force
+// once and listed so
 func (r *Redaction) Refresh() {
+	r.refreshing.Lock()
+	defer r.refreshing.Unlock()
 	var listed []Listed
-	var in []compiled
+	// The added patterns the token matcher is given, and the index in listed of each
+	var joined []string
+	var at []int
 	per := map[string]int{}
 	seen := map[string]bool{}
 	for _, registrant := range r.registrants {
@@ -111,24 +116,30 @@ func (r *Redaction) Refresh() {
 		}
 		for _, pattern := range registrant.Patterns() {
 			entry := Listed{Pattern: pattern}
-			made, why := judge(pattern.Expr)
-			switch {
-			case why != "":
-				entry.Refused = why
-			case per[pattern.Source] >= mostPerSource:
-				entry.Refused = fmt.Sprintf("Its source adds more than the limit of %d patterns.", mostPerSource)
-			case seen[pattern.Expr]:
-			case len(in) >= mostAdded:
-				entry.Refused = fmt.Sprintf("More than %d patterns are added in all, the most icebath masks with.", mostAdded)
-			default:
-				in = append(in, made)
-				seen[pattern.Expr] = true
-				per[pattern.Source]++
+			expr := strings.TrimFunc(pattern.Expr, strs.Space)
+			if !seen[expr] && !slices.Contains(prefixPatterns, expr) {
+				entry.Refused = judge(expr)
+				switch {
+				case entry.Refused != "":
+				case per[pattern.Source] >= mostPerSource:
+					entry.Refused = fmt.Sprintf("Its source adds more than the limit of %d patterns.", mostPerSource)
+				case len(joined) >= mostAdded:
+					entry.Refused = fmt.Sprintf("More than %d patterns are added in all, the most icebath masks with.", mostAdded)
+				default:
+					seen[expr] = true
+					per[pattern.Source]++
+					joined = append(joined, expr)
+					at = append(at, len(listed))
+				}
 			}
 			listed = append(listed, entry)
 		}
 	}
-	added.Store(newMatcher(in))
+	for i, why := range joinPrefixes(joined) {
+		if why != "" {
+			listed[at[i]].Refused = why
+		}
+	}
 	r.mu.Lock()
 	r.listed = listed
 	r.mu.Unlock()
@@ -141,114 +152,18 @@ func (r *Redaction) Listed() []Listed {
 	return slices.Clone(r.listed)
 }
 
-// A pattern compiled, with the fixed characters every match of it starts with
-type compiled struct {
-	re     *regexp.Regexp
-	prefix string
-}
-
-// Why a pattern can't be added, empty when it can, and the pattern compiled
-func judge(expr string) (compiled, string) {
+// Why a pattern can't be added, a sentence, empty when it can: it must hold something and be no longer than longestExpr, the fixed start
+// of its matches must hold no blank, as a match holding one is never masked, and the token matcher must be able to take it
+func judge(expr string) string {
 	switch {
-	case strings.TrimSpace(expr) == "":
-		return compiled{}, "It is empty."
+	case expr == "":
+		return "It is empty."
 	case len(expr) > longestExpr:
-		return compiled{}, fmt.Sprintf("It is longer than %d characters.", longestExpr)
+		return fmt.Sprintf("It is longer than %d characters.", longestExpr)
+	case strings.ContainsFunc(literal(expr), unicode.IsSpace):
+		return "Its matches start with a space, and a match holding one is never masked."
 	}
-	parsed, err := syntax.Parse(expr, syntax.Perl)
-	if err != nil {
-		return compiled{}, "It is not a supported regular expression: " + err.Error() + "."
-	}
-	program, err := syntax.Compile(parsed.Simplify())
-	if err != nil {
-		return compiled{}, "It is not a supported regular expression: " + err.Error() + "."
-	}
-	if len(program.Inst) > mostSteps {
-		return compiled{}, fmt.Sprintf("It compiles to more than %d steps.", mostSteps)
-	}
-	re, err := regexp.Compile(expr)
-	if err != nil {
-		return compiled{}, "It is not a supported regular expression: " + err.Error() + "."
-	}
-	prefix, _ := re.LiteralPrefix()
-	switch {
-	case len(prefix) < leastLiteral:
-		return compiled{}, fmt.Sprintf("Its matches don't all start with the same %d characters or more, which icebath looks for first.",
-			leastLiteral)
-	case strings.ContainsFunc(prefix, unicode.IsSpace):
-		return compiled{}, "Its matches start with a space, and a match holding one is never masked."
-	}
-	return compiled{re: re, prefix: prefix}, ""
-}
-
-// Patterns in force by the fixed start of their matches, each start looked for once
-type matcher struct {
-	starts []start
-}
-
-// The patterns whose matches start with the same characters
-type start struct {
-	prefix   string
-	patterns []*regexp.Regexp
-}
-
-// Added patterns in force, nil for none
-var added atomic.Pointer[matcher]
-
-func newMatcher(in []compiled) *matcher {
-	if len(in) == 0 {
-		return nil
-	}
-	m := &matcher{}
-	for _, made := range in {
-		at := slices.IndexFunc(m.starts, func(s start) bool { return s.prefix == made.prefix })
-		if at < 0 {
-			m.starts = append(m.starts, start{prefix: made.prefix})
-			at = len(m.starts) - 1
-		}
-		m.starts[at].patterns = append(m.starts[at].patterns, made.re)
-	}
-	return m
-}
-
-// Whether a match is one the added patterns mask: of a length a secret has, holding no space
-func fits(match string) bool {
-	return len(match) >= leastMatch && len(match) <= mostMatch && !strings.ContainsFunc(match, unicode.IsSpace)
-}
-
-// Text with what the added patterns match masked by the mask given
-func (m *matcher) apply(text string, with func(string) string) string {
-	if m == nil {
-		return text
-	}
-	for _, s := range m.starts {
-		if !strings.Contains(text, s.prefix) {
-			continue
-		}
-		for _, re := range s.patterns {
-			text = replace(text, scan(re, text, func(loc []int) bool { return fits(text[loc[0]:loc[1]]) }),
-				func(loc []int) string { return with(text[loc[0]:loc[1]]) })
-		}
-	}
-	return text
-}
-
-// Whether an added pattern masks something of the text
-func (m *matcher) holds(text string) bool {
-	if m == nil {
-		return false
-	}
-	for _, s := range m.starts {
-		if !strings.Contains(text, s.prefix) {
-			continue
-		}
-		for _, re := range s.patterns {
-			if len(scan(re, text, func(loc []int) bool { return fits(text[loc[0]:loc[1]]) })) > 0 {
-				return true
-			}
-		}
-	}
-	return false
+	return joinable(expr)
 }
 
 // The patterns the redaction carries, the first registrant of its host: listed for a person to see, masked by its own code
@@ -260,25 +175,38 @@ func (carried) Patterns() []Pattern {
 		out = append(out, Pattern{Expr: expr, Title: "Known vendor token, starting " + literal(expr), Source: "icebath"})
 	}
 	for _, kept := range []struct {
-		re    *regexp.Regexp
+		expr  fmt.Stringer
 		title string
 	}{
+		{privateKey, "Private key"},
+		{pgpKey, "PGP private key block"},
+		{puttyKey, "PuTTY private key"},
+		{ageKey, "Secret key of age"},
 		{zhipu, "Zhipu AI key"},
 		{jwt, "JSON web token"},
-		{privateKey, "Private key"},
 		{telegram, "Telegram bot token"},
-		{authHeader, "Value of an authorization header"},
-		{secretHeader, "Value of a header that carries a key or a token"},
-		{dbConnection, "Password in a database address"},
-		{urlBareToken, "Token in an address"},
-		{webappLink, "Ticket in a link to icebath's web app"},
-		{phone, "Phone number"},
 		{envAssign, "Value of a variable whose name says it is secret, in text that holds secrets"},
-		{flagValue, "Secret command line flag value, in text that leaves this computer"},
-		{cookieHeader, "Cookies, in what leaves this computer"},
-		{bareCredential, "Bearer or basic credential, in what leaves this computer"},
+		{jsonField, "Value of a JSON field whose key names a credential, in text that holds secrets"},
+		{yamlAssign, "Value of a config key whose name says it is secret, in text that holds secrets"},
+		{reprField, "Credential field of a Python mapping"},
+		{numericField, "Number under a key that names a credential"},
+		{cliFlag, "Value of a command line flag that carries a secret"},
+		{cliLogin, "Password a container registry login is given"},
+		{dbConnection, "Password in a database address"},
+		{dsnQuery, "Password in the query of a database address"},
+		{webhookURL, "Secret of an incoming webhook address"},
+		{urlBareToken, "Token in an address"},
+		{networkPath, "Password of a network path, at a boundary that never hands back a secret"},
+		{basicPair, "Password of a NAME=user:pass pair, at a boundary that never hands back a secret"},
+		{webappLink, "Ticket in a link to icebath's web app"},
+		{strictParam, "Credential parameter of an address, in text nobody follows a link of"},
+		{phone, "Phone number"},
+		{sharedFlag, "Secret command line flag value, in what leaves this computer"},
+		{sharedCookie, "Cookies, in what leaves this computer"},
+		{sharedEncodedParam, "Percent encoded credential parameter of an address, in what leaves this computer"},
+		{sharedBare, "Bearer or basic credential, in what leaves this computer"},
 	} {
-		out = append(out, Pattern{Expr: kept.re.String(), Title: kept.title, Source: "icebath"})
+		out = append(out, Pattern{Expr: kept.expr.String(), Title: kept.title, Source: "icebath"})
 	}
 	return out
 }

@@ -1,5 +1,5 @@
-// The screen of Spotify: the account of the profile, signed in and out there, what plays with keys that control it, the devices of the
-// account to move playback to, and the settings of Spotify
+// The Spotify screen: the profile account with sign-in and sign-out, the current track with keys that control playback, the account
+// devices to move playback to, and the Spotify settings
 package app
 
 import (
@@ -24,16 +24,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen of Spotify
+// Spotify screen ID
 const Screen = "spotify"
 
 const spotifyContext = "spotify"
 
-// How often what plays is read again while the screen is in view
+// How often playback is read again while the screen is visible
 const refresh = 5 * time.Second
 
 var spotifyKeys = []keys.Action{
@@ -79,7 +80,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// Kinds of row of the screen
+// Row kinds on the screen
 const (
 	rowAccount = iota
 	rowPlaying
@@ -97,12 +98,12 @@ type row struct {
 	setting *configv1.Setting
 }
 
-// The screen of one profile, read again while it is in view
+// The Spotify screen for one profile, read again while it is visible
 type page struct {
 	kit      *tui.Kit
 	service  spotifyv1connect.SpotifyServiceClient
 	settings configv1connect.ConfigServiceClient
-	// Profile whose account is shown, the one in use when empty
+	// Profile with the account shown. An empty value means the profile in use
 	profile string
 	hub     *cards.Hub
 	list    *cards.List
@@ -110,12 +111,12 @@ type page struct {
 	status  *spotifyv1.StatusResponse
 	player  *spotifyv1.PlayerResponse
 	devices []*spotifyv1.Device
-	// Why Spotify could not be read, empty once it was
+	// Why Spotify could not be read, or empty after a good read
 	problem string
 	loaded  bool
 	err     error
 	rows    []row
-	// Rows of the advanced settings, and what opens them
+	// Cells for the advanced settings row, and the function that opens those settings
 	advanced []string
 	opening  func() tea.Cmd
 	watching bool
@@ -187,12 +188,12 @@ func (p *page) open(words string) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// Whether the profile is signed in, as the last read said
+// Whether the profile is signed in, according to the last read
 func (p *page) signed() bool {
 	return p.status.GetSignedIn()
 }
 
-// Rows of the screen: the account, then what plays and the devices while signed in, then the settings
+// Screen rows: the account, then playback and the devices while signed in, then the settings
 func (p *page) order() []row {
 	if !p.loaded {
 		return nil
@@ -219,7 +220,7 @@ func (p *page) order() []row {
 	return rows
 }
 
-// Cells of a row: what it is, a mark, and how it stands
+// Cells for a row: its label, a mark, and its state
 func (p *page) cells(r row) []string {
 	t := p.kit.Env.Theme
 	switch r.kind {
@@ -269,7 +270,7 @@ func (p *page) cells(r row) []string {
 	return p.advanced
 }
 
-// Ends of an item: its name and who made it
+// Line for an item: its name and who made it
 func itemLine(item *spotifyv1.Item) string {
 	if item.GetBy() == "" {
 		return item.GetName()
@@ -286,7 +287,7 @@ func progress(player *spotifyv1.PlayerResponse) string {
 	return clock(player.GetProgressMs()) + " of " + clock(player.GetItem().GetDurationMs())
 }
 
-// detail returns the lines under the list about the selected row. The hint bar shows its keys.
+// Returns the lines under the list about the selected row. The hint bar shows its keys
 func (p *page) detail(r row) []string {
 	t := p.kit.Env.Theme
 	switch r.kind {
@@ -337,7 +338,7 @@ func (p *page) detail(r row) []string {
 	return nil
 }
 
-// Buttons for the row in hand
+// Buttons for the selected row
 func (p *page) hints(_ *cards.List, i int) []wm.Hint {
 	if i < 0 || i >= len(p.rows) {
 		return nil
@@ -365,7 +366,7 @@ func (p *page) hints(_ *cards.List, i int) []wm.Hint {
 	return []wm.Hint{{Action: "hub.use", Label: "open"}}
 }
 
-// What each key does on the screen
+// Actions bound to each screen key
 func (p *page) actions() map[string]func(*cards.List, int) tea.Cmd {
 	return map[string]func(*cards.List, int) tea.Cmd{
 		"hub.use": func(l *cards.List, i int) tea.Cmd {
@@ -426,8 +427,8 @@ func (p *page) actions() map[string]func(*cards.List, int) tea.Cmd {
 	}
 }
 
-// load reads the account's status, then what plays and the devices while it is signed in. A read that answers after a later read is
-// dropped. A failed read raises its reason as a toast on the first failure after a good read, so the watch's reads do not repeat it.
+// Reads the account status, then what plays and the devices while it is signed in. A read that answers after a later read is dropped. A
+// failed read raises its reason as a toast on the first failure after a good read, so the watch's reads do not repeat it
 func (p *page) load() tea.Cmd {
 	p.asked++
 	at := p.asked
@@ -446,7 +447,7 @@ func (p *page) load() tea.Cmd {
 				}
 			}
 			if failed != nil {
-				problem = tui.Reason(failed)
+				problem = lang.Reason(failed)
 			}
 		}
 		return func() tea.Cmd {
@@ -460,7 +461,7 @@ func (p *page) load() tea.Cmd {
 			var told string
 			switch {
 			case err != nil && p.err == nil:
-				told = tui.Reason(err)
+				told = lang.Reason(err)
 			case err == nil && problem != "" && p.problem == "":
 				told = problem
 			}
@@ -477,7 +478,7 @@ func (p *page) load() tea.Cmd {
 	})
 }
 
-// Reads Spotify again every little while, while the list is in view. The list coming back into view starts it again
+// Reads Spotify again every few seconds while the list is on screen. The list coming back into view starts it again
 func (p *page) watch() tea.Cmd {
 	if p.watching {
 		return nil
@@ -518,7 +519,7 @@ func (p *page) volume() tea.Cmd {
 	})
 }
 
-// Signs the profile in: the Client ID asked first when none is set, then the sign-in on a page of its own
+// Signs the profile in: asks for the Client ID first when none is set, then runs the sign-in on its own page
 func (p *page) signin() tea.Cmd {
 	if strings.TrimSpace(p.status.GetClientId()) == "" {
 		field := cards.Field{Label: "Client ID", Help: "Make an app at " + spotifyconfig.Dashboard + " with the redirect address " +
@@ -550,7 +551,7 @@ func (p *page) signinPage() tea.Cmd {
 	})
 }
 
-// Signs the profile out, saying where the access the app was given is taken back
+// Signs the profile out and says where to revoke the access Spotify granted the app
 func (p *page) signout() tea.Cmd {
 	p.hub.Busy("Signing out...")
 	return tui.Call(p.hub, func() (*spotifyv1.SignOutResponse, error) {
@@ -565,7 +566,7 @@ func (p *page) signout() tea.Cmd {
 	})
 }
 
-// Runs words typed after /spotify on the screen: a short answer along the bottom, a longer one on a page of its own
+// Runs words typed after /spotify on the screen: a one-line answer goes along the bottom, a longer answer on its own page
 func (p *page) command(words string) tea.Cmd {
 	if strings.EqualFold(words, "signin") || strings.EqualFold(words, "login") {
 		return tui.Call(p.hub, func() (*spotifyv1.StatusResponse, error) {

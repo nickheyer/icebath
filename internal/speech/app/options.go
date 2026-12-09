@@ -10,11 +10,12 @@ import (
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 )
 
-// Sections whose settings the area of Voice lists among its own, each the page of a part of Voice
+// parts lists the sections folded into the Voice area. Each section is a Voice part with a page that lists its settings.
 var parts = []string{speechconfig.STT, speechconfig.TTS, speechconfig.Wake}
 
-// Settings a page lists as options: those of the section a user changes there alone, the keys left out that the page shows elsewhere;
-// the advanced ones in place, last, while they are too few for the row of their own that OwnAdvanced gives, otherwise behind it
+// section returns the settings that a page lists as options. They come from the key section only, not from the sections folded into it,
+// and skip the leave keys that the page shows elsewhere. shown ends with the advanced settings while they are too few for a separate
+// Advanced row, and behind contains them when OwnAdvanced gives that row.
 func (p *page) section(key string, leave ...string) (shown, behind []*configv1.Setting) {
 	everyday, advanced := p.options.Own(key, leave...)
 	if _, _, ok := p.options.OwnAdvanced(key, leave...); ok {
@@ -23,7 +24,8 @@ func (p *page) section(key string, leave ...string) (shown, behind []*configv1.S
 	return append(everyday, advanced...), nil
 }
 
-// Opens the advanced settings of a page of Voice, as Settings opens those of a section, the keys left out as the page leaves them
+// advanced opens the advanced settings list for the key section on a Voice page, the way Settings opens the advanced settings for a
+// section. It skips the leave keys like section does, and returns nil when the section has too few advanced settings for a separate list.
 func (p *page) advanced(key string, leave ...string) tea.Cmd {
 	if _, open, ok := p.options.OwnAdvanced(key, leave...); ok {
 		return open()
@@ -31,13 +33,15 @@ func (p *page) advanced(key string, leave ...string) tea.Cmd {
 	return nil
 }
 
-// Cells of the row that opens the advanced settings of a page of Voice
+// advancedRow returns the cells for the row that opens the advanced settings on a Voice page, or nil when the section has too few
+// advanced settings for that row.
 func (p *page) advancedRow(key string, leave ...string) []string {
 	cells, _, _ := p.options.OwnAdvanced(key, leave...)
 	return cells
 }
 
-// Settings of the keys as last read, in the order given, those not read left out
+// settingsOf returns the settings for keys from the last read, in the given order. It skips a key when the last read has no setting for
+// that key.
 func (p *page) settingsOf(keys ...string) []*configv1.Setting {
 	var out []*configv1.Setting
 	for _, key := range keys {
@@ -48,20 +52,20 @@ func (p *page) settingsOf(keys ...string) []*configv1.Setting {
 	return out
 }
 
-// Value as one line of YAML
+// encode writes value as YAML and trims the white space around the text. A list or a map takes more than one line.
 func encode(value any) (string, error) {
 	text, err := yaml.Marshal(value)
 	return strings.TrimSpace(string(text)), err
 }
 
-// Value of text written in YAML
+// decodeYAML parses text as YAML and returns the value.
 func decodeYAML(text string) (any, error) {
 	var value any
 	err := yaml.Unmarshal([]byte(text), &value)
 	return value, err
 }
 
-// Text items of a list read from YAML
+// asList returns the text items that are not blank in a list decoded from YAML, or nil when value is not a list.
 func asList(value any) []string {
 	items, _ := value.([]any)
 	var out []string

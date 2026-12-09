@@ -39,8 +39,9 @@ type services struct {
 }
 
 func Register(registry *speech.Registry, cfg *config.Config, kinds *extensions.Registry, checks *doctor.Registry, metrics *monitoring.Registry) {
-	kinds.Register(extensions.Parts{Take: []extensions.Kind{{Noun: "voice", Spec: &protocolv1.Voice{}, Faults: voiceFaults},
-		{Noun: "recognizer", Spec: &protocolv1.Recognizer{}, Faults: recognizerFaults}, {Noun: "wake engine", Spec: &protocolv1.WakeEngine{}}}})
+	kinds.Register(extensions.Parts{Take: []extensions.Kind{{Noun: "voice", Spec: &protocolv1.Voice{}, Faults: voiceFaults, Private: true},
+		{Noun: "recognizer", Spec: &protocolv1.Recognizer{}, Faults: recognizerFaults, Private: true},
+		{Noun: "wake engine", Spec: &protocolv1.WakeEngine{}, Private: true}}})
 	s := services{host: kinds.Host(), speech: registry, told: measures{host: metrics}, listed: &listings{changes: map[string]time.Time{}}}
 	registry.Register(s)
 	cfg.Register(settings{host: s.host})

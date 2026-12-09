@@ -12,13 +12,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
-// One cell of a frame a test draws: its text and its colors, zero for the terminal's own
+// drawn is one cell in a frame that a test draws: its text and its colors. A zero color means the terminal default color
 type drawn struct {
 	text   string
 	fg, bg Color
 }
 
-// The frame as the text a view hands the renderer, every cell with its colors set from nothing
+// viewOf returns the frame as the text that a view passes to the renderer. Each cell resets the style and then sets its own colors
 func viewOf(grid [][]drawn) string {
 	var b strings.Builder
 	rgb := func(lead string, c Color) {
@@ -105,7 +105,7 @@ func TestRendererBringsTheTerminalToEveryFrame(t *testing.T) {
 				grid[rng.IntN(h)][rng.IntN(w)] = plain()
 			}
 		case 1:
-			// The edges of every row, as the ring of a window turning
+			// Both edges of every row change, like a turning ring around a window
 			edge := drawn{text: "│", fg: RGB(uint8(step), 90, 200)}
 			for y := range grid {
 				grid[y][0], grid[y][w-1] = edge, edge
@@ -148,8 +148,8 @@ func TestRendererBringsTheTerminalToEveryFrame(t *testing.T) {
 }
 
 func TestRowsOfAPictureAreRepaintedInTimeThatGrowsWithThem(t *testing.T) {
-	// A wide window of rows where every cell has colors of its own, as a picture drawn in cells has, repainted again and again for a
-	// change at its edges: the plans of all of it together take a small share of a frame
+	// A wide window where every cell has distinct colors, like a picture drawn in cells, is repainted again and again for a change at its
+	// edges. Planning all rows together takes only a small share of a frame
 	const w, h, frames = 240, 60, 20
 	rng := rand.New(rand.NewPCG(9, 2))
 	grid := make([][]drawn, h)
@@ -180,6 +180,6 @@ func TestRowsOfAPictureAreRepaintedInTimeThatGrowsWithThem(t *testing.T) {
 		t.Fatal(at)
 	}
 	if took := time.Since(began) / frames; took > 250*time.Millisecond {
-		t.Errorf("a frame that changed the edges of %d rows of a picture took %v to repaint", h, took)
+		t.Errorf("a frame that changed the edges of %d picture rows took %v to repaint", h, took)
 	}
 }

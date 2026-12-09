@@ -5,14 +5,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
-// A registrant that also offers steps of the first run about the computer the window runs on, which the window alone can look at, such as
-// the keys the terminal it runs in sends
+// Stepper is a registrant that also offers first-run steps about the computer that runs the window. These steps check things that only the
+// window can inspect, for example the keys that its terminal sends
 type Stepper interface {
-	// The steps, each with what was found of it on this computer. Called off the UI loop
+	// Steps returns the steps, each with the result that the check found on this computer. It is called off the UI loop
 	Steps(kit *tui.Kit) []firstrun.Step
 }
 
-// Steps of the first run every registrant offers of the window's own computer, in the order they registered. Called off the UI loop
+// Steps returns the first-run steps that every registrant offers for the computer that runs the window, in registration order. It is
+// called off the UI loop
 func (r *Registry) Steps(kit *tui.Kit) []firstrun.Step {
 	var steps []firstrun.Step
 	for _, registrant := range r.registrants.All() {

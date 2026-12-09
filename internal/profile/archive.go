@@ -223,7 +223,8 @@ func scrub(cfg *config.Config, rel string, data []byte) []byte {
 			data = stripped
 		}
 	}
-	return []byte(redact.File(string(data), true))
+	// The values held for the profile go first, as every text of a profile loses them before its shapes are masked
+	return []byte(redact.File(redact.Filled(cfg.Profile(), string(data)), true))
 }
 
 // Archive of a profile's folder under one top folder named for it, without its credentials, the stores of this machine's package manager or

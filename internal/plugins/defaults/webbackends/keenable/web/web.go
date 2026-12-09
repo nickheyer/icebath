@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/mcp"
 	keenableconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/keenable/config"
 	"github.com/nickheyer/icebath/v2/internal/web"
 	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
@@ -105,7 +106,7 @@ func find(ctx context.Context, cfg *config.Config, key, query string, limit int)
 		return nil, err
 	}
 	if response.Status >= 400 {
-		return nil, errors.New(response.Detail())
+		return nil, refused(response)
 	}
 	var answer found
 	if err := response.Decode(&answer); err != nil {
@@ -139,7 +140,7 @@ func fetch(ctx context.Context, cfg *config.Config, key, link string) (*web.Page
 		if origin := originError(response.Status, response.Text()); origin != "" {
 			return web.Unread(link, origin), nil
 		}
-		return nil, errors.New(response.Detail())
+		return nil, refused(response)
 	}
 	var read document
 	if err := response.Decode(&read); err != nil {
@@ -194,18 +195,32 @@ func public(ctx context.Context, cfg *config.Config, method, path string, query 
 		return err
 	}
 	if response.Status >= 400 {
-		text := strings.TrimSpace(response.Text())
-		if origin := originError(response.Status, text); origin != "" {
-			return web.FreeErrorf("%s", origin)
-		}
-		return web.FreeErrorf("HTTP %d: %s", response.Status, text)
+		return freeRefused(response)
 	}
 	return response.Decode(v)
+}
+
+// refused returns the failure of a keyed call that Keenable answered with a failing status: Keenable's words on one line, cut to 300
+// characters and with every credential and hidden character masked (mcp.BodyHead), because the model and the user read them, or the
+// status when it said nothing
+func refused(response *web.Response) error {
+	return errors.New(mcp.BodyHead(response.Detail()))
+}
+
+// freeRefused returns the FreeError of a free plan call that Keenable answered with a failing status: the page's own answer when Keenable
+// reports one, otherwise the status and the head of Keenable's words in the form refused gives them
+func freeRefused(response *web.Response) error {
+	text := strings.TrimSpace(response.Text())
+	if origin := originError(response.Status, text); origin != "" {
+		return web.FreeErrorf("%s", origin)
+	}
+	return web.FreeErrorf("HTTP %d: %s", response.Status, mcp.BodyHead(text))
 }
 
 var originMessage = regexp.MustCompile(`(?i)^the (?:target server|page does not exist)\b`)
 
 // originError returns an error with the page's own HTTP status when Keenable's failure message reports it, otherwise an empty string.
+// Keenable's message follows the status as its head, in the form refused gives it
 func originError(status int, body string) string {
 	var failure struct {
 		Message web.Text `json:"message"`
@@ -217,7 +232,7 @@ func originError(status int, body string) string {
 	if !originMessage.MatchString(message) {
 		return ""
 	}
-	return web.OriginError(status, message)
+	return web.OriginError(status, mcp.BodyHead(message))
 }
 
 type found struct {

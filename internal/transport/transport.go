@@ -102,6 +102,35 @@ func (r *Registry) Compact(ctx context.Context, cfg *config.Config, route provid
 	return said, true, err
 }
 
+// Registrant whose replies keep checkpoints of the provider's own compaction under a carrier key, of which only the newest is replayed, so
+// a newer one makes every older one dead weight in the stored rows
+type Shedder interface {
+	// Whether the carrier the registrant keeps under the key holds a checkpoint
+	Checkpointed(key string, carrier []byte) bool
+	// The carrier kept under the key without its checkpoints, every other item kept, and whether it held any. nil when nothing is left
+	Shed(key string, carrier []byte) ([]byte, bool)
+}
+
+// Registrant that keeps checkpoints in the carrier under the key, those of the registries nested in this one included. nil when none does,
+// and for no registry
+func (r *Registry) Shedder(key string, carrier []byte) Shedder {
+	if r == nil {
+		return nil
+	}
+	for _, registrant := range r.registrants.All() {
+		if nested, ok := registrant.(*Registry); ok {
+			if found := nested.Shedder(key, carrier); found != nil {
+				return found
+			}
+			continue
+		}
+		if found, ok := registrant.(Shedder); ok && found.Checkpointed(key, carrier) {
+			return found
+		}
+	}
+	return nil
+}
+
 func (r *Registry) Client(route provider.Route) (provider.Client, error) {
 	client, err := r.make(route)
 	if err != nil {

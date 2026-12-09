@@ -18,7 +18,7 @@ import (
 )
 
 // One advisory finding about how a skill is written
-type Finding struct {
+type Lint struct {
 	// error or warning
 	Severity string `json:"severity"`
 	Rule     string `json:"rule"`
@@ -85,18 +85,18 @@ func quoted(values []string) string {
 	return strs.And(parts)
 }
 
-func lintFrontmatter(fm Frontmatter, dir string) []Finding {
-	var out []Finding
+func lintFrontmatter(fm Frontmatter, dir string) []Lint {
+	var out []Lint
 	name := strings.TrimSpace(fm.Name(""))
 	if name != "" && !lintName.MatchString(name) {
-		out = append(out, Finding{"error", "name-format", fmt.Sprintf("The name %s can only contain lowercase letters, digits, hyphens and underscores.", name)})
+		out = append(out, Lint{"error", "name-format", fmt.Sprintf("The name %s can only contain lowercase letters, digits, hyphens and underscores.", name)})
 	}
 	if dir != "" && name != "" && name != filepath.Base(dir) {
-		out = append(out, Finding{"error", "name-dir-mismatch", fmt.Sprintf("The name %s differs from the name of its folder, %s. They must be the same.", name, filepath.Base(dir))})
+		out = append(out, Lint{"error", "name-dir-mismatch", fmt.Sprintf("The name %s differs from the name of its folder, %s. They must be the same.", name, filepath.Base(dir))})
 	}
 	description := strings.Trim(strings.TrimSpace(text(fm["description"])), `'"`)
 	if n := utf8.RuneCountInString(description); n > IndexDescription {
-		out = append(out, Finding{"warning", "description-length", fmt.Sprintf("The description has %s, and the skill index shows only %s, so the agent never sees the rest. Keep it to one sentence.", strs.Count(n, "character"), strs.Number(IndexDescription))})
+		out = append(out, Lint{"warning", "description-length", fmt.Sprintf("The description has %s, and the skill index shows only %s, so the agent never sees the rest. Keep it to one sentence.", strs.Count(n, "character"), strs.Number(IndexDescription))})
 	}
 	var hits []string
 	for _, word := range marketingWords {
@@ -105,11 +105,11 @@ func lintFrontmatter(fm Frontmatter, dir string) []Finding {
 		}
 	}
 	if len(hits) > 0 {
-		out = append(out, Finding{"warning", "description-marketing", fmt.Sprintf("The description sells with %s. Say what the skill does instead.", quoted(hits))})
+		out = append(out, Lint{"warning", "description-marketing", fmt.Sprintf("The description sells with %s. Say what the skill does instead.", quoted(hits))})
 	}
 	for _, key := range []string{"version", "author", "license"} {
 		if _, ok := fm[key]; !ok {
-			out = append(out, Finding{"warning", "missing-metadata", fmt.Sprintf("The frontmatter has no %s, which every other skill has.", key)})
+			out = append(out, Lint{"warning", "missing-metadata", fmt.Sprintf("The frontmatter has no %s, which every other skill has.", key)})
 		}
 	}
 	var meta map[string]any
@@ -119,16 +119,16 @@ func lintFrontmatter(fm Frontmatter, dir string) []Finding {
 		}
 	}
 	if meta == nil {
-		out = append(out, Finding{"warning", "missing-metadata", "The frontmatter has no metadata.icebath with tags and related_skills."})
+		out = append(out, Lint{"warning", "missing-metadata", "The frontmatter has no metadata.icebath with tags and related_skills."})
 	} else if _, ok := meta["tags"]; !ok {
-		out = append(out, Finding{"warning", "missing-metadata", "The frontmatter has no metadata.icebath.tags."})
+		out = append(out, Lint{"warning", "missing-metadata", "The frontmatter has no metadata.icebath.tags."})
 	}
 	author := text(fm["author"])
 	switch strings.ToLower(strings.TrimSpace(author)) {
 	case "icebath", "agent", "icebath agent":
 		// icebath, in lower case, is what the skill-authoring standards tell the agent to write and what the shipped skills carry
 		if author != "icebath" {
-			out = append(out, Finding{"warning", "author-caps", fmt.Sprintf("The author %s should be written icebath, or be the name of a real person.", author)})
+			out = append(out, Lint{"warning", "author-caps", fmt.Sprintf("The author %s should be written icebath, or be the name of a real person.", author)})
 		}
 	}
 	if platforms := fm["platforms"]; config.Truthy(platforms) {
@@ -145,32 +145,32 @@ func lintFrontmatter(fm Frontmatter, dir string) []Finding {
 			}
 		}
 		if len(bad) > 0 {
-			out = append(out, Finding{"warning", "platforms-value", fmt.Sprintf("The platforms list has %s, which icebath doesn't recognize. Use only darwin, linux, macos and windows.", quoted(bad))})
+			out = append(out, Lint{"warning", "platforms-value", fmt.Sprintf("The platforms list has %s, which icebath doesn't recognize. Use only darwin, linux, macos and windows.", quoted(bad))})
 		}
 	}
 	return out
 }
 
-func lintBody(body, dir string) []Finding {
-	var out []Finding
+func lintBody(body, dir string) []Lint {
+	var out []Lint
 	if n := utf8.RuneCountInString(body); n > bodyBudget {
-		out = append(out, Finding{"warning", "oversized-body", fmt.Sprintf("The SKILL.md body has %s, about %s, and it all stays in the agent's context for the rest of the session. Keep only the rules that always apply here, about 200 lines, and move per-topic detail into references/<topic>.md, linked from the body.", strs.Count(n, "character"), strs.Count(n/4, "token"))})
+		out = append(out, Lint{"warning", "oversized-body", fmt.Sprintf("The SKILL.md body has %s, about %s, and it all stays in the agent's context for the rest of the session. Keep only the rules that always apply here, about 200 lines, and move per-topic detail into references/<topic>.md, linked from the body.", strs.Count(n, "character"), strs.Count(n/4, "token"))})
 	}
 	prose := codeBlock.ReplaceAllString(body, "")
 	for _, pair := range shellTools {
 		if strings.Contains(prose, "`"+pair[0]+"`") {
-			out = append(out, Finding{"warning", "shell-utility-reference", fmt.Sprintf("The text mentions %s. Refer to the agent's %s tool instead.", pair[0], pair[1])})
+			out = append(out, Lint{"warning", "shell-utility-reference", fmt.Sprintf("The text mentions %s. Refer to the agent's %s tool instead.", pair[0], pair[1])})
 		}
 	}
 	if !whenToUse.MatchString(body) {
-		out = append(out, Finding{"warning", "missing-section", "There is no ## When to Use section. A skill must say near the top when it applies."})
+		out = append(out, Lint{"warning", "missing-section", "There is no ## When to Use section. A skill must say near the top when it applies."})
 	}
 	refs := 0
 	for m, _ := incident.FindStringMatch(prose); m != nil; m, _ = incident.FindNextMatch(m) {
 		refs++
 	}
 	if length := max(1, utf8.RuneCountInString(prose)); refs >= incidentMin && float64(refs)/float64(length)*1000 >= incidentPerKChar {
-		out = append(out, Finding{"warning", "incident-log-shape", fmt.Sprintf("The text cites %s. Write the general rule and its reason, and drop the numbers, because the rule has to make sense without the backstory.", strs.Count(refs, "pull request or issue number"))})
+		out = append(out, Lint{"warning", "incident-log-shape", fmt.Sprintf("The text cites %s. Write the general rule and its reason, and drop the numbers, because the rule has to make sense without the backstory.", strs.Count(refs, "pull request or issue number"))})
 	}
 	if dir == "" {
 		return out
@@ -182,7 +182,7 @@ func lintBody(body, dir string) []Finding {
 		}
 		seen[rel] = true
 		if !fsx.Exists(filepath.Join(dir, filepath.FromSlash(rel))) {
-			out = append(out, Finding{"warning", "dangling-reference", fmt.Sprintf("The body links %s, but the skill's folder has no such file.", rel)})
+			out = append(out, Lint{"warning", "dangling-reference", fmt.Sprintf("The body links %s, but the skill's folder has no such file.", rel)})
 		}
 	}
 	return out
@@ -200,8 +200,8 @@ func walked(root string) []string {
 	return out
 }
 
-func lintFiles(fm Frontmatter, dir string) []Finding {
-	var out []Finding
+func lintFiles(fm Frontmatter, dir string) []Lint {
+	var out []Lint
 	var offenders []string
 	if scripts := filepath.Join(dir, "scripts"); !config.Truthy(fm["platforms"]) && fsx.IsDir(scripts) {
 		for _, script := range walked(scripts) {
@@ -226,11 +226,11 @@ func lintFiles(fm Frontmatter, dir string) []Finding {
 		}
 	}
 	if len(offenders) > 0 {
-		out = append(out, Finding{"warning", "platforms-gating", fmt.Sprintf("Scripts use what only Linux and macOS have, and the frontmatter has no platforms: %s. Make them work everywhere, or add platforms: [linux, macos].", strings.Join(offenders, ", "))})
+		out = append(out, Lint{"warning", "platforms-gating", fmt.Sprintf("Scripts use what only Linux and macOS have, and the frontmatter has no platforms: %s. Make them work everywhere, or add platforms: [linux, macos].", strings.Join(offenders, ", "))})
 	}
 	for _, name := range forbiddenFiles {
 		if fsx.Exists(filepath.Join(dir, name)) {
-			out = append(out, Finding{"warning", "forbidden-file", fmt.Sprintf("The skill ships %s. A skill should not include build tool or settings files.", name)})
+			out = append(out, Lint{"warning", "forbidden-file", fmt.Sprintf("The skill ships %s. A skill should not include build tool or settings files.", name)})
 		}
 	}
 	if refs := filepath.Join(dir, "references"); fsx.IsDir(refs) {
@@ -249,14 +249,14 @@ func lintFiles(fm Frontmatter, dir string) []Finding {
 			}
 		}
 		if n > maxReferences {
-			out = append(out, Finding{"warning", "references-sprawl", fmt.Sprintf("The references folder has %s, which looks like a session log rather than topic references. Merge each topic's files into one set of rules and drop the incident stories.", strs.Count(n, "file"))})
+			out = append(out, Lint{"warning", "references-sprawl", fmt.Sprintf("The references folder has %s, which looks like a session log rather than topic references. Merge each topic's files into one set of rules and drop the incident stories.", strs.Count(n, "file"))})
 		}
 	}
 	return out
 }
 
 // Findings about a SKILL.md text, the checks of its folder only when the folder is given
-func lintText(content, dir string) []Finding {
+func lintText(content, dir string) []Lint {
 	fm, body := Parse(content)
 	out := append(lintFrontmatter(fm, dir), lintBody(body, dir)...)
 	if dir != "" {
@@ -266,7 +266,7 @@ func lintText(content, dir string) []Finding {
 }
 
 // Findings about a SKILL.md on disk, every check of its folder made
-func LintFile(skillMD string) ([]Finding, error) {
+func LintFile(skillMD string) ([]Lint, error) {
 	data, err := os.ReadFile(skillMD)
 	if err != nil {
 		return nil, err

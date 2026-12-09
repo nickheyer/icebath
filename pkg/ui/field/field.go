@@ -11,6 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/nickheyer/icebath/v2/pkg/term"
 	"github.com/nickheyer/icebath/v2/pkg/ui/clip"
 )
 
@@ -104,15 +105,16 @@ func (f *Field) SetValue(text string) {
 // SetCursor moves the caret to a rune offset into the text.
 func (f *Field) SetCursor(at int) { f.cursor = min(max(at, 0), len(f.value)) }
 
-// clean returns the text without control characters, with tabs as spaces, and with line breaks folded into spaces unless the field is
-// multiline.
+// clean returns the text a field holds for text that was typed, pasted or read from a store: without escape sequences and control
+// characters, without bidirectional controls and Unicode TAG characters, which show one text while the field holds another, with a
+// carriage return as a line break, with tabs as spaces, and with line breaks folded into spaces unless the field is multiline. An escape
+// sequence goes whole, so a pasted color leaves none of its characters behind, and a valid emoji tag sequence stays.
 func (f *Field) clean(text string) []rune {
-	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
+	text = term.StripToolMetadata(term.SanitizeDisplay(text))
 	if !f.Multiline {
 		text = strings.ReplaceAll(strings.TrimRight(text, "\n"), "\n", " ")
 	}
-	text = strings.ReplaceAll(text, "\t", "    ")
-	return slices.DeleteFunc([]rune(text), func(r rune) bool { return r != '\n' && unicode.IsControl(r) })
+	return []rune(strings.ReplaceAll(text, "\t", "    "))
 }
 
 // record saves the text before an edit on the undo trail and drops the redo trail.

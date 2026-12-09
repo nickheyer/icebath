@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -13,11 +14,12 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/rpcerr"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
-// Rows a confirmation previews before the rest are counted
+// Count of rows a confirmation lists before it only counts the rest
 const previewRows = 15
 
 // Runs a maintenance task on the store, printing its progress, failing with its last line when it fails
@@ -26,8 +28,7 @@ func (r *run) maintain(request *sessionsv1.MaintainRequest) error {
 	return err
 }
 
-// Runs a maintenance task for the profile of the window the command runs through, printing the lines it reports. Whether it found nothing
-// to do
+// Runs a maintenance task for this command's profile and prints each line it reports. Returns whether the task found nothing to do
 func (r *run) task(request *sessionsv1.MaintainRequest) (bool, error) {
 	stream, err := r.service.Maintain(r.ctx(), request)
 	if err != nil {
@@ -42,14 +43,16 @@ func (r *run) task(request *sessionsv1.MaintainRequest) (bool, error) {
 		if err != nil {
 			return false, err
 		}
+		// A line from the store can carry a stored id, title or path, so it is made safe to print first
+		line := term.SanitizeDisplay(response.GetLine())
 		if response.GetFailed() {
 			if response.GetHeld() {
-				return false, errors.New(response.GetLine() + "\nTo run it anyway at that risk, pass --force.")
+				return false, errors.New(line + "\nTo run it anyway at that risk, pass --force.")
 			}
-			return false, errors.New(response.GetLine())
+			return false, errors.New(line)
 		}
-		if response.GetLine() != "" {
-			r.say(response.GetLine(), response.GetTone())
+		if line != "" {
+			r.say(line, response.GetTone())
 		}
 		if response.GetDone() {
 			return response.GetUnneeded(), nil
@@ -57,21 +60,39 @@ func (r *run) task(request *sessionsv1.MaintainRequest) (bool, error) {
 	}
 }
 
-// Failure of a delete as the user reads it, with the way past a refusal of other processes holding the store
-func refused(err error) error {
-	if connect.CodeOf(err) == connect.CodeAborted {
-		return errors.New(tui.Reason(err) + "\nTo delete them anyway at that risk, pass --force.")
-	}
-	return errors.New(strs.Sentence(tui.Reason(err)))
+// said is a failure from the session service in the user's words. Error gives those words, and Unwrap gives the failure itself, so the
+// command line can still find a server that went away or a refused password under it and say so.
+type said struct {
+	text  string
+	cause error
 }
 
-// Row of a session in a prune or archive preview
+func (s *said) Error() string { return s.text }
+
+func (s *said) Unwrap() error { return s.cause }
+
+// refused returns the error for a failed delete in the user's words. When other processes keep the store busy, it also says how to delete
+// anyway
+func refused(ctx context.Context, err error) error {
+	if connect.CodeOf(err) == connect.CodeAborted {
+		return &said{text: term.SanitizeDisplay(rpcerr.Reason(ctx, err)) + "\nTo delete them anyway at that risk, pass --force.", cause: err}
+	}
+	return reason(ctx, err)
+}
+
+// reason returns a failure from the session service in the user's words as a sentence. The service can quote a stored id, title or path
+// in its words, so term.SanitizeDisplay removes every escape sequence and control character from them first.
+func reason(ctx context.Context, err error) error {
+	return &said{text: strs.Sentence(term.SanitizeDisplay(rpcerr.Reason(ctx, err))), cause: err}
+}
+
+// previewRow returns the table row for a session in a prune or archive preview. Each stored field is one line that is safe to print.
 func previewRow(s *sessionsv1.Session) []string {
-	model := s.GetModel()
+	model := plain(s.GetModel())
 	if at := strings.LastIndex(model, "/"); at >= 0 {
 		model = model[at+1:]
 	}
-	return []string{s.GetId(), shown(s.GetUpdated()), s.GetSource(), model, strs.Number(float64(s.GetMessages())), s.GetTitle()}
+	return []string{ID(s), shown(s.GetUpdated()), From(s), model, strs.Number(float64(s.GetMessages())), Title(s)}
 }
 
 func addPrune(parent *cobra.Command, at func(*cobra.Command) *run) {
@@ -93,12 +114,12 @@ func addPrune(parent *cobra.Command, at func(*cobra.Command) *run) {
 			filter.IncludeArchived, filter.IncludePinned = includeArchived, includePinned
 			preview, err := r.service.Prune(r.ctx(), &sessionsv1.PruneRequest{Filter: filter, DryRun: true})
 			if err != nil {
-				return errors.New(strs.Sentence(tui.Reason(err)))
+				return reason(r.ctx(), err)
 			}
 			return r.confirmBulk(&f, filter, preview.GetSessions(), int(preview.GetPinned()), int(preview.GetOwned()), true, func() error {
 				done, err := r.service.Prune(r.ctx(), &sessionsv1.PruneRequest{Filter: filter, Force: force})
 				if err != nil {
-					return refused(err)
+					return refused(r.ctx(), err)
 				}
 				r.printf("✓ Deleted %s.", strs.Count(int(done.GetDeleted()), "session"))
 				return nil
@@ -191,12 +212,12 @@ func addArchive(parent *cobra.Command, at func(*cobra.Command) *run) {
 			filter.IncludeOwned = includeOpen
 			preview, err := r.service.Archive(r.ctx(), &sessionsv1.ArchiveRequest{Filter: filter, DryRun: true})
 			if err != nil {
-				return errors.New(strs.Sentence(tui.Reason(err)))
+				return reason(r.ctx(), err)
 			}
 			return r.confirmBulk(&f, filter, preview.GetSessions(), int(preview.GetPinned()), int(preview.GetOwned()), false, func() error {
 				done, err := r.service.Archive(r.ctx(), &sessionsv1.ArchiveRequest{Filter: filter})
 				if err != nil {
-					return errors.New(strs.Sentence(tui.Reason(err)))
+					return reason(r.ctx(), err)
 				}
 				r.printf("✓ Archived %s. They are hidden from lists, and you can restore them.",
 					strs.Count(int(done.GetArchived()), "session"))
@@ -299,7 +320,7 @@ func addJournalMode(parent *cobra.Command, at func(*cobra.Command) *run) {
 		Example: "  icebath sessions set-journal-mode delete",
 		Args:    cobra.ExactArgs(1), ValidArgs: []string{"delete", "wal"}, RunE: func(cmd *cobra.Command, args []string) error {
 			if args[0] != "delete" && args[0] != "wal" {
-				return fmt.Errorf("set-journal-mode takes delete or wal, not “%s”.", args[0])
+				return fmt.Errorf("set-journal-mode takes delete or wal, not “%s”.", plain(args[0]))
 			}
 			return at(cmd).maintain(&sessionsv1.MaintainRequest{Task: sessionsv1.Task_TASK_JOURNAL_MODE, Mode: args[0], Path: full(path), Force: force})
 		}}
@@ -322,7 +343,7 @@ func addRecover(parent *cobra.Command, at func(*cobra.Command) *run) {
 				return errors.New("recover needs --output, unless you pass --inspect-only.")
 			}
 			if !fsx.Exists(full(source)) {
-				return fmt.Errorf("There is no file at %s to recover from.", source)
+				return fmt.Errorf("There is no file at %s to recover from.", term.SanitizeDisplay(source))
 			}
 			return at(cmd).maintain(&sessionsv1.MaintainRequest{Task: sessionsv1.Task_TASK_RECOVER, Path: full(source), Output: full(output),
 				CheckOnly: inspectOnly, WorkDir: full(workDir), ChunkSize: int32(chunk), AllowPartial: allowPartial, Report: full(report)})

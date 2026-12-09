@@ -9,6 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/hatchery"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/store"
 	"github.com/nickheyer/icebath/v2/internal/status"
+	"github.com/nickheyer/icebath/v2/pkg/pictures"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -22,8 +23,8 @@ func Register(registry *status.Registry, pets *store.Store, hatches *hatchery.Ha
 }
 
 // ways has each method a window reports drawing the pet with, in words.
-var ways = map[string]string{"kitty": "kitty graphics", "kitty placed": "kitty graphics placed by position", "iterm2": "iTerm2 images",
-	"sixel": "sixel", petconfig.DrawText: "text blocks", petconfig.DrawOff: "nothing"}
+var ways = map[string]string{pictures.ProtocolKittyCells: "kitty graphics", pictures.ProtocolKittyPlaced: "kitty graphics placed by position",
+	pictures.ProtocolITerm: "iTerm2 images", pictures.ProtocolSixel: "sixel", pictures.WayBlocks: "text blocks", pictures.WayOff: "nothing"}
 
 // states has each running hatch state in words.
 var states = map[string]string{hatchery.Drawing: "drawing looks", hatchery.Picking: "waiting for a pick", hatchery.Hatching: "drawing moves",

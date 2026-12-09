@@ -18,11 +18,11 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// How often the app asks a widget shown to refresh, each fetching again only once the refresh of its settings passed
+// How often the app asks a shown widget to refresh. Each widget fetches again only after the refresh interval in its settings has passed
 const tick = 30 * time.Second
 
-// The weather and the ticker, alpha's built-in widgets, beside the window by the very model of an extension's widget: the app lists them,
-// opens them by their slash commands and refreshes them as it does any other
+// The weather and the ticker, alpha's built-in widgets, shown beside the window through the same contract an extension's widget uses: the
+// app lists them, opens them by their slash commands and refreshes them like any other widget
 type widgets struct {
 	fetcher *service.Service
 }
@@ -45,8 +45,8 @@ func (w widgets) Builtins(*config.Config) []extensions.Builtin {
 	}
 }
 
-// What a widget keeps between calls, which the app holds for it: what followed its command, what it fetched last, a row of the ticker for
-// each symbol, and why the last fetch brought nothing new, the reading before it still shown
+// The state a widget keeps between calls, stored by the app: the text after its command, the last data it fetched, a ticker row for each
+// symbol, and the reason the last fetch brought nothing new while the earlier reading stays on screen
 type state struct {
 	Argument string         `json:"argument,omitempty"`
 	Weather  *feeds.Weather `json:"weather,omitempty"`
@@ -54,15 +54,15 @@ type state struct {
 	Failure  string         `json:"failure,omitempty"`
 }
 
-// One symbol of the ticker: its quote, and why the last fetch brought none, the quote before it kept
+// One ticker symbol: its quote, and the reason the last fetch failed for it, when the quote is the earlier one
 type symbolRow struct {
 	Symbol string       `json:"symbol"`
 	Quote  *feeds.Quote `json:"quote,omitempty"`
 	Why    string       `json:"why,omitempty"`
 }
 
-// Answers the calls of a widget as an extension's code answers them: its open is refused while the widget is off and fetches at once, a
-// tick fetches what the refresh of its settings lets through, and a render draws what the state holds for the size asked
+// Answers a widget's calls the way an extension's code answers them: an open is refused while the widget is off and fetches at once
+// otherwise, a tick fetches when the refresh interval in its settings allows, and a render draws the state at the size asked
 func (w widgets) serve(id string) func(ctx context.Context, cfg *config.Config, request proto.Message) (proto.Message, error) {
 	return func(ctx context.Context, cfg *config.Config, request proto.Message) (proto.Message, error) {
 		switch asked := request.(type) {
@@ -85,7 +85,7 @@ func (w widgets) serve(id string) func(ctx context.Context, cfg *config.Config, 
 			}
 			return encode(s)
 		case *protocolv1.WidgetInput:
-			// Beside the window they take no keys. One handed a key all the same stays as it was
+			// Widgets beside the window do not take keys. A key sent to one anyway leaves the state unchanged
 			return &protocolv1.WidgetState{State: asked.GetState(), Open: true}, nil
 		case *protocolv1.WidgetRender:
 			s, err := decode(asked.GetState())
@@ -130,9 +130,9 @@ func (w widgets) fetch(ctx context.Context, cfg *config.Config, id string, s *st
 }
 
 // paint returns a widget's lines for the state, at most cols columns wide and rows rows tall: the weather, or a block for each symbol in
-// turn, then the quote sources' names, each block space.Gap lines apart. A symbol's block is its quote, with the sparkline when every quote
-// has room for one, or else the reason for the missing quote, such as a missing key for stocks. A failure's reason goes under the earlier
-// lines, or alone when there are no earlier lines.
+// turn, then the quote sources' names, with feeds.Apart putting blank lines between the blocks. A symbol's block is its quote, with the
+// sparkline when every quote has room for one, or else the reason for the missing quote, such as a missing key for stocks. A failure's
+// reason goes under the earlier lines, or alone when there are no earlier lines.
 func paint(s state, cols, rows int) []feeds.Line {
 	var notes []feeds.Line
 	if s.Failure != "" {
@@ -190,12 +190,12 @@ func decode(data []byte) (state, error) {
 	return s, json.Unmarshal(data, &s)
 }
 
-// Roles of the theme a span names, as the app draws them
+// Wire role for each role name in a span
 var roles = map[string]protocolv1.Role{"primary": protocolv1.Role_ROLE_PRIMARY, "accent": protocolv1.Role_ROLE_ACCENT,
 	"text": protocolv1.Role_ROLE_TEXT, "muted": protocolv1.Role_ROLE_MUTED, "label": protocolv1.Role_ROLE_LABEL, "ok": protocolv1.Role_ROLE_OK,
 	"error": protocolv1.Role_ROLE_ERROR, "warn": protocolv1.Role_ROLE_WARN}
 
-// Lines as the app reads a widget's view
+// The lines in the view the app reads for a widget
 func view(lines []feeds.Line) *protocolv1.WidgetView {
 	out := &protocolv1.WidgetView{}
 	for _, line := range lines {

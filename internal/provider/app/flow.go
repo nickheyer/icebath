@@ -14,8 +14,10 @@ import (
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	providerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
@@ -42,30 +44,13 @@ func detected(spec *providerv1.Spec) bool {
 	return false
 }
 
-// popularOrder lists widely used providers in priority order under the "Popular" group.
-var popularOrder = []string{
-	"anthropic",
-	"openai",
-	"gemini",
-	"openrouter",
-	"copilot",
-	"xai",
-	"deepseek",
-	"llamacpp",
-	"lmstudio",
-	"custom",
-}
-
-func popularRank(name string) int {
-	return slices.Index(popularOrder, name)
-}
-
-// kindGroup returns a provider type's place among the add list's groups, and the group heading.
+// kindGroup returns a provider type's place among the add list's groups, and the group heading. A type its plugin ranks among the
+// well-known types goes under Popular.
 func kindGroup(spec *providerv1.Spec) (int, string) {
 	switch {
 	case detected(spec) && len(spec.GetProviders()) == 0:
 		return 0, "Found on this computer"
-	case popularRank(spec.GetName()) >= 0:
+	case spec.GetRank() > 0:
 		return 1, "Popular"
 	case spec.GetLocal():
 		return 4, "Self-hosted"
@@ -75,7 +60,8 @@ func kindGroup(spec *providerv1.Spec) (int, string) {
 	return 2, "Online"
 }
 
-// sortSpecs orders provider specs by group (Detected, Popular in curated order, then Online/Gateways/Self-hosted alphabetically).
+// sortSpecs orders provider specs by group: found on this computer, then Popular by the rank each plugin gives its type, then Online,
+// Gateways and Self-hosted by name.
 func sortSpecs(specs []*providerv1.Spec) {
 	slices.SortStableFunc(specs, func(a, b *providerv1.Spec) int {
 		ra, _ := kindGroup(a)
@@ -84,7 +70,7 @@ func sortSpecs(specs []*providerv1.Spec) {
 			return cmp.Compare(ra, rb)
 		}
 		if ra == 1 {
-			return cmp.Compare(popularRank(a.GetName()), popularRank(b.GetName()))
+			return cmp.Compare(a.GetRank(), b.GetRank())
 		}
 		return cmp.Compare(strings.ToLower(a.GetDisplayName()), strings.ToLower(b.GetDisplayName()))
 	})
@@ -479,7 +465,7 @@ func (p *providers) keepStep(target Target, intro string, field cards.Field, fie
 	var form *cards.Form
 	form = cards.NewForm(p.kit.Env, cards.FormSpec{
 		Title:  "Connect",
-		Intro:  []string{intro},
+		Intro:  []string{term.StripToolMetadata(term.SanitizeDisplay(intro))},
 		Fields: []cards.Field{field},
 		Submit: "Connect",
 		Done: func(_ *cards.Form, values map[string]string) tea.Cmd {
@@ -490,7 +476,7 @@ func (p *providers) keepStep(target Target, intro string, field cards.Field, fie
 				return func() tea.Cmd {
 					form.SetBusy(false)
 					if err != nil {
-						form.SetError(field.ID, tui.Reason(err))
+						form.SetError(field.ID, lang.Reason(err))
 						return nil
 					}
 					return target.Done(account)

@@ -13,13 +13,14 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/doctor"
+	"github.com/nickheyer/icebath/v2/internal/launch"
 	"github.com/nickheyer/icebath/v2/internal/logs"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/logx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How far back a process that ended without stopping is told of
+// The exits check reports the processes that ended without stopping within this span
 const lately = 7 * 24 * time.Hour
 
 // Free bytes under which the disk that holds the logs is about to fill
@@ -29,8 +30,8 @@ type checks struct {
 	logs *logs.Logs
 }
 
-// Whether the logs folders take writes and every log in them is the user's to write, whether every log of icebath is written, and whether
-// a process of icebath ended without stopping lately
+// Register adds the logs checks to the doctor: whether the logs folders take writes and every log in them is the user's to write, whether
+// icebath writes every log, and whether an icebath process ended without stopping lately
 func Register(host *doctor.Doctor, lg *logs.Logs) {
 	host.Register(checks{logs: lg})
 }
@@ -42,8 +43,8 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 	}
 }
 
-// The logs folders of the profile and of no profile take writes and each file in them is the user's to write, no log of icebath fails to
-// be written, and the disk that holds them has room
+// files checks that the profile logs folder and the shared logs folder take writes and each file in them is the user's to write, that
+// icebath writes every log, and that the disk with those folders has room
 func (c checks) files(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
 	dirs := []string{c.logs.FolderOf(cfg.Profile())}
@@ -74,8 +75,8 @@ func (c checks) files(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 	return out, nil
 }
 
-// Whether the logs folder takes writes and each file in it is the user's to write, a file of another user given back when icebath runs as
-// root
+// folder checks that the logs folder takes writes and that each file in it is the user's to write. A file or folder that another user
+// owns gets a finding, with a repair while icebath runs as root
 func folder(dir string) []doctor.Finding {
 	var out []doctor.Finding
 	if err := probe(existing(dir)); err != nil {
@@ -110,8 +111,8 @@ func folder(dir string) []doctor.Finding {
 	return out
 }
 
-// Finding of a log or a folder of logs another user owns, as one made while icebath ran under sudo: given back to the owner of the folder
-// above it by a repair while icebath runs as root, otherwise by the command the user runs
+// owned returns the finding for a log file or a logs folder that another user owns, for example one made while icebath ran under sudo.
+// While icebath runs as root, a repair gives it back to the parent folder's owner. Without root, the fix gives the command to run
 func owned(at string, folder bool) doctor.Finding {
 	what := "A log file"
 	if folder {
@@ -137,7 +138,7 @@ func owned(at string, folder bool) doctor.Finding {
 	return finding
 }
 
-// Name of the user this process runs as, as chown takes it
+// user returns the name of the user that runs this process, in the form chown takes
 func user() string {
 	for _, name := range []string{"USER", "USERNAME", "LOGNAME"} {
 		if value := os.Getenv(name); value != "" {
@@ -147,7 +148,7 @@ func user() string {
 	return "$USER"
 }
 
-// Writes and removes a file in the folder, the failure that stopped it
+// probe writes and removes a file in the folder and returns the failure that stopped it
 func probe(dir string) error {
 	f, err := os.CreateTemp(dir, ".probe-*")
 	if err != nil {
@@ -158,7 +159,8 @@ func probe(dir string) error {
 	return os.Remove(name)
 }
 
-// The folder itself, or the nearest folder above it that is there, as a log made in it would make the folders it needs
+// existing returns the folder when it exists, otherwise the nearest folder above it that exists, because a log made in the folder makes
+// every folder it needs
 func existing(dir string) string {
 	for !fsx.IsDir(dir) {
 		parent := filepath.Dir(dir)
@@ -170,24 +172,31 @@ func existing(dir string) string {
 	return dir
 }
 
-// Whether the failure is of a disk that is full
+// full reports whether the failure comes from a full disk
 func full(err error) bool {
 	said := strings.ToLower(err.Error())
 	return errors.Is(err, syscall.ENOSPC) || strings.Contains(said, "no space left") || strings.Contains(said, "not enough space") ||
 		strings.Contains(said, "disk is full")
 }
 
-// Processes of icebath that ended without stopping in the last week, those that crashed apart
+// exits reports the icebath processes that ended without stopping in the last week. Crashes, startup watchdog exits, other exits that a
+// process recorded with a reason, and the remaining ends each get a separate finding. A process that recorded its reason is never counted
+// with the crashes or with the processes that were killed or lost power
 func (c checks) exits(context.Context, *config.Config) ([]doctor.Finding, error) {
-	var ended, crashed []string
+	var ended, crashed, stalled, stopped []string
 	for _, exit := range c.logs.Exits() {
 		if time.Since(exit.Found) > lately {
 			continue
 		}
 		said := "icebath " + exit.Kind() + " " + exit.Version + " that started " + exit.Started.Local().Format(time.DateTime)
-		if exit.Crashed {
+		switch {
+		case exit.Reason == launch.StartupStalled:
+			stalled = append(stalled, said+". "+exit.Why())
+		case exit.Reason != "":
+			stopped = append(stopped, said+". "+exit.Why())
+		case exit.Crashed:
 			crashed = append(crashed, said)
-		} else {
+		default:
 			ended = append(ended, said)
 		}
 	}
@@ -196,6 +205,18 @@ func (c checks) exits(context.Context, *config.Config) ([]doctor.Finding, error)
 		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "icebath crashed " + times(len(crashed)) + " in the last week",
 			Detail: strings.Join(crashed, "; "), Key: "crashed",
 			Fix: "/logs crash shows what it said as it died. Share it with /debug when you ask for help."})
+	}
+	if len(stalled) > 0 {
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The startup watchdog ended a stalled server start " + times(len(stalled)) +
+			" in the last week", Detail: strings.Join(stalled, "; "), Key: "stalled",
+			Fix: "Each time, the server did not start serving within the startup timeout and showed no progress. startup-watchdog.log in the " +
+				"logs folder has the goroutine stacks for each stalled start. For a server that starts slowly on purpose, raise Startup timeout " +
+				"in /settings under Startup and exit."})
+	}
+	if len(stopped) > 0 {
+		out = append(out, doctor.Finding{Status: doctor.Note, Text: "icebath ended itself " + times(len(stopped)) + " in the last week",
+			Detail: strings.Join(stopped, "; "), Key: "stopped",
+			Fix: "Each entry gives the reason that the process recorded before it ended. /logs shows what it did last before each time."})
 	}
 	if len(ended) > 0 {
 		out = append(out, doctor.Finding{Status: doctor.Note, Text: "icebath ended without stopping " + times(len(ended)) + " in the last week",
@@ -208,7 +229,7 @@ func (c checks) exits(context.Context, *config.Config) ([]doctor.Finding, error)
 	return out, nil
 }
 
-// A count of times in words
+// times writes a count of times in words
 func times(n int) string {
 	switch n {
 	case 1:

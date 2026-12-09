@@ -12,11 +12,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
@@ -25,21 +23,22 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/gfx"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Kind of a file of a room that is a picture, as the service names it
+// File kind the service sends for a picture
 const fileImage = "image"
 
-// A file of a message of the log, with who sent it and when
+// A file from a logged message, with its sender and send time
 type logged struct {
 	file *roomsv1.File
 	from string
 	at   *timestamppb.Timestamp
 }
 
-// Files a message or a reply of the log carries, none for any other event
+// Files attached to a logged message or reply. Any other event kind gives nil
 func carried(e *roomsv1.Event) []*roomsv1.File {
 	switch e.GetKind() {
 	case kindMessage:
@@ -50,7 +49,7 @@ func carried(e *roomsv1.Event) []*roomsv1.File {
 	return nil
 }
 
-// Files of the messages of the log read so far, the newest first, each once, with who sent each
+// Files in the messages read so far, newest first, each listed once with its sender
 func (r *room) files() []logged {
 	var out []logged
 	seen := map[string]bool{}
@@ -70,7 +69,7 @@ func (r *room) files() []logged {
 	return out
 }
 
-// Asks for the path of a file of this computer to attach to the next message: over the hub, or in a dialog of its own for none
+// Asks for the path to a local file to attach to the next message: over the hub, or in a separate dialog when there is no hub
 func (r *room) choose(hub *cards.Hub) tea.Cmd {
 	if !r.live() {
 		return say(hub, r.shut(), wm.Warn)
@@ -95,8 +94,8 @@ func (r *room) choose(hub *cards.Hub) tea.Cmd {
 	return kit.WM.ShowOverlay(own)
 }
 
-// Reads the file off the UI loop and keeps it in the room for the next message. A file past what one file or the files of one message
-// take, as the limits of the rooms say, is refused before it is read whole, with what the room takes said
+// Reads the file off the UI loop and keeps it in the room for the next message. A file over the room limits for one file or for the
+// files in one message is refused before it is read in full, and the refusal states the limit
 func (r *room) attach(path string) tea.Cmd {
 	if path == "" {
 		return r.choose(nil)
@@ -131,18 +130,18 @@ func (r *room) attach(path string) tea.Cmd {
 			r.gen++
 			if err != nil {
 				r.show()
-				return wm.Notify(tui.Reason(err), wm.Error)
+				return wm.Notify(lang.Reason(err), wm.Error)
 			}
 			r.attached = append(r.attached, kept)
 			r.show()
-			return wm.Notify("Attached "+kept.GetName()+", "+render.Bytes(kept.GetSize())+", to the next message.", wm.Success)
+			return wm.Notify("Attached "+kept.GetName()+", "+strs.Bytes(kept.GetSize())+", to the next message.", wm.Success)
 		}
 	})
 }
 
-// Keeps the file at the path in the room under the upload id, which keeping the same bytes again under gives the file kept the first time.
-// It refuses first what is no file, an empty one, one past most bytes, and one that takes the files of the message past whole bytes with
-// the held bytes already attached. A limit of zero is none known
+// Keeps the file at the path in the room under the upload id. Keeping the same bytes again under that id gives back the file kept the
+// first time. It first refuses a path that is not a regular file, an empty file, a file over most bytes, and a file that would take the
+// message past whole bytes on top of the held bytes already attached. A zero limit means the limit is unknown
 func (d *desk) upload(ctx context.Context, id, upload, path string, most, whole, held int64) (*roomsv1.File, error) {
 	shown := fsx.Tilde(path)
 	info, err := os.Stat(path)
@@ -160,9 +159,9 @@ func (d *desk) upload(ctx context.Context, id, upload, path string, most, whole,
 	case info.Size() == 0:
 		return nil, errors.New(shown + " is empty, and empty files can't be attached.")
 	case most > 0 && info.Size() > most:
-		return nil, errors.New(shown + " is " + render.Bytes(info.Size()) + ", over the " + render.Bytes(most) + " limit per file.")
+		return nil, errors.New(shown + " is " + strs.Bytes(info.Size()) + ", over the " + strs.Bytes(most) + " limit per file.")
 	case whole > 0 && held+info.Size() > whole:
-		return nil, errors.New("Adding " + shown + " would put the message's files over the " + render.Bytes(whole) +
+		return nil, errors.New("Adding " + shown + " would put the message's files over the " + strs.Bytes(whole) +
 			" limit per message. Send the attached files first, or remove them.")
 	}
 	data, err := os.ReadFile(path)
@@ -181,7 +180,7 @@ func (d *desk) upload(ctx context.Context, id, upload, path string, most, whole,
 	return kept.GetFile(), nil
 }
 
-// Takes the files attached to the next message off it. The room lets go of them once they are past their time
+// Takes the files attached to the next message off it. The room drops them once they expire
 func (r *room) detach() tea.Cmd {
 	n := len(r.attached)
 	if n == 0 {
@@ -208,12 +207,12 @@ func textual(media string) bool {
 	return strings.HasPrefix(media, "text/") || strings.HasSuffix(media, "+json") || strings.HasSuffix(media, "+xml")
 }
 
-// Reads the file and shows it on a page over the page of the room: a picture laid out in the colours of the cells, text as its lines.
-// Bytes that turn out to be neither are saved instead, as save does, and so said
+// Reads the file and shows it on a page over the room page: a picture drawn in cell colours, text line by line. Bytes that turn out to be
+// neither are saved to the working folder instead, with a note naming the saved file
 func (s *sheet) open(file *roomsv1.File) tea.Cmd {
 	r := s.r
 	ctx, dir := r.d.kit.Env.Ctx, r.d.kit.Env.WorkDir()
-	s.hub.Busy("Reading " + file.GetName() + "...")
+	s.hub.Busy("Reading " + plain(file.GetName()) + "...")
 	return tui.Async(func() func() tea.Cmd {
 		got, err := r.d.service.Download(ctx, &roomsv1.DownloadRequest{Room: r.id, File: file.GetId()})
 		data := got.GetData()
@@ -235,7 +234,7 @@ func (s *sheet) open(file *roomsv1.File) tea.Cmd {
 		return func() tea.Cmd {
 			switch {
 			case err != nil:
-				return s.hub.Fail(tui.Reason(err))
+				return s.hub.Fail(lang.Reason(err))
 			case saved != "":
 				return s.hub.Done("Saved " + fsx.Tilde(saved) + " because it can't be shown here.")
 			}
@@ -252,7 +251,7 @@ func (s *sheet) open(file *roomsv1.File) tea.Cmd {
 func (s *sheet) save(file *roomsv1.File) tea.Cmd {
 	r := s.r
 	ctx, dir := r.d.kit.Env.Ctx, r.d.kit.Env.WorkDir()
-	s.hub.Busy("Saving " + file.GetName() + "...")
+	s.hub.Busy("Saving " + plain(file.GetName()) + "...")
 	return tui.Async(func() func() tea.Cmd {
 		got, err := r.d.service.Download(ctx, &roomsv1.DownloadRequest{Room: r.id, File: file.GetId()})
 		var saved string
@@ -261,15 +260,15 @@ func (s *sheet) save(file *roomsv1.File) tea.Cmd {
 		}
 		return func() tea.Cmd {
 			if err != nil {
-				return s.hub.Fail(tui.Reason(err))
+				return s.hub.Fail(lang.Reason(err))
 			}
 			return s.hub.Done("Saved " + fsx.Tilde(saved) + ".")
 		}
 	})
 }
 
-// Writes the bytes into the folder under the bare name given, with a number after it while a file of that name is there, and hands back
-// where they went
+// Writes the bytes into the folder under the given base name, adding a number while a file with that name exists, and returns the path
+// written
 func place(dir, name string, data []byte) (string, error) {
 	name = filepath.Base(strings.TrimSpace(name))
 	if name == "." || name == ".." || name == string(filepath.Separator) {
@@ -287,10 +286,10 @@ func place(dir, name string, data []byte) (string, error) {
 	return path, nil
 }
 
-// Page of a picture, drawn as large as the page as the terminal draws images and Images asks. In the plain style, which draws none, a line
-// saying so
+// Builds a page for a picture, fitted to the page and drawn the way the terminal and the Images setting allow. The plain style cannot
+// draw images, so the page shows a line explaining that instead
 func (d *desk) picture(title string, data []byte) *cards.Page {
-	return cards.NewPage(d.kit.Env, cards.PageSpec{Title: title, Key: "rooms.picture", Fitted: true, Picture: d.kit.Env.Graphics.Picture(data),
+	return cards.NewPage(d.kit.Env, cards.PageSpec{Title: plain(title), Key: "rooms.picture", Fitted: true, Picture: d.kit.Env.Graphics.Picture(data),
 		Lines: func(int) []string {
 			if t := d.kit.Env.Theme; t.Plain {
 				return []string{render.Dim("The plain style can't show images. Save the file to view it.", t)}
@@ -299,22 +298,14 @@ func (d *desk) picture(title string, data []byte) *cards.Page {
 		}})
 }
 
-// Page of the text of a file, line by line as it is
+// Builds a page that shows file text line by line, under the file name
 func (d *desk) reading(title, text string) *cards.Page {
-	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
-	for i, line := range lines {
-		lines[i] = printable(line)
-	}
-	return cards.NewPage(d.kit.Env, cards.PageSpec{Title: title, Key: "rooms.text", Lines: func(int) []string { return lines }})
+	lines := textRows(text)
+	return cards.NewPage(d.kit.Env, cards.PageSpec{Title: plain(title), Key: "rooms.text", Lines: func(int) []string { return lines }})
 }
 
-// The line with its escape sequences and control characters taken out and its tabs as spaces, so it shows as text and moves nothing of
-// the terminal
-func printable(line string) string {
-	return strings.Map(func(c rune) rune {
-		if unicode.IsControl(c) {
-			return -1
-		}
-		return c
-	}, strings.ReplaceAll(ansi.Strip(line), "\t", "    "))
+// textRows returns the lines of a file's text. The text comes from a member, so it is made safe to draw first: a carriage return starts a
+// line of its own and cannot hide the text before it, and each tab turns into blanks up to the next tab stop
+func textRows(text string) []string {
+	return strings.Split(render.Untab(strings.TrimRight(drawable(text), "\n")), "\n")
 }

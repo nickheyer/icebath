@@ -158,6 +158,9 @@ func (o *ops) write(raw, content string, crossProfile bool) string {
 	if refusal != "" {
 		return failure(refusal)
 	}
+	if target, ok := o.notesTarget(resolved); ok {
+		return o.notesWrite(target, resolved, content)
+	}
 	unlock := o.r.memory.lock(resolved)
 	defer unlock()
 	if reason := o.staleBlock(raw, resolved); reason != "" {
@@ -166,12 +169,19 @@ func (o *ops) write(raw, content string, crossProfile bool) string {
 	paths := map[string]string{raw: resolved}
 	warnings := o.editWarnings([]string{raw}, paths)
 	hint := o.rewriteHint(resolved, content)
-	if o.asking() {
+	if o.asking() || o.skillsApproving() {
 		// The write runs once with nothing written, so the user is asked about exactly what it would change. One that would be refused
 		// changes nothing and is asked about not at all
 		planned := o.tried(func() { o.writeFile(resolved, content, nil) })
-		if refusal := o.approveEdits(planned); refusal != "" {
-			return failure(refusal)
+		if o.asking() {
+			if refusal := o.approveEdits(o.outsidePlanned(planned)); refusal != "" {
+				return failure(refusal)
+			}
+		}
+		if o.skillsApproving() {
+			if reply, done := o.approveSkillPlanned(planned); done {
+				return reply
+			}
 		}
 	}
 	before := o.before(resolved)

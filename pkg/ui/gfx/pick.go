@@ -3,22 +3,13 @@ package gfx
 import (
 	"strings"
 
+	"github.com/nickheyer/icebath/v2/pkg/pictures"
 	"github.com/nickheyer/icebath/v2/pkg/ui/tty"
 )
 
-// Values of a setting that says how pictures are drawn, as the settings of the app name them
-const (
-	ModeAuto   = "auto"
-	ModeKitty  = "kitty"
-	ModeSixel  = "sixel"
-	ModeITerm  = "iterm"
-	ModeBlocks = "unicode"
-	ModeOff    = "off"
-)
-
-// The way pictures are drawn as a setting asks and the terminal draws, and why, in a sentence a user reads
+// The way pictures are drawn for a setting and a terminal, and why, in a sentence a user reads
 type Pick struct {
-	// Protocol of the pixels, None for blocks of text or for nothing at all
+	// Pixel protocol in use, None for blocks of text or for nothing at all
 	Protocol Protocol
 	// Nothing is drawn
 	Off bool
@@ -29,14 +20,14 @@ type Pick struct {
 func (p Pick) Way() string {
 	switch {
 	case p.Off:
-		return ModeOff
+		return pictures.WayOff
 	case p.Protocol == None:
-		return "blocks"
+		return pictures.WayBlocks
 	}
 	return p.Protocol.String()
 }
 
-// The protocol as a user reads it in a sentence
+// The protocol in the words a user reads in a sentence
 func (p Protocol) Words() string {
 	switch p {
 	case KittyCells:
@@ -51,33 +42,35 @@ func (p Protocol) Words() string {
 	return "text blocks"
 }
 
-// The way a pick names, as Way gives it, as a user reads it: a protocol in words, text blocks, or off
+// A way name from Way in the words a user reads: a protocol in words, text blocks, or off
 func WayWords(way string) string {
 	for _, p := range []Protocol{KittyCells, KittyPlaced, Sixel, ITerm} {
 		if p.String() == way {
 			return p.Words()
 		}
 	}
-	if way == ModeOff {
+	if way == pictures.WayOff {
 		return "off"
 	}
 	return None.Words()
 }
 
-// The mode a setting's value names, automatic for one it does not
+// The mode a setting's value names, or automatic for an unknown value
 func Mode(value string) string {
 	switch value = strings.ToLower(strings.TrimSpace(value)); value {
-	case ModeKitty, ModeSixel, ModeITerm, ModeBlocks, ModeOff:
+	case pictures.Kitty, pictures.Sixel, pictures.ITerm, pictures.Blocks, pictures.Off:
 		return value
+	// Other words for text blocks, from a value that a reference such as ${IMAGES} gives
 	case "blocks", "text":
-		return ModeBlocks
+		return pictures.Blocks
 	}
-	return ModeAuto
+	return pictures.Auto
 }
 
-// Way pictures are drawn as the mode asks and the terminal was found to draw: automatic takes the best protocol it answered. Kitty takes
-// cells, otherwise placed. Sixel takes it once the terminal listed it and measured its cells. iTerm2 takes it where the terminal is iTerm2
-// or may be, as alpha draws the pet. A protocol the terminal does not draw falls to text blocks, and the reason says why
+// The way pictures are drawn for the mode and what the terminal was found to draw: automatic takes the best protocol it answered. Kitty
+// takes cells, otherwise placed. Sixel takes it once the terminal listed it and measured its cells. iTerm2 takes it where the terminal is
+// or may be iTerm2, the same rule alpha uses for the pet. A protocol the terminal does not draw falls back to text blocks, and the reason
+// says why
 func (t *Terminal) Pick(mode string) Pick {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -88,23 +81,23 @@ func (t *Terminal) pickLocked(mode string) Pick {
 	name := t.id.Title()
 	asked := func(p Protocol) string { return "Using " + p.Words() + " in " + name + "." }
 	switch Mode(mode) {
-	case ModeOff:
+	case pictures.Off:
 		return Pick{Off: true, Why: "Image display is disabled."}
-	case ModeBlocks:
+	case pictures.Blocks:
 		return Pick{Why: "Images use text blocks, supported by all terminals."}
-	case ModeKitty:
+	case pictures.Kitty:
 		for _, p := range []Protocol{KittyCells, KittyPlaced} {
 			if t.drawsLocked(p) {
 				return Pick{Protocol: p, Why: asked(p)}
 			}
 		}
 		return Pick{Why: "Kitty graphics unavailable: " + name + " " + t.lacksLocked(KittyPlaced) + ". Using text blocks."}
-	case ModeSixel:
+	case pictures.Sixel:
 		if t.drawsLocked(Sixel) {
 			return Pick{Protocol: Sixel, Why: asked(Sixel)}
 		}
 		return Pick{Why: "Sixel unavailable: " + name + " " + t.lacksLocked(Sixel) + ". Using text blocks."}
-	case ModeITerm:
+	case pictures.ITerm:
 		if t.drawsLocked(ITerm) || t.guessLocked() == ITerm {
 			return Pick{Protocol: ITerm, Why: asked(ITerm)}
 		}
@@ -116,14 +109,14 @@ func (t *Terminal) pickLocked(mode string) Pick {
 	return Pick{Why: tty.Opening(name) + " " + t.lacksLocked(None) + ". Using text blocks."}
 }
 
-// Why the terminal does not draw the protocol, the words after its name. For None why it draws no protocol at all
+// Why the terminal does not draw the protocol, the words after its name. For None, why it draws with no protocol at all
 func (t *Terminal) lacksLocked(p Protocol) string {
 	switch {
 	case t.screen:
 		return "runs in GNU screen, which does not support images"
 	case t.tmux && p != KittyCells && p != KittyPlaced:
 		return "runs in tmux, which supports only cell-based kitty images"
-	case t.tmux && !t.traits.placeholders:
+	case t.tmux && !t.traits.cells:
 		return "runs in tmux outside kitty or Ghostty, so cell-based kitty images are unavailable"
 	case p != None && t.broken[p]:
 		return "rejected three consecutive images"
@@ -158,8 +151,8 @@ func (t *Terminal) guessLocked() Protocol {
 	return None
 }
 
-// What a terminal was found to draw and the way pictures are drawn in it, as the doctor and the report of the installation tell it and
-// the app keeps it for them
+// The protocols a terminal was found to draw and the way pictures are drawn in it, recorded by the app for the doctor and the installation
+// report
 type Report struct {
 	Terminal string `json:"terminal"`
 	Title    string `json:"title"`
@@ -168,7 +161,7 @@ type Report struct {
 	Remote   bool   `json:"remote,omitempty"`
 	// The terminal answered what it draws
 	Answered bool `json:"answered,omitempty"`
-	// Protocols it was found to draw, and those it refused three images of
+	// Protocols it was found to draw, and protocols for which it rejected three images in a row
 	Draws   []string `json:"draws,omitempty"`
 	Refused []string `json:"refused,omitempty"`
 	// Kitty images go through shared memory
@@ -187,7 +180,7 @@ type Report struct {
 	Why  string `json:"why"`
 }
 
-// What the terminal was found to draw and the way pictures are drawn in it as the mode asks
+// The protocols the terminal was found to draw and the way pictures are drawn in it for the mode
 func (t *Terminal) Report(mode string) Report {
 	t.mu.Lock()
 	defer t.mu.Unlock()

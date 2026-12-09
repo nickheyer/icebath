@@ -24,6 +24,7 @@ import (
 	speechapp "github.com/nickheyer/icebath/v2/internal/speech/app"
 	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
 	toolsapp "github.com/nickheyer/icebath/v2/internal/tools/app"
+	"github.com/nickheyer/icebath/v2/pkg/display"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1/agentv1connect"
@@ -37,20 +38,20 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
-	"github.com/nickheyer/icebath/v2/pkg/ui/toggle"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screens of the sessions list and of the session that waits for the user
+// sessionsScreen and waitingScreen are the screen IDs for the sessions list and for the session that waits for the user
 const (
 	sessionsScreen = "sessions"
 	waitingScreen  = "waiting"
 )
 
-// Keymap context of a window whose session another terminal or the server runs
+// readOnlyContext is the keymap context for a window that shows a session run by another terminal or by the server
 const readOnlyContext = "session.readonly"
 
-// Actions of a session window: its model, and the clone of a session it may not write
+// sessionKeys are the session window actions: choosing the session model, and cloning a session that this terminal may not write
 var sessionKeys = []keys.Action{
 	{ID: "session.model", Context: keys.Session, Label: "model", Doc: "Choose this session's model"},
 	{ID: "session.clone", Context: readOnlyContext, Label: "clone", Doc: "Clone this session into a new session in this terminal",
@@ -68,13 +69,13 @@ type desk struct {
 	settings  configv1connect.ConfigServiceClient
 	tools     toolsv1connect.ToolServiceClient
 	views     *toolsapp.Registry
-	// What completes the @ references typed in a prompt
+	// references completes the @ references typed in a prompt
 	references referencesv1connect.ReferencesServiceClient
-	// What plugins dock above the prompt of a window for its session
+	// docks are the views that plugins dock above the prompt in a window, for the session in that window
 	docks []toolsapp.Dock
-	// What runs a line a user types after a mark of its own, such as a line of their shell after !
+	// liners run a line that a user types after a liner mark, such as a shell line after !
 	liners []toolsapp.Liner
-	// What plugins show around the transcript of the window in view, the one focused last, kept drawn until one of them changes
+	// around draws plugin views around the transcript in the last focused window, and keeps those rows until a plugin view changes
 	around *toolsapp.Surround
 	front  *chat
 	// Values of the settings the tool views read, by key, and a count that moves as one of them changes, which draws the transcripts again
@@ -88,10 +89,11 @@ type desk struct {
 	numbers  map[string]int
 	windows  int
 	restated uint64
-	// The sessions the server runs, and those of this terminal whose reply finished while no window in front showed them, by id. owned has
-	// the id of each active session that belongs to this terminal (ours), hidden holds sessions the user explicitly hid from the top bar,
-	// ending holds sessions being ended by /clear so Ongoing doesn't re-insert them while End settles, and familyID assigns each root
-	// conversation a stable monotonic color slot.
+	// registry has the sessions the server runs. fresh marks, by ID, each session that belongs to this terminal and has a reply that
+	// finished while no front window showed the session. owned has the ID for each active session that belongs to this terminal (ours), and
+	// kept has the last live state for each owned session that a swap took out of its window. hidden has the sessions the user explicitly
+	// hid from the top bar, ending has the sessions that /clear is ending so Ongoing does not insert them again while End settles, and
+	// familyID assigns each root conversation a stable monotonic color slot.
 	registry   *registry
 	fresh      map[string]bool
 	owned      map[string]bool
@@ -100,34 +102,35 @@ type desk struct {
 	ending     map[string]bool
 	familyID   map[string]int
 	nextFamily int
-	// Identity of this terminal process so concurrent terminals do not reopen each other's active chat windows while a relaunch reopens its own
+	// processID and processStart identify this terminal process, so concurrent terminals do not reopen the active chat windows that another
+	// terminal owns, while a relaunch reopens the chat windows from its earlier run
 	processID    string
 	processStart int64
-	// The first window was opened, or the windows of the last run came back, and whether the first window shows the newest session of the
-	// profile (resume.go)
+	// booted reports whether the first window opened or the windows from the last run came back, and resumeLast reports whether the first
+	// window shows the latest profile session (resume.go)
 	booted, resumeLast bool
-	// This terminal keeps a breadcrumb of the session in front, to continue it there
+	// crumbs reports whether this terminal keeps a breadcrumb for the front session, so a later launch here can continue that session
 	crumbs bool
-	// What the launch of the app asked of the sessions it starts or resumes, and the sessions told so already
+	// asked has the launch flags for the sessions that the app starts or resumes, and launched marks each session that already received them
 	asked    *agentlaunch.Asked
 	mu       sync.Mutex
 	launched map[string]bool
-	// Speech of this machine, whose players and wake engines voice input runs on, and voice input itself
+	// speech runs the players and wake engines on this machine that voice input uses, and voice is the voice input itself
 	speech *speech.Speech
 	voice  *voicing
 	// Reply summary is off, so no line closes a reply (summary.go)
 	unsummed bool
-	// Folder the messages put aside in each session are kept in (stash.go), empty keeping them in memory
+	// stashes is the folder for the messages stashed in each session (stash.go). When it is empty, the stash stays in memory
 	stashes string
-	// How the windows show their transcripts and status lines, as Session display says (display.go)
+	// display sets how the windows show their transcripts and status lines, following the Session display settings (display.go)
 	display displaying
-	// What the windows do while the agent works, as While it works says (working.go)
+	// works sets what the windows do while the agent works, following the Notifications settings (working.go)
 	works works
-	// Profile the terminal started on and the one it works on now, and the sessions written to that its windows left, which the summary as
-	// the app quits tells of (parting.go)
+	// home is the starting profile for this terminal, and here is the current profile. visited lists each session that the user messaged
+	// from a window that later closed, for the summary that the app shows when it quits (parting.go)
 	home, here string
 	visited    visits
-	// The tip of a long tool was told, or is being, since the app opened (tips.go)
+	// tipping reports whether a window has shown the long tool tip, or started to show it, since the app opened (tips.go)
 	tipping bool
 	// Name of this computer, which tells a process here from one on another computer
 	host string
@@ -136,7 +139,7 @@ type desk struct {
 func Register(registry *app.Registry, views *toolsapp.Registry, asked *agentlaunch.Asked, sp *speech.Speech) {
 	views.Register(delegateView{})
 	registry.Register(&desk{views: views, asked: asked, launched: map[string]bool{}, speech: sp,
-		display: displaying{fields: agentconfig.FieldNames(), folds: toggle.FoldDetail}})
+		display: displaying{fields: agentconfig.FieldNames(), folds: display.FoldDetail}})
 }
 
 func (d *desk) Screens(conn *connect.Client) []tui.Screen {
@@ -212,8 +215,9 @@ func (d *desk) Screens(conn *connect.Client) []tui.Screen {
 			Startup: true,
 			Suggest: true,
 			Follows: follows,
-			// The one way every screen opens, clones and tells the owner of a session, and the stream of what the server runs, from the start
-			// of the app
+			// Start gives the kit the session desk, which every screen uses to open and clone sessions and to describe session owners.
+			// When the app starts, it also opens the stream of server sessions, reads server notices and watches for the computer waking
+			// from sleep
 			Start: func(kit *tui.Kit) tea.Cmd {
 				d.at(kit)
 				kit.SetSessionDesk(deskSessions{d})
@@ -222,8 +226,8 @@ func (d *desk) Screens(conn *connect.Client) []tui.Screen {
 			Open: func(kit *tui.Kit, argument string) tea.Cmd {
 				d.at(kit)
 				name, _ := profile.Split(argument)
-				// The app's start: the session the launch named, otherwise the windows of the last run that came back, otherwise the newest
-				// session of the profile where Resume newest says so, otherwise one new session
+				// At app start, Open shows the session that the launch named. Otherwise it keeps the windows that came back from the last
+				// run, then opens the latest profile session when Resume latest is on, then a new session
 				if !d.booted {
 					d.booted = true
 					if id := sessions.Resumed(kit.Env.Ctx); id != "" {
@@ -252,10 +256,10 @@ func (d *desk) Screens(conn *connect.Client) []tui.Screen {
 				return d.start(&sessionsv1.Session{Id: st.Session, Profile: st.Profile, ConversationId: st.Conversation}, "")
 			},
 		},
-		// The page of Voice, which the voice input of this app is shown and set up on
+		// The Voice page shows and sets up voice input for this app
 		speechapp.Screen(conn, d.speech, d.voice.mode),
-		// The commands of Voice, whose area the palette lists: /voice and /wake, then /recognition and /speech, more names of /voice that
-		// the slash list leaves out and that open their pages
+		// The Voice commands, which the palette lists in the Voice area: /voice and /wake, then /recognition and /speech. The last two are
+		// more names for /voice that the slash list leaves out, and they open their own pages
 		{
 			ID:    "voice.command",
 			Short: "Talk to the agent and hear its replies",
@@ -359,7 +363,7 @@ func (d *desk) start(session *sessionsv1.Session, named string) *chat {
 	return c
 }
 
-// Takes in a window that a window of the app now holds
+// hold adds c to the open chats once an app window shows it, and asks the bar to restate its status
 func (d *desk) hold(c *chat) {
 	if !slices.Contains(d.chats, c) {
 		d.chats = append(d.chats, c)
@@ -368,7 +372,7 @@ func (d *desk) hold(c *chat) {
 	}
 }
 
-// Lets go of a window that closed
+// closed releases the chat c after its window closes
 func (d *desk) closed(c *chat) tea.Cmd {
 	d.chats = slices.DeleteFunc(d.chats, func(open *chat) bool { return open == c })
 	d.windows++
@@ -381,7 +385,7 @@ func (d *desk) closed(c *chat) tea.Cmd {
 			if live := d.registry.of(c.id); live != nil {
 				d.kept[c.id] = live
 			} else {
-				// Keep an idle fallback until the next Ongoing update settles so stale busy/waiting flags never freeze.
+				// The desk keeps an idle fallback until the next Ongoing update settles, so stale busy and waiting flags never freeze.
 				snap := c.live()
 				snap.Busy, snap.Waiting = false, false
 				d.kept[c.id] = snap
@@ -396,13 +400,14 @@ func (d *desk) closed(c *chat) tea.Cmd {
 		d.terminal()
 	}
 	d.restatus()
-	// What the summary as the app quits says of its session is kept, when the user wrote to it here
+	// The desk keeps the session visit for the summary that the app shows when it quits, if the user wrote to the session from this window
 	d.remembered(c)
-	// Voice lets go of the window: a recording into it ends with its setting kept, and its reply is no longer read aloud
+	// Voice input releases the window: a recording into the window ends without changing the voice input setting, and the window reply is
+	// no longer read aloud
 	return d.voice.closed(c)
 }
 
-// Lets go of what the app holds as it exits: the microphone, the speakers and the wake word
+// Close releases the microphone, the speakers and the wake word when the app exits
 func (d *desk) Close() error {
 	if d.voice != nil {
 		d.voice.close()
@@ -410,7 +415,7 @@ func (d *desk) Close() error {
 	return nil
 }
 
-// The window that shows the session, by its id, conversation id, or draft key, nil for none
+// showing returns the chat that shows the session with the given ID, conversation ID or draft key, or nil when no chat shows it
 func (d *desk) showing(id string) *chat {
 	if id == "" {
 		return nil
@@ -423,8 +428,8 @@ func (d *desk) showing(id string) *chat {
 	return nil
 }
 
-// Opens the session of the profile, the terminal's for none, in a window of its own, or focuses the window that shows it. The session
-// is looked up first, so one continued in a newer session opens at that one
+// openSession opens the session in its own window, or focuses the window that already shows it. An empty profile name means the terminal
+// profile. The server resolves the session first, so a session that continued in a newer session opens at the newer session
 func (d *desk) openSession(name, id string) tea.Cmd {
 	if c := d.showing(id); c != nil {
 		return d.kit.WM.Focus(c)
@@ -434,14 +439,15 @@ func (d *desk) openSession(name, id string) tea.Cmd {
 		response, err := d.sessions.Resolve(ctx, &sessionsv1.ResolveRequest{Ref: id, Tip: true, Profile: name})
 		return func() tea.Cmd {
 			if err != nil {
-				return d.kit.WM.Toast("The session could not be opened. "+tui.Reason(err), wm.Warn, wm.DefaultToastTTL)
+				return d.kit.WM.Toast("The session could not be opened. "+lang.Reason(err), wm.Warn, wm.DefaultToastTTL)
 			}
 			return d.show(response.GetSession())
 		}
 	})
 }
 
-// openSessionBeside opens the session in its own tiled window beside existing windows (used when inspecting a subagent so the parent stays visible).
+// openSessionBeside opens the session in its own tiled window beside existing windows (used when inspecting a subagent so the parent
+// stays visible).
 func (d *desk) openSessionBeside(name, id string) tea.Cmd {
 	if c := d.showing(id); c != nil {
 		return d.kit.WM.Focus(c)
@@ -451,7 +457,7 @@ func (d *desk) openSessionBeside(name, id string) tea.Cmd {
 		response, err := d.sessions.Resolve(ctx, &sessionsv1.ResolveRequest{Ref: id, Tip: true, Profile: name})
 		return func() tea.Cmd {
 			if err != nil {
-				return d.kit.WM.Toast("The session could not be opened. "+tui.Reason(err), wm.Warn, wm.DefaultToastTTL)
+				return d.kit.WM.Toast("The session could not be opened. "+lang.Reason(err), wm.Warn, wm.DefaultToastTTL)
 			}
 			return d.openBeside(response.GetSession())
 		}
@@ -482,7 +488,7 @@ func (d *desk) show(session *sessionsv1.Session) tea.Cmd {
 	return d.kit.WM.OpenOrFocus(d.start(session, ""))
 }
 
-// openBeside opens the session in a window of its own beside existing windows, or focuses the window already showing it.
+// openBeside opens the session in its own window beside existing windows, or focuses the window already showing it.
 func (d *desk) openBeside(session *sessionsv1.Session) tea.Cmd {
 	if session != nil {
 		delete(d.ending, session.GetId())
@@ -494,14 +500,14 @@ func (d *desk) openBeside(session *sessionsv1.Session) tea.Cmd {
 	return d.kit.WM.OpenOrFocus(d.start(session, ""))
 }
 
-// Clones the session of the profile into a new session of this terminal and opens it
+// cloneSession clones the session in the named profile into a new session for this terminal and opens the clone
 func (d *desk) cloneSession(name, id string) tea.Cmd {
 	ctx := d.kit.Env.Ctx
 	return tui.Async(func() func() tea.Cmd {
 		response, err := d.sessions.Branch(ctx, &sessionsv1.BranchRequest{Id: id, Profile: name, Source: "tui"})
 		return func() tea.Cmd {
 			if err != nil {
-				return d.kit.WM.Toast("The session could not be cloned. "+tui.Reason(err), wm.Warn, wm.DefaultToastTTL)
+				return d.kit.WM.Toast("The session could not be cloned. "+lang.Reason(err), wm.Warn, wm.DefaultToastTTL)
 			}
 			if cloned := response.GetSession(); cloned != nil && cloned.GetId() != "" {
 				d.owned[cloned.GetId()] = true
@@ -527,7 +533,8 @@ func (d *desk) runByOf(id string, owner *sessionsv1.Owner) string {
 	return ""
 }
 
-// Few words for who runs the session when this terminal may not write it, as a list's state column says it. Empty when it may
+// runnerOf returns a few words for who runs the session when this terminal may not write it, in the form that a list state column shows.
+// It is empty when this terminal may write the session
 func (d *desk) runnerOf(id string, owner *sessionsv1.Owner) string {
 	live := d.registry.of(id)
 	switch {
@@ -545,7 +552,7 @@ func (d *desk) runnerOf(id string, owner *sessionsv1.Owner) string {
 	return ""
 }
 
-// The desk as every screen reaches it through the kit
+// deskSessions is the desk view that every screen reaches through the kit
 type deskSessions struct{ d *desk }
 
 func (s deskSessions) Open(profile, id string) tea.Cmd  { return s.d.openSession(profile, id) }
@@ -571,21 +578,22 @@ func (s deskSessions) Name(id, title, first string) string { return s.d.nameFor(
 
 // nameFor returns the name for a session that a screen read: the name of the window that shows it, otherwise the one name (sessionTitle)
 // from the title given or the server's title, from the first message given or the first message read for the bar, or the session's plain
-// name.
+// name. Each text is stored, so it goes through safeLine before it is picked, and a text with nothing left after that gives way to the next.
 func (d *desk) nameFor(id, title, first string) string {
+	title, first = safeLine(title), safeLine(first)
 	if c := d.showing(id); c != nil {
 		return c.nameWith(title)
 	}
 	if live := d.registry.of(id); live != nil {
-		title = cmp.Or(title, live.GetTitle())
+		title = cmp.Or(title, safeLine(live.GetTitle()))
 		if live.GetRelation() == relationSubagent {
-			first = cmp.Or(first, strs.Line(live.GetGoal()))
+			first = cmp.Or(first, safeLine(live.GetGoal()))
 		}
 	}
 	return sessionTitle(title, cmp.Or(first, d.registry.previews[id]), d.numberOf(id))
 }
 
-// The owner a screen read, as the session store names it. nil for none
+// stored converts the owner that a screen read into the session store owner, or returns nil when owner is nil
 func stored(owner *tui.Owner) *sessionsv1.Owner {
 	if owner == nil {
 		return nil
@@ -593,8 +601,8 @@ func stored(owner *tui.Owner) *sessionsv1.Owner {
 	return &sessionsv1.Owner{Process: owner.Process, Pid: owner.Pid, Purpose: owner.Purpose, Host: owner.Host, Here: owner.Here}
 }
 
-// Puts a window on the session in the place of the window given, its prompt holding the text. The session of that window goes on running
-// where it ran
+// swap replaces the window c with a new window on the session and puts the text in the new window prompt. The session in the replaced
+// window keeps running where it ran
 func (d *desk) swap(c *chat, session *sessionsv1.Session, text string) tea.Cmd {
 	c.swapping = true
 	next := d.start(session, "")
@@ -605,8 +613,8 @@ func (d *desk) swap(c *chat, session *sessionsv1.Session, text string) tea.Cmd {
 	return tea.Batch(append(cmds, d.kit.WM.Replace(c, next))...)
 }
 
-// What this plugin shows on the bar, asked again only after restatus: the sessions of this terminal, the voice, the facts of the session in
-// front while the status line sits on the bar, and the profile this terminal works on
+// report fills the bar status for this plugin, and the bar calls it again only after restatus. It shows the sessions for this terminal,
+// the voice dial, the front session facts while the status line sits on the bar, and this terminal's active profile
 func (d *desk) report(status *wm.Status) {
 	d.entries(status)
 	d.voice.dial(status)
@@ -616,7 +624,8 @@ func (d *desk) report(status *wm.Status) {
 	}
 }
 
-// Whether the session was told already what the launch of the app asked of it, which the first message this app sends it carries
+// told reports whether the session already received the launch flags, and records that it has them. The first message that this app
+// sends to a session carries the launch flags
 func (d *desk) told(id string) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()

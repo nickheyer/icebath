@@ -14,6 +14,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/credentials"
+	"github.com/nickheyer/icebath/v2/internal/mcp"
 	xsearchconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/xsearch/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/xai/hosted"
 	"github.com/nickheyer/icebath/v2/internal/provider"
@@ -444,7 +445,7 @@ func post(ctx context.Context, cfg *config.Config, request web.Request, retries 
 // failed returns the failure JSON for a search that did not get a usable answer.
 func failed(err error, timeout time.Duration) string {
 	if refused, ok := errors.AsType[*statusError](err); ok {
-		return failure(refused.message(), "HTTPError")
+		return failure(mcp.BodyHead(refused.message()), "HTTPError")
 	}
 	unreached, ok := errors.AsType[*requestError](err)
 	switch {

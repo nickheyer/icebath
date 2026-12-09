@@ -54,7 +54,7 @@ type services struct {
 func Register(registry *memory.Registry, kinds *extensions.Registry, measures *monitoring.Registry) {
 	kinds.Register(extensions.Parts{Take: []extensions.Kind{{Noun: "memory service", Spec: &protocolv1.MemoryProvider{}, Grant: "memory",
 		Trust: "Is the agent's memory: reads what you and the agent say in every session of the profile, and what the agent keeps in " +
-			"its notes."}}})
+			"its notes.", Private: true}}})
 	s := services{host: kinds.Host(), measures: measures}
 	registry.Register(s)
 	measures.Register(s)

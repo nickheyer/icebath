@@ -13,16 +13,17 @@ import (
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Keymap context of the question of an account that ran out, which takes the keys of a list: the arrows, enter and a number
+// Keymap context for the question about an exhausted account. It takes list keys: the arrows, enter and a number
 const limitContext = "agent.limit"
 
-// One thing the question of an account that ran out offers: its words, what it does, the word on its button and the doing
+// One choice in the exhausted-account question: its label, what it does, the word on its button and the function that runs it
 type loginAction struct {
 	label, does, verb string
 	run               func() tea.Cmd
@@ -35,7 +36,7 @@ type limitSheet struct {
 	intro string
 	acts  []loginAction
 	row   int
-	// What the last choice came to when it did not go through, and the choice that runs now
+	// The failure note from the last choice that did not go through, and whether a choice is running
 	note    string
 	running bool
 	// drawn has the last laid-out rows and their inputs. picks has the choice on each row, or -1 for a row without a choice, so a click picks
@@ -73,7 +74,7 @@ func (q *limitSheet) Grabs(x, y int) bool { return q.scroll.scroll.Grabs(x, y) }
 // Hover lights the part of the sheet's scrollbar under the pointer and reports whether that changed.
 func (q *limitSheet) Hover(x, y int) bool { return q.scroll.hover(x, y) }
 
-// Rows the question takes at the width, as many as the room holds
+// Size of the question at the width: the full width and one row per line, up to the available height
 func (q *limitSheet) FitIn(w, h int) (int, int) {
 	return w, min(len(q.lines(w)), h)
 }
@@ -164,15 +165,16 @@ func (q *limitSheet) lines(w int) []string {
 	return now.lines
 }
 
-// draw lays the question's rows out from the mark column, with w columns of text.
+// draw lays the question's rows out from the mark column, with w columns of text. The intro, the choices and the note quote account names,
+// the provider's title, the provider's reason and the server's words, so each goes through safeLine.
 func (q *limitSheet) draw(w int, look theme.Theme) []string {
 	paint := func(tint func(string, theme.Theme) string) func(string) string {
 		return func(text string) string { return tint(text, look) }
 	}
-	lines := append(atLead("", q.intro, w, paint(render.Warm)), make([]string, space.Gap)...)
+	lines := append(atLead("", safeLine(q.intro), w, paint(render.Warm)), make([]string, space.Gap)...)
 	labels := make([]string, len(q.acts))
 	for r, act := range q.acts {
-		labels[r] = act.label + " · " + act.does
+		labels[r] = safeLine(act.label + " · " + act.does)
 	}
 	answered, picks, end := choices(labels, q.row, w, look)
 	q.picks, q.cursor = append(unpicked(len(lines)), picks...), len(lines)+end
@@ -180,13 +182,13 @@ func (q *limitSheet) draw(w int, look theme.Theme) []string {
 	if q.running {
 		lines = append(append(lines, make([]string, space.Gap)...), atLead("", "Working on it...", w, paint(render.Dim))...)
 	}
-	if q.note != "" {
-		lines = append(append(lines, make([]string, space.Gap)...), atLead("", q.note, w, paint(render.Bad))...)
+	if note := safeLine(q.note); note != "" {
+		lines = append(append(lines, make([]string, space.Gap)...), atLead("", note, w, paint(render.Bad))...)
 	}
 	return lines
 }
 
-// Takes the question of an account that ran out away from the window
+// Removes the exhausted-account question from the window
 func (c *chat) dropLimit() tea.Cmd {
 	if c.limit == nil {
 		return nil
@@ -203,14 +205,15 @@ func (c *chat) exhausted(event *agentv1.AccountExhausted) tea.Cmd {
 	}
 	kit := c.kit
 	id, on := cmp.Or(event.GetSessionId(), c.id), c.on()
-	// The provider by its id in the profile for the server, by the name a user knows it for the words
+	// The server gets the provider ID in the profile, and the words use the provider title a user knows
 	name, at, title := event.GetAccount().GetName(), event.GetProvider(), cmp.Or(event.GetProviderTitle(), event.GetProvider())
 	when := ""
 	if event.GetResets() != nil {
 		when = event.GetResets().AsTime().Local().Format("15:04")
 	}
 	q := &limitSheet{chat: c}
-	// What a choice came to: said in the window and the question put away, or said in the question, which stays
+	// Settling a choice notes the result in the window and dismisses the question. Refusing one shows the reason in the question, which
+	// stays open
 	settle := func(done string) tea.Cmd {
 		c.log.note(done)
 		return c.dropLimit()
@@ -219,14 +222,14 @@ func (c *chat) exhausted(event *agentv1.AccountExhausted) tea.Cmd {
 		q.running, q.note = false, said
 		return nil
 	}
-	// Through the server's one function for the account a session is on, saying what it says, then what else was done
+	// Sets the session account through the server's SetAccount, then notes what the server said and, after a retry, what else was done
 	setAccount := func(request *agentv1.SetAccountRequest, then string) tea.Cmd {
 		return tui.Async(func() func() tea.Cmd {
 			response, err := c.desk.agents.SetAccount(kit.Env.Ctx, request)
 			return func() tea.Cmd {
 				switch {
 				case err != nil:
-					return refuse(tui.Reason(err))
+					return refuse(lang.Reason(err))
 				case response.GetWarning() != "":
 					return refuse(response.GetWarning())
 				case !response.GetRetried():
@@ -242,11 +245,11 @@ func (c *chat) exhausted(event *agentv1.AccountExhausted) tea.Cmd {
 			return func() tea.Cmd {
 				switch {
 				case err != nil:
-					return refuse(tui.Reason(err))
+					return refuse(lang.Reason(err))
 				case response.GetState() == "idle":
 					return refuse("The provider did not say when the account resets. Retry now, or switch to another account.")
 				}
-				// The time the server set the retry for, where it differs from the reset the question named
+				// When waiting, the note gives the retry time the server set, which can differ from the reset time the question named
 				if at := response.GetRetryAt(); !now && at != nil {
 					return settle("Retrying last message at " + at.AsTime().Local().Format("15:04") + ".")
 				}
@@ -284,7 +287,7 @@ func (c *chat) exhausted(event *agentv1.AccountExhausted) tea.Cmd {
 							Key: providerconfig.Key + "." + at + "." + providerconfig.OnExhausted})
 						return func() tea.Cmd {
 							if err != nil {
-								return refuse(tui.Reason(err))
+								return refuse(lang.Reason(err))
 							}
 							return wait(true, title+" accounts will now auto-rotate when exhausted. Retrying last message.")
 						}

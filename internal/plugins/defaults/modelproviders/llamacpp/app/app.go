@@ -1,6 +1,6 @@
-// Page of Local models: the models this computer runs with llama.cpp and the most downloaded on Hugging Face with what fits here and
-// why, the models in memory, the engine and the server, downloads with their progress, other servers of models, and the options of the
-// area
+// The Local models page: the models that this computer runs with llama.cpp, the most downloaded Hugging Face models with the reason each
+// fits here or not, the models in memory, the engine and the server, downloads and their progress, other model servers, and the area
+// options
 package app
 
 import (
@@ -29,6 +29,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
@@ -49,7 +50,7 @@ const (
 // How long a job that ended stays on the page
 const endedShown = 10 * time.Minute
 
-// Headings of the page
+// The page group headings
 const (
 	computerGroup = "This computer"
 	engineGroup   = "Engine"
@@ -91,19 +92,21 @@ type page struct {
 	hub      *cards.Hub
 	list     *cards.List
 	options  *configapp.Rows
-	// How the local models stood and the catalog as last read
+	// overview and fits are the local model state and the catalog fits from the last read
 	overview *llamacppv1.OverviewResponse
 	fits     []*llamacppv1.Fit
 	loaded   bool
 	err      error
-	// Rows as last made, and their cells as handed to the list last, handed again while they read the same
+	// rows has the rows from the last build, and shown has the cells last passed to the list. The list gets the same shown value again
+	// while the cells stay equal
 	rows  []row
 	shown [][]string
 	// The page reads itself again every little while it shows
 	watching bool
 }
 
-// Row of the page: what it is, how it stands and what it is, the lines under it, and what it does. Or an option of the area
+// row is a page row: its group, title, value and about text, the lines and facts under it, and the verb and action it runs. Otherwise it
+// is an area option, or the advanced options row
 type row struct {
 	group, title, value, about string
 	detail                     []string
@@ -236,7 +239,7 @@ func (p *page) load(busy bool) tea.Cmd {
 			}
 			p.list.Refresh()
 			if told {
-				return p.hub.Fail(tui.Reason(err))
+				return p.hub.Fail(lang.Reason(err))
 			}
 			return nil
 		}
@@ -328,7 +331,7 @@ func (p *page) order() []row {
 	return rows
 }
 
-// Rows of the computer: its graphics, its memory, its battery and its processor, and what each lets the models do
+// computer returns the computer rows: graphics, memory, battery and processor, and what each lets the models do
 func (p *page) computer(o *llamacppv1.OverviewResponse) []row {
 	graphics := row{group: computerGroup, title: "Graphics", about: "No graphics icebath can use, so the models run on the processor"}
 	if gpus := o.GetGpus(); len(gpus) > 0 {
@@ -346,13 +349,13 @@ func (p *page) computer(o *llamacppv1.OverviewResponse) []row {
 		}
 	}
 	plan := fmt.Sprintf("The models can use %s on the graphics card and %s more in the computer's memory.",
-		render.Bytes(o.GetBudgetGpu()), render.Bytes(o.GetBudgetRam()))
+		strs.Bytes(o.GetBudgetGpu()), strs.Bytes(o.GetBudgetRam()))
 	if o.GetUnified() {
-		plan = fmt.Sprintf("The graphics card shares the computer's memory, and the models can use %s of it.", render.Bytes(o.GetBudgetGpu()))
+		plan = fmt.Sprintf("The graphics card shares the computer's memory, and the models can use %s of it.", strs.Bytes(o.GetBudgetGpu()))
 	}
 	graphics.detail = append(graphics.detail, plan)
-	memory := row{group: computerGroup, title: "Memory", value: render.Bytes(o.GetMemoryTotal()),
-		about: render.Bytes(o.GetMemoryAvailable()) + " free now", detail: []string{plan}}
+	memory := row{group: computerGroup, title: "Memory", value: strs.Bytes(o.GetMemoryTotal()),
+		about: strs.Bytes(o.GetMemoryAvailable()) + " free now", detail: []string{plan}}
 	rows := []row{graphics, memory}
 	if b := o.GetBattery(); b.GetPresent() {
 		battery := row{group: computerGroup, title: "Battery", value: fmt.Sprintf("%d%%", b.GetPercent()), about: "Plugged in"}
@@ -370,16 +373,16 @@ func (p *page) computer(o *llamacppv1.OverviewResponse) []row {
 	return rows
 }
 
-// What a graphics device is, in words
+// gpuWords describes a graphics device in words
 func gpuWords(g *llamacppv1.Gpu) string {
 	var parts []string
 	switch {
 	case g.GetShared():
 		parts = append(parts, "Shares system memory")
 	case g.GetMemory() > 0:
-		part := render.Bytes(g.GetMemory())
+		part := strs.Bytes(g.GetMemory())
 		if g.GetFree() > 0 {
-			part += ", " + render.Bytes(g.GetFree()) + " free"
+			part += ", " + strs.Bytes(g.GetFree()) + " free"
 		}
 		parts = append(parts, part)
 	}
@@ -394,7 +397,7 @@ func gpuWords(g *llamacppv1.Gpu) string {
 	return strs.Full(strings.Join(parts, ", "))
 }
 
-// Rows of the engine, the server and the folder of the models
+// engine returns the rows for the engine, the server and the models folder
 func (p *page) engine(o *llamacppv1.OverviewResponse) []row {
 	t := p.kit.Env.Theme
 	var engine row
@@ -415,8 +418,8 @@ func (p *page) engine(o *llamacppv1.OverviewResponse) []row {
 		engine.facts = append(engine.facts, rungFact(rung, t))
 	}
 	server := p.serverRow(o)
-	folder := row{group: engineGroup, title: "Folder", value: render.Bytes(o.GetFolderSize()),
-		about: fmt.Sprintf("%s, %s free", o.GetFolder(), render.Bytes(o.GetFree())),
+	folder := row{group: engineGroup, title: "Folder", value: strs.Bytes(o.GetFolderSize()),
+		about: fmt.Sprintf("%s, %s free", o.GetFolder(), strs.Bytes(o.GetFree())),
 		verb:  "change"}
 	folder.run = func(*cards.List) tea.Cmd {
 		everyday, rare := p.options.Own(llamacppconfig.Key)
@@ -446,7 +449,7 @@ func rungFact(rung *llamacppv1.Rung, t theme.Theme) render.Fact {
 	return render.Fact{Label: rung.GetTitle(), Value: said}
 }
 
-// Row of the server: running or stopped, and starting or stopping it
+// serverRow returns the server row: running or stopped, and the action that starts or stops the server
 func (p *page) serverRow(o *llamacppv1.OverviewResponse) row {
 	t := p.kit.Env.Theme
 	s := o.GetServer()
@@ -497,10 +500,10 @@ func (p *page) serverRow(o *llamacppv1.OverviewResponse) row {
 	return r
 }
 
-// Row of a model in memory: what it holds and the window it has, and unloading it
+// inMemory returns the row for a model in memory: its memory use and context window, and the action that unloads it
 func (p *page) inMemory(l *llamacppv1.Loaded) row {
 	t := p.kit.Env.Theme
-	r := row{group: memoryGroup, title: l.GetId(), value: render.Bytes(l.GetMemory()), verb: "unload"}
+	r := row{group: memoryGroup, title: l.GetId(), value: strs.Bytes(l.GetMemory()), verb: "unload"}
 	window := max(l.GetGranted(), l.GetWindow())
 	switch {
 	case l.GetStatus() == "loading" && l.GetPercent() > 0:
@@ -517,7 +520,7 @@ func (p *page) inMemory(l *llamacppv1.Loaded) row {
 		blocks = append(blocks, []string{"Window: " + strs.Full(l.GetReason())})
 	}
 	if l.GetOf() > 0 && l.GetLayers() < l.GetOf() {
-		blocks = append(blocks, []string{fmt.Sprintf("%d/%d layers on GPU; rest on CPU.", l.GetLayers(), l.GetOf())})
+		blocks = append(blocks, []string{fmt.Sprintf("%d/%d layers run on the GPU and the rest on the CPU.", l.GetLayers(), l.GetOf())})
 	}
 	if used := l.GetUsedUnix(); used > 0 {
 		blocks = append(blocks, []string{render.Dim("Last used at "+time.Unix(used, 0).Format(time.Kitchen)+".", t)})
@@ -536,7 +539,7 @@ func (p *page) inMemory(l *llamacppv1.Loaded) row {
 	return r
 }
 
-// Row of a job: how far it is, and pausing it or starting it again
+// job returns the row for a job: its progress, and the action that pauses or resumes it
 func (p *page) job(j *llamacppv1.Job) row {
 	t := p.kit.Env.Theme
 	r := row{group: jobsGroup, title: j.GetTitle(), about: strs.Filled(j.GetPhase(), j.GetState())}
@@ -590,17 +593,18 @@ func progress(j *llamacppv1.Job) string {
 	if j.GetTotal() <= 0 || j.GetKind() == "load" {
 		return ""
 	}
-	line := fmt.Sprintf("%s of %s", render.Bytes(j.GetDone()), render.Bytes(j.GetTotal()))
+	line := fmt.Sprintf("%s of %s", strs.Bytes(j.GetDone()), strs.Bytes(j.GetTotal()))
 	if j.GetRate() > 0 {
-		line += fmt.Sprintf(", %s a second", render.Bytes(int64(j.GetRate())))
+		line += fmt.Sprintf(", %s a second", strs.Bytes(int64(j.GetRate())))
 	}
 	if left := j.GetLeftSeconds(); left > 0 {
-		line += ", " + render.Elapsed(time.Duration(left)*time.Second) + " left"
+		line += ", " + strs.Elapsed(time.Duration(left)*time.Second) + " left"
 	}
 	return line + "."
 }
 
-// Row of a model on disk: its size and the window it gets here, or why it can't be loaded. And what can be done with it
+// model returns the row for a model on disk: its size and the context window it gets here, or the reason it cannot load, and the actions
+// for the model
 func (p *page) model(o *llamacppv1.OverviewResponse, m *llamacppv1.Model) row {
 	t := p.kit.Env.Theme
 	id := m.GetId()
@@ -609,7 +613,7 @@ func (p *page) model(o *llamacppv1.OverviewResponse, m *llamacppv1.Model) row {
 	if mark := p.kit.Mark(o.GetPrimary() != "", primary); mark != "" {
 		title = mark + " " + id
 	}
-	r := row{group: modelsGroup, title: title, value: render.Bytes(m.GetSize()), verb: "choose"}
+	r := row{group: modelsGroup, title: title, value: strs.Bytes(m.GetSize()), verb: "choose"}
 	var abilities []string
 	if m.GetTools() {
 		abilities = append(abilities, "uses tools")
@@ -671,7 +675,7 @@ func (p *page) modelActions(o *llamacppv1.OverviewResponse, m *llamacppv1.Model)
 		choices = append(choices, tui.Choice{ID: "load", Title: "Load", Detail: "Load it into memory now, so it answers at once"})
 	}
 	choices = append(choices, tui.Choice{ID: "check", Title: "Check", Detail: "Make sure its files are the ones that were downloaded"},
-		tui.Choice{ID: "delete", Title: "Delete", Detail: "Delete it from this computer, freeing " + render.Bytes(m.GetSize())})
+		tui.Choice{ID: "delete", Title: "Delete", Detail: "Delete it from this computer, freeing " + strs.Bytes(m.GetSize())})
 	if m.GetProblem() != "" {
 		choices = slices.DeleteFunc(choices, func(c tui.Choice) bool { return c.ID != "check" && c.ID != "delete" })
 	}
@@ -693,7 +697,7 @@ func (p *page) modelActions(o *llamacppv1.OverviewResponse, m *llamacppv1.Model)
 			return follow(p, "Checking "+id, p.service.Check, request)
 		}
 		p.list.Confirm(cards.Question{Text: fmt.Sprintf("Delete %s from this computer? It frees %s, and downloading it again takes a while.",
-			id, render.Bytes(m.GetSize())), Verb: "Delete", Deletes: true}, func() tea.Cmd {
+			id, strs.Bytes(m.GetSize())), Verb: "Delete", Deletes: true}, func() tea.Cmd {
 			return p.act("Deleting "+id+"...", func(ctx context.Context) (*llamacppv1.ActionResponse, error) {
 				return p.service.Delete(ctx, request)
 			})
@@ -702,19 +706,20 @@ func (p *page) modelActions(o *llamacppv1.OverviewResponse, m *llamacppv1.Model)
 	})
 }
 
-// fit returns the row of a catalog model from Hugging Face: what it downloads, whether it fits this computer and why, and getting it.
+// fit returns the row for a catalog model from Hugging Face: what it downloads, whether it fits this computer and why, and the action
+// that gets it.
 func (p *page) fit(f *llamacppv1.Fit) row {
 	t := p.kit.Env.Theme
 	title := f.GetName()
 	if f.GetRecommended() {
 		title = render.Good(title, t)
 	}
-	r := row{group: catalogGroup, title: title, value: render.Bytes(f.GetSize()), about: strs.Sentence(f.GetWhy())}
+	r := row{group: catalogGroup, title: title, value: strs.Bytes(f.GetSize()), about: strs.Sentence(f.GetWhy())}
 	switch {
 	case f.GetDownloaded() != "":
 		r.value = render.Good("On disk", t)
 	case !f.GetFits():
-		r.value = render.Dim(render.Bytes(f.GetSize()), t)
+		r.value = render.Dim(strs.Bytes(f.GetSize()), t)
 	}
 	r.detail = []string{strs.Full(f.GetDescription())}
 	facts := []string{f.GetQuant() + " build"}
@@ -763,7 +768,7 @@ func (p *page) fitActions(f *llamacppv1.Fit) tea.Cmd {
 				intro = append(intro, "Read its licence on huggingface.co/"+f.GetRepo()+" before you use the model.")
 			}
 			if f.GetDownloaded() == "" {
-				intro = append(intro, fmt.Sprintf("It downloads %s.", render.Bytes(f.GetSize())))
+				intro = append(intro, fmt.Sprintf("It downloads %s.", strs.Bytes(f.GetSize())))
 			}
 			choices := []tui.Choice{{ID: "use", Title: "Use", Detail: "Make it the model of new sessions and load it, downloaded first where it is missing"}}
 			if f.GetDownloaded() == "" {
@@ -780,8 +785,8 @@ func (p *page) fitActions(f *llamacppv1.Fit) tea.Cmd {
 	})
 }
 
-// more returns the rows that find more: a Hugging Face search, the other servers on this computer, the engines, and the catalog read
-// again.
+// more returns the rows that find more: a Hugging Face search, the other servers on this computer, the engines, and a fresh catalog
+// read.
 func (p *page) more() []row {
 	return []row{
 		{group: moreGroup, title: "Search", about: "Find models on Hugging Face and download one", verb: "search",
@@ -815,7 +820,7 @@ func (p *page) search() tea.Cmd {
 				p.hub.Quiet()
 				switch {
 				case err != nil:
-					return p.hub.Fail(tui.Reason(err))
+					return p.hub.Fail(lang.Reason(err))
 				case len(found.GetRepos()) == 0:
 					return p.hub.Fail("Hugging Face has no GGUF model that matches " + words + ".")
 				}
@@ -835,7 +840,7 @@ func (p *page) search() tea.Cmd {
 	})
 }
 
-// Builds of a repository of Hugging Face with how each fits, one picked and downloaded
+// builds lists the builds in a Hugging Face repository and how each build fits, then downloads the build that the user picks
 func (p *page) builds(repo string) tea.Cmd {
 	ctx := p.kit.Env.Ctx
 	p.hub.Busy("Reading " + repo + "...")
@@ -845,7 +850,7 @@ func (p *page) builds(repo string) tea.Cmd {
 			p.hub.Quiet()
 			switch {
 			case err != nil:
-				return p.hub.Fail(tui.Reason(err))
+				return p.hub.Fail(lang.Reason(err))
 			case len(files.GetBuilds()) == 0:
 				return p.hub.Fail(repo + " has no model file llama.cpp runs.")
 			}
@@ -865,7 +870,7 @@ func (p *page) builds(repo string) tea.Cmd {
 					group = "Too large"
 				}
 				choices = append(choices, tui.Choice{ID: id, Title: b.GetQuant(), Group: group,
-					Detail: render.Bytes(b.GetSize()) + ", " + strs.Lower(b.GetFit())})
+					Detail: strs.Bytes(b.GetSize()) + ", " + strs.Lower(b.GetFit())})
 			}
 			return p.kit.PickFrom(p.hub, repo, intro, "Download", choices, "", func(choice tui.Choice) tea.Cmd {
 				return follow(p, "Downloading "+repo, p.service.Download, &llamacppv1.DownloadRequest{Profile: p.profile, Repo: repo,
@@ -875,7 +880,7 @@ func (p *page) builds(repo string) tea.Cmd {
 	})
 }
 
-// Other servers of models on this computer, one picked and added to the profile as a provider
+// servers lists the other model servers on this computer and adds the server that the user picks to the profile as a provider
 func (p *page) servers() tea.Cmd {
 	ctx := p.kit.Env.Ctx
 	p.hub.Busy("Looking for model servers...")
@@ -885,7 +890,7 @@ func (p *page) servers() tea.Cmd {
 			p.hub.Quiet()
 			switch {
 			case err != nil:
-				return p.hub.Fail(tui.Reason(err))
+				return p.hub.Fail(lang.Reason(err))
 			case len(found.GetServers()) == 0:
 				return p.hub.Fail("No other llama.cpp server answers on this computer. Start llama-server, then look again.")
 			}
@@ -917,7 +922,7 @@ func (p *page) servers() tea.Cmd {
 	})
 }
 
-// Where another server is, as a user reads it
+// where describes where another server listens, in words for the user
 func where(s *llamacppv1.Other) string {
 	if parsed, err := url.Parse(s.GetAddress()); err == nil && parsed.Hostname() != "127.0.0.1" {
 		return "at " + parsed.Host
@@ -981,7 +986,7 @@ func (p *page) engines() tea.Cmd {
 	})
 }
 
-// Runs an action of the service with a spinner, saying what it did or why it could not, then reads the page again
+// act runs a service action with a spinner, shows what it did or why it failed, then reads the page again
 func (p *page) act(busy string, call func(ctx context.Context) (*llamacppv1.ActionResponse, error)) tea.Cmd {
 	p.hub.Busy(busy)
 	ctx := p.kit.Env.Ctx
@@ -989,15 +994,15 @@ func (p *page) act(busy string, call func(ctx context.Context) (*llamacppv1.Acti
 		got, err := call(ctx)
 		return func() tea.Cmd {
 			if err != nil {
-				return tea.Batch(p.hub.Fail(tui.Reason(err)), p.load(false))
+				return tea.Batch(p.hub.Fail(lang.Reason(err)), p.load(false))
 			}
 			return tea.Batch(p.hub.Done(got.GetSaid()), p.load(false))
 		}
 	})
 }
 
-// Starts a job of the service and follows it on a page of its own until it ends: each step as a line, how far it is under them, and how
-// it ended. The job goes on in the server when the page is closed, and the page of Local models shows it
+// follow starts a service job and follows it on its own page until it ends: each step as a line, the progress under the steps, and how
+// the job ended. The job keeps running in the server when the user closes the page, and the Local models page shows it
 func follow[R any](p *page, title string, start func(context.Context, *R) (*llamacppv1.JobResponse, error), request *R) tea.Cmd {
 	return p.kit.Job(p.hub, title, func(out tui.Output) tui.Outcome {
 		ctx := p.kit.Env.Ctx
@@ -1048,7 +1053,7 @@ func (p *page) install() tea.Cmd {
 	return follow(p, "Installing the engine", p.service.Install, &llamacppv1.InstallRequest{Profile: p.profile})
 }
 
-// Program in Programs of the package of an engine, the engine's name where none is known
+// packageOf returns the Programs entry for the engine package, or the engine name when no package is known
 func packageOf(backend string) string {
 	if b, ok := llamacpppackages.Named(backend); ok {
 		return b.Package

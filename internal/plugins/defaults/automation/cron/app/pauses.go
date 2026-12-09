@@ -29,19 +29,20 @@ func (j *jobs) until(job *cronv1.Job) tea.Cmd {
 	})
 }
 
-// What the job's pause and its pin say, a line each: paused until when, and the model it is held to. None for neither
+// pausedWords returns a line about the pause and a line about the model pin: the time a paused job resumes, and the pinned model with
+// its provider. It returns nil when the job is neither paused nor pinned.
 func pausedWords(job *cronv1.Job) []string {
 	var lines []string
 	if until := job.GetResumeAt(); until != nil && job.GetState() == "paused" {
 		lines = append(lines, "Paused until "+clock(until)+", then it resumes automatically.")
 	}
 	if job.GetPinned() {
-		held := job.GetModel()
+		held := plain(job.GetModel())
 		switch {
 		case held == "":
-			held = "the default model on " + job.GetProvider()
+			held = "the default model on " + plain(job.GetProvider())
 		case job.GetProvider() != "":
-			held += " on " + job.GetProvider()
+			held += " on " + plain(job.GetProvider())
 		}
 		lines = append(lines, "Pinned to "+held+" regardless of main model changes, with no fallback models.")
 	}

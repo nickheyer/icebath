@@ -375,7 +375,9 @@ type Setting struct {
 	// A file or a variable holds a value the setting can't take, so its default applies
 	Invalid bool `protobuf:"varint,42,opt,name=invalid,proto3" json:"invalid,omitempty"`
 	// An empty input stores null, which differs from 0
-	Nullable      bool `protobuf:"varint,43,opt,name=nullable,proto3" json:"nullable,omitempty"`
+	Nullable bool `protobuf:"varint,43,opt,name=nullable,proto3" json:"nullable,omitempty"`
+	// An empty Number or Duration whose zero means no limit
+	Unlimited     bool `protobuf:"varint,44,opt,name=unlimited,proto3" json:"unlimited,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -686,6 +688,13 @@ func (x *Setting) GetInvalid() bool {
 func (x *Setting) GetNullable() bool {
 	if x != nil {
 		return x.Nullable
+	}
+	return false
+}
+
+func (x *Setting) GetUnlimited() bool {
+	if x != nil {
+		return x.Unlimited
 	}
 	return false
 }
@@ -2748,7 +2757,7 @@ const file_icebath_config_v1_config_proto_rawDesc = "" +
 	"\x06Option\x12\x14\n" +
 	"\x05value\x18\x01 \x01(\tR\x05value\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12 \n" +
-	"\vdescription\x18\x03 \x01(\tR\vdescription\"\x83\t\n" +
+	"\vdescription\x18\x03 \x01(\tR\vdescription\"\xa1\t\n" +
 	"\aSetting\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x18\n" +
 	"\asection\x18\x02 \x01(\tR\asection\x12\x14\n" +
@@ -2790,7 +2799,8 @@ const file_icebath_config_v1_config_proto_rawDesc = "" +
 	"\x04from\x18( \x01(\tR\x04from\x12\x14\n" +
 	"\x05empty\x18) \x01(\bR\x05empty\x12\x18\n" +
 	"\ainvalid\x18* \x01(\bR\ainvalid\x12\x1a\n" +
-	"\bnullable\x18+ \x01(\bR\bnullable\"O\n" +
+	"\bnullable\x18+ \x01(\bR\bnullable\x12\x1c\n" +
+	"\tunlimited\x18, \x01(\bR\tunlimited\"O\n" +
 	"\x04Path\x12/\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\x1b.icebath.config.v1.PathKindR\x04kind\x12\x16\n" +
 	"\x06exists\x18\x02 \x01(\bR\x06exists\"\xc5\x01\n" +

@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -32,6 +31,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
@@ -453,29 +453,17 @@ type backupStalled struct{ msg string }
 
 func (e *backupStalled) Error() string { return e.msg }
 
-func fileURI(path string, query string) (string, error) {
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return "", err
-	}
-	slashed := filepath.ToSlash(fsx.Resolved(abs))
-	if !strings.HasPrefix(slashed, "/") {
-		slashed = "/" + slashed
-	}
-	return (&url.URL{Scheme: "file", Path: slashed}).String() + "?" + query, nil
-}
-
 type backuper interface {
 	NewBackup(string) (*sqlite.Backup, error)
 }
 
 // Online backup of one auth database, bounded by a deadline only a stalled copy trips
 func backupDB(src, dst string, deadline time.Duration) error {
-	srcURI, err := fileURI(src, "mode=ro&_pragma=busy_timeout(0)")
+	srcURI, err := sqlitex.URI(src, "mode=ro&_pragma=busy_timeout(0)")
 	if err != nil {
 		return err
 	}
-	dstURI, err := fileURI(dst, "_pragma=busy_timeout(0)")
+	dstURI, err := sqlitex.URI(dst, "_pragma=busy_timeout(0)")
 	if err != nil {
 		return err
 	}

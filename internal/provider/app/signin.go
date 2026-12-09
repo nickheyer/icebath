@@ -22,11 +22,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/clip"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Keymap context of a sign-in in progress
+// signinContext is the keymap context for an active sign-in
 const signinContext = "providers.signin"
 
 var signinKeys = []keys.Action{
@@ -39,8 +40,9 @@ var signinKeys = []keys.Action{
 // shows everything kept.
 const textKept = 16 << 10
 
-// Connector of the sign-ins a plugin adds for one kind, each run on a page of its own: what it says, the link to open and the code to
-// type there with keys to open and copy them, what it asks in a form, and the fields it gives kept in the account
+// SignIns returns a connector with the sign-ins that a plugin adds for one provider kind. Each sign-in runs on its own page, which shows
+// the sign-in output, the link to open and the code to type there with keys to open and copy them, asks questions in a form, and keeps
+// the resulting fields in the account
 func SignIns(conn *connect.Client, spec string, ways ...credentials.SignIn) Connector {
 	settings := configv1connect.NewConfigServiceClient(conn)
 	connector := Connector{Spec: spec}
@@ -62,8 +64,8 @@ type signing struct {
 	ended bool
 	note  int
 	mu    sync.Mutex
-	// What the sign-in said, the oldest let go of past what the page keeps, and how many times it said something or showed a link since it
-	// started
+	// text has the sign-in output, which Write trims from the front to the textKept budget. wrote counts the writes and shown links since
+	// the sign-in started
 	text  []byte
 	wrote int
 	// Last lines of what it said that the page shows, and the count of writes they were made at
@@ -196,7 +198,7 @@ func (s *signing) run() tea.Cmd {
 		Env:     s.target.Getenv,
 		Profile: s.target.Profile,
 	}
-	// A page that named no variables reads those this computer gave the window
+	// A page without its own variables reads the variables that this computer gave the window
 	if prompter.Env == nil {
 		prompter.Env = os.Getenv
 	}
@@ -236,14 +238,14 @@ func failure(err error, name string) string {
 	case credentials.Unreachable(err):
 		return "icebath could not reach " + name + ". Check your internet connection or proxy, then go back and try again."
 	}
-	reason := strings.TrimSuffix(strings.TrimSpace(tui.Reason(err)), ".")
+	reason := strings.TrimSuffix(strings.TrimSpace(lang.Reason(err)), ".")
 	if refused, ok := errors.AsType[*credentials.AuthError](err); ok {
 		reason = strings.TrimSuffix(strings.TrimSpace(refused.Message), ".")
 		if refused.Code == credentials.Expired {
 			return reason + ". Go back and try again to get a new code."
 		}
 	}
-	// The reason is a sentence of its own
+	// The reason becomes its own sentence
 	if reason != "" {
 		reason = " " + strs.Capital(reason) + "."
 	}
@@ -262,7 +264,7 @@ func (s *signing) shown(link bool) string {
 
 // Asks for a line in a form over the page, waiting until it is sent or the sign-in stops
 func (s *signing) ask(ctx context.Context, hub *cards.Hub, label string, secret bool) (string, bool) {
-	// The answer, or nil once the form closed with none given, which nothing can answer any more
+	// answer receives the typed text, or nil when the form closes without an answer and the question can no longer be answered
 	answer := make(chan *string, 1)
 	field := cards.Field{Label: strings.TrimRight(strings.TrimSpace(label), ":")}
 	if secret {
@@ -324,7 +326,8 @@ func (s *signing) copy(hub *cards.Hub, text, what string) tea.Cmd {
 	})
 }
 
-// Settings of the provider by their names below it, as the profile has them. None for a provider not added yet
+// values returns the profile settings in the provider section, keyed by the name after the section prefix. The map is empty while the
+// provider has no section or when the settings cannot be read
 func (s *signing) values(ctx context.Context) map[string]string {
 	values := map[string]string{}
 	if s.target.Provider.GetSection() == "" {

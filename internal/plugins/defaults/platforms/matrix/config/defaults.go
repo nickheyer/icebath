@@ -65,6 +65,6 @@ func Register(cfg *config.Config) {
 		Title:    "Matrix",
 		About:    "Your Matrix account",
 		Order:    80,
-		Settings: slices.Concat(settings, access.Settings(Key, Shape)),
+		Settings: gatewayconfig.Private(slices.Concat(settings, access.Settings(Key, Shape))),
 	}})
 }

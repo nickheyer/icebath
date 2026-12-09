@@ -14,11 +14,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen of the emergency stop
+// Screen is the emergency stop screen ID
 const Screen = "pause"
 
 // The first and the longest pause before a broken stop stream opens again
@@ -46,7 +47,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// How the stop stands as the window last asked, which the bar shows while one holds the window's profile
+// watch keeps the stop state from the last read for the window. The bar shows that state while a stop holds the window profile
 type watch struct {
 	service pausev1connect.PauseServiceClient
 	kit     *tui.Kit
@@ -103,7 +104,7 @@ func (w *watch) start(kit *tui.Kit) tea.Cmd {
 	return nil
 }
 
-// Takes in how the stop stands, and has the bar ask again once whether one holds the window's profile changed
+// take stores the stop state and refreshes the bar when a stop starts or stops holding the window profile
 func (w *watch) take(response *pausev1.GetResponse) {
 	held := w.state.GetHolding() != nil
 	w.state = response
@@ -120,7 +121,7 @@ func (w *watch) report(status *wm.Status) {
 	status.Dials = append(status.Dials, wm.Segment{Text: "⏸ Paused", Style: wm.Hot, Action: "open." + Screen})
 }
 
-// Row of the screen: a stop in force, which enter lifts. A way to put one in force. Or a kind of work held, which only tells
+// row is a screen row: an active stop that Enter lifts, an option that starts a stop, or a kind of held work that only informs the user
 type row struct {
 	stop     *pausev1.Stop
 	pause    string
@@ -128,7 +129,8 @@ type row struct {
 	everyone bool
 }
 
-// The screen: the stops in force with what is held while they are, or the two ways to pause
+// open shows the screen: the active stops, the two ways to pause when no stop holds the window profile, and each kind of work that waits
+// while paused
 func (w *watch) open(kit *tui.Kit, _ string) tea.Cmd {
 	w.kit = kit
 	t := kit.Env.Theme
@@ -229,7 +231,7 @@ func (w *watch) open(kit *tui.Kit, _ string) tea.Cmd {
 	return tea.Batch(cmd, w.read())
 }
 
-// Asks how the stop stands now, which the screen shows
+// read fetches the current stop state for the screen
 func (w *watch) read() tea.Cmd {
 	ctx := w.kit.Env.Ctx
 	return tui.Async(func() func() tea.Cmd {
@@ -238,7 +240,7 @@ func (w *watch) read() tea.Cmd {
 			w.failed = err
 			if err != nil {
 				w.list.Refresh()
-				return w.hub.Fail("The emergency stop status could not be read. " + tui.Reason(err))
+				return w.hub.Fail("The emergency stop status could not be read. " + lang.Reason(err))
 			}
 			w.take(response)
 			w.list.Refresh()
@@ -268,7 +270,7 @@ func (w *watch) lift(stop *pausev1.Stop) tea.Cmd {
 	})
 }
 
-// Who put the stop in force, since when and why, as the row says it
+// since returns the row text for a stop: who started it, since when and why
 func since(stop *pausev1.Stop) string {
 	var parts []string
 	if stop.GetBy() != "" {

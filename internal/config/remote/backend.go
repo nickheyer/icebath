@@ -1,6 +1,6 @@
 // Package remote serves each profile's settings from a config plane instead of its config.yaml: fetched once as the profile is first read,
-// failing closed when the plane can't be reached, polled while icebath runs, and written back key by key against the version read, with
-// the keys a level above the profile locks refused
+// failing closed when the plane can't be reached, polled while icebath runs, and written back against the version read, every key of one
+// write in one change, with the keys a level above the profile locks refused
 package remote
 
 import (
@@ -33,6 +33,9 @@ const (
 
 // Waits before the second and third try of a first fetch that failed for a reason worth retrying
 var bootRetries = []time.Duration{10 * time.Second, 20 * time.Second}
+
+// Most times a write is made ready within one try, when settings another write brought were taken while it was checked
+const maxPrepare = 3
 
 // Name the plane takes for a profile
 var profileName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
@@ -117,6 +120,8 @@ type Profile struct {
 	backend *Backend
 	name    string
 	env     Env
+	// Test of which parts of the settings hold a secret, as Judge handed it. nil until it hands one
+	judge atomic.Pointer[func(path []string) bool]
 
 	mu        sync.Mutex
 	doc       map[string]any
@@ -410,55 +415,198 @@ func (p *Profile) Refresh(ctx context.Context) error {
 	return err
 }
 
-// Saves the value under the dotted key at the profile's level, nil removing it: sent as one change against the version read, read again
-// and sent once more when another write came first
-func (p *Profile) Set(ctx context.Context, key string, value any) error {
-	path := FromDotted(key)
-	keyed := &pathMap{}
-	if value != nil {
-		wire, err := toWire(value, path)
+// One change of a profile's level by key: the value under the dotted key, null for a nil Value, or with Unset the key taken out. A null
+// hides what a level above gives the key, unless that is a table, which the levels merge name by name; a key taken out leaves what a level
+// above gives it in effect. The key is spelled as the plane writes keys, a dot inside a part written \., and is split on every dot when it
+// does not parse that way
+type Change struct {
+	Key   string
+	Value any
+	Unset bool
+}
+
+// One change of a write with its key in parts and its value as the plane keeps it
+type step struct {
+	path  Path
+	value any
+	unset bool
+}
+
+// What a write changes, fixed against the settings as read when it is first made ready and made again on settings another write brought:
+// the values it sets by key, the keys it takes out, and the keys its sets name, which are sent even when a level above already gives the
+// value
+type edit struct {
+	sets   *pathMap
+	unsets []Path
+	pinned []Path
+}
+
+// Saves every change at the profile's level as one change against the version read, made in the order given: refused whole, with nothing
+// written, for a lock, a secret sent as itself or a value the plane refuses, and read again and sent once more when another write came
+// first. A table set under a key replaces what the settings hold there, as it does in a config.yaml. What the changes do is fixed against
+// the settings first read, so a second try keeps what another write put beside the keys they name
+func (p *Profile) Apply(ctx context.Context, changes []Change) error {
+	if len(changes) == 0 {
+		return nil
+	}
+	steps := make([]step, len(changes))
+	for i, change := range changes {
+		steps[i] = step{path: FromDotted(change.Key), unset: change.Unset}
+		if change.Unset {
+			continue
+		}
+		wire, err := toWire(change.Value, steps[i].path)
 		if err != nil {
 			return err
 		}
-		if m, ok := wire.(map[string]any); ok && len(m) > 0 {
-			leaves(m, path, keyed)
-		} else {
-			keyed.set(path, wire)
-		}
+		steps[i].value = wire
 	}
-	return p.send(ctx, func() (map[string]any, []Path, error) { return p.change(keyed, path, value == nil) })
+	var fixed *edit
+	return p.send(ctx, func() (*pathMap, []Path, error) {
+		if fixed == nil {
+			fixed = p.intent(steps)
+		}
+		return p.prepare(fixed)
+	})
+}
+
+// Saves the value under the dotted key at the profile's level, nil taking the key out, as Apply saves one change
+func (p *Profile) Set(ctx context.Context, key string, value any) error {
+	return p.Apply(ctx, []Change{{Key: key, Value: value, Unset: value == nil}})
 }
 
 // Moves what the profile's level holds under the dotted key from to the dotted key to, in one change against the version read that sets
-// the new key and unsets the old one, so no reader ever finds it under both or under neither. Read again and sent once more when another
-// write came first. Nothing for a key the settings hold nothing under
+// the new key and unsets the old one, so no reader ever finds it under both or under neither. Made from the settings as read on each try,
+// so a second try moves what the other write left there. Nothing for a key the settings hold nothing under
 func (p *Profile) Move(ctx context.Context, from, to string) error {
 	source, target := FromDotted(from), FromDotted(to)
-	return p.send(ctx, func() (map[string]any, []Path, error) { return p.moved(source, target) })
+	return p.send(ctx, func() (*pathMap, []Path, error) {
+		value, held := lookup(p.doc, source)
+		if !held {
+			return nil, nil, nil
+		}
+		if _, taken := lookup(p.doc, target); taken {
+			return nil, nil, &WriteError{Message: "The remote settings hold " + Encode(target) + " already, so " + Encode(source) +
+				" was not renamed.", Code: "config_key_taken"}
+		}
+		return p.prepare(p.intent([]step{{path: source, unset: true}, {path: target, value: clone(value)}}))
+	})
 }
 
-// Body of the change that moves what the settings as read hold under the source to the target, nil when it moves nothing. Under p.mu
-func (p *Profile) moved(source, target Path) (map[string]any, []Path, error) {
+// Hands the profile the test of which parts of its settings hold a secret, which a write sends only as a ${NAME} reference to a variable
+// and never as itself: the registry's declarations, and the name of a part nothing declares. The test is handed the parts of the key of a
+// part, an item of a list under the key of its list, and is called while nothing of the profile is held, so it may read the settings. nil
+// judges every part by its name, as credential.Secret does
+func (p *Profile) Judge(secret func(path []string) bool) {
+	p.judge.Store(&secret)
+}
+
+// What the steps change in the settings as read, each made in order. Under p.mu
+func (p *Profile) intent(steps []step) *edit {
 	base := cloneDoc(p.doc)
-	value, held := lookup(base, source)
-	if !held {
-		return nil, nil, nil
-	}
-	if _, taken := lookup(base, target); taken {
-		return nil, nil, &WriteError{Message: "The remote settings hold " + Encode(target) + " already, so " + Encode(source) +
-			" was not renamed.",
-			Code: "config_key_taken"}
-	}
 	next := cloneDoc(base)
-	pop(next, source)
-	put(next, target, clone(value))
-	sets, removed := diff(base, next, nil)
-	return p.body(sets, removed)
+	var named []Path
+	for _, s := range steps {
+		if s.unset {
+			pop(next, s.path)
+			continue
+		}
+		put(next, s.path, clone(s.value))
+		named = append(named, s.path)
+	}
+	sets, unsets := intentDiff(base, next, nil)
+	// A key a set names is kept at the profile's level even when a level above already gives it the same value, so a change up there
+	// leaves it as written
+	pinned := &pathMap{}
+	for _, path := range named {
+		value, found := lookup(next, path)
+		if !found {
+			// A later step of the write took it out
+			continue
+		}
+		written := &pathMap{}
+		if table, ok := value.(map[string]any); ok && len(table) > 0 {
+			leaves(table, path, written)
+		} else {
+			written.set(path, value)
+		}
+		for _, leaf := range written.entries {
+			if !sets.has(leaf.path) {
+				sets.set(leaf.path, leaf.value)
+			}
+			pinned.set(leaf.path, nil)
+		}
+	}
+	made := &edit{sets: sets, unsets: unsets}
+	for _, leaf := range pinned.entries {
+		made.pinned = append(made.pinned, leaf.path)
+	}
+	return made
 }
 
-// Sends a change built against the settings as read, read again and built once more when another write came first. A change that comes to
-// nothing sends nothing
-func (p *Profile) send(ctx context.Context, build func() (map[string]any, []Path, error)) error {
+// Sets and unsets that turn base into next as a change made again on settings read again: a table next holds where base holds none is set
+// by its leaves, so what another write put beside them stays, and only an empty table is set whole
+func intentDiff(base, next map[string]any, prefix Path) (*pathMap, []Path) {
+	sets := &pathMap{}
+	var unsets []Path
+	for _, key := range sorted(next) {
+		value := next[key]
+		path := extend(prefix, key)
+		old, inBase := base[key]
+		oldTable, oldIsTable := old.(map[string]any)
+		table, isTable := value.(map[string]any)
+		switch {
+		case isTable && len(table) > 0 && !oldIsTable:
+			leaves(table, path, sets)
+		case !inBase:
+			sets.set(path, value)
+		case oldIsTable && isTable:
+			inner, removed := intentDiff(oldTable, table, path)
+			sets.update(inner)
+			unsets = append(unsets, removed...)
+		case !jsonEqual(old, value):
+			sets.set(path, value)
+		}
+	}
+	for _, key := range sorted(base) {
+		if _, ok := next[key]; !ok {
+			unsets = append(unsets, extend(prefix, key))
+		}
+	}
+	return sets, unsets
+}
+
+// Sets and unsets that make the change on the settings as read: what it changes, and each key its sets name that a level above already
+// gives the same value. Refused for a lock that covers one of them. Under p.mu
+func (p *Profile) prepare(made *edit) (*pathMap, []Path, error) {
+	base := cloneDoc(p.doc)
+	next := cloneDoc(base)
+	apply(next, made.sets, made.unsets)
+	sets, unsets := diff(base, next, nil)
+	for _, path := range made.pinned {
+		value, _ := made.sets.get(path)
+		if table, ok := value.(map[string]any); ok && len(table) == 0 {
+			// An empty table only makes sure a table is there, which the change above sends when none is
+			continue
+		}
+		// A key a lock covers keeps what the level above gives it, so it holds nothing to keep
+		if _, locked := covering(p.locks, path); sets.has(path) || locked {
+			continue
+		}
+		if !slices.ContainsFunc(sets.entries, func(set pathValue) bool { return Covers(set.path, path) }) {
+			sets.set(path, clone(value))
+		}
+	}
+	if lock, refused := writeCheck(sets, unsets, p.locks); refused {
+		return nil, nil, lockedError(lock)
+	}
+	return sets, unsets, nil
+}
+
+// Sends a change made ready against the settings as read, made ready again from settings another write brought: within the try when they
+// came while it was checked, and in a second try when the plane answers that another write came first. A change that comes to nothing
+// sends nothing
+func (p *Profile) send(ctx context.Context, build func() (*pathMap, []Path, error)) error {
 	token, err := p.backend.bearer(ctx, p.env)
 	if err != nil {
 		if _, ok := errors.AsType[*CredentialError](err); ok {
@@ -466,14 +614,12 @@ func (p *Profile) send(ctx context.Context, build func() (map[string]any, []Path
 		}
 		return err
 	}
-	for attempt := 1; attempt <= 2; attempt++ {
-		p.mu.Lock()
-		body, unsets, err := build()
-		if err != nil || body == nil {
-			p.mu.Unlock()
+	for attempt := 1; ; attempt++ {
+		sets, unsets, err := p.ready(build)
+		if err != nil || sets == nil {
 			return err
 		}
-		resp, err := request(ctx, p.env, "PATCH", p.name, "", body, token)
+		resp, err := request(ctx, p.env, "PATCH", p.name, "", p.body(sets, unsets), token)
 		if err != nil {
 			p.mu.Unlock()
 			_, credential := errors.AsType[*CredentialError](err)
@@ -484,13 +630,17 @@ func (p *Profile) send(ctx context.Context, build func() (map[string]any, []Path
 		}
 		if resp.status == 200 && effectiveProblem(resp.body) == "" {
 			p.install(resp.body, resp.etag)
+			var inherited []Path
 			for _, u := range unsets {
 				if _, still := lookup(p.doc, u); still {
-					log.Warn().Msg("Remote Config: " + Encode(u) + " is still set by an upper level. Removing it from this profile " +
-						"cannot remove an inherited value (set it to null for 'no value')")
+					inherited = append(inherited, u)
 				}
 			}
 			p.mu.Unlock()
+			for _, u := range inherited {
+				log.Warn().Msg("Remote Config: " + Encode(u) + " is still set by a level above the profile, so taking it out of the profile " +
+					"leaves that value in effect. A null written to it at the profile's level hides that value")
+			}
 			return nil
 		}
 		if resp.status == 409 && attempt == 1 {
@@ -507,54 +657,55 @@ func (p *Profile) send(ctx context.Context, build func() (map[string]any, []Path
 		p.mu.Unlock()
 		return writeError(resp)
 	}
-	return nil
 }
 
-// Body of the change that applies the keyed write to the settings as read, nil when it changes nothing. Under p.mu
-func (p *Profile) change(keyed *pathMap, path Path, unset bool) (map[string]any, []Path, error) {
-	base := cloneDoc(p.doc)
-	next := cloneDoc(base)
-	var unsets []Path
-	if unset {
-		unsets = []Path{path}
+// Sets and unsets of a change made ready against the settings as read and checked for a secret sent as itself, returned with p.mu held so
+// they go out against the version they were made on. The check runs while nothing of the profile is held, as the test Judge handed may read
+// the settings, and a change is made ready again when settings another write brought were taken meanwhile. Nil sets, with p.mu let go, for
+// a change that comes to nothing or is refused
+func (p *Profile) ready(build func() (*pathMap, []Path, error)) (*pathMap, []Path, error) {
+	for range maxPrepare {
+		p.mu.Lock()
+		seen := p.installed
+		sets, unsets, err := build()
+		p.mu.Unlock()
+		if err != nil {
+			return nil, nil, err
+		}
+		if sets == nil || len(sets.entries) == 0 && len(unsets) == 0 {
+			return nil, nil, nil
+		}
+		if err := p.literal(sets); err != nil {
+			return nil, nil, err
+		}
+		p.mu.Lock()
+		if p.installed == seen {
+			return sets, unsets, nil
+		}
+		p.mu.Unlock()
 	}
-	apply(next, keyed, unsets)
-	sets, removed := diff(base, next, nil)
-	// A key written at the profile's level is sent even when an upper level already gives it the same value, so the profile holds it
-	for _, e := range keyed.entries {
-		if m, ok := e.value.(map[string]any); ok && len(m) == 0 {
-			continue
-		}
-		if _, locked := covering(p.locks, e.path); sets.has(e.path) || locked {
-			continue
-		}
-		covered := false
-		for _, s := range sets.entries {
-			covered = covered || Covers(s.path, e.path)
-		}
-		if !covered {
-			sets.set(e.path, clone(e.value))
-		}
-	}
-	return p.body(sets, removed)
+	return nil, nil, &WriteError{Message: "The remote settings kept changing while the change was made ready, so it was not sent. Try again.",
+		Code: "config_version_conflict"}
 }
 
-// Body of a change of the sets and unsets against the version read, nil when it changes nothing: refused for a lock that covers one of them
-// and for a secret written as itself rather than by reference. Under p.mu
-func (p *Profile) body(sets *pathMap, removed []Path) (map[string]any, []Path, error) {
-	if lock, refused := writeCheck(sets, removed, p.locks); refused {
-		return nil, nil, lockedError(lock)
+// Refusal of a change that sends a secret as itself rather than as a reference to a variable, nil when it sends none
+func (p *Profile) literal(sets *pathMap) error {
+	var secret func(path []string) bool
+	if judged := p.judge.Load(); judged != nil {
+		secret = *judged
 	}
 	for _, e := range sets.entries {
-		if bad, ok := secretLiteral(e.path, e.value); ok {
-			return nil, nil, &WriteError{Message: Encode(bad) + " holds a secret, and the remote settings never keep the secret itself. Put the value in the keys file and " +
+		if bad, ok := secretLiteral(e.path, e.value, secret); ok {
+			return &WriteError{Message: Encode(bad) + " holds a secret, and the remote settings never keep the secret itself. Put the value in the keys file and " +
 				"set " + Encode(bad) + " to a ${VAR} reference to it.", Code: "config_secret_literal"}
 		}
 	}
-	if len(sets.entries) == 0 && len(removed) == 0 {
-		return nil, nil, nil
-	}
-	setBody, unsetBody := encodeChanges(sets, removed)
+	return nil
+}
+
+// Body of the change of the sets and unsets against the version read. Under p.mu
+func (p *Profile) body(sets *pathMap, unsets []Path) map[string]any {
+	setBody, unsetBody := encodeChanges(sets, unsets)
 	body := map[string]any{"expectedVersion": p.version}
 	if len(setBody) > 0 {
 		body["set"] = setBody
@@ -562,7 +713,7 @@ func (p *Profile) body(sets *pathMap, removed []Path) (map[string]any, []Path, e
 	if len(unsetBody) > 0 {
 		body["unset"] = unsetBody
 	}
-	return body, removed, nil
+	return body
 }
 
 // Refusal of a write as the plane answered it, a lock or a value keeping the plane's code

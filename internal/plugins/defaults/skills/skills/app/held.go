@@ -6,17 +6,19 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	skillsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/skills/v1"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Word of /skills that opens the writes waiting for approval
+// The /skills word that opens the writes waiting for approval
 const heldArg = "pending"
 
-// Who asked for a held write, as a user reads it
+// Who asked for a held write, worded for the user
 func whoAsked(name string) string {
 	switch name {
 	case "background_review":
@@ -28,19 +30,20 @@ func whoAsked(name string) string {
 }
 
 // heldLines returns a held write's detail: who asked and why, then each operation in a batch as a block under its heading. Added and
-// removed lines are colored, and tabs are expanded. The detail pane wraps them to its width.
+// removed lines are colored, and tabs are expanded. The detail pane wraps them to its width. The agent wrote the summary, the reason and
+// the skill text the diff quotes, so each is made safe to draw first, and a carriage return in the diff breaks the line
 func heldLines(w *skillsv1.Waiting, t theme.Theme) []string {
 	where := ""
-	if w.GetSource() != "" {
-		where = " in " + w.GetSource()
+	if source := plain(w.GetSource()); source != "" {
+		where = " in " + source
 	}
-	head := []string{render.Heading(w.GetSummary(), t),
-		render.Dim(whoAsked(w.GetOrigin())+" asked"+where+", "+render.Relative(w.GetCreated().AsTime())+". "+w.GetReason(), t)}
+	head := []string{render.Heading(plain(w.GetSummary()), t),
+		render.Dim(whoAsked(w.GetOrigin())+" asked"+where+", "+strs.Relative(w.GetCreated().AsTime())+". "+drawable(w.GetReason()), t)}
 	if w.GetRevised() {
 		head = append(head, render.Warm("You changed it since.", t))
 	}
 	blocks, part := [][]string{head}, []string(nil)
-	for _, line := range strings.Split(strings.TrimRight(w.GetDiff(), "\n"), "\n") {
+	for _, line := range strings.Split(strings.TrimRight(drawable(w.GetDiff()), "\n"), "\n") {
 		line = render.Untab(line)
 		switch {
 		case strings.HasPrefix(line, "Operation "):
@@ -60,8 +63,28 @@ func heldLines(w *skillsv1.Waiting, t theme.Theme) []string {
 	return render.Blocks(append(blocks, part)...)
 }
 
-// The writes of skills held for approval because nobody could give it where they were made: each read with what it would change, approved
-// (with those to the same skill held before it), changed then approved, or refused
+// heldRow returns a held write's row: when it was asked for, the skills it writes and what it does, safe to draw
+func heldRow(w *skillsv1.Waiting) []string {
+	return []string{strs.Relative(w.GetCreated().AsTime()), plain(strings.Join(w.GetSkills(), ", ")), plain(w.GetSummary())}
+}
+
+// applying is the question asked before a held write is applied, with the earlier held writes to the same skill
+func applying(w *skillsv1.Waiting) cards.Question {
+	return cards.Question{Text: "Apply " + plain(w.GetSummary()) + "? Changes to the same skill held before it are applied first.", Verb: "Apply"}
+}
+
+// revised is the question asked once a held write was changed in the editor, before it is applied as changed
+func revised(w *skillsv1.Waiting) cards.Question {
+	return cards.Question{Text: "Apply it as you changed it now? " + plain(w.GetSummary()), Verb: "Apply"}
+}
+
+// refusing is the question asked before a held write is refused
+func refusing(w *skillsv1.Waiting) cards.Question {
+	return cards.Question{Text: "Refuse " + plain(w.GetSummary()) + "? None of the change is written.", Verb: "Refuse", Deletes: true}
+}
+
+// Skill writes held for approval because nobody could approve them where they were made. Each one can be read along with the change it
+// would make, approved together with the earlier held writes to the same skill, changed and then approved, or refused
 func (s *screen) heldPage() tea.Cmd {
 	t := s.kit.Env.Theme
 	var held []*skillsv1.Waiting
@@ -76,7 +99,7 @@ func (s *screen) heldPage() tea.Cmd {
 			return func() tea.Cmd {
 				loaded, failed = true, err
 				if err != nil {
-					return s.hub.Fail(tui.Reason(err))
+					return s.hub.Fail(lang.Reason(err))
 				}
 				held = response.GetWrites()
 				return nil
@@ -102,7 +125,7 @@ func (s *screen) heldPage() tea.Cmd {
 		return tui.EditText(s.kit.Env.Ctx, "change-"+w.GetId()+".json", w.GetOperations(), func(edited string, err error) tea.Cmd {
 			switch {
 			case err != nil:
-				return s.hub.Fail(tui.Reason(err))
+				return s.hub.Fail(lang.Reason(err))
 			case strings.TrimSpace(edited) == strings.TrimSpace(w.GetOperations()):
 				return s.hub.Done("Nothing changed.")
 			}
@@ -113,8 +136,7 @@ func (s *screen) heldPage() tea.Cmd {
 			}, func(response *skillsv1.ReviseResponse) tea.Cmd {
 				s.hub.Quiet()
 				changed := response.GetWrite()
-				list.Confirm(cards.Question{Text: "Apply it as you changed it now? " + changed.GetSummary(), Verb: "Apply"},
-					func() tea.Cmd { return answer(changed, true) })
+				list.Confirm(revised(changed), func() tea.Cmd { return answer(changed, true) })
 				return load()
 			})
 		})
@@ -129,7 +151,7 @@ func (s *screen) heldPage() tea.Cmd {
 		Rows: func() [][]string {
 			rows := make([][]string, len(held))
 			for i, w := range held {
-				rows[i] = []string{render.Relative(w.GetCreated().AsTime()), strings.Join(w.GetSkills(), ", "), w.GetSummary()}
+				rows[i] = heldRow(w)
 			}
 			return rows
 		},
@@ -152,15 +174,13 @@ func (s *screen) heldPage() tea.Cmd {
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
 			"hub.use": func(l *cards.List, i int) tea.Cmd {
 				w := held[i]
-				l.Confirm(cards.Question{Text: "Apply " + w.GetSummary() + "? Changes to the same skill held before it are applied first.",
-					Verb: "Apply"}, func() tea.Cmd { return answer(w, true) })
+				l.Confirm(applying(w), func() tea.Cmd { return answer(w, true) })
 				return nil
 			},
 			"hub.edit": func(_ *cards.List, i int) tea.Cmd { return change(held[i]) },
 			"hub.remove": func(l *cards.List, i int) tea.Cmd {
 				w := held[i]
-				l.Confirm(cards.Question{Text: "Refuse " + w.GetSummary() + "? None of the change is written.", Verb: "Refuse", Deletes: true},
-					func() tea.Cmd { return answer(w, false) })
+				l.Confirm(refusing(w), func() tea.Cmd { return answer(w, false) })
 				return nil
 			},
 			"hub.refresh": func(*cards.List, int) tea.Cmd { return load() },

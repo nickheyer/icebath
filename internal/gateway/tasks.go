@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -57,7 +58,10 @@ func (g *Gateway) tasked(ctx context.Context, f *follow, calls []Call) {
 			if id == "" {
 				id = "call-" + strconv.Itoa(len(c.tasks)+1)
 			}
-			c.tasks = append(c.tasks, Task{ID: id, Title: g.taskTitle(call), Status: TaskRunning})
+			// The title is text the chat is shown, on the card and in the text that stands for it, so a secret in what the call works
+			// on is masked there
+			title := terminal.RedactChat(f.link.Config, g.taskTitle(call))
+			c.tasks = append(c.tasks, Task{ID: id, Title: title, Status: TaskRunning})
 			at = len(c.tasks) - 1
 		}
 		switch {

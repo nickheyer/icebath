@@ -14,18 +14,22 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/migrate"
 	migrateconfig "github.com/nickheyer/icebath/v2/internal/migrate/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/sessions/export"
+	"github.com/nickheyer/icebath/v2/internal/transport"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 type landers struct {
 	sessions *sessions.Sessions
+	// transports name the carriers that keep checkpoints of a provider's own compaction, which a landing sheds from older live replies
+	transports *transport.Registry
 }
 
 // Conversations of another agent, read by the session importer of that agent and kept as sessions of the profile, each once however often
 // its setup is brought in
-func Register(host *migrate.Migrate, s *sessions.Sessions) {
-	l := landers{sessions: s}
+func Register(host *migrate.Migrate, s *sessions.Sessions, transports *transport.Registry) {
+	l := landers{sessions: s, transports: transports}
 	host.Register(migrate.Landers{{Kind: migrate.Sessions{}.Kind(), Plan: l.plan, Land: l.land, Undo: l.undo}})
 }
 
@@ -121,6 +125,7 @@ func (l landers) land(ctx context.Context, cfg *config.Config, thing migrate.Thi
 	landed := migrate.Landed{Did: migrate.Merged, Name: importer.Name}
 	var transcripts []*sessionsv1.Transcript
 	unread := 0
+	refused := 0
 	flush := func() error {
 		if len(transcripts) == 0 {
 			return nil
@@ -129,6 +134,7 @@ func (l landers) land(ctx context.Context, cfg *config.Config, thing migrate.Thi
 		if err != nil {
 			return err
 		}
+		export.ShedImported(ctx, store, l.transports, response.GetIds())
 		for i, id := range response.GetIds() {
 			count := 0
 			if i < len(transcripts) {
@@ -154,7 +160,13 @@ func (l landers) land(ctx context.Context, cfg *config.Config, thing migrate.Thi
 		if _, before := held.Of(read); before || read.Turns() == 0 {
 			continue
 		}
-		transcripts = append(transcripts, read.Transcript(importer.Title, cfg.Profile()))
+		// A conversation the import checks refuse is left out and counted, so the rest still come
+		transcript := read.Transcript(importer.Title, cfg.Profile())
+		if export.Check([]*sessionsv1.Transcript{transcript}) != nil {
+			refused++
+			continue
+		}
+		transcripts = append(transcripts, transcript)
 		if len(transcripts) == batch {
 			if err := flush(); err != nil {
 				return landed, err
@@ -167,6 +179,12 @@ func (l landers) land(ctx context.Context, cfg *config.Config, thing migrate.Thi
 	landed.Said = "Brought in " + strs.Count(len(landed.Parts), "session") + " of " + importer.Title + "."
 	if unread > 0 {
 		landed.Said += " " + strs.Count(unread, "file") + " could not be read."
+	}
+	switch {
+	case refused == 1:
+		landed.Said += " 1 session was left out, because it breaks a limit or rule of an import."
+	case refused > 1:
+		landed.Said += " " + strs.Count(refused, "session") + " were left out, because they break a limit or rule of an import."
 	}
 	return landed, nil
 }

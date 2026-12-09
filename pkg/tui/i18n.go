@@ -8,15 +8,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 )
 
-// Name the cards are told a change of the window's language by, as a setting of the kit
+// LanguageSetting is the kit setting name that carries a window language change to the cards.
 const LanguageSetting = "language"
 
-// The window speaks another language
+// LanguageMsg reports that the window switched to another language.
 type LanguageMsg struct {
 	Language *base.Language
 }
 
-// Has the window speak the language from now on
+// Language returns a command that switches the window to language l. It returns nil when l is nil.
 func Language(l *base.Language) tea.Cmd {
 	if l == nil {
 		return nil
@@ -24,16 +24,18 @@ func Language(l *base.Language) tea.Cmd {
 	return func() tea.Msg { return LanguageMsg{Language: l} }
 }
 
-// Bidirectional support mode of a terminal: explicit, where the terminal shows the cells in the order they are sent, which a window drawn
-// right to left asks for since it orders them itself; implicit, where the terminal orders right to left text, its own way back
+// explicitBidi and implicitBidi set the terminal bidirectional support mode. In explicit mode the terminal shows cells in the order it
+// receives them, which a right-to-left window needs because the window orders the cells itself. Implicit mode restores the terminal
+// default, where the terminal reorders right-to-left text itself.
 const (
 	explicitBidi = "\x1b[8l"
 	implicitBidi = "\x1b[8h"
 )
 
-// Speaks the language from now on: every card drawn again in it, told of it as a setting of the kit, and the screen whose overlay is up
-// opened again with its argument, so the text it made as it opened is said in the language too. A terminal that orders right to left
-// text itself is told not to while the window draws a language written right to left, and to again after
+// speak switches the window to the language and does nothing when l is nil or already in use. It repaints every card, sends the change
+// to the cards as a kit setting, and opens the current overlay screen again with the same argument, so the text that the screen built when
+// it opened also uses the language. While the window draws a right-to-left language, the terminal gets explicit bidirectional mode and
+// keeps the cell order unchanged, and the terminal gets implicit mode back after a switch to a left-to-right language.
 func (k *Kit) speak(l *base.Language) tea.Cmd {
 	if l == nil || lang.Window() == l {
 		return nil

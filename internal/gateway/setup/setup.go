@@ -5,7 +5,6 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/gateway"
-	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 	"github.com/nickheyer/icebath/v2/internal/setup"
 	"github.com/nickheyer/icebath/v2/pkg/firstrun"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -15,7 +14,7 @@ type steps struct {
 	gateway *gateway.Gateway
 }
 
-// Registers the step of the chat apps people write to the agent on, such as Telegram and Slack
+// Registers the setup step for the chat apps people use to write to the agent, for example Telegram and Slack
 func Register(host *setup.Setup, gw *gateway.Gateway) {
 	host.Register(steps{gateway: gw})
 }
@@ -26,16 +25,15 @@ func (s steps) Steps(*config.Config) []setup.Step {
 			"may write."}, Look: s.look}}
 }
 
-// Which chat apps of the profile are set up to connect, and those explicitly enabled that still lack credentials.
+// Chat apps in the profile that are set up to connect, and the apps the user turned on that still lack credentials. An app that is only
+// on by default and lacks credentials is in neither list
 func (s steps) look(_ context.Context, cfg *config.Config) firstrun.Found {
 	var set, half []string
 	for _, platform := range s.gateway.Platforms(cfg) {
-		on := cfg.GetBool(gatewayconfig.Enabled(platform.Name))
-		ready := platform.Ready == nil || platform.Ready(cfg)
 		switch {
-		case on && ready:
+		case gateway.Wanted(cfg, platform):
 			set = append(set, platform.Title)
-		case on && cfg.Configured(gatewayconfig.Enabled(platform.Name)):
+		case gateway.Chosen(cfg, platform):
 			half = append(half, platform.Title)
 		}
 	}

@@ -18,7 +18,7 @@ const (
 	CodeUnsupportedProtocolVersion = -32022
 	// The transport closed under a pending request
 	CodeConnectionClosed = -32000
-	// A request held up until a browser step of a URL mode elicitation is finished
+	// A request held up until the user finishes a browser step in a URL mode elicitation
 	CodeURLElicitationRequired = -32042
 )
 
@@ -29,11 +29,13 @@ type RPCError struct {
 	Data    json.RawMessage `json:"data,omitempty"`
 }
 
+// Error returns the code, the message and any data for a person or a model to read. The message goes through Redact, and the data, which
+// has no size bound, through excerpt. Message and Data keep the exact text the server sent
 func (e *RPCError) Error() string {
 	if len(e.Data) > 0 && string(e.Data) != "null" {
-		return fmt.Sprintf("MCP error %d: %s (%s)", e.Code, e.Message, e.Data)
+		return fmt.Sprintf("MCP error %d: %s (%s)", e.Code, Redact(e.Message), excerpt(string(e.Data)))
 	}
-	return fmt.Sprintf("MCP error %d: %s", e.Code, e.Message)
+	return fmt.Sprintf("MCP error %d: %s", e.Code, Redact(e.Message))
 }
 
 // One JSON-RPC 2.0 request, notification or response on the wire
@@ -56,7 +58,7 @@ func (m *Message) IsResponse() bool {
 	return m.Method == "" && m.hasID() && (m.Result != nil || m.Error != nil)
 }
 
-// Key of a raw id, so numeric and string spellings of one id index the same entry
+// IDKey returns the map key for a raw id, so the number and the string that spell one id index the same entry
 func IDKey(raw json.RawMessage) string {
 	var text string
 	if json.Unmarshal(raw, &text) == nil {
@@ -118,7 +120,7 @@ func encodeParams(params any) (json.RawMessage, error) {
 	return raw, nil
 }
 
-// Messages of one JSON document, a single message or a batch
+// DecodeMessages reads the messages in one JSON document, a single message or a batch
 func DecodeMessages(data []byte) ([]*Message, error) {
 	trimmed := trimSpace(data)
 	if len(trimmed) == 0 {

@@ -31,10 +31,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Rows the input grows to before it scrolls
+// maxInputRows is the row count at which the input stops growing and starts to scroll
 const maxInputRows = 6
 
-// Rows the input keeps while it holds less
+// minInputRows is the row count that the input keeps even when its text needs fewer rows
 const minInputRows = 2
 
 // Rows the completion popup shows at most
@@ -62,7 +62,8 @@ type attachment struct {
 	Data  []byte
 }
 
-// Candidates the app offers for one prompt text, the highlighted one and the offset they replace from
+// completion has the candidates that the app offers for one prompt text, the highlighted candidate, and the offset where the candidates
+// replace the text
 type completion struct {
 	value   string
 	items   []string
@@ -73,17 +74,17 @@ type completion struct {
 	replace int
 	// Whether the highlight was moved, the only case besides a command name in which enter takes the suggestion instead of sending
 	moved bool
-	// Whether every row only informs, such as a row saying completion is unavailable, the keys passing through to the prompt
+	// info is true when every row only informs, such as a row that says completion is unavailable. Keys then pass through to the prompt
 	info bool
 }
 
-// Candidate an app completion source offers, its text put in from the replace offset. One without text only informs
+// Offer is a candidate from an app completion source. Its text goes in from the replace offset, and an offer without text only informs
 type Offer struct {
 	Text    string
 	Display string
 	Meta    string
-	// Heading the candidate is listed under, the candidates of one heading coming together. Headings show once the list holds more than
-	// one
+	// Group is the heading for the candidate in the list. Candidates with the same heading come together, and headings show only once the
+	// list has more than one heading
 	Group string
 }
 
@@ -97,7 +98,8 @@ type Chip struct {
 	Mime  string `json:"mime,omitempty"`
 }
 
-// Prompt as it was sent or left as a draft, with the chips of its labels, the session it was typed in, the folder and when
+// Entry is a prompt that was sent or left as a draft, with the chips for its labels, the session where the user typed it, the folder, and
+// the time
 type Entry struct {
 	Text    string `json:"text"`
 	Chips   []Chip `json:"chips,omitempty"`
@@ -106,7 +108,7 @@ type Entry struct {
 	At      int64  `json:"ts,omitempty"`
 }
 
-// Prompts every composer recalls, one store shared by all of them and read at each recall
+// History stores the prompts that every composer recalls. All composers share one store and read it at each recall
 type History interface {
 	// Entries oldest first
 	Entries() []Entry
@@ -119,13 +121,13 @@ type sendButton struct {
 	x, y, w int
 }
 
-// Most edits the undo trail keeps
+// undoLimit is the maximum number of edits that the undo trail keeps
 const undoLimit = 200
 
 // Most bytes of prompt text the undo trail keeps over all its edits, so a long prompt edited many times holds a few copies of itself at most
 const undoBytes = 4 << 20
 
-// Prompt an undo or redo returns to, its text and the cursor as a rune offset
+// composerSnap is the prompt state that an undo or redo restores: the text and the cursor as a rune offset
 type composerSnap struct {
 	value  string
 	cursor int
@@ -136,15 +138,17 @@ type composerSnap struct {
 type Composer struct {
 	ta      textarea.Model
 	focused bool
-	// Entries of the store as they read when recall left the draft, the ring the cursor walks until the next send or the return to the draft
+	// ring has the store entries from the moment recall left the draft. The cursor walks this ring until the next send or the return to the
+	// draft
 	ring   []Entry
 	cursor int
 	draft  string
-	// What was typed into recalled entries, kept while moving through the ring and dropped at the next send
+	// edits has the text typed into recalled entries, kept while the cursor moves through the ring and dropped at the next send
 	edits map[int]string
-	// Files attached to the draft, set aside while a recalled entry with its own is in view
+	// draftFiles has the files attached to the draft, set apart while the prompt shows a recalled entry that has its own files
 	draftFiles []attachment
-	// Files read for the prompt of a session after the prompt took another session's draft, by session, attached when it comes back
+	// away maps each session to the files read for its prompt after the prompt took the draft for another session. The files are attached
+	// when that session comes back
 	away map[string][]attachment
 	// Reverse search through the history while it runs
 	search      *historySearch
@@ -154,7 +158,7 @@ type Composer struct {
 	dir         string
 	draftPath   string
 	drafts      drafts
-	// Text and paths of the attached files of the draft as last written to its file
+	// last and lastFiles are the draft text and the attached file paths from the last write to the draft file
 	last      string
 	lastFiles []string
 	baseDir   func() string
@@ -192,28 +196,30 @@ type Composer struct {
 	undo, redo []composerSnap
 	// Number that changes whenever the draft is replaced as a whole rather than edited in place
 	revision int
-	// Rows the prompt keeps while it holds less
+	// minRows is the row count that the prompt keeps even when its text needs fewer rows
 	minRows   int
 	SessionID string
-	// Store of the prompts the history ring recalls, nil keeping nothing
+	// History is the store for the prompts that the history ring recalls. When History is nil, the composer does not keep a history
 	History History
-	// Reports whether nothing typed may reach disk, the draft and history kept in memory alone
+	// Volatile reports whether typed text must stay off disk. The composer then keeps the draft and history only in memory
 	Volatile func() bool
-	// Hands every sent line to the app as typed, commands included
+	// Literal passes every sent line to the app verbatim, including commands
 	Literal bool
-	// Takes a paste of the paths of files dropped on the terminal as attachments: an image as an image of the message (drop.go), another
-	// file or a folder as Mention writes it, the path as it was where Mention is nil or writes nothing
+	// Drops makes the composer treat a paste of file paths dropped on the terminal as attachments (drop.go): an image becomes a message
+	// image, and another file or a folder becomes the mention text that Mention writes. When Mention is nil or writes nothing, the path
+	// stays unchanged
 	Drops   bool
 	Mention func(path string, folder bool) string
-	// Folder the images pasted from the clipboard or as data, and the pages rendered from PDFs, are kept in for the labels that name them
-	// (clipboard.go). The system's temporary folder when empty
+	// Pasted is the folder that keeps the images pasted from the clipboard or as data, and the pages rendered from PDFs, for the labels that
+	// refer to them (clipboard.go). When Pasted is empty, the folder is the system temporary folder
 	Pasted string
-	// The program the clipboard image needs, or why no desktop clipboard is reachable, was said in full once, so it is said in short since
+	// warned reports whether the composer already showed the full notice about the program that the clipboard image needs, or about why no
+	// desktop clipboard is reachable. Later notices are short
 	warned bool
 	// Pages handles a PDF dropped on the terminal, like /image with named pages: the app inserts its pages at the cursor, as images, or as
 	// text for a model without image input. When Pages is nil, a PDF stays a file mention that Mention writes (pdf.go)
 	Pages func(path, pages string) tea.Cmd
-	// Text an empty prompt shows in place of the command and palette legend
+	// Hint is the text that an empty prompt shows in place of the command and palette legend
 	Hint string
 	// Puts the highlighted offer in from its replace offset when the popup is accepted
 	Apply func(text string, replace int) tea.Cmd
@@ -221,23 +227,24 @@ type Composer struct {
 	Sending func()
 	// Stops the running reply, what the send button does while a reply runs and nothing is typed
 	OnStop func() tea.Cmd
-	// Whether the session is out of reach, the send button showing it cannot send
+	// Offline reports whether the session is out of reach. The send button then shows that it cannot send
 	Offline bool
 	// Steps the send button has pulsed through while a reply runs, moved on by Animate
 	Phase int
 	// Seconds the send button has pulsed for since the reply began
 	pulse float64
-	// Revision of the theme the input is painted in, the rows of the input as last drawn, and the completion popup as last drawn
+	// themed is the current theme revision, drawn has the input rows from the last drawing, and popped has the completion popup from the last
+	// drawing
 	themed uint64
 	drawn  inputShot
 	popped popupShot
-	// What the input was last fitted for, and the send button as last painted
+	// fitted records the state from the last input fit, and pill has the send button from the last paint
 	fitted inputFit
 	pill   buttonShot
 	// Names of the images being read off the UI loop to attach, said in the status until they are read
 	reading []string
-	// Prompts put aside (stash.go), the file the stash of the bound session is kept in, empty keeping it in memory, and the count of the
-	// readings of such a file, so one a later binding overtook is dropped
+	// stash has the stashed prompts (stash.go). stashPath is the stash file for the bound session, and an empty path keeps the stash in memory.
+	// stashRead counts stash file reads, so the composer drops a read that a later binding overtook
 	stash     Stash
 	stashPath string
 	stashRead int
@@ -246,11 +253,11 @@ type Composer struct {
 	stashed   stashShot
 	stashTop  int
 	stashSeen [2]int
-	// Setting values the kit holds by name, which the prompt reads its stash's return after a send and the folding of long pastes from; nil
-	// keeps the defaults
+	// Settings returns the kit setting values by name. The prompt reads from them whether the stash returns a prompt after a send and how
+	// the prompt folds long pastes. When Settings is nil, the defaults apply
 	Settings func() map[string]string
-	// Pastes folded into chips (fold.go), the newest last, each label its own. The paste unfolded into the prompt to read and edit, nil for
-	// none, and the prompt as it read when that span was last placed on it
+	// folded has the pastes folded into chips (fold.go), newest last, each with its own label. unfolded is the paste unfolded into the
+	// prompt to read and edit, or nil when no paste is unfolded, and unfoldedAt is the prompt text from when that span was last placed on it
 	folded     []Chip
 	unfolded   *foldSpan
 	unfoldedAt string
@@ -258,6 +265,10 @@ type Composer struct {
 	typedAt time.Time
 	// note caches the hint rows above the prompt.
 	note noteShot
+	// vi is the state of the vi keys (vi.go), and bound is the keymap's version when the prompt last bound its keys, so a changed key or the
+	// vi switch takes hold without a message
+	vi    vi
+	bound uint64
 }
 
 // revealKey has the input's state when its rows last followed the caret: the text, the caret and the visible rows. A change in any of
@@ -274,7 +285,7 @@ type popSeen struct {
 	idx  int
 }
 
-// Rows of the line above the prompt as last laid out, with the words, the width and the theme they were laid out for
+// noteShot has the rows for the hint line above the prompt from the last layout, with the words, width and theme that layout used
 type noteShot struct {
 	ok     bool
 	text   string
@@ -283,8 +294,8 @@ type noteShot struct {
 	rows   []string
 }
 
-// When the user last changed the prompt by an edit of theirs, zero before they did: whoever rings the terminal's bell holds it while they
-// type in the window
+// TypedAt returns when the user last edited the prompt, or zero before the first edit. Whoever rings the terminal bell holds the bell while
+// the user types in the window
 func (c *Composer) TypedAt() time.Time { return c.typedAt }
 
 // inputFit records the input's last fit: the width beside the send button, the theme for its prompt mark, its focus, its least rows, the
@@ -301,15 +312,15 @@ type inputFit struct {
 	bare      bool
 }
 
-// What the send button is painted for: the theme, whether the session is out of reach, whether a reply runs, whether the prompt is empty
-// and the step of its pulse, zero while it does not pulse
+// buttonKey has the inputs for the send button paint: the theme, whether the session is out of reach, whether a reply runs, whether the
+// prompt is empty, and the pulse step, zero while the button does not pulse
 type buttonKey struct {
 	themed               uint64
 	offline, busy, empty bool
 	phase                int
 }
 
-// Send button as last painted, the cells it takes and what it was painted for
+// buttonShot is the send button from the last paint, with its cells and the key for that paint
 type buttonShot struct {
 	ok    bool
 	key   buttonKey
@@ -317,11 +328,11 @@ type buttonShot struct {
 	width int
 }
 
-// Steps of the pulse of the send button each second
+// pulseRate is the number of send button pulse steps each second
 const pulseRate = 12
 
-// What the rows of the input were drawn for: the size, the text with the caret, the scroll and the selection of the input, whether it has
-// the focus, what an empty prompt says, the search line and the theme
+// inputKey has the inputs for the input row drawing: the size, the text with the caret, the input scroll and selection, whether the input
+// has the focus, the empty prompt hint, the search line and the theme
 type inputKey struct {
 	w, h, iw                  int
 	value                     string
@@ -362,12 +373,13 @@ type popupShot struct {
 	bar    panelBar
 }
 
-// File the draft of a session is kept in under dir
+// DraftPath returns the draft file for a session under dir
 func DraftPath(dir, sessionID string) string {
 	return filepath.Join(dir, "drafts", sessionID+".json")
 }
 
-// Builds a composer on the keymap keeping the drafts of the sessions it binds under dir, none when empty, completing paths against base
+// NewComposer builds a composer on the keymap. It keeps the drafts for the sessions it binds under dir, and does not keep drafts when dir is
+// empty. It completes paths against base
 func NewComposer(t theme.Theme, km *keys.Map, dir string, base func() string) *Composer {
 	ta := textarea.New()
 	ta.Prompt = promptMark(t)
@@ -388,11 +400,11 @@ func NewComposer(t theme.Theme, km *keys.Map, dir string, base func() string) *C
 	return c
 }
 
-// Directory the drafts of the bound sessions are kept under, empty keeping them in memory
+// SetDraftDir sets the folder for the bound session drafts. An empty dir keeps the drafts in memory
 func (c *Composer) SetDraftDir(dir string) { c.dir = dir }
 
-// Binds the prompt to a session: text typed before any session was bound moves to it, a prompt bound to another session keeps its draft there and
-// takes the draft of the new one
+// Bind binds the prompt to a session. Text typed before any session was bound moves to it. A prompt bound to another session keeps its
+// draft there and takes the draft for the new session
 func (c *Composer) Bind(sessionID string) tea.Cmd {
 	prev := c.SessionID
 	c.SessionID = sessionID
@@ -413,8 +425,8 @@ func (c *Composer) Bind(sessionID string) tea.Cmd {
 	c.revision++
 	c.comp, c.search = nil, nil
 	c.ta.SetValue("")
-	// The files attached to the prompt stay with the draft of the session they were attached in, which keeps them. Those read for the
-	// prompt of this session after it left come back to it
+	// The files attached to the prompt stay with the draft for the session where they were attached, and that draft keeps them. Files read
+	// for this session prompt after the prompt left this session come back to it
 	c.attachments, c.reading = nil, nil
 	c.last, c.lastFiles = "", nil
 	parked := c.away[sessionID]
@@ -422,16 +434,16 @@ func (c *Composer) Bind(sessionID string) tea.Cmd {
 	return c.loadDraft(parked)
 }
 
-// What a composer read off the UI loop, such as the draft of the session it bound or an image to attach, which the card that holds the
-// composer hands back to its Update so it is taken on the UI loop
+// ComposerMsg is a result that a composer read off the UI loop, such as the draft for the session it bound or an image to attach. The card
+// that has the composer passes this message back to its Update, so the composer applies it on the UI loop
 type ComposerMsg struct {
 	composer *Composer
 	apply    func() tea.Cmd
 }
 
-// Reads the draft of the bound session off the UI loop, its text and the files attached to it put into the prompt once read unless the
-// prompt was typed into, given a file or bound elsewhere meanwhile. Then the files read for this session's prompt after it left are
-// attached to it, or wait for it again when it left once more
+// loadDraft reads the bound session draft off the UI loop. When the read ends, the draft text and attached files go into the prompt,
+// unless the user typed into the prompt, gave it a file or bound it elsewhere meanwhile. Then the files read for this session prompt after
+// it left are attached to it, or wait for it again when it left once more
 func (c *Composer) loadDraft(parked []attachment) tea.Cmd {
 	path, session, revision := c.draftPath, c.SessionID, c.revision
 	if path == "" {
@@ -479,10 +491,23 @@ func readDraft(path string) (Entry, bool) {
 	return e, true
 }
 
-// Rebuilds the editing bindings of the input from the keymap, every other key only typing text
-func (c *Composer) Rebind() { c.ta.KeyMap = editingKeys(c.keys) }
+// Rebind rebuilds the input editing bindings from the keymap, and turns vi keys on or off as the keymap says. Turning them off returns the
+// prompt to insert mode and drops what was half typed. Every other key only types text
+func (c *Composer) Rebind() {
+	c.ta.KeyMap = editingKeys(c.keys)
+	c.bound = c.keys.Version()
+	c.viSwitch(c.keys.Vi())
+}
 
-// Text editing bindings of the multi line input, taken from the text context of the keymap every field shares, and the row moves of the prompt
+// rebound rebinds the prompt once the keymap changed since it last bound its keys
+func (c *Composer) rebound() {
+	if c.keys.Version() != c.bound {
+		c.Rebind()
+	}
+}
+
+// editingKeys returns the text editing bindings for the multi line input from the text context in the shared keymap that every field uses,
+// and the prompt row moves
 func editingKeys(km *keys.Map) textarea.KeyMap {
 	bind := func(id string) key.Binding {
 		var spelled []string
@@ -551,7 +576,7 @@ func (c *Composer) prompted() {
 	})
 }
 
-// Styles of a multi line input in the theme, the cursor line left plain
+// editorStyles returns the multi line input styles for the theme and leaves the cursor line plain
 func editorStyles(t theme.Theme) textarea.Styles {
 	st := textarea.DefaultDarkStyles()
 	if t.Name == "light" {
@@ -609,7 +634,7 @@ func (c *Composer) SetValue(text string) tea.Cmd {
 	return c.persist()
 }
 
-// Replaces the text with the cursor at a rune offset of it, otherwise as SetValue does
+// SetValueAt replaces the text with the cursor at a rune offset in the text, and otherwise works like SetValue
 func (c *Composer) SetValueAt(text string, offset int) tea.Cmd {
 	c.revision++
 	c.forget()
@@ -649,7 +674,7 @@ func (c *Composer) Selection() (Selection, bool) {
 	return Selection{Text: c.ta.SelectedText(), start: start, end: end}, true
 }
 
-// Removes the span when it is still the one selected, as a cut does once the clipboard holds its text
+// Cut removes the span when it is still the selected span, like a cut once the clipboard has its text
 func (c *Composer) Cut(span Selection) tea.Cmd {
 	now, ok := c.Selection()
 	if !ok || now != span {
@@ -657,7 +682,7 @@ func (c *Composer) Cut(span Selection) tea.Cmd {
 	}
 	before := c.snap()
 	c.ta.DeleteSelection()
-	// Deleting a selection is the one change of the text the input does not wrap again on its own, so it is fitted again
+	// Deleting a selection is the only text change that the input does not wrap again on its own, so the composer fits the input again
 	c.fitted.ok = false
 	c.tracked(before)
 	return c.persist()
@@ -761,13 +786,15 @@ func (c *Composer) Drag(x, y int) {
 }
 
 // Release releases a scrollbar thumb that a press grabbed, beside the input or beside the popup, and otherwise ends the selection that a
-// press started. A press and release on one place leave the cursor there without a selection.
+// press started. A press and release on one place leave the cursor there without a selection. With vi keys on outside insert mode a drag
+// selects in visual mode and a click puts the cursor on a character.
 func (c *Composer) Release() {
 	c.inGrip.Release()
 	c.popGrip.Release()
 	if c.selecting {
 		c.selecting = false
 		c.ta.EndSelection()
+		c.viPointed()
 	}
 }
 
@@ -798,11 +825,11 @@ func (c *Composer) AtBottom() bool {
 	return c.ta.Value() == "" || (!c.ta.HasSelection() && c.ta.Line() == c.ta.LineCount()-1 && info.RowOffset >= info.Height-1)
 }
 
-// Drops the selection, the text left as it is
+// ClearSelection drops the selection and leaves the text unchanged
 func (c *Composer) ClearSelection() { c.ta.ClearSelection() }
 
-// Leaves a recalled history entry for the unsent draft and the files attached to it, what was typed into the entry kept for when it comes
-// back. The draft is in hand, so nothing is read for it
+// BackToDraft leaves a recalled history entry for the unsent draft and the files attached to it, and keeps the text typed into the entry
+// for when the entry comes back. The draft is already in memory, so nothing is read for it
 func (c *Composer) BackToDraft() {
 	if c.recalling() {
 		c.recall(len(c.ring) - c.cursor)
@@ -815,7 +842,8 @@ func (c *Composer) recalling() bool { return c.ring != nil && c.cursor < len(c.r
 // Position in the history while recalling, false at the unsent draft
 func (c *Composer) Recalling() (int, bool) { return c.cursor, c.recalling() }
 
-// Texts the prompt keeps out of view while it shows another slot, the draft and the edited history entries, whose chips must stay
+// Kept returns the texts that the prompt keeps off screen while it shows another slot: the draft and the edited history entries. The chips
+// in these texts must stay
 func (c *Composer) Kept() []string {
 	if c.ring == nil {
 		return nil
@@ -827,7 +855,7 @@ func (c *Composer) Kept() []string {
 	return out
 }
 
-// Forgets the ring and its edits, the prompt in view becoming the draft
+// leaveRing forgets the ring and its edits, and the prompt on screen becomes the draft
 func (c *Composer) leaveRing() {
 	c.ring, c.edits, c.draft, c.cursor, c.draftFiles = nil, nil, "", 0, nil
 }
@@ -841,7 +869,7 @@ func (c *Composer) Attachments() []string {
 	return out
 }
 
-// Popup of the candidates offered for exactly the text typed now, nil while the text moved on and the next answer is awaited
+// live returns the candidates offered for exactly the text typed now, or nil while the text moved on and the next answer is pending
 func (c *Composer) live() *completion {
 	if c.comp != nil && c.comp.value != c.ta.Value() {
 		return nil
@@ -869,14 +897,15 @@ func (c *Composer) Completing() bool {
 	return comp != nil && !comp.info
 }
 
-// Shows the candidates the app found for a prompt text, none closing the popup. The first one is highlighted, unless the popup already
-// showed this text and its highlighted row is offered again, which keeps the highlight. An answer for a text no longer typed is dropped.
-// The list on screen follows the typing on its own until the answer for the current text replaces it
+// Offer shows the candidates that the app found for a prompt text, and an empty offer list closes the popup. The first candidate is
+// highlighted, unless the popup already showed this text and its highlighted row is offered again, which keeps the highlight. The composer
+// drops an answer for text that no longer matches the prompt. The list on screen follows the typing on its own until the answer for the
+// current text replaces it. With vi keys on the popup shows in insert mode only, where the keys type
 func (c *Composer) Offer(value string, offers []Offer, replace int) {
 	if value != c.ta.Value() {
 		return
 	}
-	if len(offers) == 0 || value == c.quiet {
+	if len(offers) == 0 || value == c.quiet || c.vi.on && c.vi.mode != viInsert {
 		c.comp = nil
 		return
 	}
@@ -938,7 +967,7 @@ func (c *Composer) follow() {
 	c.comp = kept
 }
 
-// Whether every rune of the word appears in the text in order
+// subsequence reports whether every rune in word appears in text in order
 func subsequence(word, text string) bool {
 	runes := []rune(text)
 	i := 0
@@ -954,7 +983,8 @@ func subsequence(word, text string) bool {
 	return true
 }
 
-// Sets the rows the prompt keeps while it holds less, one on a small terminal where every row counts
+// SetMinRows sets the row count that the prompt keeps even when its text needs fewer rows, such as one row on a small terminal where every
+// row counts
 func (c *Composer) SetMinRows(n int) {
 	n = min(max(n, 1), maxInputRows)
 	if c.minRows == n {
@@ -968,6 +998,7 @@ func (c *Composer) SetMinRows(n int) {
 // then the input, two rows at least unless set lower, growing with the wrapped text only up to maxInputRows, past which the input scrolls.
 // The completion popup floats over the rows above the composer (see Popup), so opening, narrowing or closing it never moves the layout.
 func (c *Composer) Height() int {
+	c.rebound()
 	return min(max(c.ta.Height(), c.minRows), maxInputRows) + c.above(len(c.noteRows(c.width)))
 }
 
@@ -993,9 +1024,18 @@ func (c *Composer) SetFocus(on bool) tea.Cmd {
 	return nil
 }
 
-// Takes pasted text and typed keys the keymap left unbound, which only ever insert their text
+// Takes pasted text and typed keys the keymap left unbound, which insert their text. With vi keys on, a key typed outside insert mode is a
+// vi command (vi.go)
 func (c *Composer) Update(msg tea.Msg) tea.Cmd {
-	// What the composer runs of its owner's as it takes what it read off the UI loop may change what cards show
+	c.rebound()
+	cmd := c.update(msg)
+	c.viHold()
+	return cmd
+}
+
+// update takes a message for Update
+func (c *Composer) update(msg tea.Msg) tea.Cmd {
+	// The composer may run owner callbacks while it applies a result read off the UI loop, and those callbacks may change what cards show
 	if _, read := msg.(ComposerMsg); read {
 		Stir()
 	}
@@ -1010,6 +1050,21 @@ func (c *Composer) Update(msg tea.Msg) tea.Cmd {
 			c.searchTyped(msg)
 			return nil
 		}
+		if v := &c.vi; v.on && (v.cmd.asking != 0 || v.mode == viReplace) {
+			// A paste goes into the search being typed on one line, and in replace mode over the text as if typed
+			content := msg.Content
+			if v.mode != viReplace {
+				content = strings.ReplaceAll(content, "\n", " ")
+			}
+			var cmds []tea.Cmd
+			for _, k := range viKeys(content) {
+				cmds = append(cmds, c.viPress(k))
+			}
+			return tea.Batch(cmds...)
+		}
+		if c.vi.on && c.vi.mode == viInsert {
+			c.vi.note(viKeys(msg.Content)...)
+		}
 		if c.Drops {
 			if cmd, image := c.pastedImage(msg); image {
 				return cmd
@@ -1018,7 +1073,7 @@ func (c *Composer) Update(msg tea.Msg) tea.Cmd {
 		if c.Drops && filedrop.Looks(msg.Content) {
 			return c.drop(msg)
 		}
-		// A long paste goes in as a chip that stands for it
+		// A long paste goes in folded into a chip
 		if c.folds(msg.Content) {
 			before := c.snap()
 			if c.ta.HasSelection() {
@@ -1033,7 +1088,7 @@ func (c *Composer) Update(msg tea.Msg) tea.Cmd {
 		c.follow()
 		return tea.Batch(cmd, c.persist())
 	case tea.ClipboardMsg:
-		// The terminal's answer to the paste key of the search query, which asked the terminal for its clipboard
+		// This message is the terminal answer to the search query paste key, which asked the terminal for its clipboard
 		if c.search != nil {
 			c.searchTyped(msg)
 		}
@@ -1046,6 +1101,12 @@ func (c *Composer) Update(msg tea.Msg) tea.Cmd {
 		if msg.Text == "" {
 			return nil
 		}
+		if c.vi.on && c.vi.mode != viInsert {
+			return c.viKey(msg)
+		}
+		if c.vi.on {
+			c.vi.note(viKeys(msg.Text)...)
+		}
 		before := c.snap()
 		var cmd tea.Cmd
 		c.ta, cmd = c.ta.Update(msg)
@@ -1056,33 +1117,41 @@ func (c *Composer) Update(msg tea.Msg) tea.Cmd {
 	return nil
 }
 
-// Sends the prompt as it is typed, whatever the completion popup offers. A line ending in a backslash breaks there instead
+// Send sends the prompt verbatim and ignores the completion popup. A line that ends in a backslash breaks there instead while the keys
+// type. With vi keys on it returns the prompt to insert mode
 func (c *Composer) Send() tea.Cmd {
 	c.comp = nil
-	if c.escaped() {
+	if (!c.vi.on || c.vi.mode == viInsert) && c.escaped() {
 		before := c.snap()
 		c.breakLine()
 		c.tracked(before)
 		return c.persist()
 	}
+	c.viBack()
 	return c.submit()
 }
 
-// Carries out a keymap action of the prompt or its completion popup, which may run the owner's callbacks and so change what cards show
+// Action carries out a keymap action for the prompt or its completion popup. With vi keys on, vi.escape, vi.redo and the named keys of
+// the prompt have their vi meaning (vi.go). The action may run owner callbacks and so change what cards show
 func (c *Composer) Action(id string) tea.Cmd {
 	Stir()
+	c.rebound()
+	defer c.viHold()
 	if c.search != nil {
-		// A search that ends with the action hands it on, with what keeping its match needs
+		// A search that ends with the action forwards the action and adds the command that keeping its match needs
 		cmd, used := c.SearchKey(id)
 		if used {
 			return cmd
 		}
 		return tea.Batch(cmd, c.action(id))
 	}
+	if cmd, used := c.viAction(id); used {
+		return cmd
+	}
 	return c.action(id)
 }
 
-// Carries out a keymap action of the prompt or its completion popup while no search runs
+// action carries out a keymap action for the prompt or its completion popup while no search runs
 func (c *Composer) action(id string) tea.Cmd {
 	if c.live() != nil && !c.comp.info {
 		switch id {
@@ -1154,12 +1223,12 @@ func (c *Composer) action(id string) tea.Cmd {
 		}
 		return nil
 	case "text.paste":
-		return c.paste()
+		return c.paste(1, nil)
 	}
 	if !strings.HasPrefix(id, "text.") && id != "composer.up" && id != "composer.down" {
 		return nil
 	}
-	// A label, the chip of a paste or that of an image, is moved over and deleted as one whole
+	// A label, the chip for a paste or for an image, is moved over and deleted as one unit
 	if cmd, whole := c.atomic(id); whole {
 		return cmd
 	}
@@ -1180,34 +1249,45 @@ func (c *Composer) action(id string) tea.Cmd {
 	return tea.Batch(append(cmds, c.persist())...)
 }
 
-// Reads the clipboard off the UI loop through the program of the system, what it holds going in at the cursor as a paste does, a selection
-// giving way to it. What was read comes back as what the composer read off the UI loop, which its owner hands it as it hands the rest. A
-// clipboard that holds no text a person meant, such as one holding an image, has its image attached where the app takes drops
-func (c *Composer) paste() tea.Cmd {
+// paste reads the clipboard off the UI loop through the system clipboard program. The clipboard text goes in at the cursor like a paste,
+// times times one after the other, and replaces any selection. The read text comes back in a ComposerMsg, which the owner passes back like
+// every other ComposerMsg. When the clipboard has no text that the user meant, such as when it has an image, the composer attaches that
+// image where the app takes drops. then, when not nil, runs once the paste went in, with the prompt from before it
+func (c *Composer) paste(times int, then func(before composerSnap) tea.Cmd) tea.Cmd {
 	return func() tea.Msg {
 		read := textarea.Paste()
 		return ComposerMsg{composer: c, apply: func() tea.Cmd {
 			before := c.snap()
-			var cmd tea.Cmd
-			c.ta, cmd = c.ta.Update(read)
+			var cmds []tea.Cmd
+			for range max(times, 1) {
+				var cmd tea.Cmd
+				c.ta, cmd = c.ta.Update(read)
+				cmds = append(cmds, cmd)
+			}
+			after := func(cmd tea.Cmd) tea.Cmd {
+				if then == nil {
+					return cmd
+				}
+				return tea.Batch(cmd, then(before))
+			}
 			if c.Drops && !c.pastedText(before) {
 				c.restore(before)
-				return c.clipboardImage(false)
+				return after(c.clipboardImage(false))
 			}
-			// A long paste goes in as a chip that stands for it, in place of the text the paste put in
+			// A long paste goes in folded into a chip, in place of the text that the paste inserted
 			start, end := inserted(before.value, c.ta.Value())
 			if runes := []rune(c.ta.Value()); c.folds(string(runes[start:end])) {
 				c.restore(composerSnap{value: string(runes[:start]) + string(runes[end:]), cursor: start})
-				return tea.Batch(cmd, c.foldAt(string(runes[start:end]), before))
+				return after(tea.Batch(append(cmds, c.foldAt(string(runes[start:end]), before))...))
 			}
 			c.tracked(before)
 			c.follow()
-			return tea.Batch(cmd, c.persist())
+			return after(tea.Batch(append(cmds, c.persist())...))
 		}}
 	}
 }
 
-// Rune offsets at which the grapheme clusters of a line start, the length of the line last
+// graphemeStops returns the rune offsets where the grapheme clusters in line start, with the line length last
 func graphemeStops(line []rune) []int {
 	stops := []int{0}
 	for rest := string(line); rest != ""; {
@@ -1221,15 +1301,15 @@ func graphemeStops(line []rune) []int {
 	return stops
 }
 
-// Line the cursor is on as runes and the cursor column in it
+// cursorLine returns the cursor line as runes and the cursor column in that line
 func (c *Composer) cursorLine() ([]rune, int) {
 	lines := strings.Split(c.ta.Value(), "\n")
 	line := []rune(lines[min(c.ta.Line(), len(lines)-1)])
 	return line, min(c.ta.Column(), len(line))
 }
 
-// Rune steps of the input a key takes so that it crosses the whole grapheme beside the cursor, a letter with its combining marks or an emoji joined
-// from several, one step for every key that moves or deletes by something else
+// graphemeSteps returns how many rune steps a key takes in the input to cross the whole grapheme beside the cursor, a letter with its
+// combining marks or an emoji joined from several runes, and one step for every key that moves or deletes by something else
 func (c *Composer) graphemeSteps(id string) int {
 	line, col := c.cursorLine()
 	stops := graphemeStops(line)
@@ -1296,36 +1376,52 @@ func (c *Composer) snap() composerSnap {
 // Puts the prompt back to a snapshot with the cursor at its offset
 func (c *Composer) restore(s composerSnap) {
 	c.ta.SetValue(s.value)
-	lines := strings.Split(s.value, "\n")
-	row, col := 0, s.cursor
+	c.place(s.cursor)
+}
+
+// place puts the cursor at a rune offset in the prompt and leaves the text and any selection as they are
+func (c *Composer) place(at int) {
+	lines := strings.Split(c.ta.Value(), "\n")
+	row, col := 0, at
 	for row < len(lines)-1 && col > utf8.RuneCountInString(lines[row]) {
 		col -= utf8.RuneCountInString(lines[row]) + 1
 		row++
 	}
 	c.ta.MoveToBegin()
 	for c.ta.Line() < row {
-		line, at := c.ta.Line(), c.ta.Column()
+		line, column := c.ta.Line(), c.ta.Column()
 		c.ta.CursorDown()
-		if c.ta.Line() == line && c.ta.Column() == at {
+		if c.ta.Line() == line && c.ta.Column() == column {
 			break
 		}
 	}
 	c.ta.SetCursorColumn(col)
 }
 
-// Records the prompt before a changing edit on the undo trail and drops the redo trail. An edited history entry stays the one in view
+// tracked records the prompt from before a changing edit on the undo trail and drops the redo trail. An edited history entry stays on
+// screen. With vi keys on, the first edit of an insert or a replace marks where it began, so leaving the mode makes the whole of it one
+// step, and an edit typed in insert mode with no command before it begins an insert for the repeat key
 func (c *Composer) tracked(before composerSnap) {
 	if c.ta.Value() == before.value {
 		return
 	}
+	kept := len(c.undo) + 1
 	c.undo = keptSnaps(append(c.undo, before))
 	c.redo = nil
 	c.typedAt = time.Now()
+	if v := &c.vi; v.on {
+		v.mark -= kept - len(c.undo)
+		if (v.mode == viInsert || v.mode == viReplace) && !v.marked {
+			v.mark, v.marked = len(c.undo)-1, true
+		}
+		v.typed([]rune(before.value), before.cursor)
+	}
 	// A paste unfolded into the prompt is kept on its text edit by edit
 	c.followUnfolded()
 }
 
-// Newest edits of a trail within the most edits and bytes it keeps, the newest one always, those let go of cleared so their text is freed
+// keptSnaps trims a trail to its newest edits within the edit and byte limits, and always keeps the newest edit. It clears the dropped
+// entries so their text is freed
 func keptSnaps(trail []composerSnap) []composerSnap {
 	from, size := len(trail)-1, len(trail[len(trail)-1].value)
 	for from > 0 && len(trail)-from < undoLimit && size+len(trail[from-1].value) <= undoBytes {
@@ -1336,10 +1432,15 @@ func keptSnaps(trail []composerSnap) []composerSnap {
 	return trail[from:]
 }
 
-// Drops both trails when the prompt is replaced from outside the typing, and the paste unfolded into it with them
-func (c *Composer) forget() { c.undo, c.redo, c.unfolded = nil, nil, nil }
+// Drops both trails when the prompt is replaced from outside the typing, and the paste unfolded into it with them. An insert under way with
+// vi keys ends there, and the next text typed begins another
+func (c *Composer) forget() {
+	c.undo, c.redo, c.unfolded = nil, nil, nil
+	c.vi.marked, c.vi.typing.ok = false, false
+}
 
-// Steps back or forward one edit, the prompt left behind recorded on the other trail
+// Steps back or forward one edit, the prompt left behind recorded on the other trail. An undo past where an insert with vi keys began
+// leaves that insert nothing to make one step of
 func (c *Composer) swap(from, to *[]composerSnap) {
 	n := len(*from)
 	if n == 0 {
@@ -1349,6 +1450,9 @@ func (c *Composer) swap(from, to *[]composerSnap) {
 	*from = (*from)[:n-1]
 	*to = append(*to, c.snap())
 	c.restore(entry)
+	if c.vi.marked && c.vi.mark >= len(c.undo) {
+		c.vi.marked = false
+	}
 }
 
 // Turns the backslash before the cursor into a line break, leaving the cursor at the start of the new line
@@ -1374,13 +1478,14 @@ func (c *Composer) breakLine() {
 // Reports whether the bound session keeps nothing typed on disk
 func (c *Composer) ghost() bool { return c.Volatile != nil && c.Volatile() }
 
-// Entry of a prompt text with the chips its labels stand for and the files attached to it, the session and the folder it is typed in
+// entry builds the history entry for a prompt text with the chips for its labels and the files attached to it, the session, and the folder
+// where the user typed it
 func (c *Composer) entry(text string, files []attachment) Entry {
 	return Entry{Text: text, Chips: c.chipsOf(text, files), Session: c.SessionID, Cwd: c.base(), At: time.Now().UnixMilli()}
 }
 
-// Writes the draft of the bound session to disk when its text or the files attached to it changed, the draft slot only, a recalled entry
-// in view leaving it as it was
+// persist writes the bound session draft to disk when its text or attached files changed. It writes only the draft slot, so a recalled
+// entry on screen leaves the draft unchanged
 func (c *Composer) persist() tea.Cmd {
 	v, files := c.ta.Value(), c.attachments
 	if c.recalling() {
@@ -1405,11 +1510,11 @@ func (c *Composer) persist() tea.Cmd {
 	return c.drafts.keep(c.draftPath, data)
 }
 
-// Writer of the drafts of a composer off the UI loop, one write at a time, so the text typed last is the one left on disk however fast it
-// comes and in whatever order the writes run
+// drafts writes composer drafts off the UI loop, one write at a time, so the text typed last stays on disk however fast it comes and in
+// whatever order the writes run
 type drafts struct {
 	mu sync.Mutex
-	// Draft waiting for each file, nil for one to remove
+	// pending has the draft waiting for each file. A nil draft removes the file
 	pending map[string][]byte
 	write   sync.Mutex
 }
@@ -1453,9 +1558,9 @@ func (c *Composer) remember(text string, files []attachment) {
 	c.History.Add(c.entry(text, files))
 }
 
-// Moves through the history ring by d, clamped at both ends with the unsent draft past the newest, an older entry opening at its end and a newer at
-// its start. The ring is read from the store when recall leaves the draft. An entry brings the files it was sent with, the draft its own
-// again, and the command reads the files of an entry again
+// recall moves through the history ring by d, clamped at both ends with the unsent draft past the newest entry. An older entry opens at its
+// end and a newer entry at its start. The ring is read from the store when recall leaves the draft. An entry brings back its sent files,
+// the draft brings back its own files, and the command reads the entry files again
 func (c *Composer) recall(d int) tea.Cmd {
 	if c.ring != nil && !c.recalling() && len(c.edits) == 0 {
 		c.ring = nil
@@ -1494,7 +1599,7 @@ func (c *Composer) recall(d int) tea.Cmd {
 	return nil
 }
 
-// Keeps the text in view in the slot it came from, the draft with the files attached to it or an edited history entry
+// keepSlot keeps the text on screen in its source slot: the draft with its attached files, or an edited history entry
 func (c *Composer) keepSlot() {
 	v := c.ta.Value()
 	if c.cursor >= len(c.ring) {
@@ -1538,7 +1643,7 @@ func (c *Composer) submit() tea.Cmd {
 		attached, c.attachments = c.attachments, nil
 	}
 	c.remember(text, attached)
-	// The chips of pastes the line shows go with it, expanded as it is sent, and the prompt keeps none past it
+	// The paste chips in the line go with it and expand when it is sent, and the prompt clears its folded pastes after the send
 	chips := c.pastesIn(text)
 	sent, shown := expanded(text, chips)
 	c.folded = nil
@@ -1549,7 +1654,7 @@ func (c *Composer) submit() tea.Cmd {
 	c.comp = nil
 	c.quiet = ""
 	cmd := c.persist()
-	// The prompt put aside last comes back once the line went, where the setting asks, after the line took its own images
+	// The prompt stashed last comes back once the line went, when the setting asks for it, after the line took its own images
 	back := func(sent tea.Cmd) tea.Cmd {
 		if !c.returning() || c.stash.Len() == 0 {
 			return sent
@@ -1577,8 +1682,8 @@ func (c *Composer) submit() tea.Cmd {
 	return back(tea.Batch(cmd, c.sendFiles(id, sent, shown, files)))
 }
 
-// Sends the message with the files attached to it, the bytes of those recalled and not read yet read off the UI loop first. A file that
-// can't be read is said in a notice, and the message goes without it
+// sendFiles sends the message with its attached files, and first reads off the UI loop the bytes for recalled files that are still unread.
+// A notice explains each file that cannot be read, and the message goes without that file
 func (c *Composer) sendFiles(session, text, shown string, files []Attachment) tea.Cmd {
 	return func() tea.Msg {
 		taken, notes := loaded(files)
@@ -1590,7 +1695,8 @@ func (c *Composer) sendFiles(session, text, shown string, files []Attachment) te
 	}
 }
 
-// What a message sent without the files the notes name does: a notice saying why each was left out, then the message
+// without returns the commands for a message sent without the files in the notes: a notice that says why each file was left out, then the
+// message
 func without(notes []string, sent tea.Cmd) tea.Cmd {
 	switch len(notes) {
 	case 0:
@@ -1618,7 +1724,7 @@ func (c *Composer) attach(path string) tea.Cmd {
 	c.reading = append(c.reading, name)
 	return func() tea.Msg {
 		if !filepath.IsAbs(path) {
-			// The working folder of the process stands in for a folder the app names none of, read here rather than on the UI loop
+			// The process working folder replaces a base folder that the app does not give, and it is read here rather than on the UI loop
 			dir := base
 			if dir == "" {
 				dir, _ = os.Getwd()
@@ -1631,7 +1737,7 @@ func (c *Composer) attach(path string) tea.Cmd {
 			if i >= 0 {
 				c.reading = slices.Delete(c.reading, i, i+1)
 			}
-			// The prompt took the draft of another session while the file was read: the file waits for the prompt of its own session
+			// The prompt took the draft for another session while the file was read, so the file waits for the prompt in its own session
 			if i < 0 && err == nil {
 				if c.away == nil {
 					c.away = map[string][]attachment{}
@@ -1654,11 +1760,11 @@ func (c *Composer) attach(path string) tea.Cmd {
 	}
 }
 
-// Attaches the image at the path, as the attach command does
+// Attach attaches the image at path, like the attach command
 func (c *Composer) Attach(path string) tea.Cmd { return c.attach(path) }
 
-// Directory relative attachment paths resolve against, empty while the app names none, where an attachment resolves against the working
-// folder of the process as it is read off the UI loop
+// base returns the base folder for relative attachment paths. It is empty while the app has no base folder, and then an attachment
+// resolves against the process working folder when the composer reads it off the UI loop
 func (c *Composer) base() string {
 	if c.baseDir != nil {
 		return c.baseDir()
@@ -1666,9 +1772,9 @@ func (c *Composer) base() string {
 	return ""
 }
 
-// Send button, one arrow whose look follows the session: dim on an empty prompt, a lit pill once there is something to send, a pulsing steer
-// arrow while a reply runs and something is typed, a pulsing stop mark while a reply runs on an empty prompt and a cross while the session is
-// out of reach. It always takes three cells so the input never re-wraps as the state changes
+// buttonLabel returns the send button, one arrow with a look that follows the session: dim on an empty prompt, a lit pill once there is
+// something to send, a pulsing steer arrow while a reply runs and something is typed, a pulsing stop mark while a reply runs on an empty
+// prompt and a cross while the session is out of reach. It always takes three cells so the input never re-wraps as the state changes
 func (c *Composer) buttonLabel(empty bool) string {
 	t := c.theme
 	g := t.Glyphs
@@ -1709,7 +1815,8 @@ func (c *Composer) buttonLabel(empty bool) string {
 	return cell.Foreground(t.Bg).Background(t.Ice).Render(" " + send + " ")
 }
 
-// Send button and the cells it takes, painted again only once what it shows changed, so a frame that moves nothing of it paints nothing
+// sendLabel returns the send button and the cells it takes. It paints the button again only once its key changed, so a frame that leaves
+// the button unchanged paints nothing
 func (c *Composer) sendLabel() (string, int) {
 	key := buttonKey{themed: c.themed, offline: c.Offline, busy: c.busy, empty: c.Empty()}
 	if c.busy && !c.Offline && !c.theme.Plain {
@@ -1722,8 +1829,9 @@ func (c *Composer) sendLabel() (string, int) {
 	return c.pill.label, c.pill.width
 }
 
-// placeholder returns the empty prompt line: the mark alone.
-func (c *Composer) placeholder(w int) string {
+// emptyLine returns the line that an empty prompt shows. The line is only the prompt mark, dim or in the accent color while the composer
+// has the focus.
+func (c *Composer) emptyLine(w int) string {
 	t := c.theme
 	prompt := t.TextDim
 	if c.focused {
@@ -1732,16 +1840,24 @@ func (c *Composer) placeholder(w int) string {
 	return render.Fit(lipgloss.NewStyle().Foreground(prompt).Render(c.ta.Prompt), w)
 }
 
-// noted reports whether a state of the prompt has its line above the prompt: a hint a screen set, or messages put aside.
+// noted reports whether a state of the prompt has its line above the prompt: vi keys, a hint that a screen set, or stashed messages.
 // The row stays while the state lasts, so nothing moves when the line's words come and go.
-func (c *Composer) noted() bool { return c.Hint != "" || c.stash.Len() > 0 }
+func (c *Composer) noted() bool { return c.vi.on || c.Hint != "" || c.stash.Len() > 0 }
 
-// noteText returns the words of the line above the prompt.
+// noteText returns the text for the line above the prompt. While vi keys are on it starts with the mode and what is half typed, then a
+// middle dot and the hint the line holds without vi keys.
 func (c *Composer) noteText() string {
-	if c.Hint != "" {
-		return c.Hint
+	hint := c.Hint
+	if hint == "" {
+		hint = c.stashHint()
 	}
-	return c.stashHint()
+	switch {
+	case !c.vi.on:
+		return hint
+	case hint == "":
+		return c.viNote()
+	}
+	return c.viNote() + " · " + hint
 }
 
 // noteRows returns the hint line above the input at the width, wrapped whole from space.Lead to the pane's last text column, and laid out
@@ -1767,6 +1883,13 @@ func (c *Composer) noteRows(w int) []string {
 	rows := make([]string, len(parts))
 	for i, part := range parts {
 		rows[i] = lead + render.Dim(part, c.theme)
+	}
+	// The vi mode's word stands out from the rest of the line
+	if c.vi.on {
+		if word := c.vi.word(); strings.HasPrefix(parts[0], word) {
+			rows[0] = lead + lipgloss.NewStyle().Foreground(c.theme.Accent).Bold(true).Render(word) +
+				render.Dim(strings.TrimPrefix(parts[0], word), c.theme)
+		}
 	}
 	c.note = noteShot{ok: true, text: text, w: w, themed: c.themed, rows: rows}
 	return rows
@@ -1820,6 +1943,7 @@ func (c *Composer) inputKey(w, h, iw int) inputKey {
 // more rows of text than it shows scrolls beside its scrollbar in the composer's rail. It draws the input's rows again only when its text,
 // caret, scroll, selection, focus, search, size or theme changed, so a frame that only pulses the send button paints only the button.
 func (c *Composer) View(w, h int) string {
+	c.rebound()
 	rows := max(h, 1)
 	button, bw := c.sendLabel()
 	iw := c.fit(w, bw)
@@ -1833,7 +1957,8 @@ func (c *Composer) View(w, h int) string {
 		c.drawn = inputShot{ok: true, key: key}
 		c.drawn.rows, c.drawn.total = c.input(rows-top, iw)
 		c.drawn.cut = c.cut
-		// The cursor follows from what the rows were drawn for, so it is placed once with them and handed out again while they stand
+		// The cursor depends only on the drawing key, so the composer places it once with the rows and returns it again while the rows stay
+		// valid
 		c.drawn.cursor = c.ta.Cursor()
 	}
 	c.cut = c.drawn.cut
@@ -1891,7 +2016,7 @@ func (c *Composer) input(rows, iw int) ([]string, int) {
 		}
 	}
 	if c.ta.Value() == "" && len(input) > 0 {
-		input[0] = c.placeholder(iw)
+		input[0] = c.emptyLine(iw)
 	}
 	if c.search != nil && len(input) > 0 {
 		input = append([]string{c.searchLine(iw)}, input...)[:len(input)]
@@ -1911,6 +2036,8 @@ func (c *Composer) Click(x, y int) (tea.Cmd, bool) {
 	if c.busy && c.Empty() && c.OnStop != nil {
 		return c.OnStop(), true
 	}
+	// A send returns vi keys to insert mode
+	c.viBack()
 	return c.submit(), true
 }
 
@@ -2318,6 +2445,8 @@ func OverlayPopup(above []string, popup []string) []string {
 }
 
 // Cursor returns the cursor inside the input, or on the search line while a search runs. The input starts under the hint line and its gap.
+// With vi keys on the cursor is a block in normal mode, an underline in replace mode and a bar in a visual mode, and while a vi search is
+// typed it is a bar after the search on the line above the input.
 func (c *Composer) Cursor() *tea.Cursor {
 	if !c.focused {
 		return nil
@@ -2325,6 +2454,11 @@ func (c *Composer) Cursor() *tea.Cursor {
 	if c.search != nil {
 		_, caret := c.search.query.Line(max(c.inputW-c.searchLabelWidth(c.inputW), 1))
 		return tea.NewCursor(min(c.searchLabelWidth(c.inputW)+caret, max(c.inputW-1, 0)), c.top)
+	}
+	if c.vi.on && c.vi.cmd.asking != 0 && c.top > 0 {
+		cur := tea.NewCursor(c.viCaret())
+		cur.Shape = tea.CursorBar
+		return cur
 	}
 	var cur *tea.Cursor
 	if s := &c.drawn; s.ok && c.inputKey(s.key.w, s.key.h, s.key.iw) == s.key {
@@ -2341,6 +2475,7 @@ func (c *Composer) Cursor() *tea.Cursor {
 	if cur.Y < c.top || cur.Y >= c.top+c.shown {
 		return nil
 	}
+	cur.Shape = c.viShape(cur.Shape)
 	return cur
 }
 
@@ -2360,7 +2495,7 @@ func (c *Composer) Status() string {
 	if n > 0 {
 		parts = append(parts, lang.N(n, "%[1]s image attached, %[2]s", "%[1]s images attached, %[2]s", said.Number(n), said.Size(float64(size))))
 	}
-	// Images a label of the prompt attaches as it is sent, by name
+	// Image names that the prompt labels attach when the prompt is sent
 	if names := c.labelled(); len(names) > 0 {
 		parts = append(parts, lang.N(len(names), "%s attached", "%s attached", said.List(names...)))
 	}
@@ -2391,11 +2526,11 @@ func (c *Composer) escaped() bool {
 // Reverse search through the history, readline style, with the prompt it started from kept to put back on cancel
 type historySearch struct {
 	query *field.Field
-	// Ring index of the match in view, len(ring) while nothing matches
+	// at is the ring index for the match on screen, or len(ring) while nothing matches
 	at          int
 	saved       string
 	savedCursor int
-	// Whether only the prompts of the bound session are searched
+	// mine reports whether the search covers only the bound session prompts
 	mine bool
 	// Text of each ring entry in lower case, folded the first time the search looks at it, and whether it was, so a key typed into the
 	// query or a frame drawn while the search runs does not fold any entry again
@@ -2414,7 +2549,7 @@ func (s *historySearch) fold(i int, text string) string {
 	return s.folded[i]
 }
 
-// Starts a reverse search from the prompt as it stands, over every session's prompts
+// startSearch starts a reverse search from the current prompt over the prompts from every session
 func (c *Composer) startSearch() {
 	if c.ring == nil {
 		if c.History == nil {
@@ -2434,7 +2569,22 @@ func (c *Composer) startSearch() {
 // Whether a reverse search runs
 func (c *Composer) Searching() bool { return c.search != nil }
 
-// Whether ring entry i matches the search, its text holding the query and its session the bound one while the search keeps to it
+// ViContext returns the key context the prompt wants in front of its card's own, or an empty string for none: none while vi keys are off
+// or while the stash, the completion popup or the history search has the keys. keys.ViInsert in insert, replace and a visual mode, while a
+// search is typed, and in normal mode while a command is half typed (a count, an operator, a register, a key that waits for a character),
+// so Esc reaches the prompt before the session; keys.ViNormal in normal mode otherwise.
+func (c *Composer) ViContext() string {
+	if !c.keys.Vi() || c.stash.Opened() || c.Completing() || c.search != nil {
+		return ""
+	}
+	if v := &c.vi; v.on && v.mode == viNormal && !v.pending() {
+		return keys.ViNormal
+	}
+	return keys.ViInsert
+}
+
+// matches reports whether ring entry i matches the search: its text has the query, and its session is the bound session while the search
+// keeps to that session
 func (c *Composer) matches(i int) bool {
 	s := c.search
 	if i < 0 || i >= len(c.ring) {
@@ -2447,7 +2597,7 @@ func (c *Composer) matches(i int) bool {
 	return strings.Contains(s.fold(i, e.Text), strings.ToLower(s.query.Value()))
 }
 
-// Puts the newest match at or before index i in view, keeping the one in view when nothing older matches
+// searchFrom shows the newest match at or before index i, and keeps the current match when nothing older matches
 func (c *Composer) searchFrom(i int) {
 	for ; i >= 0; i-- {
 		if c.matches(i) {
@@ -2460,7 +2610,7 @@ func (c *Composer) searchFrom(i int) {
 	}
 }
 
-// Takes typed or pasted text into the query, the search narrowing from the match in view and otherwise from the newest entry
+// searchTyped takes typed or pasted text into the query. The search narrows from the current match and otherwise from the newest entry
 func (c *Composer) searchTyped(msg tea.Msg) {
 	if !c.search.query.Take(msg) {
 		return
@@ -2507,8 +2657,8 @@ func (c *Composer) SearchKey(id string) (tea.Cmd, bool) {
 	return nil, true
 }
 
-// Ends the search with the match in view as the slot being edited, with the files it was sent with, the draft past the newest entry when
-// nothing matched. The command reads the files of the match again
+// keepMatch ends the search and makes the current match the slot under edit, with its sent files, or the draft past the newest entry when
+// nothing matched. The command reads the match files again
 func (c *Composer) keepMatch() tea.Cmd {
 	s := c.search
 	c.search = nil
@@ -2537,7 +2687,7 @@ func (c *Composer) searchLabelWidth(w int) int {
 	return ansi.StringWidth(c.searchHead(w))
 }
 
-// Label of the search line, its scope and whether the entry in view matches the query
+// searchLabel returns the search line label, which shows the search scope and whether the current entry matches the query
 func (c *Composer) searchLabel() string {
 	s := c.search
 	switch {
@@ -2549,7 +2699,7 @@ func (c *Composer) searchLabel() string {
 	return lang.T("Search history:")
 }
 
-// Line the composer shows while a search runs, the head and the query
+// searchLine returns the line that the composer shows while a search runs: the head and the query
 func (c *Composer) searchLine(w int) string {
 	query, _ := c.search.query.Line(max(w-c.searchLabelWidth(w), 1))
 	return render.Fit(c.searchHead(w)+query, w)

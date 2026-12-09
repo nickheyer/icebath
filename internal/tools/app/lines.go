@@ -10,20 +10,21 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// What runs a line a user types in a window after a mark of its own: what it prints is shown in the window as it comes, and kept with the
-// session
+// Liner runs a line that the user types in a window after the liner's mark. The window shows the line output while it arrives, and the
+// session keeps the output.
 type Liner struct {
-	// Mark the line starts with
+	// Mark is the prefix that sends a line to this liner
 	Mark string
 	// Hint returns the empty prompt's text for the mark, such as the shell that runs the line. An empty string shows nothing.
 	Hint func(env *cards.Env) string
-	// Starts the line for a window, telling each change of what it printed and how it ended to told, off the UI loop, until it ends; stop
-	// ends it. A line that prints fast tells as fast, and each telling holds all it printed so far, so a window takes in the newest at most
-	// once a frame
+	// Run starts the line for a window and calls told off the UI loop with each change to the output and the exit state until the line
+	// ends. The returned stop function ends the line. A line that prints fast calls told just as often, and each call carries the full
+	// output so far, so a window applies only the newest call, at most once a frame
 	Run func(ctx context.Context, run Run, told func(ran Ran)) (stop func())
-	// Lines run in a session before, oldest first
+	// Kept returns the lines that ran earlier in a session, oldest first
 	Kept func(ctx context.Context, session, profile string) ([]Ran, error)
-	// What a window shows of a line, as rows under a head that folds them, naming the key that stops a line still running
+	// Shown returns the window view for a line: rows under a head that folds them. stop is the key that stops a running line, and the
+	// rows show that key while the line runs
 	Shown func(ran Ran, width int, t theme.Theme, stop string) *Shown
 }
 
@@ -34,33 +35,34 @@ type Run struct {
 	// Folder is the working folder for a window that does not have a session yet.
 	Folder string
 	Line   string
-	// The user's shell, as this app knows it
+	// Shell is the path to the user's shell
 	Shell string
 }
 
-// A line run, or running, and what it printed so far
+// Ran is a line that ran or is running, with its output so far.
 type Ran struct {
 	Time   time.Time
 	Line   string
 	Output string
-	// Only the end of the output was kept
+	// Cut reports whether the output keeps only its end
 	Cut  bool
 	Done bool
 	Code int
-	// The user stopped it
+	// Stopped reports whether the user stopped the line
 	Stopped bool
-	// Why it could not run, empty when it ran
+	// Error explains why the line could not run. It is empty when the line ran
 	Error string
-	// Folder it ran in, once the server said it
+	// Folder is the folder where the line ran, set once the server reports it
 	Folder string
 }
 
-// Registrant that runs lines a user types in a window. A registrant that does says so by having this too
+// Lines is the interface for a registrant that runs lines that the user types in a window. A registrant implements Lines to add its
+// liners.
 type Lines interface {
 	Lines(conn *connect.Client) []Liner
 }
 
-// Liners of every registrant that runs lines, reaching what runs them through the connection
+// Lines returns the liners from every registrant that runs lines. Each liner reaches its runner through conn.
 func (r *Registry) Lines(conn *connect.Client) []Liner {
 	var out []Liner
 	for _, registrant := range r.registrants {

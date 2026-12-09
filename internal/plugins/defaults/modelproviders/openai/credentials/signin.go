@@ -37,8 +37,11 @@ const (
 	blips        = 6
 )
 
-// SignIn runs the ChatGPT OAuth flow (device code or browser) for the unified openai provider.
-var SignIn = credentials.SignIn{Spec: openaiconfig.Name, Title: "ChatGPT account", Type: credentials.OAuth, Run: signIn}
+// SignIn runs the ChatGPT OAuth flow (device code or browser) for the unified openai provider. OpenAI ends an account's older session when
+// the same account signs in again, so the sign-in is exclusive.
+var SignIn = credentials.SignIn{Spec: openaiconfig.Name, Title: "ChatGPT account", Type: credentials.OAuth, Run: signIn, Exclusive: true,
+	Browser: fmt.Sprintf("the browser comes back to http://localhost:%d%s, and the sign-in falls back to the device code when that port "+
+		"is busy. The setting providers.<name>.%s does the same.", callbackPort, callbackPath, openaiconfig.LoginFlow)}
 
 func settingString(raw string) string {
 	raw = strings.TrimSpace(raw)
@@ -284,7 +287,7 @@ func throttled(reply *credentials.Reply, during string) error {
 	if after, ok := reply.RetryAfter(); ok {
 		wait = " Try again in about " + strs.About(after) + "."
 	}
-	return failed(fmt.Sprintf("OpenAI is limiting sign-in requests for now%s, which is not a problem with your account.%s", during, wait), RateLimited, false)
+	return failed(fmt.Sprintf("OpenAI is limiting sign-in requests at the moment%s, which is not a problem with your account.%s", during, wait), RateLimited, false)
 }
 
 func transient(err error) bool {
@@ -335,7 +338,7 @@ func handshake(err error) bool {
 func hint(err error, compact bool) string {
 	switch {
 	case certificate(err):
-		return " The certificate of OpenAI's server could not be checked, as happens behind a proxy or firewall that opens secure connections. " +
+		return " OpenAI's server certificate could not be checked, which happens behind a proxy or firewall that opens secure connections. " +
 			"Have this computer trust that proxy's certificate, then sign in again in /providers."
 	case handshake(err) && compact:
 		return " Your network refused the secure connection, even with the smaller setup icebath tried next. Check the proxy or firewall in " +

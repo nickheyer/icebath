@@ -14,24 +14,25 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/clip"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Keymap context of a sign-in in progress
+// Keymap context for a sign-in in progress
 const signinContext = "spotify.signin"
 
-// How often an open sign-in page looks whether it is still in view
+// How often an open sign-in page checks whether it is still on screen
 const watchEvery = 2 * time.Second
 
-// One sign-in to Spotify on a page of the hub: the link opened in this computer's browser, copied, or the address the browser ended on
-// pasted, until Spotify answers, it fails, or the page leaves and stops it
+// One sign-in to Spotify on a hub page. The user opens the link in this computer's browser, copies it, or pastes the address the browser
+// ended on, until Spotify answers, the sign-in fails, or the page leaves and stops it
 type signing struct {
 	kit     *tui.Kit
 	hub     *cards.Hub
 	service spotifyv1connect.SpotifyServiceClient
 	page    *cards.Page
-	// Profile signed in, the window's when empty
+	// Profile to sign in. An empty value means the window's profile
 	profile  string
 	id       string
 	link     string
@@ -41,11 +42,11 @@ type signing struct {
 	halted bool
 	cancel context.CancelFunc
 	since  time.Time
-	// Run once the sign-in ended, with who signed in or why it did not
+	// Run once the sign-in ended, given the signed-in account name or the failure reason
 	done func(name, failure string) tea.Cmd
 }
 
-// Signs the profile in on a page pushed on the hub, the link opened in the browser of this computer as it comes
+// Signs the profile in on a page pushed on the hub, opening the link in the browser on this computer as soon as the link arrives
 func signin(kit *tui.Kit, hub *cards.Hub, service spotifyv1connect.SpotifyServiceClient, profile string,
 	done func(name, failure string) tea.Cmd) tea.Cmd {
 	ctx, cancel := context.WithCancel(kit.Env.Ctx)
@@ -79,10 +80,10 @@ func signin(kit *tui.Kit, hub *cards.Hub, service spotifyv1connect.SpotifyServic
 	return hub.Push(s.page)
 }
 
-// What the page says: the link and what the sign-in waits for, or that it stopped
+// Page lines: the link and what the sign-in waits for, or a note that it stopped
 func (s *signing) lines(int) []string {
 	t := s.kit.Env.Theme
-	// The sign-in stopped as this page left the screen, which a toast said. Shown again, the page says what to do
+	// The sign-in stopped when this page left the screen, and a toast reported it. When the page shows again, it says what to do
 	if s.halted {
 		return []string{render.Dim("Go back and sign in again.", t)}
 	}
@@ -98,7 +99,7 @@ func (s *signing) lines(int) []string {
 	return render.Blocks([]string{"Open this link, sign in to Spotify and allow icebath:", render.Warm(s.link, t)}, []string{waiting})
 }
 
-// Runs what a key does while the sign-in still runs, nothing once it stopped
+// Runs a page key action while the sign-in still runs, and does nothing once it stopped
 func (s *signing) live(act func() tea.Cmd) tea.Cmd {
 	if s.halted {
 		return nil
@@ -106,7 +107,7 @@ func (s *signing) live(act func() tea.Cmd) tea.Cmd {
 	return act()
 }
 
-// Reads the events of the sign-in: the link shown and opened, then how it ended
+// Reads the sign-in events: shows and opens the link, then reports how the sign-in ended
 func (s *signing) run(ctx context.Context) {
 	defer s.cancel()
 	finish := func(name, failure string) {
@@ -120,7 +121,7 @@ func (s *signing) run(ctx context.Context) {
 	}
 	stream, err := s.service.SignIn(ctx, &spotifyv1.SignInRequest{Profile: s.profile})
 	if err != nil {
-		finish("", tui.Reason(err))
+		finish("", lang.Reason(err))
 		return
 	}
 	defer stream.Close()
@@ -132,7 +133,7 @@ func (s *signing) run(ctx context.Context) {
 			return
 		case err != nil:
 			if ctx.Err() == nil {
-				finish("", tui.Reason(err))
+				finish("", lang.Reason(err))
 			}
 			return
 		case event.GetDone():
@@ -150,7 +151,7 @@ func (s *signing) run(ctx context.Context) {
 	}
 }
 
-// Stops the sign-in once its page is no longer in view, every little while until it ended
+// Checks every few seconds until the sign-in ends, and stops it once its page is off screen
 func (s *signing) watch(ctx context.Context) {
 	ticker := time.NewTicker(watchEvery)
 	defer ticker.Stop()
@@ -169,7 +170,7 @@ func (s *signing) watch(ctx context.Context) {
 	}
 }
 
-// halt stops a sign-in that has not ended, on the UI loop, tells the server, and says in a toast that it stopped.
+// Stops a sign-in that has not ended, on the UI loop, tells the server, and says in a toast that it stopped
 func (s *signing) halt() tea.Cmd {
 	if s.ended {
 		return nil
@@ -186,7 +187,7 @@ func (s *signing) halt() tea.Cmd {
 	})
 }
 
-// Opens the link in the browser of this computer, telling the hub when it could not
+// Opens the link in the browser on this computer, telling the hub when it could not
 func (s *signing) open() tea.Cmd {
 	link := s.link
 	if link == "" {
@@ -221,7 +222,7 @@ func (s *signing) copy() tea.Cmd {
 	})
 }
 
-// Asks for the address the browser ended on and hands it to the sign-in
+// Asks for the address the browser ended on and passes it to the sign-in
 func (s *signing) paste() tea.Cmd {
 	if s.id == "" {
 		return nil

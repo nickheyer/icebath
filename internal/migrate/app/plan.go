@@ -17,19 +17,21 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Page of what bringing in one program would do: every thing it holds grouped by kind, each with where it comes from and where it goes,
-// taken or left, and its conflict settled, which the user changes before bringing it in
+// plan is the page that shows what importing one program would do. It lists every item from the program grouped by kind, with the item's
+// source and destination, whether the import takes or leaves the item, and how its conflict resolves. The user changes these choices
+// before the import
 type plan struct {
 	kit     *tui.Kit
 	service migratev1connect.MigrateServiceClient
 	profile string
 	hub     *cards.Hub
 	source  *migratev1.Source
-	// What the user asked so far, as they settled it
+	// ask has the user's choices so far
 	ask *migratev1.Ask
 	// Runs once an import ended, to read the programs again
 	ended   func() tea.Cmd
@@ -133,7 +135,7 @@ func (p *plan) on(act func(item *migratev1.Item) tea.Cmd) func(*cards.List, int)
 	}
 }
 
-// Item on row i, nil for none
+// at returns the item on row i, or nil when row i has no item
 func (p *plan) at(i int) *migratev1.Item {
 	items := p.planned.GetItems()
 	if i < 0 || i >= len(items) {
@@ -142,7 +144,7 @@ func (p *plan) at(i int) *migratev1.Item {
 	return items[i]
 }
 
-// Title of a kind, its id for one the plan did not list
+// kindTitle returns the title for a kind, or the kind ID when the plan does not list that kind
 func (p *plan) kindTitle(id string) string {
 	for _, kind := range p.planned.GetKinds() {
 		if kind.GetId() == id {
@@ -152,7 +154,7 @@ func (p *plan) kindTitle(id string) string {
 	return id
 }
 
-// Plans again with the ask as it stands
+// load plans again with the current ask
 func (p *plan) load(busy string) tea.Cmd {
 	p.hub.Busy(busy)
 	request := &migratev1.PlanRequest{Profile: p.profile, Ask: p.ask}
@@ -166,14 +168,14 @@ func (p *plan) load(busy string) tea.Cmd {
 			}
 			p.list.Refresh()
 			if err != nil {
-				return p.hub.Fail(tui.Reason(err))
+				return p.hub.Fail(lang.Reason(err))
 			}
 			return nil
 		}
 	})
 }
 
-// Lays out the items: whether it comes, what it is, what it holds, and what becomes of it
+// cells lays out the items: whether each item comes, its title, its content, and the outcome for the item
 func (p *plan) cells() [][]string {
 	t := p.kit.Env.Theme
 	var cells [][]string
@@ -199,7 +201,7 @@ func (p *plan) mark(item *migratev1.Item) string {
 	return render.Dim(t.Glyphs.Hollow, t)
 }
 
-// What becomes of an item, in a few words in their color
+// fate returns the outcome for an item in a few words, colored for that outcome
 func (p *plan) fate(item *migratev1.Item) string {
 	t := p.kit.Env.Theme
 	switch {
@@ -324,7 +326,7 @@ func (p *plan) introFacts() []render.Fact {
 	return []render.Fact{{Label: "From", Value: cmp.Or(where, p.source.GetTitle())}, {Label: "Into", Value: cmp.Or(into, "This profile")}}
 }
 
-// Trailer of the frame: how many things come, are left, conflict and can't come
+// status returns the frame trailer: how many items come, conflict and can't come, and whether keys come
 func (p *plan) status() string {
 	comes, conflicts, refused := 0, 0, 0
 	for _, item := range p.planned.GetItems() {
@@ -350,7 +352,8 @@ func (p *plan) status() string {
 	return strings.Join(parts, " · ")
 }
 
-// Takes or leaves one thing, its conflict settled as it stands
+// take takes or leaves one item. A conflict item that the user takes uses its chosen resolution, or the first offered resolution when the
+// choice is keep or unset
 func (p *plan) take(item *migratev1.Item) tea.Cmd {
 	if item.GetState() == migratev1.State_STATE_REFUSED {
 		return p.hub.Say(item.GetWhy(), cards.NoteInfo)
@@ -372,7 +375,7 @@ func (p *plan) take(item *migratev1.Item) tea.Cmd {
 	return p.load("Planning...")
 }
 
-// Moves the conflict in hand on to the next way it may be settled
+// settle moves the current item's conflict to the next resolution
 func (p *plan) settle(item *migratev1.Item) tea.Cmd {
 	ways := append([]string{"keep"}, item.GetSettles()...)
 	if len(ways) == 1 {
@@ -384,7 +387,7 @@ func (p *plan) settle(item *migratev1.Item) tea.Cmd {
 	return p.load("Planning...")
 }
 
-// Takes or leaves the whole part the thing in hand belongs to
+// part takes or leaves the full option part that contains the current item
 func (p *plan) part(item *migratev1.Item) tea.Cmd {
 	id := item.GetOptionId()
 	if id == "" {
@@ -398,7 +401,7 @@ func (p *plan) part(item *migratev1.Item) tea.Cmd {
 	} else {
 		p.ask.With = append(p.ask.With, id)
 	}
-	// What the user chose of single things of the part gives way to the part as a whole
+	// A choice for the whole part replaces the user's choices for single items in that part
 	for _, other := range p.planned.GetItems() {
 		if other.GetOptionId() == id {
 			delete(p.ask.Choices, other.GetKey())
@@ -407,7 +410,7 @@ func (p *plan) part(item *migratev1.Item) tea.Cmd {
 	return p.load("Planning...")
 }
 
-// Whether an option of the source is left unless taken
+// optionOff reports whether the import leaves a source option unless the user takes it
 func (p *plan) optionOff(id string) bool {
 	for _, option := range p.source.GetOptions() {
 		if option.GetId() == id {
@@ -463,7 +466,7 @@ func (p *plan) value() tea.Cmd {
 	})
 }
 
-// Brings in what the plan takes, once the user said so, on a job page
+// run imports the items that the plan takes on a job page after the user confirms
 func (p *plan) run() tea.Cmd {
 	if p.planned == nil {
 		return nil
@@ -483,8 +486,9 @@ func (p *plan) run() tea.Cmd {
 	}
 	digest := p.planned.GetDigest()
 	ended := func() tea.Cmd { return tea.Batch(p.load("Reading it again..."), p.ended()) }
-	// The import as asked, past the program running when anyway says so. One the program refused, as it started since the plan was read,
-	// offers to go on anyway. The job reads its own copy of the ask, which the page goes on changing
+	// bring runs the requested import, and ignores the running program when anyway is true. When the program started after the plan read
+	// and blocks the import, the job offers to continue anyway. The job reads its own copy of the ask because the page keeps changing the
+	// ask
 	var bring func(anyway bool) tea.Cmd
 	bring = func(anyway bool) tea.Cmd {
 		p.ask.Anyway = anyway
@@ -501,7 +505,7 @@ func (p *plan) run() tea.Cmd {
 	return nil
 }
 
-// What an import, a later one or an undo says as it goes
+// receiver is the progress stream from an import, a repeat import or an undo
 type receiver interface {
 	Receive() (*migratev1.ApplyResponse, error)
 	Close() error
@@ -558,7 +562,8 @@ func run(kit *tui.Kit, hub *cards.Hub, title string, start func() (receiver, err
 	}, ended)
 }
 
-// The outcome of a job, offering to go on anyway when the service refused it because the program runs and anyway can start it so
+// busy returns the job outcome. When the service refused the job because the program is running and anyway is set, the outcome offers
+// to continue anyway
 func busy(outcome tui.Outcome, anyway func() tea.Cmd) tui.Outcome {
 	if anyway != nil && connect.CodeOf(outcome.Err) == connect.CodeAborted {
 		outcome.Next = &tui.Next{Label: "continue", Run: anyway}

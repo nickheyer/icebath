@@ -111,10 +111,10 @@ func Register(cfg *config.Config) {
 			Help:  "Each photo resets the timer. Text sent immediately afterward joins the same message.", Default: 800 * time.Millisecond,
 			Unit: time.Millisecond, Min: config.Bound(0), Env: []string{"TELEGRAM_MEDIA_BATCH_DELAY"}, Advanced: true},
 		config.Setting{Key: BaseURL, Title: "Address", About: "Bot API base URL.",
-			Help: "Set for a self-hosted Bot API server that supports larger files. Use {token} as a placeholder, or /bot and the token will be appended.", Default: DefaultBaseURL, Starts: []string{"http://", "https://"},
+			Help: "Set for a self-hosted Bot API server that supports larger files. Write {token} where the token goes, or /bot and the token will be appended.", Default: DefaultBaseURL, Starts: []string{"http://", "https://"},
 			Env: []string{"TELEGRAM_BASE_URL"}, Advanced: true},
 		config.Setting{Key: FileURL, Title: "File address", About: "Base URL for downloading Bot API files.",
-			Help: "Leave empty to derive it from Address. Use {token} as a placeholder, or the token will be appended.", Default: "",
+			Help: "Leave empty to derive it from Address. Write {token} where the token goes, or the token will be appended.", Default: "",
 			Empty: true, Starts: []string{"http://", "https://"}, Env: []string{"TELEGRAM_BASE_FILE_URL"},
 			Advanced: true},
 	)
@@ -124,6 +124,6 @@ func Register(cfg *config.Config) {
 		Title:    "Telegram",
 		About:    "Your Telegram bot",
 		Order:    10,
-		Settings: slices.Concat(settings, access.Settings(Key, Shape)),
+		Settings: gatewayconfig.Private(slices.Concat(settings, access.Settings(Key, Shape))),
 	}})
 }

@@ -27,44 +27,46 @@ const rewatch = 3 * time.Second
 // States a connection target no longer waits in
 var resolved = map[string]bool{"connected": true, "skipped": true, "not_connected": true}
 
-// Words the states of a connection target are shown by
+// targetWords maps each connection target state to the words that show it
 var targetWords = map[string]string{"pending": "Waiting for you", "initiated": "Connecting", "connected": "Connected", "skipped": "Skipped",
 	"failed": "Failed", "not_connected": "Not connected"}
 
 // Words on the button that answers a target, by what the agent asked
 var verbs = map[string]string{"install": "Add", "enable": "Enable", "authorize": "Sign in to"}
 
-// What a connection card is, said above its servers
+// asked is the line above the servers on a connection card, and explains why the card appeared
 const asked = "The agent asked to connect these MCP servers, which give it more tools."
 
-// Connection cards of the operations the agent's manage_connections calls run, one per operation, drawn while it waits on the user
+// connections keeps a card for each operation that the agent starts with a manage_connections call, and shows the card while its operation
+// waits on the user
 type connections struct {
 	kit     *tui.Kit
 	service mcpv1connect.McpServiceClient
 	cards   map[string]*connection
-	// Profile the window runs on as last heard, whose operations are watched. Empty before, which the server reads as the window's
+	// profile is the window profile from the last switch, and the watcher follows operations in this profile. It is empty before the first
+	// switch, and the server then uses the active window profile
 	profile string
-	// Ends the stream of the profile watched, nil before one is opened
+	// stop ends the stream for the watched profile. It is nil before the first stream opens
 	stop context.CancelFunc
-	// Streams opened so far, so what one ended for a switch of profile still hands over is dropped
+	// epoch counts the streams opened so far. The watcher drops an update from a stream that ended for a profile switch
 	epoch int
 }
 
-// Card of one operation
+// connection is the card for one operation
 type connection struct {
 	op *mcpv1.Operation
-	// Profile the operation is of, which every answer to it names
+	// profile is the operation profile. Every answer for the operation sends this profile
 	profile string
 	hub     *cards.Hub
-	// What the view in the hub was built for: the target, its state and link
+	// subject records what the hub view shows: the target name, its state and its link
 	subject string
-	// The user put the card away. The next change of the operation shows it again
+	// hidden reports whether the user put the card away. The next operation change shows the card again
 	hidden bool
 	ended  bool
 }
 
-// Watches the operations of every session of the profile the window runs on until the window switches to another or the app ends, the
-// stream opened again whenever it breaks. The stream of the profile watched before ends
+// watch follows operations in every session for the window profile until the window switches profiles or the app ends. It opens the stream
+// again whenever the stream breaks, and first ends the stream for the profile it watched before
 func (c *connections) watch() {
 	if c.stop != nil {
 		c.stop()
@@ -73,7 +75,7 @@ func (c *connections) watch() {
 	c.epoch++
 	c.stop = stop
 	profile, epoch := c.profile, c.epoch
-	// What a stream hands over once a newer one took its place is of a profile the window left
+	// current drops each update from a stream that a newer stream replaced, because that update belongs to a profile the window left
 	current := func(then func() tea.Cmd) func() tea.Cmd {
 		return func() tea.Cmd {
 			if c.epoch != epoch {
@@ -107,7 +109,8 @@ func (c *connections) watch() {
 	}()
 }
 
-// The window switched to another profile: the cards of the one it left go, and the operations of the one it is on are watched from now on
+// switched handles an active profile change: it drops the cards for the old profile and watches operations in the new profile. It does
+// nothing when the watched profile has not changed
 func (c *connections) switched(kit *tui.Kit, value string) tea.Cmd {
 	var name string
 	yaml.Unmarshal([]byte(value), &name)
@@ -121,7 +124,7 @@ func (c *connections) switched(kit *tui.Kit, value string) tea.Cmd {
 	return cleared
 }
 
-// Drops every card, the server that ran their operations gone or the window on another profile
+// clear drops every card when the server that ran their operations is gone or the window is on another profile
 func (c *connections) clear() tea.Cmd {
 	var cmds []tea.Cmd
 	for id, card := range c.cards {
@@ -132,9 +135,9 @@ func (c *connections) clear() tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// Shows the operation as it stands: its card closed once it settled, otherwise the view of the target that waits on the user. An operation
-// of a session no window of this app shows is left to the app that shows it. The card answers the operation on the profile it was watched
-// on
+// update shows the current operation state. It closes the card once the operation settles, and otherwise shows the view for the target that
+// waits on the user. It skips a new operation from a session that no window in this app shows, and leaves that operation to the app that
+// shows the session. A new card keeps the watched profile, and every answer from the card uses that profile
 func (c *connections) update(profile string, op *mcpv1.Operation) tea.Cmd {
 	card := c.cards[op.GetId()]
 	if card != nil && card.op.GetSeq() > op.GetSeq() {
@@ -196,7 +199,8 @@ func (c *connections) reopen() tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// First target of the operation that waits on the user: one not resolved, or one that connected while its tools could not be read
+// active returns the first operation target that waits on the user: a target that is not resolved, or a target that connected but could not
+// list its tools. It returns nil when no target waits
 func active(op *mcpv1.Operation) *mcpv1.Target {
 	for _, target := range op.GetTargets() {
 		if !resolved[target.GetState()] || target.GetState() == "connected" && target.GetDiscoveryError() != "" {
@@ -223,7 +227,7 @@ func (c *connections) lines(op *mcpv1.Operation) []string {
 	return render.Blocks([]string{asked}, targets, deadline)
 }
 
-// View of the card for the target that waits on the user, and what it was built for
+// view builds the card view for the target that waits on the user, and returns the subject that identifies the view
 func (c *connections) view(card *connection) (wm.Card, string) {
 	op := card.op
 	target := active(op)
@@ -233,9 +237,9 @@ func (c *connections) view(card *connection) (wm.Card, string) {
 		busy := "Going on..."
 		if target != nil && !settle {
 			answers = append(answers, &mcpv1.TargetAnswer{Name: target.GetName(), Status: status, Env: env})
-			busy = "Skipping " + target.GetName() + "..."
+			busy = "Skipping " + plain(target.GetName()) + "..."
 			if status == "approved" {
-				busy = "Connecting " + target.GetName() + "..."
+				busy = "Connecting " + plain(target.GetName()) + "..."
 			}
 		}
 		id := op.GetId()
@@ -247,11 +251,11 @@ func (c *connections) view(card *connection) (wm.Card, string) {
 			return nil
 		})
 	}
-	// When the view was built, which the spinner of a view that waits on the server turns from
+	// since is the time the view was built. The spinner on a view that waits for the server counts from this time
 	since := time.Now()
-	// A page of the card. One that waits says so beside a spinner, which turns while it shows
+	// page builds a card page. A waiting page shows its text beside a spinner, and the spinner turns while the page is on screen
 	page := func(subject string, lines func() []string, hints []wm.Hint, actions map[string]func(*cards.Page) tea.Cmd, waits bool) (wm.Card, string) {
-		// Enter, the key of going on, runs the first button where going on is not offered
+		// Enter is the continue key. When a page has no continue action, Enter runs the first button
 		if _, own := actions["mcp.connection.continue"]; !own && len(hints) > 0 {
 			actions["mcp.connection.continue"] = actions[hints[0].Action]
 		}
@@ -273,12 +277,14 @@ func (c *connections) view(card *connection) (wm.Card, string) {
 	if target == nil {
 		return page("finishing", func() []string { return []string{cards.Spinning("Finishing...", since, c.kit.Env.Theme)} }, nil, nil, true)
 	}
-	name := target.GetName()
+	// The server names itself, words its instructions and its errors, and gives the sign-in link, so what the card shows of them is made
+	// safe to draw, while the calls keep the name and the link as the server gave them
+	name, shown := target.GetName(), plain(target.GetName())
 	subject := name + ":" + target.GetState() + ":" + target.GetConnectUrl()
 	notes := func() []string {
 		var out []string
 		for _, line := range []string{target.GetInstructions(), target.GetDiscoveryError()} {
-			if line = strings.TrimSpace(line); line != "" {
+			if line = plain(line); line != "" {
 				out = append(out, line)
 			}
 		}
@@ -287,16 +293,16 @@ func (c *connections) view(card *connection) (wm.Card, string) {
 	skip := func(*cards.Page) tea.Cmd { return answer("skipped", nil, false) }
 	wake := func(*cards.Page) tea.Cmd {
 		id := op.GetId()
-		card.hub.Busy("Checking " + name + " again...")
+		card.hub.Busy("Checking " + shown + " again...")
 		return tui.Call(card.hub, func() (*mcpv1.WakeResponse, error) {
 			return c.service.Wake(c.kit.Env.Ctx, &mcpv1.WakeRequest{Id: id, Profile: card.profile})
-		}, func(*mcpv1.WakeResponse) tea.Cmd { return card.hub.Done("Checking " + name + " again.") })
+		}, func(*mcpv1.WakeResponse) tea.Cmd { return card.hub.Done("Checking " + shown + " again.") })
 	}
 	link := strings.TrimSpace(target.GetConnectUrl())
 	switch {
 	case target.GetState() == "connected":
 		return page(subject, func() []string {
-			return append([]string{render.Good("Signed in to "+name+", but its tools aren't listed yet.", t)}, notes()...)
+			return append([]string{render.Good("Signed in to "+shown+", but its tools aren't listed yet.", t)}, notes()...)
 		}, []wm.Hint{{Action: "mcp.connection.continue"}}, map[string]func(*cards.Page) tea.Cmd{
 			"mcp.connection.continue": func(*cards.Page) tea.Cmd { return answer("", nil, true) },
 		}, false)
@@ -304,13 +310,13 @@ func (c *connections) view(card *connection) (wm.Card, string) {
 		return page(subject, func() []string {
 			out := notes()
 			if strings.TrimSpace(target.GetDetail()) == "" {
-				out = append(out, "Couldn't connect "+name+".")
+				out = append(out, "Couldn't connect "+shown+".")
 			}
 			return out
 		}, []wm.Hint{{Action: "mcp.connection.retry"}, {Action: "mcp.connection.skip"}}, map[string]func(*cards.Page) tea.Cmd{
 			"mcp.connection.retry": func(*cards.Page) tea.Cmd {
 				id := op.GetId()
-				card.hub.Busy("Trying " + name + " again...")
+				card.hub.Busy("Trying " + shown + " again...")
 				return tui.Call(card.hub, func() (*mcpv1.RetryResponse, error) {
 					return c.service.Retry(c.kit.Env.Ctx, &mcpv1.RetryRequest{Id: id, Names: []string{name}, Profile: card.profile})
 				}, func(*mcpv1.RetryResponse) tea.Cmd {
@@ -326,7 +332,7 @@ func (c *connections) view(card *connection) (wm.Card, string) {
 			hints = append(hints, wm.Hint{Action: "mcp.connection.paste"})
 		}
 		view, subject := page(subject, func() []string {
-			return append(notes(), "Finish connecting "+name+" in your browser at this link:", render.Warm(link, t))
+			return append(notes(), "Finish connecting "+shown+" in your browser at this link:", render.Warm(plain(link), t))
 		}, hints, map[string]func(*cards.Page) tea.Cmd{
 			"mcp.connection.open":  func(*cards.Page) tea.Cmd { return open(c.kit, card.hub, link) },
 			"mcp.connection.copy":  func(*cards.Page) tea.Cmd { return copyLink(c.kit, card.hub, link) },
@@ -337,7 +343,7 @@ func (c *connections) view(card *connection) (wm.Card, string) {
 		return view, subject
 	case target.GetState() == "initiated":
 		return page(subject, func() []string {
-			return append(notes(), cards.Spinning("Connecting "+name+"...", since, c.kit.Env.Theme))
+			return append(notes(), cards.Spinning("Connecting "+shown+"...", since, c.kit.Env.Theme))
 		}, []wm.Hint{{Action: "mcp.connection.wake"}, {Action: "mcp.connection.skip"}}, map[string]func(*cards.Page) tea.Cmd{
 			"mcp.connection.wake": wake,
 			"mcp.connection.skip": skip,
@@ -349,14 +355,14 @@ func (c *connections) view(card *connection) (wm.Card, string) {
 		if spec.GetSecret() {
 			kind = cards.FieldSecret
 		}
-		help := cmp.Or(strs.Full(spec.GetPrompt()), "The value "+name+" asks for.")
-		fields = append(fields, cards.Field{ID: spec.GetName(), Label: spec.GetName(), Kind: kind, Value: spec.GetDefault(), Required: spec.GetRequired(),
-			Help: help})
+		help := cmp.Or(strs.Full(plain(spec.GetPrompt())), "The value "+shown+" asks for.")
+		fields = append(fields, cards.Field{ID: spec.GetName(), Label: plain(spec.GetName()), Kind: kind, Value: plain(spec.GetDefault()),
+			Required: spec.GetRequired(), Help: help})
 	}
 	verb := cmp.Or(verbs[target.GetAction()], "Connect")
 	return cards.NewForm(c.kit.Env, cards.FormSpec{
-		Title:  verb + " " + name,
-		Intro:  render.Blocks(c.lines(op), append(notes(), "Esc continues without "+name+".")),
+		Title:  verb + " " + shown,
+		Intro:  render.Blocks(c.lines(op), append(notes(), "Esc continues without "+shown+".")),
 		Fields: fields,
 		Submit: strings.TrimSuffix(verb, " to"),
 		Done: func(_ *cards.Form, values map[string]string) tea.Cmd {

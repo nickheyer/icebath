@@ -1,19 +1,15 @@
 // The tools of memory: the memory tool, with which the model saves to the built-in notes of its profile, every change of one file in one
-// batch of operations, held for the user where the profile asks first or an unattended review would delete, counting the calls of each
-// session toward its reviews. And the tools of the outside services
+// batch of operations, behind the gate of memory that asks the user or holds the change for them where the profile asks first or an
+// unattended review would delete, counting the calls of each session toward its reviews. And the tools of the outside services
 package tools
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"path/filepath"
-	"strings"
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/memory"
-	memoryconfig "github.com/nickheyer/icebath/v2/internal/memory/config"
 	review "github.com/nickheyer/icebath/v2/internal/plugins/defaults/memory/notes/runner"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -104,8 +100,7 @@ func (n *notes) run(ctx context.Context, call *tools.Call) outcome {
 	store := memory.StoreOf(cfg)
 	// A review writes for the session it reviews, whose turn it is not
 	session := call.SessionID
-	under, reviewing := n.reviews.Of(call.SessionID)
-	if reviewing {
+	if under, reviewing := n.reviews.Of(call.SessionID); reviewing {
 		session = under.Session
 	}
 	target, ops, refusal := parse(store, call.Args)
@@ -126,19 +121,15 @@ func (n *notes) run(ctx context.Context, call *tools.Call) outcome {
 	for i := range ops {
 		ops[i].Pinned = resolved.Picked[i]
 	}
-	if reviewing && !under.Attended && destructive(ops) {
-		return n.stage(ctx, cfg, target, ops, session, memory.OriginReview, "A review nobody asked for may not change or remove entries, so "+
-			"the change waits for the user on the Memory screen.")
-	}
-	if cfg.GetBool(memoryconfig.WriteApproval) {
-		// Nobody watches the turn of a review, so its writes wait for the user on the Memory screen
-		if reviewing {
-			return n.stage(ctx, cfg, target, ops, session, memory.OriginReview, "Memory writes need approval, so this one waits for the user "+
-				"on the Memory screen.")
-		}
-		if o, held := n.gate(ctx, call, target, ops); held {
-			return o
-		}
+	gated, err := n.memory.Host().Gate(ctx, cfg, call.Env, session, target, ops)
+	switch {
+	case err != nil:
+		return failed(err)
+	case gated.Held != nil:
+		return outcome{reply: Reply{"success": true, "staged": true, "pending_id": gated.Held.ID, "message": gated.Message},
+			shown: "The change waits for you on the Memory screen."}
+	case gated.Refused != "":
+		return outcome{reply: refused(tools.BoundError(gated.Refused)), shown: gated.Message}
 	}
 	result, err := store.Apply(ctx, target, ops)
 	if err != nil {
@@ -197,68 +188,6 @@ func text(value any) string {
 		return ""
 	}
 	return fmt.Sprint(value)
-}
-
-func destructive(ops []memory.Op) bool {
-	for _, op := range ops {
-		if op.Destructive() {
-			return true
-		}
-	}
-	return false
-}
-
-// Asks the user to allow the write, showing each change as it would be made. Where nobody answers, holds it for them. held says the write
-// must not go ahead, the outcome saying why
-func (n *notes) gate(ctx context.Context, call *tools.Call, target string, ops []memory.Op) (outcome, bool) {
-	cfg := call.Env.Config
-	title := memory.Title(target)
-	if call.Env.Gate == nil {
-		return n.stage(ctx, cfg, target, ops, call.SessionID, memory.OriginAgent, "Memory writes need approval, so this one waits for the user "+
-			"on the Memory screen."), true
-	}
-	err := call.Env.Gate(ctx, tools.Gate{Key: "memory write", Description: "save to " + title, Target: changes(target, ops),
-		Unanswered: "Nobody answered, so the write waits for the user on the Memory screen."})
-	if err == nil {
-		return outcome{}, false
-	}
-	refusal, ok := errors.AsType[*tools.Refusal](err)
-	if ok && (refusal.Outcome == "blocked" || refusal.Outcome == "timeout") {
-		return n.stage(ctx, cfg, target, ops, call.SessionID, memory.OriginAgent, refusal.Message), true
-	}
-	shown := "Not saved."
-	if ok && refusal.Summary != "" {
-		shown += " " + strs.Full(refusal.Summary)
-	}
-	return outcome{reply: refused(tools.BoundError(err.Error())), shown: shown}, true
-}
-
-// The changes of the write as the user reads them before they allow it
-func changes(target string, ops []memory.Op) string {
-	lines := []string{memory.Title(target) + ":"}
-	for _, op := range ops {
-		before, after := op.Change()
-		switch {
-		case before == "":
-			lines = append(lines, "Add “"+after+"”")
-		case after == "":
-			lines = append(lines, "Remove “"+before+"”")
-		default:
-			lines = append(lines, "Change “"+before+"”", "to “"+after+"”")
-		}
-	}
-	return strings.Join(lines, "\n")
-}
-
-// Holds the write for the user, each destructive op pinned to the whole entry it picked
-func (n *notes) stage(ctx context.Context, cfg *config.Config, target string, ops []memory.Op, session, origin, message string) outcome {
-	staged, err := n.memory.Host().Hold(ctx, cfg, memory.Staged{Target: target, Ops: ops, Session: session, Origin: origin}, message)
-	if err != nil {
-		return outcome{reply: refused(tools.BoundError("The write could not be held for the user: " + err.Error())),
-			shown: "The change could not be held for you. " + strs.Full(err.Error())}
-	}
-	return outcome{reply: Reply{"success": true, "staged": true, "pending_id": staged.ID, "message": message},
-		shown: "The change waits for you on the Memory screen."}
 }
 
 func fileName(store *memory.Store, target string) string {

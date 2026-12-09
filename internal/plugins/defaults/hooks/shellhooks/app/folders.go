@@ -17,13 +17,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Heading the hook folders are listed under
+// Heading for the hook folder rows
 const foldersGroup = "Hook folders"
 
-// What the argument of the screen opens over the page for a hook folder, its name after it
+// Screen argument prefix that opens a hook folder over the page, followed by the folder name
 const folderOf = "folder:"
 
-// Hook folder of the name as last read, nil for none
+// folder returns the hook folder with the name as last read, or nil
 func (p *page) folder(name string) *hooksv1.Folder {
 	for _, f := range p.listing.GetFolders() {
 		if f.GetName() == name {
@@ -33,7 +33,7 @@ func (p *page) folder(name string) *hooksv1.Folder {
 	return nil
 }
 
-// State of a hook folder in its words, in the colour of what it means
+// folderState words and colours a hook folder state: good when allowed, warm when failing or not allowed, dim when off, bad otherwise
 func folderState(f *hooksv1.Folder, t theme.Theme) string {
 	switch f.GetState() {
 	case "Allowed":
@@ -57,7 +57,7 @@ func fromWords(f *hooksv1.Folder) string {
 	return "From this profile's hooks folder"
 }
 
-// The last run of a hook and its last failure, in lines. None while it never ran
+// lastLines words a hook's last run and its last failure, or says it has not run yet
 func (p *page) lastLines(last *hooksv1.LastRun) []string {
 	t := p.kit.Env.Theme
 	if last == nil {
@@ -67,15 +67,15 @@ func (p *page) lastLines(last *hooksv1.LastRun) []string {
 	var line string
 	switch last.GetOutcome() {
 	case "timed_out":
-		line = render.Bad(strs.Line("It last ran "+render.On(last.GetAt().AsTime()))+" and ran out of time.", t)
+		line = render.Bad(strs.Line("It last ran "+strs.On(last.GetAt().AsTime()))+" and ran out of time.", t)
 	case "failed":
-		line = render.Bad(strs.Line("It last ran "+render.On(last.GetAt().AsTime()))+" and failed.", t)
+		line = render.Bad(strs.Line("It last ran "+strs.On(last.GetAt().AsTime()))+" and failed.", t)
 	default:
-		line = strs.Line("It last ran "+render.On(last.GetAt().AsTime())) + " and finished successfully after " + took + "."
+		line = strs.Line("It last ran "+strs.On(last.GetAt().AsTime())) + " and finished successfully after " + took + "."
 	}
 	lines := []string{line}
 	if last.GetFailedAt() != nil && last.GetFailure() != "" {
-		lines = append(lines, render.Warm(strs.Line("It last failed "+render.On(last.GetFailedAt().AsTime()))+": "+strs.Full(last.GetFailure()), t))
+		lines = append(lines, render.Warm(strs.Line("It last failed "+strs.On(last.GetFailedAt().AsTime()))+": "+strs.Full(last.GetFailure()), t))
 	}
 	return lines
 }
@@ -105,7 +105,7 @@ func (p *page) folderFacts(f *hooksv1.Folder) []string {
 	return append(lines, p.lastLines(f.GetLast())...)
 }
 
-// Buttons of the row of a hook folder
+// folderHints returns the buttons for a hook folder row
 func (p *page) folderHints(f *hooksv1.Folder) []wm.Hint {
 	hints := []wm.Hint{{Action: "hub.use", Label: "open"}}
 	if f.GetProblem() == "" {
@@ -147,7 +147,7 @@ func (p *page) switchFolder(f *hooksv1.Folder) tea.Cmd {
 	}, nil)
 }
 
-// Runs a hook folder once on a sample of one of its events and shows what it printed on a page. A folder of several events asks first which
+// Runs a hook folder once on a sample event and shows what it printed on a page. A folder with several events first asks which event to use
 func (p *page) testFolder(f *hooksv1.Folder) tea.Cmd {
 	if f == nil || f.GetProblem() != "" {
 		return nil
@@ -178,12 +178,12 @@ func (p *page) testFolder(f *hooksv1.Folder) tea.Cmd {
 	})
 }
 
-// Opens the page of a hook folder over the page of the area
+// Opens a hook folder page over the Hooks page
 func (p *page) folderPage(name string) tea.Cmd {
 	return p.hub.Push(p.folderView(name))
 }
 
-// Row of a hook folder's page: something done to it, or one of what it is with its value
+// Hook folder page row: an act on the folder, or a fact about it with its value
 type fact struct {
 	act          *act
 	title, value string
@@ -248,7 +248,7 @@ func (p *page) folderView(name string) *cards.List {
 	return view
 }
 
-// Rows of a hook folder's page as it stands now: what is done to it while it reads, then what it is
+// folderLines returns the hook folder page rows as last read: the acts on it while it has no problem, then the facts about it
 func (p *page) folderLines(name string) []fact {
 	f := p.folder(name)
 	if f == nil {
@@ -282,7 +282,7 @@ func (p *page) folderLines(name string) []fact {
 		fact{title: "Command", value: f.GetCommand(), about: "Runs in the hook's folder, reading the event as JSON on standard input."},
 		fact{title: "Timeout", value: strs.Span(time.Duration(f.GetTimeout()) * time.Second), about: "How long its command may run."})
 	if last := f.GetLast(); last != nil {
-		out = append(out, fact{title: "Last run", value: render.When(last.GetAt().AsTime()), about: strings.Join(p.lastLines(last), " ")})
+		out = append(out, fact{title: "Last run", value: strs.When(last.GetAt().AsTime()), about: strings.Join(p.lastLines(last), " ")})
 	}
 	for _, note := range f.GetNotes() {
 		out = append(out, fact{title: "Note", value: strs.Line(note), about: note})

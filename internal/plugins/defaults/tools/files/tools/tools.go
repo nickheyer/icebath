@@ -14,6 +14,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	notes "github.com/nickheyer/icebath/v2/internal/memory"
 	"github.com/nickheyer/icebath/v2/internal/models"
 	"github.com/nickheyer/icebath/v2/internal/packages"
 	filesconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/files/config"
@@ -42,6 +43,15 @@ const (
 	SearchFiles = "search_files"
 )
 
+// How a read of a transcript with previews cuts the results of the file tools. A write and an edit draw the change they made, so they stay
+// whole. A read and a search are long text, cut inside their JSON object: the text cut short, the counts, flags and path kept
+var (
+	changePreview = tools.Preview{Whole: true}
+	readPreview   = tools.Preview{Long: true, Bodies: []string{"content"}, Scalars: []string{"total_lines", "file_size", "path", "truncated",
+		"next_offset", "is_binary"}}
+	searchPreview = tools.Preview{Long: true, Bodies: []string{"matches_text"}, Scalars: []string{"total_count", "count", "truncated"}}
+)
+
 type registrant struct {
 	terminal  *terminal.Terminal
 	web       *web.Registry
@@ -58,13 +68,16 @@ type registrant struct {
 	packages *packages.Packages
 	// models reaches the session's main model facts, which the patch tool's description follows
 	models *models.Registry
+	// The agent's notes of each profile, whose files the tools write only through the store and its gate
+	notes *notes.Registry
 }
 
-// Register registers the file tools. models reaches the facts that the patch tool's description reads for the session's main model.
+// Register registers the file tools. models reaches the facts that the patch tool's description reads for the session's main model, and
+// writes the agent's notes, whose host is read when a tool runs, since nesting sets it after registration.
 func Register(registry *tools.Registry, profiles *profile.Registry, host *terminal.Terminal, backends *web.Registry, sources *skills.Registry,
-	pm *packages.Packages, models *models.Registry) {
+	pm *packages.Packages, models *models.Registry, writes *notes.Registry) {
 	r := &registrant{terminal: host, web: backends, skills: sources, documents: document.New(), memory: newMemory(), walks: newWalks(),
-		commands: map[string]*commands{}, packages: pm, checkers: registry, models: models}
+		commands: map[string]*commands{}, packages: pm, checkers: registry, models: models, notes: writes}
 	registry.Register(r)
 	profiles.Register(r)
 }
@@ -104,8 +117,8 @@ func (r *registrant) Dispatched(call *tools.Call) {
 	}
 }
 
-// Compacted is called when the session's context was compacted. Its earlier reads are no longer in the model's context, so the unchanged
-// stub does not answer them again.
+// Compacted is called when the session's context was compacted. Its earlier reads are no longer in the model's context, so a read of the
+// same region again is not answered with the note that the file is unchanged.
 func (r *registrant) Compacted(cfg *config.Config, session string) {
 	r.memory.mu.Lock()
 	t := r.memory.sessions[sessionKey(cfg, session)]
@@ -140,14 +153,16 @@ func (r *registrant) lacks(env *tools.Env) string {
 func (r *registrant) Tools() []tools.Def {
 	return []tools.Def{
 		{Name: ReadFile, Toolset: toolset, Title: "Read", About: "Read a file, including PDFs and office documents", Group: group, Icon: tools.IconRead, Subject: "path", Line: "offset", Schema: r.readSchema(nil), Dynamic: r.readSchema,
-			Handler: r.read, Check: r.available, Lacks: r.lacks, MaxResultChars: 100_000, Effect: tools.ReadOnly, Paths: paths(false), Search: tools.Listed},
+			Handler: r.read, Check: r.available, Lacks: r.lacks, MaxResultChars: 100_000, Effect: tools.ReadOnly, Paths: paths(false), Search: tools.Listed,
+			Preview: readPreview},
 		{Name: WriteFile, Toolset: toolset, Title: "Write", About: "Create a file, or replace everything in one", Group: group, Icon: tools.IconWrite, Subject: "path", Risks: []string{sshConfigRisk}, Schema: writeSchema,
-			Handler: r.write, Check: r.available, Lacks: r.lacks, MaxResultChars: 100_000, Effect: tools.Mutates, Paths: paths(true), Search: tools.Listed},
+			Handler: r.write, Check: r.available, Lacks: r.lacks, MaxResultChars: 100_000, Effect: tools.Mutates, Paths: paths(true), Search: tools.Listed,
+			Preview: changePreview},
 		{Name: Patch, Toolset: toolset, Title: "Edit", About: "Change part of one or more files", Group: group, Icon: tools.IconEdit, Subject: "path", Risks: []string{sshConfigRisk}, Schema: patchSchema(""),
 			Dynamic: r.patchSchema, Handler: r.patch, Check: r.available, Lacks: r.lacks, MaxResultChars: 100_000, Effect: tools.Mutates, Paths: paths(true),
-			Search: tools.Listed},
+			Search: tools.Listed, Preview: changePreview},
 		{Name: SearchFiles, Toolset: toolset, Title: "Search", About: "Search inside files, or find files by their name", Group: group, Icon: tools.IconSearch, Subject: "pattern", Schema: searchSchema, Handler: r.search,
-			Check: r.available, Lacks: r.lacks, MaxResultChars: 100_000, Effect: tools.ReadOnly, Paths: paths(false), Search: tools.Listed},
+			Check: r.available, Lacks: r.lacks, MaxResultChars: 100_000, Effect: tools.ReadOnly, Paths: paths(false), Search: tools.Listed, Preview: searchPreview},
 	}
 }
 

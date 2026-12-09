@@ -12,6 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
@@ -23,7 +24,7 @@ import (
 type sheet struct {
 	p  *page
 	id string
-	// Board the task is on
+	// Board slug the task is on
 	board string
 	read  *kanbanv1.TaskResponse
 	list  *cards.List
@@ -37,8 +38,8 @@ type sheet struct {
 	asked, heard int
 }
 
-// One row of a task's page under its heading: what it stands for, which keeps the cursor on it as the page is made again, its cells, the
-// lines under the list about it, the word of its button, and what enter does on it, nothing for nil
+// One task page row under its heading: its key, which keeps the cursor on it when the page is made again, its cells, the lines under the
+// list about it, its button word, and what enter does on it, with nil doing nothing
 type entry struct {
 	key    string
 	group  string
@@ -49,14 +50,14 @@ type entry struct {
 	use    func() tea.Cmd
 }
 
-// Opens the page of the task over the view in front, the task as the board showed it, with the moves learned of its status, until it is
-// read whole
+// Opens the task page over the front view. Until the full task is read, it shows the board's row for the task and the moves learned for
+// its status
 func (p *page) sheet(task *kanbanv1.Row) tea.Cmd {
 	s := &sheet{p: p, id: task.GetId(), board: p.board,
 		read: &kanbanv1.TaskResponse{Board: p.board, Task: task, Moves: p.moves[task.GetStatus()]}}
 	t := p.kit.Env.Theme
 	s.list = cards.NewList(p.kit.Env, cards.ListSpec{
-		Title:   task.GetTitle(),
+		Title:   plain(task.GetTitle()),
 		Glyph:   t.Glyphs.Card,
 		Key:     "kanban.task",
 		Context: cards.HubContext,
@@ -64,7 +65,7 @@ func (p *page) sheet(task *kanbanv1.Row) tea.Cmd {
 		Primary: "hub.use",
 		Status:  s.status,
 		Columns: []render.Column{{}, {Flex: 1}},
-		// The rows made as the task was read, handed back as the very rows until a read or the look changes them
+		// The rows made from the last read, returned as the same slice until a read or the look changes them
 		Rows: func() [][]string {
 			if s.look != p.kit.Env.Theme.ID() {
 				s.remake()
@@ -138,7 +139,7 @@ func (s *sheet) load(say bool) tea.Cmd {
 			s.loaded, s.err = true, err
 			if err != nil {
 				if say || first || was == nil {
-					return p.hub.Fail(tui.Reason(err))
+					return p.hub.Fail(lang.Reason(err))
 				}
 				return nil
 			}
@@ -152,14 +153,14 @@ func (s *sheet) load(say bool) tea.Cmd {
 	})
 }
 
-// Shows the task as a change left it, a read asked before the change dropped when it answers
+// Shows the task after a change, and drops any read asked before the change when that read answers
 func (s *sheet) take(read *kanbanv1.TaskResponse) {
 	s.asked++
 	s.heard, s.err, s.loaded = s.asked, nil, true
 	s.show(read)
 }
 
-// Shows the task as it is now: its title, and its rows made again with the cursor kept on the row it was on
+// Shows the current task: its title, and its rows made again with the cursor kept on the same row
 func (s *sheet) show(read *kanbanv1.TaskResponse) {
 	held := ""
 	if i := s.list.Index(); i >= 0 && i < len(s.entries) {
@@ -167,7 +168,7 @@ func (s *sheet) show(read *kanbanv1.TaskResponse) {
 	}
 	s.read = read
 	s.remake()
-	s.list.Retitle(read.GetTask().GetTitle())
+	s.list.Retitle(plain(read.GetTask().GetTitle()))
 	s.list.Refresh()
 	if at := slices.IndexFunc(s.entries, func(e entry) bool { return e.key == held }); at >= 0 {
 		s.list.Select(at)
@@ -189,7 +190,7 @@ func (s *sheet) remake() {
 	s.entries, s.look = entries, look
 }
 
-// Whether two rows of a task's page read the same: what they stand for, their heading, cells, lines under the list and button
+// Whether two task page rows read the same: their key, heading, cells, lines under the list, facts and button
 func alike(a, b entry) bool {
 	return a.key == b.key && a.group == b.group && a.verb == b.verb && (a.use == nil) == (b.use == nil) && slices.Equal(a.cells, b.cells) &&
 		slices.Equal(a.detail, b.detail) && slices.Equal(a.facts, b.facts)
@@ -197,10 +198,10 @@ func alike(a, b entry) bool {
 
 // status returns the frame's trailer: the task's column and its id.
 func (s *sheet) status() string {
-	return s.p.label(s.task().GetStatus()) + " · " + s.id
+	return s.p.label(s.task().GetStatus()) + " · " + plain(s.id)
 }
 
-// Buttons for the row in hand, then those of the task
+// Buttons for the selected row, then the task buttons
 func (s *sheet) hints(i int) []wm.Hint {
 	var hints []wm.Hint
 	if i >= 0 && i < len(s.entries) && s.entries[i].use != nil {
@@ -288,19 +289,21 @@ func (s *sheet) made() []entry {
 	for _, child := range s.read.GetChildren() {
 		entries = append(entries, s.linked("Needed by", child))
 	}
+	// The comments, the attempts, the files and the warnings are the board's stored words and a worker's, made safe to draw
 	for _, comment := range s.read.GetComments() {
-		head := render.Dim(strings.Join(present(comment.GetAuthor(), ago(comment.GetAt())), " · "), t)
+		head := render.Dim(strings.Join(present(plain(comment.GetAuthor()), ago(comment.GetAt())), " · "), t)
 		entries = append(entries, entry{key: "comment:" + strconv.FormatInt(comment.GetId(), 10), group: "Comments",
-			cells: []string{head, ""}, detail: render.Blocks([]string{head}, strings.Split(render.Untab(comment.GetBody()), "\n"))})
+			cells: []string{head, ""}, detail: render.Blocks([]string{head}, strings.Split(render.Untab(drawable(comment.GetBody())), "\n"))})
 	}
 	for _, run := range s.read.GetRuns() {
 		entries = append(entries, s.attempt(run))
 	}
 	for _, file := range s.read.GetAttachments() {
-		about := strings.Join(present(strs.Size(float64(file.GetSize())), file.GetBy(), ago(file.GetAt())), " · ")
+		about := strings.Join(present(strs.Size(float64(file.GetSize())), plain(file.GetBy()), ago(file.GetAt())), " · ")
 		entries = append(entries, entry{key: "file:" + strconv.FormatInt(file.GetId(), 10), group: "Attachments",
-			cells:  []string{file.GetName(), render.Dim(about, t)},
-			detail: present(file.GetName(), render.Dim(strings.Join(present(file.GetContentType(), about), " · "), t), file.GetPath())})
+			cells: []string{plain(file.GetName()), render.Dim(about, t)},
+			detail: present(plain(file.GetName()), render.Dim(strings.Join(present(plain(file.GetContentType()), about), " · "), t),
+				plain(file.GetPath()))})
 	}
 	for i, warning := range s.read.GetWarnings() {
 		entries = append(entries, s.warned(i, warning))
@@ -308,33 +311,33 @@ func (s *sheet) made() []entry {
 	return entries
 }
 
-// Row of a task the task depends on or one that depends on it, which opens the page of that task
+// Row for a task this task depends on or a task that depends on it, which opens that task's page
 func (s *sheet) linked(group string, task *kanbanv1.Row) entry {
 	p := s.p
-	about := strings.Join(present(p.label(task.GetStatus()), task.GetAssignee()), " · ")
-	return entry{key: group + ":" + task.GetId(), group: group, cells: []string{task.GetTitle(), render.Dim(about, p.kit.Env.Theme)},
+	about := strings.Join(present(p.label(task.GetStatus()), plain(task.GetAssignee())), " · ")
+	return entry{key: group + ":" + task.GetId(), group: group, cells: []string{plain(task.GetTitle()), render.Dim(about, p.kit.Env.Theme)},
 		detail: p.about(task), facts: p.taskFacts(task, true), verb: "open", use: func() tea.Cmd { return p.sheet(task) }}
 }
 
-// Row of one attempt at the task: who ran it, how it ended and how long ago it started, with what it handed back or why it failed; one
-// with a worker session opens it
+// Row for one attempt at the task: who ran it, how it ended and how long ago it started, plus its summary and any error. An attempt with a
+// worker session opens that session
 func (s *sheet) attempt(run *kanbanv1.Run) entry {
 	p := s.p
 	t := p.kit.Env.Theme
-	head := strings.Join(present(run.GetProfile(), cmp.Or(run.GetOutcome(), running), ago(run.GetStarted())), " · ")
+	head := strings.Join(present(plain(run.GetProfile()), plain(cmp.Or(run.GetOutcome(), running)), ago(run.GetStarted())), " · ")
 	var notes []string
 	if run.GetLane() == review {
 		notes = append(notes, render.Dim("Taken to review the work.", t))
 	}
 	if run.GetError() != "" {
-		notes = append(notes, render.Bad(run.GetError(), t))
+		notes = append(notes, render.Bad(drawable(run.GetError()), t))
 	}
 	ended := ""
 	if at := timeOf(run.GetEnded()); !at.IsZero() {
-		ended = render.Relative(at)
+		ended = strs.Relative(at)
 	}
 	detail := render.Blocks(append([]string{render.Dim("Attempt "+strconv.FormatInt(run.GetId(), 10)+" · "+head, t)}, notes...),
-		strings.Split(render.Untab(run.GetSummary()), "\n"))
+		strings.Split(render.Untab(drawable(run.GetSummary())), "\n"))
 	e := entry{key: "run:" + strconv.FormatInt(run.GetId(), 10), group: "Attempts",
 		cells: []string{render.Dim(head, t), ""}, detail: detail,
 		facts: []render.Fact{{Label: "Ended", Value: ended}}}
@@ -347,20 +350,20 @@ func (s *sheet) attempt(run *kanbanv1.Run) entry {
 	return e
 }
 
-// Row of the warning at place i on the task, in the colour of how urgent it is, which offers what can be done of it
+// Row for the warning at index i on the task, coloured by severity, which offers the warning's actions
 func (s *sheet) warned(i int, warning *kanbanv1.Warning) entry {
 	t := s.p.kit.Env.Theme
 	paint := render.Bad
 	if warning.GetSeverity() == "warning" {
 		paint = render.Warm
 	}
-	head := paint(strings.Join(present(warning.GetSeverity(), warning.GetTitle()), " · "), t)
+	head := paint(strings.Join(present(plain(warning.GetSeverity()), plain(warning.GetTitle())), " · "), t)
 	detail := []string{head}
 	if warning.GetDetail() != "" {
-		detail = append(detail, strs.Full(warning.GetDetail()))
+		detail = append(detail, strs.Full(drawable(warning.GetDetail())))
 	}
 	for _, action := range warning.GetActions() {
-		detail = append(detail, render.Dim("· "+action.GetLabel(), t))
+		detail = append(detail, render.Dim("· "+plain(action.GetLabel()), t))
 	}
 	e := entry{key: "warning:" + warning.GetKind() + ":" + strconv.Itoa(i), group: "Warnings", cells: []string{head, ""}, detail: detail}
 	if len(warning.GetActions()) > 0 {
@@ -370,7 +373,7 @@ func (s *sheet) warned(i int, warning *kanbanv1.Warning) entry {
 	return e
 }
 
-// Slash command of another screen a remedy names, such as /profiles or /settings, empty when it names none
+// Slash command for another screen that a remedy label mentions, such as /profiles or /settings. Empty when the label has no such command
 func elsewhere(label string) string {
 	for _, word := range strings.Fields(label) {
 		if word = strings.TrimRight(word, ".,;:)"); strings.HasPrefix(word, "/") && len(word) > 1 && word != "/kanban" {
@@ -380,24 +383,30 @@ func elsewhere(label string) string {
 	return ""
 }
 
-// What can be done of a warning, picked from its actions
-func (s *sheet) remedies(warning *kanbanv1.Warning) tea.Cmd {
-	actions := warning.GetActions()
+// remedyChoices returns a choice for each of a warning's actions: its label, with the /kanban words it runs or the screen it opens as the
+// detail. The board wrote every one of these words, so each reads safe to draw
+func remedyChoices(actions []*kanbanv1.Action) []tui.Choice {
 	choices := make([]tui.Choice, len(actions))
 	for i, action := range actions {
 		detail := ""
 		switch {
 		case action.GetCommand() != "":
-			detail = "/kanban " + action.GetCommand()
+			detail = "/kanban " + plain(action.GetCommand())
 		case action.GetKind() == "command" && elsewhere(action.GetLabel()) != "":
-			detail = "Opens " + elsewhere(action.GetLabel())
+			detail = "Opens " + plain(elsewhere(action.GetLabel()))
 		}
 		if action.GetSuggested() {
 			detail = strings.TrimSpace("Suggested. " + detail)
 		}
-		choices[i] = tui.Choice{ID: strconv.Itoa(i), Title: action.GetLabel(), Detail: detail}
+		choices[i] = tui.Choice{ID: strconv.Itoa(i), Title: plain(action.GetLabel()), Detail: detail}
 	}
-	return s.p.kit.PickFrom(s.p.hub, warning.GetTitle(), present(strs.Full(warning.GetDetail())), "Do", choices, "",
+	return choices
+}
+
+// Picker over a warning's actions, which runs the chosen action
+func (s *sheet) remedies(warning *kanbanv1.Warning) tea.Cmd {
+	actions := warning.GetActions()
+	return s.p.kit.PickFrom(s.p.hub, plain(warning.GetTitle()), present(strs.Full(drawable(warning.GetDetail()))), "Do", remedyChoices(actions), "",
 		func(choice tui.Choice) tea.Cmd {
 			at, err := strconv.Atoi(choice.ID)
 			if err != nil || at < 0 || at >= len(actions) {
@@ -407,8 +416,9 @@ func (s *sheet) remedies(warning *kanbanv1.Warning) tea.Cmd {
 		})
 }
 
-// Does an action of a warning: the screen's own reclaim, reassign and comment, words of /kanban run on the board with what they answered
-// on a page, and for a remedy that lies elsewhere the screen it names, opened in place of this one, or where to go said when it names none
+// Runs a warning's action: the screen's own reclaim, reassign and comment, /kanban words run on the board with their output on a page,
+// and for a remedy that lies elsewhere, the screen its label mentions, opened in place of this one. Any other action shows its label as a
+// note
 func (s *sheet) remedy(action *kanbanv1.Action) tea.Cmd {
 	p := s.p
 	switch action.GetKind() {
@@ -430,11 +440,16 @@ func (s *sheet) remedy(action *kanbanv1.Action) tea.Cmd {
 	return p.hub.Say(action.GetLabel(), cards.NoteInfo)
 }
 
+// reclaiming is the question asked along the bottom of the task page before the task's worker stops
+func reclaiming(task *kanbanv1.Row) cards.Question {
+	return cards.Question{Text: "Reclaim " + plain(task.GetTitle()) + "? Its worker stops, and the task waits to start again.", Verb: "Reclaim"}
+}
+
 // Stops the worker that holds the task and puts it back to start again, after the question
 func (s *sheet) reclaim() tea.Cmd {
 	p := s.p
 	task := s.task()
-	s.list.Confirm(cards.Question{Text: "Reclaim " + task.GetTitle() + "? Its worker stops, and the task waits to start again.", Verb: "Reclaim"},
+	s.list.Confirm(reclaiming(task),
 		func() tea.Cmd {
 			p.hub.Busy("Saving...")
 			return tui.Call(p.hub, func() (*kanbanv1.CommandResponse, error) {

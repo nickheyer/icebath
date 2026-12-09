@@ -4,7 +4,7 @@ package gfx
 
 import "errors"
 
-// Error of every shared memory call on a system without /dev/shm objects
+// errNoShm is the error that every shared memory call returns on a system without /dev/shm objects
 var errNoShm = errors.New("shared memory objects are made only on linux")
 
 func shmPut(name string, data []byte) error { return errNoShm }

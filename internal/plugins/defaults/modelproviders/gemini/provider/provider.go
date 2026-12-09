@@ -15,6 +15,7 @@ func (specs) Specs() []provider.Spec {
 	base := geminiconfig.BaseURL
 	return []provider.Spec{{
 		Name:                      geminiconfig.Name,
+		Rank:                      3,
 		ExtraBody:                 extraBody,
 		Resolve:                   resolve,
 		ReplaysToolCallSignatures: true,

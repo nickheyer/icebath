@@ -6,6 +6,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/nickheyer/icebath/v2/pkg/pasted"
+	"github.com/nickheyer/icebath/v2/pkg/stylefile"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
@@ -16,7 +18,7 @@ const fivePasted = "The quick brown fox jumps over\nthe lazy dog again and again
 // Its chip, its line and character counts
 const fiveLabel = "[[ [5 lines · 105 characters] ]]"
 
-// Runs a command of the composer as the program would and answers the lines it sent
+// sentBy runs a composer command the way the program would and returns the lines it sent
 func sentBy(c *Composer, cmd tea.Cmd) []SubmitMsg {
 	if cmd == nil {
 		return nil
@@ -36,64 +38,19 @@ func sentBy(c *Composer, cmd tea.Cmd) []SubmitMsg {
 	return nil
 }
 
-// Prompts sent, kept in memory as the app's history keeps them
+// recorded keeps sent prompts in memory, like the app history
 type recorded struct{ entries []Entry }
 
 func (r *recorded) Entries() []Entry { return append([]Entry(nil), r.entries...) }
 func (r *recorded) Add(e Entry)      { r.entries = append(r.entries, e) }
 
-// A composer in focus that hands every line it sends as it is typed, folding at alpha's bounds
+// foldComposer returns a focused composer that sends every line exactly as typed and folds pastes at alpha's limits
 func foldComposer() *Composer {
 	c := stashComposer()
 	c.Literal = true
 	c.Settings = func() map[string]string { return map[string]string{FoldLines: "5", FoldCharacters: "2000"} }
 	c.SetFocus(true)
 	return c
-}
-
-func TestWhatFolds(t *testing.T) {
-	for _, step := range []struct {
-		text         string
-		lines, chars int
-		folds        bool
-	}{
-		{"one\ntwo\nthree\nfour", 5, 2000, false},
-		{"one\ntwo\nthree\nfour\nfive", 5, 2000, true},
-		{strings.Repeat("x", 1999), 5, 2000, false},
-		{strings.Repeat("x", 2000), 5, 2000, true},
-		{strings.Repeat("é", 2000), 5, 2000, true},
-		{"one\ntwo\nthree\nfour\nfive", 0, 0, false},
-		{strings.Repeat("x\n", 50), 0, 2000, false},
-	} {
-		if got := Folds(step.text, step.lines, step.chars); got != step.folds {
-			t.Errorf("%q at %d lines and %d characters folds %v, want %v", step.text[:min(len(step.text), 20)], step.lines, step.chars, got,
-				step.folds)
-		}
-	}
-	if got := CleanPaste("a\nb\n\n\n"); got != "a\nb" {
-		t.Errorf("the line breaks at the end were kept: %q", got)
-	}
-	if got := CleanPaste("\n\n"); got != "\n\n" {
-		t.Errorf("a paste of line breaks alone was emptied: %q", got)
-	}
-}
-
-func TestChipLabel(t *testing.T) {
-	for text, want := range map[string]string{
-		fivePasted:                            fiveLabel,
-		"one\ntwo\nthree\nfour\nfive":         "[[ one two three four five [5 lines] ]]",
-		"a single long line":                  "[[ a single long line [1 line] ]]",
-		"\n\n":                                "[[ [3 lines · 2 characters] ]]",
-		"x]]y\nb\nc\nd\ne":                    "[[ x] ]y b c d e [5 lines] ]]",
-		strings.Repeat("row\n", 1499) + "row": "[[ [1.5k lines · 5999 characters] ]]",
-	} {
-		if got := PasteLabel(text); got != want {
-			t.Errorf("%q is labelled %q, want %q", text[:min(len(text), 20)], got, want)
-		}
-		if !pasteLabel.MatchString(PasteLabel(text)) {
-			t.Errorf("the paste label for %q does not match the label pattern", text[:min(len(text), 20)])
-		}
-	}
 }
 
 func TestFoldUnfoldSend(t *testing.T) {
@@ -103,7 +60,7 @@ func TestFoldUnfoldSend(t *testing.T) {
 		c.History = history
 		c.Update(tea.PasteMsg{Content: fivePasted + "\n"})
 		if c.Value() != fiveLabel+" " {
-			t.Fatalf("the prompt holds %q", c.Value())
+			t.Fatalf("the prompt is %q", c.Value())
 		}
 		c.Insert("explain this")
 		sent := sentBy(c, c.Send())
@@ -122,7 +79,7 @@ func TestFoldUnfoldSend(t *testing.T) {
 	t.Run("a chip survives a reopened window, kept in the draft and in the stash", func(t *testing.T) {
 		dir := t.TempDir()
 		reopened := func() *Composer {
-			look, _ := theme.Named(theme.DefaultName)
+			look, _ := theme.Named(stylefile.DefaultName)
 			c := NewComposer(look, keys.Default(), dir, nil)
 			c.Literal = true
 			c.Settings = func() map[string]string { return map[string]string{FoldLines: "5", FoldCharacters: "2000"} }
@@ -160,7 +117,7 @@ func TestFoldUnfoldSend(t *testing.T) {
 		c := foldComposer()
 		c.Update(tea.PasteMsg{Content: "two\nlines"})
 		if c.Value() != "two\nlines" {
-			t.Fatalf("the prompt holds %q", c.Value())
+			t.Fatalf("the prompt is %q", c.Value())
 		}
 	})
 	t.Run("the key unfolds the chip and folds the edited text back", func(t *testing.T) {
@@ -169,7 +126,7 @@ func TestFoldUnfoldSend(t *testing.T) {
 		if _, ok := c.TogglePaste(); !ok || c.Value() != fivePasted+" " {
 			t.Fatalf("unfolded into %q", c.Value())
 		}
-		// Typed at the end of the paste, the text joins it, and so does a paste there, which folds into no chip of its own
+		// Text typed at the end of the paste joins it, and so does a paste at that spot, which does not fold into a chip
 		c.Insert("\nand one more")
 		c.Update(tea.PasteMsg{Content: "\nl1\nl2\nl3\nl4\nl5"})
 		if strings.Contains(c.Value(), "[[") {
@@ -179,7 +136,7 @@ func TestFoldUnfoldSend(t *testing.T) {
 			t.Fatal("the unfolded paste did not fold back")
 		}
 		folded := fivePasted + "\nand one more\nl1\nl2\nl3\nl4\nl5"
-		if c.Value() != PasteLabel(folded)+" " {
+		if c.Value() != pasted.Label(folded, 0)+" " {
 			t.Fatalf("folded back into %q", c.Value())
 		}
 		if sent := sentBy(c, c.Send()); len(sent) != 1 || sent[0].Text != folded {
@@ -217,38 +174,17 @@ func TestFoldUnfoldSend(t *testing.T) {
 		c.Update(tea.PasteMsg{Content: fivePasted})
 		second := strings.Replace(fiveLabel, " characters]", " characters #2]", 1)
 		if want := fiveLabel + " and " + second + " " + fiveLabel + " "; c.Value() != want {
-			t.Fatalf("the prompt holds %q, want %q", c.Value(), want)
+			t.Fatalf("the prompt is %q, want %q", c.Value(), want)
 		}
 		sent := sentBy(c, c.Send())
 		if len(sent) != 1 || sent[0].Text != fivePasted+" and "+other+" "+fivePasted {
 			t.Fatalf("sent %+v", sent)
 		}
 		// The transcript reads the pastes back from the message as typed and as sent
-		pastes, ok := Unfolded(sent[0].Shown, sent[0].Text)
+		pastes, ok := pasted.Unfolded(sent[0].Shown, sent[0].Text)
 		if !ok || len(pastes) != 3 || pastes[0].Text != fivePasted || pastes[1].Text != other || pastes[1].Label != second ||
 			pastes[2].Text != fivePasted {
 			t.Fatalf("read back %+v, %v", pastes, ok)
 		}
 	})
-}
-
-func TestUnfolded(t *testing.T) {
-	shown := "look at " + fiveLabel + " and say"
-	if pastes, ok := Unfolded(shown, "look at "+fivePasted+" and say"); !ok || len(pastes) != 1 || pastes[0].Text != fivePasted {
-		t.Fatalf("read back %+v, %v", pastes, ok)
-	}
-	// A paste that holds the text between two labels is still read whole
-	tricky := "one and two\nthree\nfour\nfive\nsix and"
-	both := PasteLabel(tricky) + " and " + PasteLabel("x\ny\nz\nw\nv")
-	if pastes, ok := Unfolded(both, tricky+" and x\ny\nz\nw\nv"); !ok || len(pastes) != 2 || pastes[0].Text != tricky {
-		t.Fatalf("read back %+v, %v", pastes, ok)
-	}
-	for _, sent := range []string{"", "look at something else and say", "look at " + fivePasted, "say look at " + fivePasted + " and say"} {
-		if _, ok := Unfolded(shown, sent); ok {
-			t.Errorf("%q was read as the message typed", sent)
-		}
-	}
-	if _, ok := Unfolded("no label here", "no label here"); ok {
-		t.Error("a message with no chip was read as one")
-	}
 }

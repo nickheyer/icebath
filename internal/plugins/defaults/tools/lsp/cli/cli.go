@@ -18,6 +18,7 @@ import (
 	lspv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/lsp/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/lsp/v1/lspv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 // Exit status a command ends with, its lines already printed
@@ -139,7 +140,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			response, err := service.Which(cmd.Context(), &lspv1.WhichRequest{Server: args[0]})
 			if failure, ok := errors.AsType[*connect.Error](err); ok && failure.Code() == connect.CodeNotFound {
-				fmt.Fprintln(cmd.ErrOrStderr(), "✗ "+failure.Message())
+				fmt.Fprintln(cmd.ErrOrStderr(), "✗ "+safe(failure.Message()))
 				return exit(2)
 			}
 			if err != nil {
@@ -230,10 +231,16 @@ func separator(r rune) bool { return r == ',' || r == ' ' || r == '\t' }
 // Says why the service refused a change and ends with status 1
 func refused(cmd *cobra.Command, err error) error {
 	if failure, ok := errors.AsType[*connect.Error](err); ok && failure.Code() != connect.CodeUnavailable {
-		fmt.Fprintln(cmd.ErrOrStderr(), "✗ "+failure.Message())
+		fmt.Fprintln(cmd.ErrOrStderr(), "✗ "+safe(failure.Message()))
 		return exit(1)
 	}
 	return err
+}
+
+// What the server said, as a terminal shows it safely: without escape sequences, without control characters but tabs and line breaks,
+// and without Unicode TAG characters, which a terminal shows as nothing and which an installer or a language server can print
+func safe(text string) string {
+	return term.StripTags(term.SanitizeDisplay(text))
 }
 
 // Ends with status 130 once the user interrupted the command, as a shell does
@@ -266,7 +273,7 @@ func installed(cmd *cobra.Command, service lspv1connect.LspServiceClient, reques
 		case *lspv1.InstallEvent_Out:
 			fmt.Fprint(cmd.OutOrStdout(), kind.Out)
 		case *lspv1.InstallEvent_Err:
-			fmt.Fprintln(cmd.ErrOrStderr(), "✗ "+kind.Err)
+			fmt.Fprintln(cmd.ErrOrStderr(), "✗ "+safe(kind.Err))
 		case *lspv1.InstallEvent_Outcome:
 			outcome(cli.NewConsole(cmd), kind.Outcome)
 		case *lspv1.InstallEvent_ExitCode:
@@ -294,10 +301,10 @@ func outcome(c *cli.Console, told *lspv1.Outcome) {
 	for _, need := range told.GetNeeds() {
 		// A server a user installs themselves did not fail: the line says how
 		if need.GetByHand() {
-			c.Say(need.GetText())
+			c.Say(safe(need.GetText()))
 			continue
 		}
-		c.Warning(need.GetText())
+		c.Warning(safe(need.GetText()))
 		if setting := need.GetSetting(); setting != "" {
 			c.Say("  icebath config set " + setting + " " + need.GetValue())
 		}
@@ -387,7 +394,7 @@ func status(cmd *cobra.Command, service lspv1connect.LspServiceClient, asJSON bo
 	}
 	for _, w := range response.GetWarnings() {
 		c.Blank()
-		c.Warning(w)
+		c.Warning(safe(w))
 	}
 	var rows [][]string
 	for _, srv := range response.GetServers() {

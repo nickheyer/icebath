@@ -4,44 +4,45 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// Which style the window wears: the style it is set to, the one for a light background, and which of the two it takes
+// Looks sets the window style: Style is the configured style, Light is the style for a light background, and Mode picks between them.
 type Looks struct {
 	Style, Light string
-	// LookLight or LookDark to take one of the two always, anything else to go by the background of the terminal
+	// Mode is LookLight to always use Light, or LookDark to always use Style. Any other value follows the terminal background.
 	Mode string
 }
 
-// Modes of Looks that take one of the styles whatever the terminal
+// LookLight and LookDark are the Looks modes that always pick one style, regardless of the terminal background.
 const (
 	LookLight = "light"
 	LookDark  = "dark"
 )
 
-// What the window wears from, and what the terminal said of its background
+// looking keeps the window style settings and what the kit learned about the terminal background.
 type looking struct {
 	Looks
-	// The terminal said the color of its background, and that it is dark
+	// told reports whether the kit learned the background brightness, from the terminal or from a fallback signal, and dark reports
+	// whether that background is dark.
 	told, dark bool
 }
 
-// Changes what the window wears from, and wears the style that comes to
+// Look changes the window style settings and applies the style that results.
 func (k *Kit) Look(change func(looks *Looks)) tea.Cmd {
 	change(&k.looking.Looks)
 	return Theme(k.Worn())
 }
 
-// Name of the style the window wears now, empty before the style it is set to is known
+// Returns the current window style name, or an empty string until the configured style is known.
 func (k *Kit) Worn() string {
 	return k.as(k.looking.Style)
 }
 
-// Whether the terminal said the color of its background, and whether it is dark
+// Dark reports whether the terminal background is dark, and told reports whether the kit has learned the background brightness.
 func (k *Kit) Dark() (dark, told bool) {
 	return k.looking.dark, k.looking.told
 }
 
-// The style to wear for a style the settings name: the light style in its place where the mode takes it, or goes by the terminal and its
-// background is light
+// as returns the style to use for the configured style. The light style replaces it when the mode is LookLight, or when the mode follows
+// the terminal and the terminal background is known to be light. A missing light style leaves the configured style unchanged.
 func (k *Kit) as(style string) string {
 	l := k.looking
 	if l.Light != "" && (l.Mode == LookLight || l.Mode != LookDark && l.told && !l.dark) {
@@ -50,7 +51,7 @@ func (k *Kit) as(style string) string {
 	return style
 }
 
-// Takes what the terminal said of its background, wearing again when that changes the style the window wears
+// heard records whether the terminal background is dark and applies the style again when the change picks a different style.
 func (k *Kit) heard(dark bool) tea.Cmd {
 	was := k.Worn()
 	k.looking.told, k.looking.dark = true, dark

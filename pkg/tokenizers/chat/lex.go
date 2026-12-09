@@ -6,6 +6,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // How a template treats the whitespace around its tags, as Jinja's environment options say
@@ -30,12 +32,6 @@ type chunk struct {
 	right byte // '-' or '+' just inside the closing delimiter
 	// The tag opens a raw block, whose text trim_blocks leaves whole, as Jinja's raw_begin takes no newline after it
 	raw bool
-}
-
-// Whether Python reads the rune as whitespace, as str.isspace, str.strip and the \s of its regular expressions do: Go's White_Space
-// and the separators U+001C to U+001F
-func pySpace(r rune) bool {
-	return unicode.IsSpace(r) || r >= 0x1c && r <= 0x1f
 }
 
 // The chunks of a template, whitespace control applied to the text between them as Jinja's lexer applies it. Before anything else the
@@ -80,7 +76,7 @@ func scan(src string, opts Options) ([]chunk, error) {
 		consumed := len(src) - len(rest) + end + len(closer)
 		line += strings.Count(src[:consumed], "\n")
 		src = src[consumed:]
-		if kind == 'b' && strings.TrimFunc(body, pySpace) == "raw" {
+		if kind == 'b' && strings.TrimFunc(body, strs.Space) == "raw" {
 			// Jinja's raw_begin ends with -%} or %} alone: {% raw +%} is a tag named raw, which it knows of none
 			if c.right == '+' {
 				return nil, fmt.Errorf("chat: line %d: a raw block can't open with +%%}, which Jinja reads as an unknown tag raw", line)
@@ -167,7 +163,7 @@ func rawEnd(src string) (chunk, int, string, error) {
 		if n := len(body); n > 0 && (body[n-1] == '-' || body[n-1] == '+') {
 			c.right, body = body[n-1], body[:n-1]
 		}
-		if strings.TrimFunc(body, pySpace) == "endraw" {
+		if strings.TrimFunc(body, strs.Space) == "endraw" {
 			c.body = body
 			consumed := start + 2 + len(src[start+2:]) - len(rest) + end + 2
 			return c, consumed, src[:start], nil
@@ -199,10 +195,10 @@ func trimWhitespace(chunks []chunk, opts Options) {
 			prev := &chunks[i-1]
 			switch {
 			case c.left == '-':
-				prev.body = strings.TrimRightFunc(prev.body, pySpace)
+				prev.body = strings.TrimRightFunc(prev.body, strs.Space)
 			case c.left != '+' && opts.LStripBlocks && c.kind != 'v':
 				cut := strings.LastIndexByte(prev.body, '\n') + 1
-				if (cut > 0 || starts) && cut < len(prev.body) && strings.TrimFunc(prev.body[cut:], pySpace) == "" {
+				if (cut > 0 || starts) && cut < len(prev.body) && strings.TrimFunc(prev.body[cut:], strs.Space) == "" {
 					prev.body = prev.body[:cut]
 				}
 			}
@@ -213,7 +209,7 @@ func trimWhitespace(chunks []chunk, opts Options) {
 			cut := 0
 			switch {
 			case c.right == '-':
-				cut = len(next.body) - len(strings.TrimLeftFunc(next.body, pySpace))
+				cut = len(next.body) - len(strings.TrimLeftFunc(next.body, strs.Space))
 			case c.right != '+' && opts.TrimBlocks && c.kind != 'v' && !c.raw && strings.HasPrefix(next.body, "\n"):
 				cut = 1
 			}
@@ -241,7 +237,7 @@ func lexExpr(s string) ([]token, error) {
 	for i := 0; i < len(s); {
 		r, size := utf8.DecodeRuneInString(s[i:])
 		switch {
-		case pySpace(r):
+		case strs.Space(r):
 			i += size
 		case r == '_' || unicode.IsLetter(r):
 			j := i

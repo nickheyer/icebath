@@ -67,6 +67,8 @@ func (registrant) Tools() []tools.Def {
 		}),
 		Handler: tools.Bind(clarify),
 		Search:  tools.Listed,
+		// The results draw a card of the questions asked and the answers given, so they are never cut
+		Preview: tools.Preview{Whole: true},
 	}}
 }
 

@@ -469,7 +469,7 @@ func (l *lister) railClick(y int) {
 	}
 }
 
-// Wheels reports whether a wheel turn at the cell scrolls an overflowing pane of the list: its rows or the selected row's detail.
+// Wheels reports whether a wheel turn at the cell scrolls an overflowing list pane: the rows or the selected row's detail.
 func (l *lister) Wheels(x, y int) bool {
 	rows := l.railed && l.railRows > 0 && y >= l.railTop && y < l.railTop+l.railRows
 	detail := l.detailShown() && l.pane.overflows() && l.pane.covers(y)
@@ -1623,7 +1623,7 @@ func (l *lister) Hints() []wm.Hint {
 	return l.buttons()
 }
 
-// prompt returns the buttons of the question, the key capture or the cell edit that has the keys ahead of the rows: the answers to the
+// prompt returns the buttons for the question, the key capture or the cell edit that has the keys ahead of the rows: the answers to the
 // question, the way out of the capture, and no buttons for the edit. It reports false while the rows have the keys.
 func (l *lister) prompt() ([]wm.Hint, bool) {
 	switch {
@@ -1637,7 +1637,7 @@ func (l *lister) prompt() ([]wm.Hint, bool) {
 	return nil, false
 }
 
-// buttons returns the buttons for the cursor's row: the list's own buttons for the row, otherwise every action of the list's context that
+// buttons returns the buttons for the cursor's row: the list's own buttons for the row, otherwise every action in the list's context that
 // the list has for the row.
 func (l *lister) buttons() []wm.Hint {
 	if l.hints != nil {

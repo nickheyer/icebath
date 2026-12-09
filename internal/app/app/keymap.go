@@ -12,19 +12,21 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Keymap file /keys export writes where it is given no other, in the folder the window works in
+// keymapFile is the file that /keys export writes in the window's working folder when the command has no file argument
 const keymapFile = "icebath-keys.yaml"
 
-// /keys edit: the keymap as a file in the user's editor, every action under where it works with its keys and what it does, in a terminal
-// window beside what the user works in, so the keys in force stay to be read while the file is edited. Once the editor closes, the keys
-// the file gives are taken all at once and saved, or none of them, with each thing that can't be taken said
+// editKeys answers /keys edit: it opens the keymap as a file in the user's editor, in a terminal window beside the user's work, so the
+// current keys stay visible while the user edits the file. The file lists every action under the place where it works, with its keys and
+// a description. Once the editor closes, every key in the file takes effect at once and the app saves the keys, or no key takes effect
+// and the app lists each problem
 func editKeys(kit *tui.Kit, settings configv1connect.ConfigServiceClient) tea.Cmd {
 	return kit.EditBeside("keys.yaml", string(kit.Env.Keys.File(false)), func(edited string, err error) tea.Cmd {
 		if err != nil {
-			return kit.WM.Toast("The keymap could not be opened in your editor. "+strs.Full(tui.Reason(err)), wm.Error, wm.DefaultToastTTL)
+			return kit.WM.Toast("The keymap could not be opened in your editor. "+strs.Full(lang.Reason(err)), wm.Error, wm.DefaultToastTTL)
 		}
 		return takeKeymap(kit, settings, []byte(edited), "your editor")
 	})
@@ -46,7 +48,8 @@ func exportKeys(kit *tui.Kit, named string) tea.Cmd {
 	})
 }
 
-// /keys import <file>: the keys a keymap file gives taken all at once and saved, or none of them, with each thing that can't be taken said
+// importKeys answers /keys import <file>: every key in the keymap file takes effect at once and the app saves the keys, or no key takes
+// effect and the app lists each problem
 func importKeys(kit *tui.Kit, settings configv1connect.ConfigServiceClient, named string) tea.Cmd {
 	path := keymapPath(kit, named)
 	return tui.Async(func() func() tea.Cmd {
@@ -60,7 +63,8 @@ func importKeys(kit *tui.Kit, settings configv1connect.ConfigServiceClient, name
 	})
 }
 
-// The file a keymap is written to or read from: from the home with ~, whole, or in the folder the window works in
+// keymapPath returns the full keymap file path to write or read. A path that starts with ~ resolves under the home folder, a full path
+// stays unchanged, and any other path resolves in the window's working folder
 func keymapPath(kit *tui.Kit, named string) string {
 	path := fsx.ExpandHome(named)
 	if !filepath.IsAbs(path) {
@@ -69,7 +73,8 @@ func keymapPath(kit *tui.Kit, named string) string {
 	return path
 }
 
-// Takes the keys the keymap gives and saves them, saying what came of it: how many actions changed, or each thing that can't be taken
+// takeKeymap applies the keys in the keymap and saves them, and shows the result: the number of actions that changed, or each problem in
+// the keymap
 func takeKeymap(kit *tui.Kit, settings configv1connect.ConfigServiceClient, file []byte, from string) tea.Cmd {
 	changed, err := kit.Env.Keys.Read(file)
 	switch {

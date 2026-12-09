@@ -56,13 +56,19 @@ func Backups(path, reason string) []string {
 
 // Copies a config file into its backups for the reason, 0600 as the credentials it may hold call for, keeping the newest keep of that
 // reason: the copy, or empty when there was nothing to copy or the newest copy already holds the same bytes. A copy that fails is told and
-// skipped, never failing what the file was read or written for
+// skipped, never failing what the file was read or written for. A refusal in a folder another account owns, such as that of a profile
+// that runs as its own system account, is told only where the log is detailed: that account keeps the folder, so every read of a new
+// version of the file would be refused alike
 func Backup(path, reason string, keep int) string {
 	data, err := os.ReadFile(path)
 	if err != nil || len(data) == 0 {
 		return ""
 	}
 	fail := func(err error) string {
+		if errors.Is(err, fs.ErrPermission) && foreign(BackupsDir(path)) {
+			log.Debug().Msgf("Could not back up %s (%s), since another account owns its folder: %v", path, reason, err)
+			return ""
+		}
 		log.Warn().Msgf("Could not back up %s (%s): %v", path, reason, err)
 		return ""
 	}

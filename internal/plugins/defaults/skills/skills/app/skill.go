@@ -20,17 +20,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Opens the page of a category over the page of the area: how many of its skills are on as its first line, then one switch per skill,
-// enter opening the skill's page and t turning it on or off, then the switches of the whole category, in every app and in each app alone
+// Opens a category page over the area page: a count of its skills that are on in the trailer, then one switch per skill, enter opening
+// the skill's page and t turning it on or off, then switches for the whole category, in every app and in each single app
 func (s *screen) categoryPage(name string) tea.Cmd {
 	t := s.kit.Env.Theme
-	title := name
+	title := plain(name)
 	if category := s.category(name); category != nil {
-		title = category.GetTitle()
+		title = plain(category.GetTitle())
 	}
 	var shown []*skillsv1.Skill
 	var every []*act
-	// Cells as last made, for the reading of the skills and the theme they were made for, handed back as the very cells until either moves
+	// Cells as last made, with the reading generation and the theme they were made for. The same cells are returned until either changes
 	var made cached
 	var view *cards.List
 	view = cards.NewList(s.kit.Env, cards.ListSpec{
@@ -54,7 +54,7 @@ func (s *screen) categoryPage(name string) tea.Cmd {
 				every = s.turnEvery(shown)
 				cells := make([][]string, len(shown), len(shown)+len(every))
 				for i, skill := range shown {
-					cells[i] = []string{skill.GetName(), "", skillState(skill.GetShown(), t)}
+					cells[i] = []string{plain(skill.GetName()), "", skillState(skill.GetShown(), t)}
 				}
 				for _, a := range every {
 					cells = append(cells, []string{a.title, "", ""})
@@ -133,7 +133,7 @@ func categoryStatus(category *skillsv1.Category) string {
 	}
 }
 
-// Buttons of a skill's row: open, then its switch, or what keeps it on, then uninstall for one from the hub
+// Buttons for a skill row: open, then its switch or the reason it stays on, then uninstall for a hub skill
 func (s *screen) switchHints(skill *skillsv1.Skill) []wm.Hint {
 	hints := []wm.Hint{{Action: "hub.use", Label: "open"}}
 	switch {
@@ -150,8 +150,8 @@ func (s *screen) switchHints(skill *skillsv1.Skill) []wm.Hint {
 	return hints
 }
 
-// The switch of a skill's row, which does what the state the row shows asks for: a skill that is off in this app alone comes back on here,
-// and any other goes on or off in every app
+// Flips a skill row's switch to match the state the row shows: a skill that is off only in this app comes back on here, and any other
+// skill goes on or off in every app
 func (s *screen) turn(skill *skillsv1.Skill) tea.Cmd {
 	switch {
 	case skill.GetEssential():
@@ -162,7 +162,7 @@ func (s *screen) turn(skill *skillsv1.Skill) tea.Cmd {
 	return s.toggle(skill, "")
 }
 
-// Turns a skill on or off for every app, or for one app alone, through the one function that does it, saying what it says
+// Turns a skill on or off for every app or for one app only, through the shared switch call, and shows the note the service returns
 func (s *screen) toggle(skill *skillsv1.Skill, where string) tea.Cmd {
 	if skill == nil {
 		return nil
@@ -174,21 +174,21 @@ func (s *screen) toggle(skill *skillsv1.Skill, where string) tea.Cmd {
 	return s.switchSkills([]string{skill.GetName()}, on, where)
 }
 
-// Turns the skills named on or off, in every app or in the one named alone, saying what the service says it did
+// Turns the named skills on or off, in every app or only in the named app, and shows what the service says it did
 func (s *screen) switchSkills(names []string, on bool, where string) tea.Cmd {
 	s.hub.Busy("Saving...")
 	request := &skillsv1.ToggleRequest{Scope: s.scope(), Names: names, Enabled: on, Surface: where}
 	return tui.Call(s.hub, func() (*skillsv1.ToggleResponse, error) {
 		return s.service.Toggle(s.kit.Env.Ctx, request)
 	}, func(response *skillsv1.ToggleResponse) tea.Cmd {
-		// The note of the work in flight stays until the rows show what it did
+		// The busy note stays until the rows show what the change did
 		return tea.Batch(s.read(func() tea.Cmd { return s.hub.Done(response.GetSaid()) }), s.options.Load(nil))
 	})
 }
 
-// The switches of every skill of a category: in every app, off while each of them that can be turned off is on, otherwise on. Then in each
-// app alone, this one first, for those of them on in every app, off while each of those is on there, otherwise on. None when every one is
-// always on
+// Switches for every skill in a category. The first works in every app: it turns them off while every skill that can be turned off is on,
+// and on otherwise. Then one per app, this app first, for the skills turned on in every app: it turns them off there while all of them are
+// on there, and on otherwise. There are no switches when no skill can be turned off
 func (s *screen) turnEvery(list []*skillsv1.Skill) []*act {
 	var names, enabled []string
 	for _, skill := range list {
@@ -232,10 +232,10 @@ func (s *screen) turnEvery(list []*skillsv1.Skill) []*act {
 	return out
 }
 
-// An app skills are turned on and off in alone, and the words that place something in it
+// An app with its own skill switches, and the words that place something in it
 type place struct{ app, where string }
 
-// The apps skills are turned on and off in alone, each by the words that place something in it: this one first, then the others
+// The apps with their own skill switches, each with the words that place something in it: this app first, then the others
 func (s *screen) places() []place {
 	var out []place
 	for _, known := range s.state.GetSurfaces() {
@@ -243,12 +243,12 @@ func (s *screen) places() []place {
 			out = append([]place{{app: surface, where: "in this app"}}, out...)
 			continue
 		}
-		out = append(out, place{app: known.GetName(), where: "in the " + strings.ToLower(known.GetTitle())})
+		out = append(out, place{app: known.GetName(), where: "in the " + strings.ToLower(plain(known.GetTitle()))})
 	}
 	return out
 }
 
-// Row of a skill's page: something done to it
+// Skill page row: something done to the skill
 type deed struct {
 	title, about, verb string
 	opens              bool
@@ -261,11 +261,11 @@ type deed struct {
 func (s *screen) skillPage(name string) tea.Cmd {
 	t := s.kit.Env.Theme
 	var shown []deed
-	// Cells as last made, for the reading of the skills and the theme they were made for, handed back as the very cells until either moves
+	// Cells as last made, with the reading generation and the theme they were made for. The same cells are returned until either changes
 	var made cached
 	var view *cards.List
 	view = cards.NewList(s.kit.Env, cards.ListSpec{
-		Title:   name,
+		Title:   plain(name),
 		Glyph:   t.Glyphs.Ext,
 		Key:     Screen + ":skill:" + name,
 		Context: cards.HubContext,
@@ -276,7 +276,7 @@ func (s *screen) skillPage(name string) tea.Cmd {
 				shown = s.deeds(name)
 				if skill := s.skill(name); skill != nil {
 					// The About row runs nothing, and its detail pane shows the skill's state and facts.
-					shown = append([]deed{{title: "About", about: skill.GetShown()}}, shown...)
+					shown = append([]deed{{title: "About", about: plain(skill.GetShown())}}, shown...)
 				}
 				cells := make([][]string, len(shown))
 				for i, d := range shown {
@@ -305,7 +305,7 @@ func (s *screen) skillPage(name string) tea.Cmd {
 			}
 			return []string{shown[i].about}
 		},
-		Empty: func() string { return "Skill not found: " + name },
+		Empty: func() string { return "Skill not found: " + plain(name) },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(shown) || shown[i].run == nil {
 				return nil
@@ -350,7 +350,7 @@ func (s *screen) offIn(skill *skillsv1.Skill) string {
 	var titles []string
 	for _, known := range s.state.GetSurfaces() {
 		if known.GetName() != surface && slices.Contains(skill.GetDisabledOn(), known.GetName()) {
-			titles = append(titles, strings.ToLower(known.GetTitle()))
+			titles = append(titles, strings.ToLower(plain(known.GetTitle())))
 		}
 	}
 	return strs.And(titles)
@@ -383,16 +383,16 @@ func origin(skill *skillsv1.Skill) string {
 	case "plugin":
 		return "Comes with a plugin."
 	}
-	return "From " + skill.GetSource() + "."
+	return "From " + plain(skill.GetSource()) + "."
 }
 
-// Facts of a skill under its state: where it comes from, its slash command, how it was used, what holds it, and its file
+// Skill facts under its state: where it comes from, its slash command, how it was used, what holds it, and its file
 func (s *screen) facts(skill *skillsv1.Skill) []string {
 	t := s.kit.Env.Theme
 	lines := []string{render.Dim(origin(skill), t)}
-	if command := skill.GetCommand(); command != "" {
+	if command := plain(skill.GetCommand()); command != "" {
 		lines = append(lines, render.Dim("Its slash command is /"+command+".", t))
-	} else if note := skill.GetCommandNote(); note != "" {
+	} else if note := drawable(skill.GetCommandNote()); note != "" {
 		lines = append(lines, render.Warm(note+".", t))
 	}
 	if usage := used(skill); usage != "" {
@@ -411,10 +411,10 @@ func (s *screen) facts(skill *skillsv1.Skill) []string {
 		lines = append(lines, render.Warm("Put away as unused.", t))
 	}
 	lines = append(lines, s.python(skill)...)
-	return append(lines, render.Dim("Its file is "+skill.GetPath()+".", t))
+	return append(lines, render.Dim("Its file is "+plain(skill.GetPath())+".", t))
 }
 
-// How a skill was used, read and changed, the counts that are not none, and when last: empty for a skill never used
+// How often a skill was used, read and changed, leaving out zero counts, and when last. Empty when the skill was never used
 func used(skill *skillsv1.Skill) string {
 	var parts []string
 	for _, count := range []struct {
@@ -430,24 +430,24 @@ func used(skill *skillsv1.Skill) string {
 	}
 	said := strs.Capital(strs.And(parts)) + "."
 	if last := skill.GetLastActivity(); last != nil {
-		if when := render.On(last.AsTime()); when != "" {
+		if when := strs.On(last.AsTime()); when != "" {
 			said += " Last " + when + "."
 		}
 	}
 	return said
 }
 
-// Titles of Python sets, as a user lists them
+// Python set titles, joined into a list for the user, safe to draw
 func setTitles(sets []*skillsv1.PythonSet) string {
 	titles := make([]string, len(sets))
 	for i, set := range sets {
-		titles[i] = set.GetTitle()
+		titles[i] = plain(set.GetTitle())
 	}
 	return strs.And(titles)
 }
 
-// How the Python sets a skill's scripts need stand, one line each: installed, missing, unable to be installed here, or out of reach of
-// commands that run elsewhere
+// The state of each Python set a skill's scripts need, one line per set: installed, missing, or unable to be installed here. While commands
+// run elsewhere, a single line says to set them up there
 func (s *screen) python(skill *skillsv1.Skill) []string {
 	t := s.kit.Env.Theme
 	sets := skill.GetPythonSets()
@@ -456,17 +456,18 @@ func (s *screen) python(skill *skillsv1.Skill) []string {
 		if len(sets) > 1 {
 			it = "them"
 		}
-		return []string{render.Dim("Its scripts need "+setTitles(sets)+". Commands run on "+remote+", so set "+it+" up there following the skill's instructions.", t)}
+		return []string{render.Dim("Its scripts need "+setTitles(sets)+". Commands run on "+plain(remote)+", so set "+it+" up there following the skill's instructions.", t)}
 	}
 	var lines []string
 	for _, set := range sets {
+		title := plain(set.GetTitle())
 		switch {
 		case set.GetUnsupported() != "":
-			lines = append(lines, render.Warm("Its scripts need "+set.GetTitle()+", which can't be installed on this computer: "+strs.Full(set.GetUnsupported()), t))
+			lines = append(lines, render.Warm("Its scripts need "+title+", which can't be installed on this computer: "+strs.Full(drawable(set.GetUnsupported())), t))
 		case set.GetInstalled():
-			lines = append(lines, render.Dim("Its scripts need "+set.GetTitle()+", which is installed.", t))
+			lines = append(lines, render.Dim("Its scripts need "+title+", which is installed.", t))
 		default:
-			lines = append(lines, render.Warm("Its scripts need "+set.GetTitle()+", which is not installed.", t))
+			lines = append(lines, render.Warm("Its scripts need "+title+", which is not installed.", t))
 		}
 	}
 	return lines
@@ -486,8 +487,8 @@ func (s *screen) missingPython(skill *skillsv1.Skill) []*skillsv1.PythonSet {
 	return out
 }
 
-// Installs the Python sets a skill's scripts need, on the computer the server runs on, as Programs installs them, on a job page carried on
-// to its end when the page is closed. The skills are read again once it ends
+// Installs the Python sets a skill's scripts need on the computer that runs the server, the same way Programs installs them, on a job page
+// that keeps running to its end when the page is closed. The skills are read again once it ends
 func (s *screen) installPython(sets []*skillsv1.PythonSet) tea.Cmd {
 	names := make([]string, len(sets))
 	for i, set := range sets {
@@ -508,7 +509,7 @@ func (s *screen) installPython(sets []*skillsv1.PythonSet) tea.Cmd {
 	}, s.reload)
 }
 
-// What can be done to a skill as it stands now
+// Actions available for a skill in its current state
 func (s *screen) deeds(name string) []deed {
 	skill := s.skill(name)
 	if skill == nil {
@@ -556,7 +557,7 @@ func (s *screen) deeds(name string) []deed {
 	return out
 }
 
-// Switches of a skill that is on for each app alone: this one first, then every other app the skills are turned off in alone
+// Per-app switches for a skill that is on: this app first, then every other app with its own skill switches
 func (s *screen) apps(name string, skill *skillsv1.Skill) []deed {
 	var out []deed
 	for _, p := range s.places() {
@@ -571,10 +572,10 @@ func (s *screen) apps(name string, skill *skillsv1.Skill) []deed {
 	return out
 }
 
-// A page of the skill as the agent loads it: what it is for, what it still needs, its tags, files and task, how it is written, and its
-// SKILL.md
+// Reads the skill the way the agent loads it and opens a page showing what it is for, what it still needs, its tags, files and task, how it
+// is written, and its SKILL.md
 func (s *screen) readSkill(name string) tea.Cmd {
-	s.hub.Busy("Reading " + name + "...")
+	s.hub.Busy("Reading " + plain(name) + "...")
 	request := &skillsv1.ShowRequest{Scope: s.scope(), Name: name}
 	return tui.Call(s.hub, func() (reading, error) { return s.fetch(request) }, func(read reading) tea.Cmd {
 		s.hub.Quiet()
@@ -582,13 +583,14 @@ func (s *screen) readSkill(name string) tea.Cmd {
 	})
 }
 
-// A skill as the agent loads it, with the body of its SKILL.md under the front matter, which the page says in words above the body
+// A skill the way the agent loads it, with its SKILL.md body after the front matter. The page puts the front matter into words above the
+// body
 type reading struct {
 	response *skillsv1.ShowResponse
 	body     string
 }
 
-// Reads a skill as the agent loads it and parses its SKILL.md, off the UI loop
+// Reads a skill the way the agent loads it and parses its SKILL.md, off the UI loop
 func (s *screen) fetch(request *skillsv1.ShowRequest) (reading, error) {
 	response, err := s.service.Show(s.kit.Env.Ctx, request)
 	if err != nil {
@@ -598,31 +600,36 @@ func (s *screen) fetch(request *skillsv1.ShowRequest) (reading, error) {
 	return reading{response: response, body: body}, nil
 }
 
-// The page of a skill as the agent loads it, its SKILL.md formatted under what the page says of it
+// Page showing a skill the way the agent loads it, with its formatted SKILL.md under the page's notes about it
 func (s *screen) readPage(name string, read reading) tea.Cmd {
-	return s.drawnPage("Read "+name, Screen+":read", func(w int, t theme.Theme) []string {
-		return render.Blocks(readLines(read.response, w, t), render.Section("SKILL.md", s.markdown.Lines(read.body, w, t), t))
-	})
+	return s.drawnPage("Read "+name, Screen+":read", func(w int, t theme.Theme) []string { return s.readBody(read, w, t) })
+}
+
+// readBody returns the lines of a skill's read page at the width: the notes about the skill, then its SKILL.md formatted. The skill's
+// author wrote the SKILL.md, so it is made safe to draw before it is read as markdown
+func (s *screen) readBody(read reading, w int, t theme.Theme) []string {
+	return render.Blocks(readLines(read.response, w, t), render.Section("SKILL.md", s.markdown.Lines(drawable(read.body), w, t), t))
 }
 
 // readLines returns the blocks above a skill's SKILL.md, wrapped to the width for a fitted page: what it is for and what it still needs,
-// its tags, related skills and files as kit facts, its task, and how it is written.
+// its tags, related skills and files as kit facts, its task, and how it is written. Every word from the skill reads safe to draw.
 func readLines(response *skillsv1.ShowResponse, w int, t theme.Theme) []string {
 	about := []string{described(response.GetSkill().GetDescription())}
-	if note := response.GetSetupNote(); note != "" {
+	if note := drawable(response.GetSetupNote()); note != "" {
 		about = append(about, render.Warm(note, t))
 	}
-	// One that can't work here says so, which no setup changes
+	// A skill that can't work on this computer gets a warning, because no setup fixes that
 	if response.GetReadiness() == skills.Unsupported {
 		about = append(about, render.Warm("This skill does not work on this computer, so the agent can't load it here.", t))
 	}
-	facts := render.Facts([]render.Fact{{Label: "Tags", Value: strings.Join(response.GetTags(), ", ")},
-		{Label: "Related", Value: strings.Join(response.GetRelated(), ", ")}, {Label: "Files", Value: strings.Join(response.GetFiles(), ", ")}}, w, t)
+	facts := render.Facts([]render.Fact{{Label: "Tags", Value: strings.Join(plainAll(response.GetTags()), ", ")},
+		{Label: "Related", Value: strings.Join(plainAll(response.GetRelated()), ", ")},
+		{Label: "Files", Value: strings.Join(plainAll(response.GetFiles()), ", ")}}, w, t)
 	var lines []string
 	if b := response.GetBlueprint(); b != nil {
-		line := "Sets up a task that runs on the schedule " + b.GetSchedule()
+		line := "Sets up a task that runs on the schedule " + plain(b.GetSchedule())
 		if b.GetDeliver() != "origin" {
-			line += " and sends its result to " + b.GetDeliver()
+			line += " and sends its result to " + plain(b.GetDeliver())
 		}
 		if b.GetNoAgent() {
 			line += ", without the agent"
@@ -630,7 +637,7 @@ func readLines(response *skillsv1.ShowResponse, w int, t theme.Theme) []string {
 		lines = append(lines, render.Cool(line+".", t))
 	}
 	if problem := response.GetBlueprintError(); problem != "" {
-		lines = append(lines, render.Bad("The task it sets up can't be read: "+problem, t))
+		lines = append(lines, render.Bad("The task it sets up can't be read: "+drawable(problem), t))
 	}
 	var findings []string
 	for _, f := range response.GetFindings() {
@@ -639,7 +646,7 @@ func readLines(response *skillsv1.ShowResponse, w int, t theme.Theme) []string {
 		if f.GetSeverity() == "error" {
 			paint = render.Bad
 		}
-		findings = append(findings, paint(f.GetMessage(), t))
+		findings = append(findings, paint(drawable(f.GetMessage()), t))
 	}
 	return render.Blocks(render.Item("", about, w), facts, render.Item("", lines, w), render.Section("How it is written", render.Item("", findings, w), t))
 }
@@ -647,12 +654,8 @@ func readLines(response *skillsv1.ShowResponse, w int, t theme.Theme) []string {
 // Lets a built-in skill take updates again, or puts the copy icebath comes with back after the question, picked from the two on the skill's
 // page l
 func (s *screen) reset(l *cards.List, name string) tea.Cmd {
-	choices := []tui.Choice{
-		{ID: "follow", Title: "Resume updates", Detail: "Your copy stays until the next " + name + " update replaces it", Verb: "Reset"},
-		{ID: "restore", Title: "Restore the original", Detail: "Deletes your copy, after a question", Verb: "Restore"},
-	}
 	run := func(restore bool) tea.Cmd {
-		s.hub.Busy("Resetting " + name + "...")
+		s.hub.Busy("Resetting " + plain(name) + "...")
 		request := &skillsv1.ResetRequest{Scope: s.scope(), Name: name, Restore: restore}
 		return tui.Call(s.hub, func() (*skillsv1.ResetResponse, error) {
 			return s.service.Reset(s.kit.Env.Ctx, request)
@@ -660,14 +663,34 @@ func (s *screen) reset(l *cards.List, name string) tea.Cmd {
 			return s.read(func() tea.Cmd { return s.copied(response.GetMessage(), response.GetSynced()) })
 		})
 	}
-	return s.kit.PickFrom(s.hub, "Reset "+name, []string{"What to do with your copy of " + name + "."}, "reset", choices, "", func(choice tui.Choice) tea.Cmd {
-		if choice.ID != "restore" {
-			return run(false)
-		}
-		l.Confirm(cards.Question{Text: "Put back the copy of " + name + " icebath comes with? Your copy and the changes in it are deleted.",
-			Verb: "Restore", Deletes: true}, func() tea.Cmd { return run(true) })
-		return nil
-	})
+	return s.kit.PickFrom(s.hub, "Reset "+plain(name), []string{"What to do with your copy of " + plain(name) + "."}, "reset", resetChoices(name), "",
+		func(choice tui.Choice) tea.Cmd {
+			if choice.ID != "restore" {
+				return run(false)
+			}
+			l.Confirm(restoringCopy(name), func() tea.Cmd { return run(true) })
+			return nil
+		})
+}
+
+// resetChoices returns the two ways to reset the built-in skill with the name: taking updates again, or putting back the original
+func resetChoices(name string) []tui.Choice {
+	return []tui.Choice{
+		{ID: "follow", Title: "Resume updates", Detail: "Your copy stays until the next " + plain(name) + " update replaces it", Verb: "Reset"},
+		{ID: "restore", Title: "Restore the original", Detail: "Deletes your copy, after a question", Verb: "Restore"},
+	}
+}
+
+// restoringCopy is the question asked before the copy of the built-in skill with the name that icebath comes with goes back in place
+func restoringCopy(name string) cards.Question {
+	return cards.Question{Text: "Put back the copy of " + plain(name) + " icebath comes with? Your copy and the changes in it are deleted.",
+		Verb: "Restore", Deletes: true}
+}
+
+// uninstalling is the question asked before a skill the hub installed is uninstalled
+func uninstalling(skill *skillsv1.Skill) cards.Question {
+	return cards.Question{Text: "Uninstall " + plain(skill.GetName()) + "? Its files are deleted, and the agent is no longer offered it.",
+		Verb: "Uninstall", Deletes: true}
 }
 
 // Uninstalls a skill the hub installed, after the question
@@ -675,9 +698,8 @@ func (s *screen) uninstall(l *cards.List, skill *skillsv1.Skill) tea.Cmd {
 	if skill == nil {
 		return nil
 	}
-	l.Confirm(cards.Question{Text: "Uninstall " + skill.GetName() + "? Its files are deleted, and the agent is no longer offered it.", Verb: "Uninstall",
-		Deletes: true}, func() tea.Cmd {
-		s.hub.Busy("Uninstalling " + skill.GetName() + "...")
+	l.Confirm(uninstalling(skill), func() tea.Cmd {
+		s.hub.Busy("Uninstalling " + plain(skill.GetName()) + "...")
 		request := &skillsv1.UninstallRequest{Scope: s.scope(), Name: skill.GetName()}
 		return tui.Call(s.hub, func() (*skillsv1.UninstallResponse, error) {
 			return s.service.Uninstall(s.kit.Env.Ctx, request)
@@ -685,8 +707,8 @@ func (s *screen) uninstall(l *cards.List, skill *skillsv1.Skill) tea.Cmd {
 			if !response.GetOk() {
 				return s.hub.Fail(response.GetMessage())
 			}
-			// The page of a skill that is gone goes with it. A list it was uninstalled from stays, and says it is done once it no longer
-			// shows the skill
+			// A skill page closes when its skill is uninstalled. Any other list stays open, and the done note appears once the list no
+			// longer shows the skill
 			var back tea.Cmd
 			if strings.HasPrefix(l.Key(), Screen+":skill:") && s.hub.Holds(l) {
 				back = s.hub.Close(l)

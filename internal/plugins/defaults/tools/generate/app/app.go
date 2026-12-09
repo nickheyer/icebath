@@ -1,5 +1,5 @@
-// Pages of Images and Videos in the settings menu: whether videos are made, Automatic and the services with how each stands, the page of each
-// with its model and its key or account, and the options of images
+// The Images and Videos pages in the settings menu: whether videos are made, Automatic and the services with the state of each, a page for
+// each service with its model and its key or account, and the options for the area
 package app
 
 import (
@@ -20,12 +20,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screens of the image and video services, the pages of their areas
+// Screen IDs for the image and video services, the pages for their areas
 const (
 	Images = "images"
 	Videos = "videos"
@@ -38,14 +39,14 @@ func Register(registry *app.Registry, shown *toolsapp.Registry) {
 	shown.Register(&views{})
 }
 
-// What each page chooses the service of
+// The kind of media a page chooses a service for
 type kind struct {
 	id, title, short string
-	// Names the page answered to before, which no list shows
+	// Aliases the page also answers to, which no list shows
 	aliases []string
-	// What the service makes, plural and lower case: images, videos
+	// The noun for what the service makes, plural and lower case: images, videos
 	noun string
-	// Area of the page and the kind of thing the model settings of its services name
+	// The page area, and the picker key the model settings for its services use
 	area, models string
 	proto        generatev1.Kind
 }
@@ -84,14 +85,14 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	return out
 }
 
-// The page of Images or Videos for one profile, and what every page inside it reads
+// The Images or Videos page for one profile, and what every page inside it reads
 type page struct {
 	kit      *tui.Kit
 	kind     kind
 	service  generatev1connect.GenerateServiceClient
 	settings configv1connect.ConfigServiceClient
 	titles   *titles
-	// Profile whose services are shown, the one in use when empty
+	// The profile with the services shown, or the profile in use when the field is empty
 	profile string
 	hub     *cards.Hub
 	root    *cards.List
@@ -104,13 +105,13 @@ type page struct {
 	err    error
 	// A view was opened over the first view, which reads again once it is back on top
 	opened bool
-	// Reads of the services asked for so far and the newest of them taken, so a read that answers after a later one is dropped
+	// Service reads asked for so far, and the newest read taken, so a read that answers after a later one is dropped
 	reads, heard int
-	// The read the user asked for, its spinner shown until it is in. Zero for none
+	// The read the user asked for, shown with a spinner until its answer arrives, or zero while no read is pending
 	asked int
 }
 
-// Row of the first view: the switch of videos, Automatic, a service, an option, or the row of the advanced options
+// A row in the first view: the videos switch, Automatic, a service, an option, or the advanced options row
 type row struct {
 	videos   bool
 	auto     bool
@@ -157,8 +158,8 @@ func (p *page) open(target string) tea.Cmd {
 		Facts:  func(i int) []render.Fact { return p.options.Facts(shown[i].setting) },
 		Empty:  func() string { return tui.Waiting(p.loaded, p.err, "No services yet.") },
 		Free:   map[string]bool{"hub.refresh": true},
-		// Read again as a view over it closes, which may have changed how the services stand, such as a key kept. The options changed there
-		// are kept as they were changed, so they are not read again
+		// Read again when a view over it closes, since that view may have changed the service states, for example by keeping a key. The
+		// options changed there already show their changed values, so they are not read again
 		OnFocus: func(*cards.List) tea.Cmd {
 			if !p.opened || p.hub.Depth() > 0 {
 				return nil
@@ -226,7 +227,7 @@ func (p *page) open(target string) tea.Cmd {
 	return tea.Batch(cmd, p.load(true, func() tea.Cmd { return p.reach(target) }))
 }
 
-// Rows of the first view, and the cells of the row of the advanced options when there is one
+// Rows in the first view, and the cells for the advanced options row when the page has that row
 func (p *page) rows() ([]row, []string) {
 	if !p.loaded || p.err != nil {
 		return nil, nil
@@ -249,8 +250,8 @@ func (p *page) rows() ([]row, []string) {
 	return rows, advanced
 }
 
-// Options of the area, and the cells of the row of the advanced ones with what it opens. The advanced ones in place, no row, while they are
-// few
+// Options for the area, plus the cells for the advanced options row and the view that row opens. While the advanced options are few, they
+// are listed with the everyday options and no advanced row is made
 func (p *page) kindOptions() (shown []*configv1.Setting, advanced []string, open func() tea.Cmd) {
 	everyday, rare := p.options.Section(p.kind.area)
 	if cells, open, ok := p.options.Advanced(p.kind.area); ok {
@@ -268,7 +269,7 @@ func ready(s *generatev1.Service) bool {
 	return false
 }
 
-// Cells of a row of the first view, the row of the advanced options having the cells given
+// Cells for a row in the first view, with the advanced options row taking the cells given
 func (p *page) cells(r row, advanced []string) []string {
 	t := p.kit.Env.Theme
 	switch {
@@ -287,7 +288,7 @@ func (p *page) cells(r row, advanced []string) []string {
 	return advanced
 }
 
-// State of a service in its words, in the color of how it stands
+// The service state in its words, colored for in use, ready or not ready
 func stateWords(s *generatev1.Service, t theme.Theme) string {
 	switch {
 	case s.GetState() == generatev1.State_STATE_IN_USE:
@@ -298,7 +299,7 @@ func stateWords(s *generatev1.Service, t theme.Theme) string {
 	return render.Warm(s.GetWords(), t)
 }
 
-// Lines under the rows about the row in hand: what the switch does, what Automatic does and which service it takes now, what a service is
+// Lines under the rows about the selected row: what the switch does, what Automatic does and which service it takes now, what a service is
 func (p *page) detail(r row) []string {
 	t := p.kit.Env.Theme
 	switch {
@@ -340,7 +341,7 @@ func (p *page) hints(r row) []wm.Hint {
 	return p.options.Hints(r.setting)
 }
 
-// Goes where the page was opened at: the page of a service named by its name or title, otherwise the services searched for the words
+// Opens the target the page was given: a service page found by its name or title, otherwise a search of the services for the words
 func (p *page) reach(target string) tea.Cmd {
 	if target = strings.TrimSpace(target); target == "" {
 		return nil
@@ -367,7 +368,7 @@ func (p *page) load(settings bool, then func() tea.Cmd) tea.Cmd {
 			heard := at > p.heard
 			if heard {
 				p.heard = at
-				// What was read of the services shows whether or not the options can be read after it
+				// The service read sets the loaded state and the error shown, whether or not the options can be read after it
 				p.loaded, p.err = true, err
 				if err == nil {
 					p.take(response)
@@ -380,7 +381,7 @@ func (p *page) load(settings bool, then func() tea.Cmd) tea.Cmd {
 			}
 			var failed tea.Cmd
 			if heard && err != nil {
-				failed = p.hub.Fail(tui.Reason(err))
+				failed = p.hub.Fail(lang.Reason(err))
 			}
 			after := func() tea.Cmd {
 				if then == nil || p.err != nil {
@@ -419,12 +420,13 @@ func (p *page) watch(view *cards.List) {
 	p.options.Watch(view)
 }
 
-// Service of the name as last read, nil when it is gone
+// The service with the name as last read, nil when it is gone
 func (p *page) find(name string) *generatev1.Service {
 	return p.byName[name]
 }
 
-// Uses a service, its model kept, or Automatic for none, saying what makes them now, and tells the screens that follow the settings
+// Uses a service with its model kept, or Automatic when the name is auto, says what makes them now, and tells the screens that follow the
+// settings
 func (p *page) choose(name string) tea.Cmd {
 	p.hub.Busy("Saving...")
 	return tui.Call(p.hub, func() (*generatev1.ChooseResponse, error) {
@@ -444,7 +446,7 @@ func (p *page) makeVideos(on bool) tea.Cmd {
 	})
 }
 
-// Tells the screens that follow the settings of the area what they hold now, for the profile in use
+// Tells the screens that follow the area settings their new values, for the profile in use
 func (p *page) changed() tea.Cmd {
 	if p.profile != "" {
 		return nil

@@ -124,8 +124,12 @@ func (s Service) Publishes(region string, v Variant) bool {
 	return true
 }
 
-// Host of the variant of the service in the region, built as AWS builds it whether or not it publishes one there
+// Host of the variant of the service in the region, built as AWS builds it whether or not it publishes one there. Empty for a region that
+// is not an AWS region name, so a region setting such as x.example.test/ never becomes part of a host a request goes to
 func (s Service) host(region string, v Variant) string {
+	if !regionName.MatchString(region) {
+		return ""
+	}
 	if host, ok := s.Hosts[region][v]; ok {
 		return host
 	}
@@ -313,9 +317,15 @@ func words(v Variant) string {
 var regionName = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$`)
 
 // Address of the service in the region: the configured address when one is given, since AWS's configured endpoints win over FIPS and
-// dual-stack, otherwise the host AWS publishes of the variant asked; an *EndpointError where it publishes none, never another host
+// dual-stack, otherwise the host AWS publishes of the variant asked; an *EndpointError where it publishes none, never another host. A
+// region that is not an AWS region name is refused before either, since requests to a configured address are signed for the region and
+// its callers build the hosts of other Bedrock services from it
 func Resolve(service Service, region string, asked Choice, configured, from string) (Endpoint, error) {
 	region = strings.TrimSpace(region)
+	if region != "" && !regionName.MatchString(region) {
+		return Endpoint{}, fmt.Errorf("%q is not an AWS region such as us-east-1. Correct the region in the provider's settings or in "+
+			"your AWS settings.", region)
+	}
 	if configured = strings.TrimRight(strings.TrimSpace(configured), "/"); configured != "" {
 		parsed, err := url.Parse(configured)
 		if err != nil || parsed.Scheme != "http" && parsed.Scheme != "https" || parsed.Host == "" {
@@ -326,10 +336,6 @@ func Resolve(service Service, region string, asked Choice, configured, from stri
 	}
 	if region == "" {
 		return Endpoint{}, errors.New("No AWS region is set for " + service.Title + ". Pick a region in the provider's settings, or set AWS_REGION.")
-	}
-	if !regionName.MatchString(region) {
-		return Endpoint{}, fmt.Errorf("%q is not an AWS region such as us-east-1. Correct the region in the provider's settings or in "+
-			"your AWS settings.", region)
 	}
 	if !service.Publishes(region, asked.Variant) {
 		return Endpoint{}, &EndpointError{Service: service, Region: region, Asked: asked}

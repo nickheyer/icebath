@@ -1,6 +1,7 @@
 package skills
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -161,8 +162,10 @@ func (h *Hub) Stage(ctx context.Context, scope *skills.Scope, req Install, say S
 	if outcome, pending := r.name(bundle, meta, identifier, req); outcome != Installed {
 		return Attempt{Outcome: outcome, Pending: pending}, nil
 	}
+	// A skill is official when the official source delivered it, whatever the bundle calls its source
+	_, shipped := matched.(*official)
 	category := req.Category
-	if bundle.Source == "official" && category == "" {
+	if shipped && category == "" {
 		if parts := strings.Split(bundle.Identifier, "/"); len(parts) > 2 {
 			category = strings.Join(parts[1:len(parts)-1], "/")
 		}
@@ -193,17 +196,8 @@ func (h *Hub) Stage(ctx context.Context, scope *skills.Scope, req Install, say S
 	rel, _ := filepath.Rel(scope.Dir(), dir)
 	r.line(Dim, "Set it aside in %s until it is checked.", filepath.ToSlash(rel))
 	r.line(Heading, "Scanning it for risks...")
-	source := bundle.Identifier
-	switch {
-	case bundle.Source == "official":
-		source = "official"
-	case source == "" && meta != nil:
-		source = meta.Identifier
-	}
-	if source == "" {
-		source = identifier
-	}
-	st.result, st.prov, err = r.scan(ctx, dir, source, sourceURL(bundle), r.scanCache())
+	source, trust := scanSource(bundle, meta, identifier, matched)
+	st.result, st.prov, err = r.scan(ctx, skills.ScanRequest{Dir: dir, Source: source, Trust: trust, Skill: true}, sourceURL(bundle), r.scanCache())
 	if err != nil {
 		os.RemoveAll(st.holder)
 		return failed, err
@@ -235,7 +229,7 @@ func (h *Hub) Stage(ctx context.Context, scope *skills.Scope, req Install, say S
 	if req.Force || req.Yes {
 		return Attempt{Outcome: h.commit(ctx, r, st, category)}, nil
 	}
-	pending := &Pending{ID: id, Name: bundle.Name, Source: bundle.Source, Official: bundle.Source == "official", Category: category,
+	pending := &Pending{ID: id, Name: bundle.Name, Source: bundle.Source, Official: shipped, Category: category,
 		AskCategory: bundle.Source == "url" && category == "", SkillsDir: skills.Display(scope.Dir())}
 	if pending.AskCategory {
 		pending.Categories = r.categories()
@@ -244,6 +238,48 @@ func (h *Hub) Stage(ctx context.Context, scope *skills.Scope, req Install, say S
 	h.staged[id] = st
 	h.mu.Unlock()
 	return Attempt{Outcome: Staged, Pending: pending}, nil
+}
+
+// A scan source a publisher's word can't raise: the identifier, else the fallback, unless it names a source the guard gives built-in or
+// agent-created trust, such as official, agent-created or skills-sh/official. A registry's identifiers are chosen by whoever publishes
+// there, so a ClawHub slug of official must never install a dangerous skill as built in. community when neither will do
+func untrusted(identifier, fallback string) string {
+	for _, value := range []string{identifier, fallback} {
+		if trust := trustOf(value); value != "" && trust != "builtin" && trust != "agent-created" {
+			return value
+		}
+	}
+	return "community"
+}
+
+// Source a hub bundle is scanned as, and the trust that overrides the source's, empty for the source's own. Built-in trust is only for
+// the official skills icebath ships or publishes, as the official source itself delivers them: a bundle another source labels official
+// is not one. An official skill its upstream maintains is live content of that repository, scanned as trusted, so a dangerous verdict
+// blocks it. Every other bundle is scanned by its identifier through untrusted, the source's name its fallback
+func scanSource(bundle *Bundle, meta *Meta, identifier string, matched Source) (string, string) {
+	if _, shipped := matched.(*official); shipped {
+		repo := ""
+		if v, ok := bundle.Metadata["upstream_repo"]; ok && v != nil {
+			repo = fmt.Sprint(v)
+		}
+		if bundle.Trust == "builtin" && repo == "" {
+			return "official", ""
+		}
+		trust := bundle.Trust
+		if trust != "trusted" && trust != "community" {
+			trust = "trusted"
+		}
+		return cmp.Or(repo, "community"), trust
+	}
+	candidate := bundle.Identifier
+	if candidate == "" && meta != nil {
+		candidate = meta.Identifier
+	}
+	fallback := ""
+	if matched != nil {
+		fallback = matched.ID()
+	}
+	return untrusted(cmp.Or(candidate, identifier), fallback), ""
 }
 
 // Says why the scan kept a skill out, whether anything installs it all the same, and how to read it without installing it

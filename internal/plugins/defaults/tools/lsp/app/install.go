@@ -17,7 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// An install that ran: what it was asked and what it came to
+// installing is an install that ran: the request and the outcome.
 type installing struct {
 	p       *page
 	title   string
@@ -25,13 +25,13 @@ type installing struct {
 	outcome *lspv1.Outcome
 }
 
-// Installs one server on a page that follows its output
+// install installs one server on a page that follows the install output.
 func (p *page) install(id string) tea.Cmd {
 	return p.run("Install "+id, &lspv1.InstallRequest{Server: id})
 }
 
-// Asks before each server icebath can install is downloaded, then installs them on a page that follows the output and ends with what was
-// installed and what the others need. With none to download it goes straight to what the others need
+// installAll asks before icebath downloads the servers it can install, then installs them on a page that follows the output and ends with
+// the installed servers and what the other servers need. When icebath has no server to download, it skips the question and runs at once.
 func (p *page) installAll(l *cards.List) tea.Cmd {
 	n := 0
 	for _, srv := range p.status.GetServers() {
@@ -48,8 +48,8 @@ func (p *page) installAll(l *cards.List) tea.Cmd {
 	return nil
 }
 
-// Runs an install on a job page pushed on the hub, carried on to its end when the page is closed: the page then gives way to what the
-// install came to, or once it is closed the note says it. The servers are read again either way
+// run runs an install on a job page pushed on the hub. The install continues when the user closes the page. At the end, the result list
+// replaces an open page, or the note reports the result when the page is closed. The page reads the servers again either way.
 func (p *page) run(title string, request *lspv1.InstallRequest) tea.Cmd {
 	request.Profile = p.profile
 	in := &installing{p: p, title: title, request: request}
@@ -62,7 +62,7 @@ func (p *page) run(title string, request *lspv1.InstallRequest) tea.Cmd {
 		stdout := lines.New(func(line string) { out.Line(line, tui.TonePlain) })
 		defer stdout.Flush()
 		ended := false
-		// Why the install could not run at all, which the server says in place of what it came to
+		// failure is the reason the install could not run at all. The server sends it instead of an outcome.
 		failure := ""
 		outcome := tui.Stream(stream.Receive, func(event *lspv1.InstallEvent, _ *tui.Outcome) {
 			switch kind := event.GetKind().(type) {
@@ -91,7 +91,8 @@ func (p *page) run(title string, request *lspv1.InstallRequest) tea.Cmd {
 	}, p.load)
 }
 
-// How the install went as its job says it: the list of what it came to in place of its page, and the note once the page was closed
+// told returns the install job outcome: the result list that replaces the job page, and the note that shows after the user closes the
+// page.
 func (in *installing) told() tui.Outcome {
 	told := in.outcome
 	needs := told.GetNeeds()
@@ -103,7 +104,7 @@ func (in *installing) told() tui.Outcome {
 	switch {
 	case held == 0:
 		outcome.Note = told.GetDone()
-	// A server a user installs themselves did not fail: the note says how
+	// A server that the user must install by hand did not fail, so the note explains the steps as info.
 	case !in.request.GetAll() && needs[0].GetByHand():
 		outcome.Note, outcome.Info = needs[0].GetText(), true
 	case !in.request.GetAll():
@@ -116,8 +117,8 @@ func (in *installing) told() tui.Outcome {
 	return outcome
 }
 
-// What the install came to, as the server groups it: the servers installed by name, then each thing the others need, once, with the servers
-// it holds back. Under them, as rows, the settings that give one of those things another way
+// result lists the install result: the path for each newly installed server, then each requirement that the other servers have, listed
+// once with the servers that it blocks. Rows under that intro show the settings that can meet a requirement another way.
 func (in *installing) result() *cards.List {
 	p, told := in.p, in.outcome
 	t := p.kit.Env.Theme
@@ -127,7 +128,7 @@ func (in *installing) result() *cards.List {
 			keys = append(keys, key)
 		}
 	}
-	// The settings as last read, each paint
+	// fixes has the settings from the last read, refreshed on each paint.
 	var fixes []*configv1.Setting
 	var list *cards.List
 	list = cards.NewList(p.kit.Env, cards.ListSpec{
@@ -136,10 +137,11 @@ func (in *installing) result() *cards.List {
 		Key:     Screen + ":installed:" + in.request.GetServer(),
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		// The job's outcome note already says what was installed, so the intro says where each server runs from and what the others need
+		// The job outcome note already lists the installed servers, so the intro shows the path for each new server and what the other
+		// servers need.
 		Intro: func() []string {
 			var intro []string
-			// Where each server now installed runs from
+			// The path for each newly installed server
 			for _, done := range told.GetInstalled() {
 				if !done.GetAlready() && done.GetPath() != "" {
 					intro = append(intro, render.Dim(done.GetServer()+" runs from "+done.GetPath()+".", t))

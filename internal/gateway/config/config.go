@@ -245,6 +245,10 @@ const StillOnly = Key + ".still_phrases_only"
 // A reaction a user puts on a reply of the agent is told to the agent with its next reply
 const ReactionsHeard = Key + ".reactions_heard"
 
+// Each answer is kept as owed to its chat from before its first send until the chat app took it, so an answer that a stop, a lost
+// connection or a refused send left unsent goes out again, a few times at most and never once a day passed
+const DeliveryLedger = Key + ".delivery_ledger"
+
 // Which messages make a sound
 const (
 	// Every message

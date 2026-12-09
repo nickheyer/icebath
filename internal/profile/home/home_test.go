@@ -19,7 +19,7 @@ func TestTheHomeIsWorkedOutFromTheVariables(t *testing.T) {
 		asRoot bool
 		// The folder and the profile it pins, the suffix taken, and an error naming what when no folder can be named
 		root, pinned, suffix, err string
-		mode                      fs.FileMode
+		mode, made                fs.FileMode
 		asked                     bool
 		kept                      string
 		uid, gid                  int
@@ -64,18 +64,18 @@ func TestTheHomeIsWorkedOutFromTheVariables(t *testing.T) {
 		{name: "a mode that shuts the owner out is refused", vars: map[string]string{ModeVariable: "0644"}, root: filepath.Join(config, "icebath"),
 			mode: 0o700, uid: -1, gid: -1, refused: []string{"keeps the owner from"}},
 		{name: "a package manager keeps the modes whatever is asked", vars: map[string]string{ModeVariable: "0755"},
-			facts: Facts{Managed: "nixos"}, root: filepath.Join(config, "icebath"), mode: 0o700, kept: "the package manager nixos", uid: -1,
+			facts: Facts{Managed: "nixos"}, root: filepath.Join(config, "icebath"), mode: 0o700, made: 0o770, kept: "the package manager nixos", uid: -1,
 			gid: -1, refused: []string{"nixos manages the install"}},
 		{name: "a container leaves the modes to the deployment", facts: Facts{Contained: true}, root: filepath.Join(config, "icebath"),
-			mode: 0o700, kept: "the container", uid: -1, gid: -1},
+			mode: 0o700, made: 0o777, kept: "the container", uid: -1, gid: -1},
 		{name: "ICEBATH_CONTAINER does too", vars: map[string]string{ContainerVariable: "1"}, root: filepath.Join(config, "icebath"),
-			mode: 0o700, kept: "the container", uid: -1, gid: -1},
+			mode: 0o700, made: 0o777, kept: "the container", uid: -1, gid: -1},
 		{name: "a mode asked in a container is taken, as alpha took it", vars: map[string]string{ModeVariable: "0711"},
 			facts: Facts{Contained: true}, root: filepath.Join(config, "icebath"), mode: 0o711, asked: true, uid: -1, gid: -1},
 		{name: "ICEBATH_SKIP_CHMOD leaves the modes", vars: map[string]string{SkipVariable: "1"}, root: filepath.Join(config, "icebath"),
-			mode: 0o700, kept: SkipVariable, uid: -1, gid: -1},
+			mode: 0o700, made: 0o777, kept: SkipVariable, uid: -1, gid: -1},
 		{name: "Windows decides by its access lists and refuses a mode and ids", vars: map[string]string{ModeVariable: "0750",
-			"ICEBATH_UID": "1000"}, facts: Facts{Windows: true, UID: -1}, root: filepath.Join(config, "icebath"), mode: 0o700, kept: "Windows",
+			"ICEBATH_UID": "1000"}, facts: Facts{Windows: true, UID: -1}, root: filepath.Join(config, "icebath"), mode: 0o700, made: Private, kept: "Windows",
 			uid: -1, gid: -1, refused: []string{"access lists", "accounts rather than ids"}},
 		{name: "a process running as root gives its files to the ids asked", vars: map[string]string{"ICEBATH_UID": "1000",
 			"ICEBATH_GID": "1001"}, asRoot: true, root: filepath.Join(config, "icebath"), mode: 0o700, uid: 1000, gid: 1001,
@@ -96,7 +96,7 @@ func TestTheHomeIsWorkedOutFromTheVariables(t *testing.T) {
 		{name: "root in a user's folder gives what it makes to that person", asRoot: true, facts: Facts{OwnerUID: 1000, OwnerGID: 1000},
 			root: filepath.Join(config, "icebath"), mode: 0o700, uid: 1000, gid: 1000, by: "the owner of the folder"},
 		{name: "in the image the ids are its start's", vars: map[string]string{"ICEBATH_UID": "0"}, facts: Facts{UID: 10000, Imaged: true,
-			Contained: true}, root: filepath.Join(config, "icebath"), mode: 0o700, kept: "the container", uid: -1, gid: -1},
+			Contained: true}, root: filepath.Join(config, "icebath"), mode: 0o700, made: 0o777, kept: "the container", uid: -1, gid: -1},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -135,6 +135,13 @@ func TestTheHomeIsWorkedOutFromTheVariables(t *testing.T) {
 			if got.Mode != c.mode || got.ModeAsked != c.asked || got.Kept != c.kept {
 				t.Fatalf("folders are made %s, asked %v, kept by %q; want %s, %v, %q", Octal(got.Mode), got.ModeAsked, got.Kept, Octal(c.mode),
 					c.asked, c.kept)
+			}
+			wantMade := c.made
+			if wantMade == 0 {
+				wantMade = c.mode
+			}
+			if got.Made != wantMade {
+				t.Fatalf("new folders are made %s; want %s", Octal(got.Made), Octal(wantMade))
 			}
 			if got.UID != c.uid || got.GID != c.gid || got.By != c.by {
 				t.Fatalf("given to %d:%d by %q; want %d:%d by %q", got.UID, got.GID, got.By, c.uid, c.gid, c.by)

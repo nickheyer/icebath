@@ -16,6 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	transportconfig "github.com/nickheyer/icebath/v2/internal/transport/config"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // Scaffolds kept for cache boundaries, and the characters they may hold together
@@ -24,7 +25,8 @@ const (
 	scaffoldChars   = 4 * 1024 * 1024
 )
 
-// Static scaffolds of user messages built from a template, such as a skill command's, whose end is where a prompt cache boundary goes
+// scaffolds lists the static scaffolds that start user messages built from a template, such as a skill command message. A prompt cache
+// boundary goes at the end of a scaffold.
 type scaffolds struct {
 	mu   sync.Mutex
 	list []string
@@ -50,7 +52,8 @@ func (s *scaffolds) add(prefix string) {
 	}
 }
 
-// Longest scaffold the content starts with and goes past with more than space, kept as the latest. Empty for none
+// find returns the longest scaffold that starts content and has more than whitespace after it, and moves that scaffold to the end of the
+// list, where trimming reaches it last. It returns an empty string when no scaffold fits.
 func (s *scaffolds) find(content string) string {
 	if s == nil {
 		return ""
@@ -69,8 +72,9 @@ func (s *scaffolds) find(content string) string {
 	return best
 }
 
-// How a request's prompt is cached: whether it carries cache markers, whether they go on blocks as the Anthropic Messages API places them,
-// the time the provider keeps the cache, the part of the system prompt that stays the same, and where markers may go
+// Caching describes how a request prompt is cached: whether the request carries cache markers, whether the markers go on content blocks in
+// the Anthropic Messages API layout, how long the provider keeps the cache, the part of the system prompt that stays the same, and where
+// markers may go.
 type Caching struct {
 	On     bool
 	Native bool
@@ -79,23 +83,24 @@ type Caching struct {
 	Static string
 	// Tool results may carry markers on their parts, which a LiteLLM proxy refuses
 	ToolParts bool
-	// The tool list is marked and the latest completed exchanges with it, as the Anthropic API itself takes them
+	// The tool list and the latest completed exchanges carry the markers, the way the Anthropic API itself accepts them
 	DirectTools bool
 	scaffolds   *scaffolds
 }
 
-// Sources whose sessions run at a machine's pace, whose prompts are cached for five minutes when the cache time is auto
+// machinePaced lists the session sources that run at machine pace. Their prompts are cached for five minutes when the cache time is auto.
 var machinePaced = []string{"subagent", "cron", "oneshot", "webhook", "kanban", "api", "tool", "batch"}
 
-// Words the cache time setting takes for off
+// cacheOff lists the cache time setting values that turn caching off.
 var cacheOff = []string{transportconfig.CacheOff, "false", "disabled", "no", "none"}
 
-// Caching returns how the request to the route is cached. Off when the setting turns caching off, for an API that takes no markers, once
-// the provider refused the markers for the model, and when a source says the model caches nothing. Otherwise the markers go when a source
-// says the model caches, and when none says either way on an API that takes them: the Anthropic Messages API, whose blocks are marked as
-// Anthropic places them, and chat completions, marked on the OpenAI message shape, at any address but a server on this machine. The reply's
-// cache counts and a refusal of the markers then teach which. The cache is kept for the longer time when the setting asks it, until the
-// provider refuses that lifetime for the model.
+// Caching returns how the request to the route is cached. Caching is off when the setting turns it off, when the API does not take markers,
+// after the provider refused the markers for the model, and when a source reports that the model caches nothing. Markers go on the request
+// when a source reports that the model caches. When no source knows, markers go on the Anthropic Messages API at any address, and on chat
+// completions at any address except a server on this machine. The Anthropic Messages API places the markers on content blocks in the
+// Anthropic layout, and chat completions place them on the OpenAI message shape. The cache counts in the reply, or a marker refusal from
+// the provider, then teach icebath whether the model caches. The cache lasts the longer time when the setting asks for that time, until the
+// provider refuses the longer lifetime for the model.
 func (r *Registry) Caching(cfg *config.Config, request *provider.Request, route provider.Route, facts provider.Facts) Caching {
 	ttl := cacheTime(cfg, request)
 	if ttl == "" {
@@ -109,7 +114,7 @@ func (r *Registry) Caching(cfg *config.Config, request *provider.Request, route 
 		return Caching{}
 	}
 	c := Caching{TTL: ttl, Static: request.StaticSystemPrefix, ToolParts: !litellmRoute(route), Native: anthropic,
-		DirectTools: anthropic && provider.BaseHost(route.BaseURL) == "api.anthropic.com", scaffolds: r.shared().scaffolds}
+		DirectTools: anthropic && httpx.BaseHost(route.BaseURL) == "api.anthropic.com", scaffolds: r.shared().scaffolds}
 	switch facts.Caching {
 	case provider.Yes:
 		c.On = true
@@ -142,15 +147,15 @@ func cacheTime(cfg *config.Config, request *provider.Request) string {
 	return ttl
 }
 
-// LongCache reports whether the cache duration setting asks the longer cache for the request, which a wire asks of a provider whose cache
-// lifetime is its own field.
+// LongCache reports whether the cache duration setting asks for the longer cache for the request. A wire uses it for a provider that sets
+// the cache lifetime in a separate field.
 func LongCache(cfg *config.Config, request *provider.Request) bool {
 	return cacheTime(cfg, request) == transportconfig.CacheLong
 }
 
-// Whether a route is a LiteLLM proxy, by a whole litellm token in its provider's name or its host
+// litellmRoute reports whether a route is a LiteLLM proxy, by a whole litellm token in the provider name or the host
 func litellmRoute(route provider.Route) bool {
-	return litellmToken(strings.ToLower(route.Provider), ":-_/") || litellmToken(provider.BaseHost(route.BaseURL), ".-")
+	return litellmToken(strings.ToLower(route.Provider), ":-_/") || litellmToken(httpx.BaseHost(route.BaseURL), ".-")
 }
 
 func litellmToken(value, delimiters string) bool {
@@ -159,7 +164,7 @@ func litellmToken(value, delimiters string) bool {
 	}), "litellm")
 }
 
-// Cache marker of the time the cache is kept
+// marker returns the cache marker for the cache lifetime, with a one hour TTL for the longer time
 func (c Caching) marker() map[string]any {
 	if c.TTL == transportconfig.CacheLong {
 		return map[string]any{"type": "ephemeral", "ttl": "1h"}
@@ -167,9 +172,10 @@ func (c Caching) marker() map[string]any {
 	return map[string]any{"type": "ephemeral"}
 }
 
-// Messages and tools of a request, in the OpenAI shape, with the cache markers the caching places: the static part of the system prompt and
-// the rest of it, then the latest messages that can carry one, four markers in all. With direct tools the tool list and the last two
-// completed exchanges instead. A request that isn't cached gets copies without markers
+// Plan returns copies of the request messages and tools, in the OpenAI shape, with cache markers placed: on the static start of the system
+// prompt and on the rest of that prompt, then on the last messages that can take a marker, four markers in all. With direct tools, the
+// markers go on the static start of the system prompt, the end of the tool list and the last two completed exchanges instead. A request
+// that is not cached gets copies without markers.
 func (c Caching) Plan(messages, tools []map[string]any) ([]map[string]any, []map[string]any) {
 	planned := make([]map[string]any, len(tools))
 	for i, tool := range tools {
@@ -221,8 +227,9 @@ func (c Caching) Plan(messages, tools []map[string]any) ([]map[string]any, []map
 	return out, planned
 }
 
-// Marks the static start of the system prompt and, when asked, the rest of it. The whole prompt when it holds no static start and fallback
-// is asked. The markers it placed
+// markSystem marks the static start of the system prompt and, when rest is set, the rest of that prompt. It marks the full prompt instead
+// when only whitespace follows the static start, or when the prompt has no static start and fallback is set. It returns the number of
+// markers it placed.
 func (c Caching) markSystem(message, marker map[string]any, rest, fallback bool) int {
 	content, text := message["content"].(string)
 	if c.Static != "" && text && strings.HasPrefix(content, c.Static) {
@@ -252,8 +259,8 @@ func textPart(text string, marker map[string]any) map[string]any {
 	return part
 }
 
-// Puts the marker on the message in whatever shape its content has: on the message itself when it has no text, on its last part, or on its
-// text made a part
+// mark puts the marker where the content shape allows: on the message itself when the content has no text, on the last content part, or
+// on the text wrapped in a new part
 func (c Caching) mark(message, marker map[string]any) {
 	role, _ := message["role"].(string)
 	if role == "tool" && !c.Native && !c.ToolParts {
@@ -282,7 +289,7 @@ func (c Caching) mark(message, marker map[string]any) {
 	}
 }
 
-// Whether a marker on the message is one the provider honours
+// carries reports whether the provider honours a marker on the message
 func (c Caching) carries(message map[string]any) bool {
 	if c.Native {
 		return true
@@ -302,7 +309,7 @@ func (c Caching) carries(message map[string]any) bool {
 	return false
 }
 
-// Ends of the completed tool runs and turns of the messages, where a marker may go
+// exchanges returns the index that ends each completed tool run and each completed turn in the messages, where a marker may go
 func (c Caching) exchanges(messages []map[string]any) []int {
 	run := func(start int) int {
 		end := start
@@ -339,7 +346,8 @@ func (c Caching) exchanges(messages []map[string]any) []int {
 	return ends
 }
 
-// Scaffold and the rest of a text user message whose start is a known scaffold, the scaffold carrying the marker. nil for any other message
+// scaffold splits a text user message that starts with a known scaffold into the scaffold, which carries the marker, and the rest of the
+// text. It returns nil when the message is not a text user message or does not start with a known scaffold.
 func (c Caching) scaffold(message, marker map[string]any) []any {
 	content, ok := message["content"].(string)
 	if !ok || message["role"] != "user" {
@@ -352,7 +360,7 @@ func (c Caching) scaffold(message, marker map[string]any) []any {
 	return []any{textPart(prefix, marker), textPart(content[len(prefix):], nil)}
 }
 
-// Splits every text user message that starts with a scaffold, unmarked
+// splitScaffolds splits every text user message that starts with a scaffold and leaves both parts unmarked
 func (c Caching) splitScaffolds(messages []map[string]any) {
 	for _, message := range messages {
 		if parts := c.scaffold(message, nil); parts != nil {
@@ -361,8 +369,8 @@ func (c Caching) splitScaffolds(messages []map[string]any) {
 	}
 }
 
-// Takes the markers a message already carries off it and puts back the shape it had before a plan split it: plain text parts joined again
-// when the plan made them, a scaffold split undone
+// stripMarkers removes the markers from every message and restores the shape each message had before a plan split it. It joins plain text
+// parts again when the plan made them, and it undoes a scaffold split.
 func stripMarkers(messages []map[string]any, known *scaffolds) {
 	for _, message := range messages {
 		delete(message, "cache_control")
@@ -415,7 +423,8 @@ func stripMarkers(messages []map[string]any, known *scaffolds) {
 	}
 }
 
-// Copy of JSON shaped data that shares nothing with it
+// deepCopy returns a copy of the JSON shaped value v that shares nothing with v. A []map[string]any comes back as a []any. A
+// json.RawMessage comes back decoded, or as a string when the raw text does not decode.
 func deepCopy(v any) any {
 	switch t := v.(type) {
 	case map[string]any:
@@ -448,8 +457,9 @@ func deepCopy(v any) any {
 
 var cronRun = regexp.MustCompile(`^(cron_.+)_\d{8}_\d{6}$`)
 
-// Scope of the provider's caches a request shares: the one it names, otherwise its session, a cron run's folded into its job so every run
-// of it shares one. Empty for a request of no session
+// Scope returns the provider cache scope for a request: the cache scope the request sets, otherwise its session ID. A cron run scope drops
+// its date and time, so every run for a cron job shares one scope. Scope returns an empty string when the request has neither a cache scope
+// nor a session.
 func Scope(request *provider.Request) string {
 	scope := cmp.Or(request.CacheScope, request.SessionID)
 	if m := cronRun.FindStringSubmatch(scope); m != nil {
@@ -458,17 +468,17 @@ func Scope(request *provider.Request) string {
 	return scope
 }
 
-// Key a request tells a router that keeps a conversation on one backend: the one the work it is made for names, such as a task of the board
-// for every request made for it, otherwise the scope of the provider's caches it shares, so the backend that wrote its cache is the one
-// that reads it
+// Affinity returns the key that a request sends to a router that keeps a conversation on one backend. The key is the affinity that the
+// context carries, such as a board task for every request made for that task, otherwise the provider cache scope for the request, so the
+// backend that wrote a cache is the backend that reads it.
 func Affinity(ctx context.Context, request *provider.Request) string {
 	return cmp.Or(provider.AffinityOf(ctx), Scope(request))
 }
 
-// Scope of the provider's caches a session's requests share, given the chain of summaries the session is in, oldest first: the first
-// session of the chain, which every summary that continues the conversation in a new session keeps, so the cache of the system prompt and
-// the tools outlives it. The session itself where the chain is not known. A chat reset starts a session no summary continues, which a new
-// scope starts with
+// Root returns the provider cache scope that the requests in a session share, given the summary chain for the session, oldest first. The
+// scope is the first session in the chain, which every summary that continues the conversation in a new session keeps, so the cache for
+// the system prompt and the tools outlives each session in the chain. When the chain is unknown or does not include the session, the scope
+// is the session itself. A chat reset starts a session that no summary continues, so that session starts a new scope.
 func Root(lineage []string, session string) string {
 	if len(lineage) == 0 || lineage[0] == "" || !slices.Contains(lineage, session) {
 		return session
@@ -476,7 +486,8 @@ func Root(lineage []string, session string) string {
 	return lineage[0]
 }
 
-// Prompt cache key of at most 64 characters, a hash of a longer one. Empty for none
+// BoundedKey returns the trimmed prompt cache key when it has at most 64 bytes, otherwise a short hash of the key.
+// An empty key stays empty.
 func BoundedKey(key string) string {
 	key = strings.TrimSpace(key)
 	if len(key) <= 64 {
@@ -486,8 +497,8 @@ func BoundedKey(key string) string {
 	return "pck_" + hex.EncodeToString(sum[:])[:24]
 }
 
-// Prompt cache key of the scope, the instructions and the tools sorted by name, so requests that share them share the provider's cache;
-// empty without instructions or tools
+// CacheKey returns a prompt cache key that hashes the scope, the instructions and the tools sorted by name, so requests with the same
+// scope, instructions and tools share the provider cache. It returns an empty string when there are no instructions and no tools.
 func CacheKey(instructions string, tools []map[string]any, scope string) string {
 	if instructions == "" && len(tools) == 0 {
 		return ""

@@ -1,17 +1,23 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
+	"crypto/md5"
 	"database/sql"
 	"errors"
+	"math"
+	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
-	"go.mau.fi/whatsmeow/store/sqlstore"
+	"go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 	waLog "go.mau.fi/whatsmeow/util/log"
@@ -20,7 +26,45 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/gateway"
 	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
 	whatsappconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/whatsapp/config"
+	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
+
+// The keys of a device whose folder has a name holding ?, # or an escape are kept in whatsapp.db in that folder, with the tables of
+// WhatsApp's library made there, and SQLite makes no file cut short at the first of those characters
+func TestTheKeysAreKeptInAFolderOfAnyName(t *testing.T) {
+	name := "a#b%20c"
+	if runtime.GOOS != "windows" {
+		name += "?d"
+	}
+	parent := t.TempDir()
+	folder := filepath.Join(parent, name)
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	db, _, err := keyStore(t.Context(), folder, waLog.Noop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	path := filepath.Join(folder, "whatsapp.db")
+	uri, err := sqlitex.URI(path, "mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, err := sql.Open("sqlite", uri)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer own.Close()
+	var tables int
+	err = own.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'whatsmeow_device'`).Scan(&tables)
+	if err != nil || tables != 1 {
+		t.Fatalf("the keys at %s hold %d tables of devices, %v; want the one WhatsApp's library makes", path, tables, err)
+	}
+	if _, err := os.Lstat(filepath.Join(parent, "a")); err == nil {
+		t.Fatal("SQLite made a file named as the folder cut short at #")
+	}
+}
 
 // A device linked to the account of a number, which never connects to WhatsApp
 func linked(t *testing.T, values map[string]any) (*device, *gatewaytest.Heard) {
@@ -32,15 +76,11 @@ func linked(t *testing.T, values map[string]any) (*device, *gatewaytest.Heard) {
 		t.Fatal("a profile with a number is not ready")
 	}
 	link, heard := gatewaytest.Link(t, cfg, platform)
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(t.TempDir(), "whatsapp.db")+"?_pragma=foreign_keys(1)")
+	db, container, err := keyStore(context.Background(), t.TempDir(), waLog.Noop)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	container := sqlstore.NewWithDB(db, "sqlite", waLog.Noop)
-	if err := container.Upgrade(context.Background()); err != nil {
-		t.Fatal(err)
-	}
 	keys := container.NewDevice()
 	keys.ID = &types.JID{User: "15550001111", Server: types.DefaultUserServer, Device: 7}
 	return newDevice(link, whatsmeow.NewClient(keys, waLog.Noop), db, nil), heard
@@ -195,5 +235,190 @@ func TestWhatsAppTargets(t *testing.T) {
 	}
 	if got := d.Identity(); got.ID != "15550001111" || !got.Bot {
 		t.Errorf("the device says it is %+v", got)
+	}
+}
+
+// Web version pins a build of three numbers of ASCII digits separated by dots, each at most the largest number one part of WhatsApp's
+// sign-in carries. Empty text pins none, and any other text is refused with what to do, on write too
+func TestWebVersionTakesThreeNumbers(t *testing.T) {
+	for _, text := range []string{"", "  \t"} {
+		if build, pinned, err := whatsappconfig.Version(text); err != nil || pinned || build != [3]uint32{} {
+			t.Errorf("Version(%q) = %v, %t, %v; want no pin", text, build, pinned, err)
+		}
+	}
+	for text, want := range map[string][3]uint32{
+		"2.3000.1023456789":   {2, 3000, 1023456789},
+		" 2.3000.1023456789 ": {2, 3000, 1023456789},
+		"2.3000.4294967295":   {2, 3000, math.MaxUint32},
+		"02.3000.07":          {2, 3000, 7},
+	} {
+		if build, pinned, err := whatsappconfig.Version(text); err != nil || !pinned || build != want {
+			t.Errorf("Version(%q) = %v, %t, %v; want the build %v", text, build, pinned, err, want)
+		}
+	}
+	// Two parts, four, a letter, a word, a part above what one part carries, empty parts, signs, a space inside, and digits that are not
+	// ASCII: 2.3000.123 in Arabic-Indic digits
+	arabic := string([]rune{0x0662, '.', 0x0663, 0x0660, 0x0660, 0x0660, '.', 0x0661, 0x0662, 0x0663})
+	for _, text := range []string{"2.3000", "2.3000.1.4", "2.3000.x", "latest", "2.3000.4294967296", "2.3000.99999999999999999999",
+		"2..1", ".3000.1", "2.3000.", "+2.3000.1", "2.3000.-1", "2.3000.1 2", arabic} {
+		want := "Web version takes three numbers separated by dots, such as 2.3000.1023456789, and " + strings.TrimSpace(text) +
+			" is not that. Clear it to use the current build."
+		if build, pinned, err := whatsappconfig.Version(text); err == nil || err.Error() != want || pinned || build != [3]uint32{} {
+			t.Errorf("Version(%q) = %v, %t, %v; want the refusal %q", text, build, pinned, err, want)
+		}
+	}
+
+	// A write of text that is no build is refused and keeps nothing, while a build and empty text are kept. A reference to a variable is
+	// judged by what the variable gives, and one to a variable that is not set reads as no pin
+	cfg := gatewaytest.Config(t, whatsappconfig.Register, map[string]any{})
+	if err := cfg.Change(whatsappconfig.WebVersion, "2.3000"); err == nil || !strings.Contains(err.Error(), "and 2.3000 is not that") {
+		t.Errorf("writing two numbers gave %v, want the refusal", err)
+	}
+	if got := cfg.GetString(whatsappconfig.WebVersion); got != "" {
+		t.Errorf("the refused build was kept as %q", got)
+	}
+	if err := cfg.Change(whatsappconfig.WebVersion, "2.3000.1023456789"); err != nil {
+		t.Fatalf("writing a build gave %v", err)
+	}
+	if got := cfg.GetString(whatsappconfig.WebVersion); got != "2.3000.1023456789" {
+		t.Errorf("the build reads back as %q", got)
+	}
+	if err := cfg.Change(whatsappconfig.WebVersion, ""); err != nil {
+		t.Errorf("clearing the build gave %v", err)
+	}
+	if build, pinned, err := whatsappconfig.Version(cfg.GetString(whatsappconfig.WebVersion)); err != nil || pinned {
+		t.Errorf("the cleared build reads as %v, %t, %v", build, pinned, err)
+	}
+	reference := "${ICEBATH_TEST_WHATSAPP_BUILD}"
+	if err := cfg.Change(whatsappconfig.WebVersion, reference); err != nil {
+		t.Errorf("a reference to a variable that is not set gave %v", err)
+	}
+	t.Setenv("ICEBATH_TEST_WHATSAPP_BUILD", "latest")
+	if err := cfg.Change(whatsappconfig.WebVersion, reference); err == nil || !strings.Contains(err.Error(), "and latest is not that") {
+		t.Errorf("a reference to a variable that gives no build gave %v, want the refusal", err)
+	}
+	t.Setenv("ICEBATH_TEST_WHATSAPP_BUILD", "2.3000.5")
+	if err := cfg.Change(whatsappconfig.WebVersion, reference); err != nil {
+		t.Errorf("a reference to a variable that gives a build gave %v", err)
+	}
+	build, pinned, err := whatsappconfig.Version(cfg.GetString(whatsappconfig.WebVersion))
+	if err != nil || !pinned || build != [3]uint32{2, 3000, 5} {
+		t.Errorf("the build the variable gives reads as %v, %t, %v", build, pinned, err)
+	}
+}
+
+// A device whose profile pins a build presents it as the version of its app and, while it registers as a new device, as the hash of the
+// build WhatsApp checks. The build is the device's own: another device presents the build it was given, and the build WhatsApp's library
+// keeps for the whole process stays as it was
+func TestAPinnedDevicePresentsItsBuild(t *testing.T) {
+	library := store.GetWAVersion()
+	d, _ := linked(t, map[string]any{whatsappconfig.WebVersion: " 2.3000.1023456789 "})
+	build, pinned, err := whatsappconfig.Version(d.link.Config.GetString(whatsappconfig.WebVersion))
+	if err != nil || !pinned {
+		t.Fatalf("the pin reads as %v, %t, %v", build, pinned, err)
+	}
+	d.present(store.WAVersionContainer(build), pinned)
+	other, _ := linked(t, map[string]any{})
+	other.present(store.WAVersionContainer{2, 3000, 5}, false)
+
+	signing := d.client.GetClientPayload()
+	if app := signing.GetUserAgent().GetAppVersion(); app.GetPrimary() != 2 || app.GetSecondary() != 3000 ||
+		app.GetTertiary() != 1023456789 {
+		t.Errorf("the linked device says it is the app %d.%d.%d, want the pinned build", app.GetPrimary(), app.GetSecondary(),
+			app.GetTertiary())
+	}
+	if signing.GetDevicePairingData() != nil || signing.GetUsername() != 15550001111 {
+		t.Errorf("the linked device signs in as %d with registration data %v", signing.GetUsername(), signing.GetDevicePairingData())
+	}
+	if app := other.client.GetClientPayload().GetUserAgent().GetAppVersion(); app.GetPrimary() != 2 || app.GetSecondary() != 3000 ||
+		app.GetTertiary() != 5 {
+		t.Errorf("another device says it is the app %d.%d.%d, want the build it was given", app.GetPrimary(), app.GetSecondary(),
+			app.GetTertiary())
+	}
+
+	// While it registers as a new device, the build goes with the hash WhatsApp checks of it
+	d.client.Store.ID = nil
+	registering := d.client.GetClientPayload()
+	hash := md5.Sum([]byte("2.3000.1023456789"))
+	if got := registering.GetDevicePairingData().GetBuildHash(); !bytes.Equal(got, hash[:]) {
+		t.Errorf("the registering device sends the build hash %x, want %x", got, hash)
+	}
+	if app := registering.GetUserAgent().GetAppVersion(); app.GetPrimary() != 2 || app.GetSecondary() != 3000 ||
+		app.GetTertiary() != 1023456789 {
+		t.Errorf("the registering device says it is the app %d.%d.%d, want the pinned build", app.GetPrimary(), app.GetSecondary(),
+			app.GetTertiary())
+	}
+	if kept := store.BaseClientPayload.GetUserAgent().GetAppVersion(); store.GetWAVersion() != library ||
+		kept.GetPrimary() != library[0] || kept.GetSecondary() != library[1] || kept.GetTertiary() != library[2] {
+		t.Errorf("the build WhatsApp's library keeps for the process became %v", store.GetWAVersion())
+	}
+}
+
+// WhatsApp's refusal of the build a device presents says what to change: the build pinned in Web version, or else the build looked up,
+// which is looked up again with the next try. A device waiting for WhatsApp to offer it a way to link hears of the refusal at once
+func TestARefusedBuildSaysWhatToChange(t *testing.T) {
+	pinned, _ := linked(t, map[string]any{})
+	pinned.present(store.WAVersionContainer{2, 3000, 7}, true)
+	pinned.event(&events.ClientOutdated{})
+	if err := <-pinned.ready; err == nil ||
+		err.Error() != "WhatsApp no longer takes the build 2.3000.7 set in Web version. Clear it or set a newer one." {
+		t.Errorf("a refused pin says %v", err)
+	}
+	looked, _ := linked(t, map[string]any{})
+	looked.present(store.WAVersionContainer{2, 3000, 8}, false)
+	looked.event(&events.ClientOutdated{})
+	want := "WhatsApp no longer takes the build 2.3000.8. The newest build is looked up again with the next try. If WhatsApp keeps " +
+		"refusing it, update icebath or set a newer build in Web version."
+	if err := <-looked.ready; err == nil || err.Error() != want {
+		t.Errorf("a refused build that was looked up says %v, want %q", err, want)
+	}
+
+	linking, _ := linked(t, map[string]any{})
+	linking.client.Store.ID = nil
+	linking.present(store.WAVersionContainer{2, 3000, 9}, true)
+	linking.event(&events.ClientOutdated{})
+	err := linking.pair(t.Context())
+	if err == nil || err.Error() != "WhatsApp no longer takes the build 2.3000.9 set in Web version. Clear it or set a newer one." {
+		t.Errorf("a device waiting to be linked heard of the refused pin as %v", err)
+	}
+
+	// A device not linked yet that loses the connection before WhatsApp offered it a way to link connects again on its own, so it gives
+	// nothing up. One that told its code was waiting for the code, which the host hears of
+	waiting, heard := linked(t, map[string]any{})
+	waiting.client.Store.ID = nil
+	waiting.event(&events.Disconnected{})
+	select {
+	case err := <-waiting.ready:
+		t.Errorf("a device not offered a way to link yet gave up on a lost connection: %v", err)
+	default:
+	}
+	waiting.up.Store(true)
+	waiting.event(&events.Disconnected{})
+	if err := <-heard.Lost; err == nil || !strings.HasPrefix(err.Error(), "The code that links WhatsApp was not typed in time.") {
+		t.Errorf("a device that told its code heard of the lost connection as %v", err)
+	}
+}
+
+// A device whose profile pins no build presents the newest build a lookup found. A later lookup that finds an older build or none keeps
+// it, and before any lookup found one the device presents the build WhatsApp's library knows
+func TestTheNewestBuildFoundIsKept(t *testing.T) {
+	var looked builds
+	if got := looked.learn(nil); got != store.GetWAVersion() {
+		t.Errorf("with no build found the device presents %v, want the library's %v", got, store.GetWAVersion())
+	}
+	found := store.WAVersionContainer{2, 3000, 20}
+	if got := looked.learn(&found); got != found {
+		t.Errorf("a build found gives %v, want %v", got, found)
+	}
+	if got := looked.learn(nil); got != found {
+		t.Errorf("a failed lookup gives %v, want the build found before, %v", got, found)
+	}
+	older := store.WAVersionContainer{2, 3000, 10}
+	if got := looked.learn(&older); got != found {
+		t.Errorf("an older build found gives %v, want the newer one found before, %v", got, found)
+	}
+	newer := store.WAVersionContainer{2, 3001, 1}
+	if got := looked.learn(&newer); got != newer {
+		t.Errorf("a newer build found gives %v, want %v", got, newer)
 	}
 }

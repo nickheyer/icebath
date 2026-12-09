@@ -39,6 +39,6 @@ func Register(cfg *config.Config) {
 		Title:    "Mattermost",
 		About:    "Your Mattermost bot",
 		Order:    60,
-		Settings: slices.Concat(settings, access.Settings(Key, Shape)),
+		Settings: gatewayconfig.Private(slices.Concat(settings, access.Settings(Key, Shape))),
 	}})
 }

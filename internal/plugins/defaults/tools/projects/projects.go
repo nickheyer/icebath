@@ -2,7 +2,6 @@ package projects
 
 import (
 	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/projects/app"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/projects/extensions"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/projects/prompt"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/projects/server"
@@ -17,6 +16,5 @@ func Register(registries *plugins.Registries) {
 	registerSlash(registries.Slash, verbs)
 	tools.Register(registries.Tools, host, registries.Runner)
 	prompt.Register(registries.Prompt, host)
-	app.Register(registries.App)
 	extensions.Register(registries.Extensions, host, registries.Sessions)
 }

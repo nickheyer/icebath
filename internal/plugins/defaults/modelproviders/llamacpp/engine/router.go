@@ -24,18 +24,20 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Client of the server, which is on this computer and is never reached through a proxy
-var local = &http.Client{Transport: &http.Transport{Proxy: nil, MaxIdleConnsPerHost: 8, DialContext: httpx.Dial}}
+// local is the client for the server on this computer. It never goes through a proxy, and it refuses every redirect, so the server key
+// never leaves the server address and a redirect answer reaches the caller like any other status
+var local = &http.Client{Transport: &http.Transport{Proxy: nil, MaxIdleConnsPerHost: 8, DialContext: httpx.Dial},
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
-// Share of a load the text model's own stage takes, the rest shared by the projector and drafts
+// textShare is the share of the load progress for the text model stage. The projector and draft stages split the rest
 const textShare = 0.85
 
 // resident has the status that the server's model list reports for a model loaded in memory. The unloaded and loading statuses are
 // checked where they matter, and a server that icebath starts never puts models to sleep and never downloads models on its own.
 var resident = map[string]bool{"loaded": true}
 
-// One request to the server's own routes with its key, its JSON answer decoded into the value given. An answer that is no success an error
-// naming its status and what the server said
+// call sends one request with the server key to the server's own routes, and decodes the JSON answer into the given value. An answer
+// outside 2xx returns a ServerError with its status and the server message
 func (e *Engine) call(ctx context.Context, r Record, method, path string, body, into any, timeout time.Duration) error {
 	key, err := e.key()
 	if err != nil {
@@ -77,7 +79,7 @@ func (e *Engine) call(ctx context.Context, r Record, method, path string, body, 
 	return json.Unmarshal(data, into)
 }
 
-// A refusal of the server: its status and what it said
+// ServerError is a server refusal: its status and its message
 type ServerError struct {
 	Status  int
 	Message string
@@ -90,7 +92,7 @@ func (e *ServerError) Error() string {
 	return fmt.Sprintf("The local model server answered with HTTP status %d: %s", e.Status, e.Message)
 }
 
-// What an error answer of the server says, its own message where it gives one
+// message returns the error message in a server error answer, or the trimmed body when the answer has no error message
 func message(data []byte) string {
 	var answer struct {
 		Error any `json:"error"`
@@ -108,14 +110,14 @@ func message(data []byte) string {
 	return strings.TrimSpace(string(data))
 }
 
-// One model the server lists: its id, how it stands, and the flags it was or will be started with
+// Listed is one model in the server list: its id, its status, and the start flags for the model
 type Listed struct {
 	ID     string
 	Status string
 	Args   []string
 }
 
-// Models the server lists with how each stands
+// Listed returns the models in the server list with the status for each model
 func (e *Engine) Listed(ctx context.Context, r Record) ([]Listed, error) {
 	var answer struct {
 		Data []struct {
@@ -136,7 +138,7 @@ func (e *Engine) Listed(ctx context.Context, r Record) ([]Listed, error) {
 	return out, nil
 }
 
-// How a model the server lists stands, empty when it lists none of that id
+// status returns the status for the model in the list, or an empty string when the list has no model with that id
 func status(listed []Listed, model string) string {
 	if i := slices.IndexFunc(listed, func(l Listed) bool { return l.ID == model }); i >= 0 {
 		return listed[i].Status
@@ -144,13 +146,13 @@ func status(listed []Listed, model string) string {
 	return ""
 }
 
-// How far a load is: its stage and its share of the whole in percent
+// Progress is the progress for a load: its stage and its share of the whole load in percent
 type Progress struct {
 	Stage   string
 	Percent int
 }
 
-// The load of the model in a line a user reads while a request waits on it
+// Line returns a line for the user about the model load while a request waits for the model
 func (p Progress) Line(model string) string {
 	if p.Percent > 0 {
 		return fmt.Sprintf("Loading %s into memory: %d%%.", model, p.Percent)
@@ -158,7 +160,7 @@ func (p Progress) Line(model string) string {
 	return fmt.Sprintf("Loading %s into memory.", model)
 }
 
-// How far each model being loaded is, for the screens
+// Loading returns the progress for each model that is loading, for the screens
 func (e *Engine) Loading() map[string]Progress {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -169,8 +171,8 @@ func (e *Engine) Loading() map[string]Progress {
 	return out
 }
 
-// Loads the model unless the server holds it, telling how far the load is as the server's stream of events says, until it is loaded; an
-// error says why it was not, with the end of the server's log
+// Load loads the model unless the server has it in memory, and reports the load progress from the server event stream through tell until
+// the model is loaded. An error explains why the load failed and ends with the server log tail
 func (e *Engine) Load(ctx context.Context, r Record, model string, tell func(Progress)) error {
 	listed, err := e.Listed(ctx, r)
 	if err != nil {
@@ -208,7 +210,8 @@ func (e *Engine) Load(ctx context.Context, r Record, model string, tell func(Pro
 		e.mu.Unlock()
 	}()
 	if err := e.call(ctx, r, http.MethodPost, "/models/load", map[string]string{"model": model}, nil, time.Minute); err != nil {
-		// The server refuses with status 400 to load a model that is loading already, which another icebath may have asked a moment before
+		// The server answers status 400 to a load request for a model that is already loading, and another icebath may have asked for
+		// that load a moment before
 		listed, again := e.Listed(ctx, r)
 		if got := status(listed, model); again != nil || !resident[got] && got != "loading" {
 			return fmt.Errorf("The local model server did not load %s: %w", model, err)
@@ -240,7 +243,7 @@ func (e *Engine) Load(ctx context.Context, r Record, model string, tell func(Pro
 	}
 }
 
-// Follows the server's stream of model events while the model loads, keeping and telling how far it is
+// follow reads the server model event stream while the model loads, and keeps and reports the load progress
 func (e *Engine) follow(ctx context.Context, r Record, model string, tell func(Progress)) {
 	key, err := e.key()
 	if err != nil {
@@ -292,7 +295,7 @@ func (e *Engine) follow(ctx context.Context, r Record, model string, tell func(P
 	}
 }
 
-// Names of the stages of a load in their order, from a list or from the keys of an object as the document writes them
+// stages returns the load stage names in order, from a list or from the object keys in document order
 func stages(raw json.RawMessage) []string {
 	var list []string
 	if json.Unmarshal(raw, &list) == nil {
@@ -319,7 +322,7 @@ func stages(raw json.RawMessage) []string {
 	return keys
 }
 
-// Percent of the whole load the stage and its value make, the text model's stage taking most of it
+// composite returns the percent of the whole load that the stage and its value make. The text model stage takes most of the load
 func composite(stages []string, current string, value float64) int {
 	percent := func(x float64) int {
 		if math.IsNaN(x) || math.IsInf(x, 0) {
@@ -354,8 +357,8 @@ func composite(stages []string, current string, value float64) int {
 	return percent(value)
 }
 
-// Frees the memory of the model now, waiting a little for it to leave memory: the server names a model as it stood, loaded or loading,
-// until the instance it asked to stop has ended
+// Unload frees the model memory now, then waits a little for the model to leave memory. The server lists the model with its earlier
+// status, loaded or loading, until the instance that it asked to stop has ended
 func (e *Engine) Unload(ctx context.Context, r Record, model string) error {
 	if err := e.call(ctx, r, http.MethodPost, "/models/unload", map[string]string{"model": model}, nil, 2*time.Minute); err != nil {
 		return fmt.Errorf("The local model server did not unload %s: %w", model, err)
@@ -377,7 +380,7 @@ func (e *Engine) Unload(ctx context.Context, r Record, model string) error {
 	return nil
 }
 
-// Has the server read its presets and its folder again, unloading the loaded models whose flags changed
+// reload makes the server read its presets and its folder again. The server unloads each loaded model with changed flags
 func (e *Engine) reload(ctx context.Context, r Record) error {
 	if err := e.call(ctx, r, http.MethodGet, "/models?reload=1", nil, nil, 30*time.Second); err != nil {
 		return fmt.Errorf("The local model server did not read its models again: %w", err)
@@ -385,12 +388,13 @@ func (e *Engine) reload(ctx context.Context, r Record) error {
 	return nil
 }
 
-// Query naming one model of the server without loading it
+// child returns the query that selects one server model without loading it
 func child(model string) string {
 	return "model=" + url.QueryEscape(model) + "&autoload=false"
 }
 
-// Whether the model has no request going on, false when the server can't say
+// Idle reports whether the model has no active request. A refusal with status 400 counts the model as idle, and any other failure
+// returns false with the error
 func (e *Engine) Idle(ctx context.Context, r Record, model string) (bool, error) {
 	var slots []struct {
 		Processing bool `json:"is_processing"`
@@ -410,7 +414,7 @@ func (e *Engine) Idle(ctx context.Context, r Record, model string) (bool, error)
 	return true, nil
 }
 
-// Window the server gave a loaded model, 0 when it says none
+// Granted returns the context window that the server gave a loaded model, or 0 when the answer has no window
 func (e *Engine) Granted(ctx context.Context, r Record, model string) int {
 	var props struct {
 		Settings struct {
@@ -423,7 +427,7 @@ func (e *Engine) Granted(ctx context.Context, r Record, model string) int {
 	return props.Settings.Context
 }
 
-// Keeps when this process last sent the model a request, for the idle unload every icebath of the settings folder reads
+// touch records when this process last sent the model a request, for the idle unload that every icebath in the settings folder reads
 func (e *Engine) touch(model string) {
 	e.mu.Lock()
 	last := e.used[model]
@@ -453,7 +457,7 @@ func (e *Engine) touch(model string) {
 	}
 }
 
-// When any icebath of the settings folder last sent each model a request
+// Used returns when any icebath in the settings folder last sent each model a request
 func (e *Engine) Used() map[string]time.Time {
 	all := map[string]time.Time{}
 	if data, err := os.ReadFile(filepath.Join(e.Dir(), "used.json")); err == nil {
@@ -469,7 +473,8 @@ func (e *Engine) Used() map[string]time.Time {
 	return all
 }
 
-// The number of a metric of the server's for a model, 0 when it reports none
+// metric returns the value that the server metrics give for the named metric and model, or 0 when the answer is not a success or has
+// no such value
 func (e *Engine) metric(ctx context.Context, r Record, model, name string) float64 {
 	key, err := e.key()
 	if err != nil {
@@ -487,6 +492,9 @@ func (e *Engine) metric(ctx context.Context, r Record, model, name string) float
 		return 0
 	}
 	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return 0
+	}
 	lines := bufio.NewScanner(response.Body)
 	for lines.Scan() {
 		if line := lines.Text(); strings.HasPrefix(line, name+" ") || strings.HasPrefix(line, name+"{") {

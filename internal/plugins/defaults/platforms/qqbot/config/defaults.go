@@ -41,6 +41,6 @@ func Register(cfg *config.Config) {
 		Title:    "QQ",
 		About:    "Your QQ bot",
 		Order:    170,
-		Settings: slices.Concat(settings, access.Settings(Key, Shape)),
+		Settings: gatewayconfig.Private(slices.Concat(settings, access.Settings(Key, Shape))),
 	}})
 }

@@ -1,9 +1,12 @@
 package config
 
-import "github.com/nickheyer/icebath/v2/internal/config"
+import (
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/pkg/pictures"
+)
 
-// Registers the settings of the tools: tools lists every tool, sets the toolsets and tools of a profile a toolset may be made of, and places
-// the places whose sessions get tools, such as the terminal app and each chat app
+// Registers the tool settings: tools lists every tool, sets lists the toolsets and tools in a profile that a toolset may contain, and places
+// lists the places where sessions get tools, such as the terminal app and each chat app
 func Register(cfg *config.Config, tools func() []config.Option, sets func(values *config.Config) []config.Option, places func() []config.Option) {
 	cfg.Register(config.Sections{{
 		Key:   Key,
@@ -32,19 +35,21 @@ func Register(cfg *config.Config, tools func() []config.Option, sets func(values
 			{Key: Only, Title: "Allowed toolsets", About: "Permitted toolsets for the session.", Default: []string{}, Internal: true},
 			{Key: InlineDiffs, Title: "Diffs", About: "Show file changes as diffs.", Default: true},
 			{Key: InlineImages, Title: "Images", About: "Terminal inline image protocol.",
-				Default: ImagesAuto,
+				Default: pictures.Auto,
 				Options: config.Options(
-					config.Option{Value: ImagesAuto, Title: "Automatic", About: "Best supported format"},
-					config.Option{Value: ImagesKitty, Title: "Kitty", About: "Kitty graphics protocol"},
-					config.Option{Value: ImagesSixel, Title: "Sixel", About: "Sixel graphics protocol"},
-					config.Option{Value: ImagesITerm, Title: "iTerm2", About: "iTerm2 inline images"},
-					config.Option{Value: ImagesBlock, Title: "Blocks", About: "Unicode color blocks"},
-					config.Option{Value: ImagesOff, Title: "Off", About: "Show file paths only"})},
+					config.Option{Value: pictures.Auto, Title: "Automatic", About: "Best supported format"},
+					config.Option{Value: pictures.Kitty, Title: "Kitty", About: "Kitty graphics protocol"},
+					config.Option{Value: pictures.Sixel, Title: "Sixel", About: "Sixel graphics protocol"},
+					config.Option{Value: pictures.ITerm, Title: "iTerm2", About: "iTerm2 inline images"},
+					config.Option{Value: pictures.Blocks, Title: "Blocks", About: "Unicode color blocks"},
+					config.Option{Value: pictures.Off, Title: "Off", About: "Show file paths only"})},
 			{Key: EditApproval, Title: "Edit approval", About: "Confirm before editing files.",
 				Default: EditsWorkspace,
 				Options: config.Options(Edits()...)},
 			{Key: RedactSecrets, Title: "Redact", About: "Mask secrets in tool output.",
 				Default: true, Env: []string{"ICEBATH_REDACT_SECRETS"}},
+			{Key: RedactPhones, Title: "Phone numbers", About: "Mask phone numbers in replies and chat messages.", Default: true,
+				Help: "Off shows phone numbers in replies and chat messages. Every other secret stays masked, and logs and tool output still mask them."},
 			{Key: TrustedWorkspaces, Title: "Trusted", About: "Trusted project directories.",
 				Help: "Current git worktrees are always trusted.", Default: []string{}, Entry: &config.Entry{Noun: "folder"},
 				Path: &config.Path{Kind: config.PathFolder}, Split: config.SplitLines},

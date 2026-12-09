@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/mcp"
 	firecrawlconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/firecrawl/config"
 	"github.com/nickheyer/icebath/v2/internal/web"
 )
@@ -29,7 +30,8 @@ type client struct {
 	base, key, shown string
 }
 
-// Posts JSON and returns the JSON answer. A failing status is an error naming it and the start of what Firecrawl said
+// Posts JSON and returns the JSON answer. A failing status is an error naming it and the start of what Firecrawl said, on one line, cut to
+// 300 characters and with every credential and hidden character masked (mcp.BodyHead), because the model and the user read it
 func (c client) post(ctx context.Context, path string, payload any) (json.RawMessage, error) {
 	header := map[string]string{}
 	if c.key != "" {
@@ -41,7 +43,7 @@ func (c client) post(ctx context.Context, path string, payload any) (json.RawMes
 		return nil, err
 	}
 	if response.Status >= 400 {
-		return nil, fmt.Errorf("HTTP %d: %s", response.Status, strings.TrimSpace(response.Text()))
+		return nil, fmt.Errorf("HTTP %d: %s", response.Status, mcp.BodyHead(response.Text()))
 	}
 	var answer json.RawMessage
 	if err := response.Decode(&answer); err != nil {
@@ -111,6 +113,12 @@ func (m metadata) status() any {
 		return m.StatusCode
 	}
 	return m.StatusSnake
+}
+
+// reason returns why the page failed in Firecrawl's words, on one line, cut to 300 characters and with every credential and hidden
+// character masked (mcp.BodyHead), because the page's error carries it to the model and the user
+func (m metadata) reason() string {
+	return mcp.BodyHead(m.Error.String())
 }
 
 // hits returns the search results from a v1 answer's data list, or from a v2 answer's web or results list in data or at the top level.

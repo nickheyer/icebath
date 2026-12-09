@@ -6,17 +6,21 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
 
+	"github.com/nickheyer/icebath/v2/internal/approvals/detect"
+	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
 	"github.com/nickheyer/icebath/v2/internal/skills"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// A skill the user locked can't be changed by the agent's commands: writes into its folder, changes to the lock record and unlocking are
-// refused
+// A skill the user locked can't be changed by the agent's commands or file writes: writes into its folder, changes to the lock record and
+// unlocking are refused. While the lock record is there but can't be read, nothing says which skills are locked, so every skill of the
+// profile counts as locked and each refusal says the record is damaged
 
 // Refusal of a change to the lock record while a skill is locked
 const recordRefusal = "skills/.usage.json holds the user's skill locks, so the agent cannot change it while any skill is locked."
@@ -68,18 +72,19 @@ type lockScope struct {
 	env, base map[string]string
 }
 
-// Refusal when the path is the lock record or inside a locked skill, or above one as far as reach allows
+// Refusal when the path is the lock record or inside a locked skill, or above one as far as reach allows. The top of a file system, / or a
+// drive's root, is above everything and never counts as above one
 func (s *lockScope) hitPath(path, reach string) string {
 	real := fsx.Resolved(path)
-	sep := string(os.PathSeparator)
-	if real == s.record || reach == anyAbove && real != sep && fsx.Within(s.record, real) {
+	top := real == filepath.VolumeName(real)+string(os.PathSeparator)
+	if real == s.record || reach == anyAbove && !top && fsx.Within(s.record, real) {
 		return recordRefusal
 	}
 	for _, l := range s.locked {
 		if fsx.Within(real, l.root) {
 			return skills.LockRefusal(l.name)
 		}
-		if reach == insideOnly || real == sep || !fsx.Within(l.root, real) {
+		if reach == insideOnly || top || !fsx.Within(l.root, real) {
 			continue
 		}
 		if reach == anyAbove || slices.ContainsFunc(s.roots, func(root string) bool { return fsx.Within(real, root) }) {
@@ -189,7 +194,7 @@ func lockTokens(command string) []string {
 		}
 		b.WriteByte(ch)
 	}
-	tokens, err := splitPunct(b.String(), ";&|<>()", false)
+	tokens, err := shell.SplitPunct(b.String(), ";&|<>()", false)
 	if err != nil {
 		return strings.Fields(command)
 	}
@@ -241,7 +246,7 @@ func simples(tokens []string) []simple {
 // Arguments with the assignments and wrappers before the command dropped
 func stripWrappers(argv []string) []string {
 	for len(argv) > 0 {
-		if envAssign.MatchString(argv[0]) {
+		if shell.Assigns(argv[0]) {
 			argv = argv[1:]
 			continue
 		}
@@ -249,7 +254,7 @@ func stripWrappers(argv []string) []string {
 		if !lockWrappers[head] {
 			break
 		}
-		values := repoWrappers[head]
+		values := detect.WrapperOptions[head]
 		if head == "xargs" {
 			values = xargsArgOptions
 		}
@@ -293,16 +298,15 @@ func targetDirectory(args []string) (string, bool, []string) {
 	return "", false, slices.Clone(args)
 }
 
-// Refusal of the command line unlocking a skill, icebath curator unlock: icebath itself, the Python one, or a profile's alias, which runs
-// icebath on its profile with the curator among its first words
+// Refusal of the command line unlocking a skill, icebath curator unlock: icebath itself, or a profile's alias, which runs icebath on its
+// profile with the curator among its first words
 func (s *lockScope) unlock(verb string, args []string) string {
 	at := slices.Index(args, "curator")
 	if at < 0 || !slices.Contains(args[at:], "unlock") {
 		return ""
 	}
 	program := strings.TrimSuffix(strings.ToLower(verb), ".exe")
-	cli := program == "icebath" || strings.HasPrefix(program, "python") && slices.Contains(args, "icebath_cli.main")
-	if cli || at <= 2 && !dataSinks[program] {
+	if program == "icebath" || at <= 2 && !shell.DataSinks[program] {
 		return unlockRefusal
 	}
 	return ""
@@ -383,16 +387,19 @@ func (s *lockScope) find(verb string, args []string, cwd string, depth int) stri
 		starts = []string{"."}
 	}
 	writes := slices.Contains(args, "-delete")
+	// The command run is judged as if {} were a file of the first locked skill. With no skill on disk, as under a damaged lock record whose
+	// skills are all gone, the record is the one thing left to protect
+	target := s.record
+	if len(s.locked) > 0 {
+		target = filepath.Join(s.locked[0].root, "SKILL.md")
+	}
 	for _, command := range findCommands(args) {
-		probe := command
-		if len(s.locked) > 0 {
-			probe = make([]string, len(command))
-			for i, word := range command {
-				if word == "{}" {
-					word = filepath.Join(s.locked[0].root, "SKILL.md")
-				}
-				probe[i] = word
+		probe := make([]string, len(command))
+		for i, word := range command {
+			if word == "{}" {
+				word = target
 			}
+			probe[i] = word
 		}
 		writes = writes || len(probe) > 0 && s.argv(probe, cwd, depth) != ""
 	}
@@ -453,7 +460,7 @@ func (s *lockScope) interpreter(verb string, args []string, cwd string, depth in
 		}
 		code := args[i+1]
 		refusal := ""
-		if shellExecutables[verb] && depth < 3 {
+		if shell.Shells[verb] && depth < 3 {
 			refusal = s.command(code, cwd, depth+1)
 		} else {
 			refusal = s.code(code, cwd)
@@ -495,7 +502,7 @@ func (s *lockScope) code(code, cwd string) string {
 		}
 	}
 	text := strings.ReplaceAll(code, "$ICEBATH_HOME", s.home)
-	text = strings.ReplaceAll(text, "~", fsx.ExpandHome("~"))
+	text = codePath(strings.ReplaceAll(text, "~", fsx.ExpandHome("~")))
 	if strings.Contains(text, ".usage.json") {
 		return recordRefusal
 	}
@@ -504,11 +511,22 @@ func (s *lockScope) code(code, cwd string) string {
 		if s.skills != "" && fsx.Within(l.root, s.skills) {
 			rel, _ = filepath.Rel(s.skills, l.root)
 		}
-		if strings.Contains(text, l.root) || rel != "" && strings.Contains(text, "skills/"+rel) || strings.Contains(text, "skills/"+filepath.Base(l.root)) {
+		root, rel, base := codePath(l.root), codePath(rel), codePath(filepath.Base(l.root))
+		if strings.Contains(text, root) || rel != "" && strings.Contains(text, "skills/"+rel) || strings.Contains(text, "skills/"+base) {
 			return skills.LockRefusal(l.name)
 		}
 	}
 	return ""
+}
+
+// Code or a path as the two are compared: with forward slashes, which code on any system may write a path with, and in lower case on
+// Windows, whose paths are read without case
+func codePath(text string) string {
+	text = filepath.ToSlash(text)
+	if runtime.GOOS == "windows" {
+		return strings.ToLower(text)
+	}
+	return text
 }
 
 // Walk over the simple commands of the shell text, following cd, assignments and subshells
@@ -563,13 +581,20 @@ func (s *lockScope) command(command, cwd string, depth int) string {
 	return ""
 }
 
-// Refusal of a command that writes into a skill the user locked, changes the lock record or unlocks a skill, run in the folder given;
-// empty when it may run or nothing is locked
-func SkillLock(scope *skills.Scope, command, cwd string) string {
+// The skills the guards count as locked, by name, their folders resolved, and what is wrong with the lock record when it is there but can't
+// be read, empty when it can. Such a record says nothing of which skills are locked, so every skill of the profile counts as locked, and
+// what is wrong is never empty, so a caller always tells the two apart
+func lockState(scope *skills.Scope) (locked map[string]string, unreadable string) {
 	dirs, err := scope.LockedDirs()
-	if err != nil || len(dirs) == 0 {
-		return ""
+	if err == nil {
+		return dirs, ""
 	}
+	return scope.SkillDirs(), cmp.Or(err.Error(), "The record can't be read as skill locks.")
+}
+
+// What a write is checked against for the skills given by name: the folders of the skills, the lock record and the skills folders. The
+// variables a shell would expand are left for the command walk to add
+func newLockScope(scope *skills.Scope, dirs map[string]string) *lockScope {
 	home := scope.Config.Dir()
 	if prof := scope.Config.Profile(); prof != "" {
 		home = scope.Config.ProfileDir(prof)
@@ -583,9 +608,48 @@ func SkillLock(scope *skills.Scope, command, cwd string) string {
 	for _, dir := range scope.Dirs() {
 		s.roots = append(s.roots, fsx.Resolved(dir))
 	}
+	return s
+}
+
+// Refusal of a command that writes into a skill the user locked, changes the lock record or unlocks a skill, run in the folder given; empty
+// when it may run or nothing is locked. While the lock record can't be read, a command that would write into any skill of the profile or
+// change the record is refused with what is wrong with the record
+func SkillLock(scope *skills.Scope, command, cwd string) string {
+	dirs, unreadable := lockState(scope)
+	if len(dirs) == 0 && unreadable == "" {
+		return ""
+	}
+	s := newLockScope(scope, dirs)
 	maps.Copy(s.base, scope.Config.Environ())
 	s.base["HOME"], s.base["ICEBATH_HOME"] = fsx.ExpandHome("~"), s.home
 	s.env = s.base
 	// A command given no folder runs in the session's own, never in the server's
-	return s.command(command, cmp.Or(cwd, scope.Cwd), 0)
+	refusal := s.command(command, cmp.Or(cwd, scope.Cwd), 0)
+	if refusal != "" && unreadable != "" {
+		return skills.UnreadableRefusal(unreadable)
+	}
+	return refusal
+}
+
+// Refusal of a file write to any of the paths that lands inside a skill the user locked or on the lock record, the one check every tool that
+// writes files makes; empty when every path may be written or nothing is locked. While the lock record can't be read, a write into any
+// skill of the profile or to the record is refused with what is wrong with the record
+func SkillPaths(scope *skills.Scope, paths []string) string {
+	dirs, unreadable := lockState(scope)
+	if len(dirs) == 0 && unreadable == "" {
+		return ""
+	}
+	s := newLockScope(scope, dirs)
+	for _, path := range paths {
+		if path == "" {
+			continue
+		}
+		if refusal := s.hitPath(path, insideOnly); refusal != "" {
+			if unreadable != "" {
+				return skills.UnreadableRefusal(unreadable)
+			}
+			return refusal
+		}
+	}
+	return ""
 }

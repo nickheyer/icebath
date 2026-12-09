@@ -153,6 +153,29 @@ func (b *Backup) placed(e Entry) (*config.Config, Kept) {
 	return b.config, at
 }
 
+// Where the member of the name lies on this computer: below the folder every profile shares, below the folder of its profile, or in its
+// place outside icebath's folder. False for a name of no part, and for one that leads out of its part
+func (b *Backup) livePath(name string) (string, bool) {
+	var dir, rel string
+	switch {
+	case strings.HasPrefix(name, sharedPart+"/"):
+		dir, rel = b.root(), strings.TrimPrefix(name, sharedPart+"/")
+	case strings.HasPrefix(name, profilesPart+"/"):
+		profile, rest, ok := strings.Cut(strings.TrimPrefix(name, profilesPart+"/"), "/")
+		if !ok || profile == "" {
+			return "", false
+		}
+		dir, rel = b.config.ProfileDir(profile), rest
+	default:
+		return outsidePath(name)
+	}
+	local := filepath.FromSlash(rel)
+	if rel == "" || !filepath.IsLocal(local) {
+		return "", false
+	}
+	return filepath.Join(dir, local), true
+}
+
 // heldProfiles returns the profiles with folders in a backup, from its members' names.
 func heldProfiles(m *Manifest) []string {
 	var out []string

@@ -5,6 +5,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 // Most notices kept at once. The oldest go first
@@ -45,9 +47,12 @@ func newNotices() *Notices {
 	return &Notices{read: map[string]uint64{}}
 }
 
-// Adds a notice for the profile, or for every profile when it is empty. A duplicate still kept is skipped
+// Adds a notice for the profile, or for every profile when it is empty. A duplicate still kept is skipped. A notice can quote what a
+// server or another program said, and every client shows it, a command on its terminal too, so it loses every escape sequence and
+// control character that could clear the screen, retitle the window or hide a line, and its Unicode TAG characters, which a terminal
+// shows as nothing and a model reads as text
 func (n *Notices) Tell(profile, text string) {
-	text = strings.TrimSpace(text)
+	text = strings.TrimSpace(term.StripTags(term.SanitizeDisplay(text)))
 	if text == "" {
 		return
 	}

@@ -1,29 +1,23 @@
 package wm
 
-import tea "charm.land/bubbletea/v2"
+import (
+	tea "charm.land/bubbletea/v2"
 
-// How much of the mouse the app follows, as the setting of the mouse names it
-const (
-	// Every move: hover, clicks, drags and the wheel
-	MouseAll = "all"
-	// Clicks, drags and the wheel, no hover
-	MouseClicks = "clicks"
-	// Nothing: the terminal keeps the mouse, its selection and its taps to itself
-	MouseOff = "off"
+	"github.com/nickheyer/icebath/v2/pkg/display"
 )
 
 // Mouse tracking the terminal is asked for by the setting's value, every move for a value it does not name
 func Tracking(value string) tea.MouseMode {
 	switch value {
-	case MouseClicks:
+	case display.MouseClicks:
 		return tea.MouseModeCellMotion
-	case MouseOff:
+	case display.MouseOff:
 		return tea.MouseModeNone
 	}
 	return tea.MouseModeAllMotion
 }
 
-// Asks the terminal for the mouse tracking of the setting's value
+// WithMouse asks the terminal for the mouse tracking that the setting value selects
 func WithMouse(value string) Option {
 	return func(m *Model) { m.SetMouse(value) }
 }

@@ -21,6 +21,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/codeassist"
 	"github.com/nickheyer/icebath/v2/internal/vault"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
 // Where Antigravity keeps its sign-in: the keyring entry and token files of its CLI, and the state database of its IDE
@@ -203,7 +204,11 @@ func ideState(path string) (codeassist.Imported, bool) {
 	if !fsx.Exists(path) {
 		return codeassist.Imported{}, false
 	}
-	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path)+"?mode=ro&_pragma=busy_timeout(2000)")
+	uri, err := sqlitex.URI(path, "mode=ro&_pragma=busy_timeout(2000)")
+	if err != nil {
+		return codeassist.Imported{}, false
+	}
+	db, err := sql.Open("sqlite", uri)
 	if err != nil {
 		return codeassist.Imported{}, false
 	}

@@ -415,10 +415,10 @@ func (g *Gateway) barred(cfg *config.Config, path string) string {
 
 // The file of this computer as it goes on from the profile of the settings, to a chat or to a room its members share files in, and why it
 // may not, empty when it may. Its links are resolved once, its place judged as placeBarred does, and its bytes copied into the profile's
-// cache of files being sent and checked there for a private key or a token, so what goes on is the copy, whose bytes are those checked,
-// never the file again. The copy bears the name the file was named by, which a user is shown, and goes once every send of this process
-// that holds it let it go. A file larger than a copy may be, or than the disk has room to copy, is refused. The runner host asks it for the
-// features that send files on (runner.Runner.Unsendable)
+// cache of files being sent and checked there for a private key or another credential, so what goes on is the copy, whose bytes are those
+// checked, never the file again. The copy bears the name the file was named by, which a user is shown, and goes once every send of this
+// process that holds it let it go. A file larger than a copy may be, or than the disk has room to copy, is refused. The runner host asks it
+// for the features that send files on (runner.Runner.Unsendable)
 func (g *Gateway) Unsendable(cfg *config.Config, path string) (runner.Sendable, string) {
 	resolved := fsx.Resolved(path)
 	if why := g.placeBarred(cfg, resolved); why != "" {
@@ -660,8 +660,9 @@ func (g *Gateway) inspected(path string) string {
 	return why
 }
 
-// Why the bytes of the file at the path keep it from a chat: text that holds a private key, such as a key renamed to end in .pdf, or a
-// token of a known kind, which the file tools mask where they show a file's text. Empty for any other file, and for one that holds no text
+// Why the bytes of the file at the path keep it from a chat: text that holds a private key, such as a key renamed to end in .pdf, or
+// another credential the redaction knows by its shape, such as a token of a known kind or a password in an address or an assignment.
+// Empty for any other file, and for one that holds no text
 func secretive(path string) string {
 	f, err := os.Open(path)
 	if err != nil {
@@ -677,7 +678,7 @@ func secretive(path string) string {
 			return ""
 		}
 		if keyed(window) {
-			return "it appears to contain a private key or a token."
+			return "it appears to contain a private key, a token or a password."
 		}
 		switch {
 		case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
@@ -702,15 +703,11 @@ func readable(head []byte) bool {
 	return len(head) > 0 && utf8.Valid(head)
 }
 
-// Whether text holds a private key, of PEM or of PuTTY, or a token of a known vendor, as the file tools find them to mask them
+// Whether text holds a private key, of PEM or of PuTTY, or a credential the redaction masks whatever a profile says, such as a token of a
+// known vendor or one a registrant added a pattern for
 func keyed(text []byte) bool {
 	if bytes.Contains(text, []byte("PRIVATE KEY")) || bytes.Contains(text, []byte("PuTTY-User-Key-File")) {
 		return true
 	}
-	found := false
-	redact.Text(string(text), false, func(token string) string {
-		found = true
-		return token
-	})
-	return found
+	return redact.Holds(string(text))
 }

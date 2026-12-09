@@ -109,7 +109,7 @@ func (c *compressor) Compress(ctx context.Context, env *contexts.Env, request *c
 	case !skip:
 		focus := request.Focus
 		if focus == "" {
-			focus = deriveFocus(working)
+			focus = deriveFocus(profileOf(env), working)
 		}
 		pin := pinned{}
 		if request.Entry {
@@ -402,7 +402,8 @@ func (c *compressor) assemble(messages []*sessionsv1.Message, start, end int, sc
 	return compressed
 }
 
-// Tool results whose call is gone dropped, and calls whose result is gone stripped from their reply, except the newest reply's
+// Tool results whose call is gone dropped, and calls whose result is gone stripped from their reply, except the newest reply's. The
+// message kept right before a dropped result stands for its stored message, and the first message kept for those dropped ahead of it
 func sanitizePairs(messages []*sessionsv1.Message) []*sessionsv1.Message {
 	calledIDs, answeredIDs := map[string]bool{}, map[string]bool{}
 	for _, m := range messages {
@@ -413,14 +414,30 @@ func sanitizePairs(messages []*sessionsv1.Message) []*sessionsv1.Message {
 			answeredIDs[m.GetToolCallId()] = true
 		}
 	}
-	var kept []*sessionsv1.Message
+	var kept, leading []*sessionsv1.Message
 	orphans := 0
 	for _, m := range messages {
 		if isTool(m) && !calledIDs[m.GetToolCallId()] {
 			orphans++
+			if len(kept) == 0 {
+				leading = append(leading, m)
+				continue
+			}
+			survivor := contexts.Copy(kept[len(kept)-1])
+			countUnnamed(survivor, m)
+			absorb(survivor, m)
+			kept[len(kept)-1] = survivor
 			continue
 		}
 		kept = append(kept, m)
+	}
+	if len(kept) > 0 && len(leading) > 0 {
+		first := contexts.Copy(kept[0])
+		for _, m := range leading {
+			countUnnamed(first, m)
+			absorb(first, m)
+		}
+		kept[0] = first
 	}
 	if orphans > 0 {
 		log.Info().Msg("Compression sanitizer: removed " + strs.Count(orphans, "orphaned tool result"))
@@ -461,6 +478,37 @@ func sanitizePairs(messages []*sessionsv1.Message) []*sessionsv1.Message {
 		log.Info().Msg("Compression sanitizer: stripped " + strs.Count(stripped, "orphaned tool call") + " from assistant messages")
 	}
 	return kept
+}
+
+// Moves the stored messages that dropped stood for onto survivor: its own id, the ids it absorbed, the messages it counted and their records
+func absorb(survivor, dropped *sessionsv1.Message) {
+	for _, id := range append([]int64{dropped.GetId()}, dropped.GetAbsorbedIds()...) {
+		if id > 0 && id != survivor.GetId() && !slices.Contains(survivor.AbsorbedIds, id) {
+			survivor.AbsorbedIds = append(survivor.AbsorbedIds, id)
+		}
+	}
+	survivor.Unnamed += dropped.GetUnnamed()
+	for _, r := range dropped.GetRetired() {
+		survivor.Retired = append(survivor.Retired, &sessionsv1.Retired{Role: r.GetRole(), Text: r.GetText(), CallId: r.GetCallId(),
+			CallIds: slices.Clone(r.GetCallIds())})
+	}
+}
+
+// Counts dropped on survivor when nothing else names its stored message, recording the fields a compaction matches it by
+func countUnnamed(survivor, dropped *sessionsv1.Message) {
+	loaded := func(m *sessionsv1.Message) bool { return m.GetId() > 0 || m.GetUnnamed() > 0 }
+	if !loaded(survivor) || !loaded(dropped) || dropped.GetId() > 0 {
+		return
+	}
+	survivor.Unnamed++
+	if !slices.ContainsFunc(dropped.GetRetired(), (*sessionsv1.Retired).GetOwn) {
+		var ids []string
+		for _, call := range dropped.GetToolCalls() {
+			ids = append(ids, call.GetId())
+		}
+		survivor.Retired = append(survivor.Retired, &sessionsv1.Retired{Role: dropped.GetRole(), Text: contexts.Text(dropped),
+			CallId: dropped.GetToolCallId(), CallIds: ids})
+	}
 }
 
 // Whether a summary message carries the restated request after its end marker
@@ -643,6 +691,6 @@ func (c *compressor) finish(compressed, original []*sessionsv1.Message, n int, s
 	c.record.Before, c.record.After, c.record.Left = before, after, len(compressed)
 	c.madeProgress = true
 	c.micro.resetCursor()
-	c.pruneRearm, c.reclaimed = 0, ""
+	c.pruneRearm, c.pendingRearm, c.reclaimed = 0, 0, ""
 	return compressed
 }

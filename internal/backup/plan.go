@@ -134,6 +134,34 @@ func (p *part) barren(names []string) bool {
 	return !slices.ContainsFunc(p.rules, func(r rule) bool { return r.kind != Never && r.below(names) })
 }
 
+// Whether a rule of the part names the file of the names as a SQLite database
+func (p *part) databaseFile(names []string) bool {
+	decided, ok := p.decide(names)
+	return ok && decided.database && len(decided.names) == len(names)
+}
+
+// Whether the folder of the names is one sqlitex.CaptureRetired made beside a database to keep a retired write-ahead log, finished or still
+// being filled: its name is the name of a database file followed by sqlitex.RetiredSuffix. No backup holds such a folder or any file in
+// it, because a snapshot of the live database restored beside the captured log is the torn restore that leaving journals out prevents,
+// and the capture moves only as a whole
+func (p *part) retired(names []string) bool {
+	if len(names) == 0 {
+		return false
+	}
+	folder, name := names[:len(names)-1], names[len(names)-1]
+	for from := 0; ; {
+		at := strings.Index(name[from:], sqlitex.RetiredSuffix)
+		if at < 0 {
+			return false
+		}
+		stem := name[:from+at]
+		if stem != "" && (databaseName(stem) || p.databaseFile(append(slices.Clone(folder), stem))) {
+			return true
+		}
+		from += at + 1
+	}
+}
+
 // Adds an entry below the part's folder
 func (p *part) add(rel string, kept Kept) {
 	var names []string
@@ -146,7 +174,8 @@ func (p *part) add(rel string, kept Kept) {
 }
 
 // Names of files that are no file of any feature but of the moment, never in a backup and never written over: lock files of pkg/fsx, which
-// hold a pid at most, pid files, sockets, files half written, the copies of databases a restore writes beside them, and compiled Python
+// hold a pid at most, pid files, sockets, files half written, the copies of databases a restore writes beside them, the emergency copies
+// of databases made before an update, and compiled Python
 func passing(name string, size int64) bool {
 	switch {
 	case strings.HasSuffix(name, ".lock") && size <= 64:
@@ -154,6 +183,8 @@ func passing(name string, size int64) bool {
 	case strings.HasSuffix(name, ".pid"), strings.HasSuffix(name, ".sock"), strings.HasSuffix(name, ".partial"),
 		strings.HasSuffix(name, ".tmp"), strings.HasSuffix(name, ".restore"), strings.HasSuffix(name, ".pyc"),
 		strings.HasSuffix(name, ".pyo"):
+		return true
+	case strings.Contains(name, emergencyInfix):
 		return true
 	}
 	return false
@@ -394,7 +425,7 @@ func (b *Backup) plan(parts []*part, why purpose) plan {
 			}
 			names := strings.Split(filepath.ToSlash(rel), "/")
 			if entry.IsDir() {
-				if fetched[entry.Name()] || x.barren(names) {
+				if fetched[entry.Name()] || x.barren(names) || x.retired(names) {
 					return filepath.SkipDir
 				}
 				return nil

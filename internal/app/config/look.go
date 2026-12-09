@@ -4,11 +4,11 @@ import (
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/display"
 )
 
-// Settings of the look of the app beside the style, in Theme: whether it wears the style or the one for a light background, which style
-// that is, whether its windows move as they open, move and close, and whether a comet runs round the frame of the window in front
+// Look settings in Theme besides the style: the color mode, the style for a light background, window animations, and the comet around
+// the active window's border
 const (
 	Mode   = Theme + ".mode"
 	Light  = Theme + ".light"
@@ -16,21 +16,21 @@ const (
 	Comet  = Theme + ".comet"
 )
 
-// Values of Mode: as the background of the terminal is, or one of the two always
+// Values for Mode: follow the terminal background, always light, or always dark
 const (
 	ModeAuto  = "auto"
 	ModeLight = "light"
 	ModeDark  = "dark"
 )
 
-// Style worn on a light background unless Light style names another
+// Default style for a light background, used until Light style gives another
 const LightDefault = "light"
 
-// Rows one step of the mouse wheel scrolls before a fast turn of it speeds up, in Mouse
+// Rows that one mouse wheel step scrolls before fast wheel movement speeds it up, in Mouse
 const Scroll = Mouse + ".scroll"
 
-// Settings of the window and its terminal: whether copies write the terminal's clipboard sequence, how long the window waits for the server
-// it is set to use as it opens and for the answer to each request, and the code page of the console of Windows
+// Window and terminal settings: whether copies write the terminal's clipboard sequence, the wait for the configured server at startup,
+// the wait for each request's answer, and the Windows console code page
 const (
 	Window       = Key + ".window"
 	Copy         = Window + ".copy"
@@ -40,14 +40,14 @@ const (
 	UTF8Variable = "ICEBATH_WINDOWS_UTF8"
 )
 
-// Values of Copy: as the connection suggests, always, or never
+// Values for Copy: decide from the connection, always, or never
 const (
 	CopyAuto   = "auto"
 	CopyAlways = "always"
 	CopyNever  = "never"
 )
 
-// Section of the window and its terminal, folded into General
+// Returns the section for the window and its terminal, which is folded into General
 func window() config.Sections {
 	return config.Sections{{
 		Key:    Window,
@@ -83,10 +83,10 @@ func window() config.Sections {
 				Default: true},
 			{Key: Notify, Title: "Notifications", About: "When to send desktop notifications through the terminal.",
 				Help:    "Sent when the terminal reports it is unfocused. In tmux, requires allow-passthrough.",
-				Default: tui.NotifyAll, Options: config.Options(
-					config.Option{Value: tui.NotifyAll, Title: "Replies and input", About: "When a reply ends or the agent needs input"},
-					config.Option{Value: tui.NotifyWaiting, Title: "Input only", About: "When the agent needs approval or an answer"},
-					config.Option{Value: tui.NotifyOff, Title: "Off"},
+				Default: display.NotifyAll, Options: config.Options(
+					config.Option{Value: display.NotifyAll, Title: "Replies and input", About: "When a reply ends or the agent needs input"},
+					config.Option{Value: display.NotifyWaiting, Title: "Input only", About: "When the agent needs approval or an answer"},
+					config.Option{Value: display.NotifyOff, Title: "Off"},
 				)},
 		},
 	}}

@@ -1,5 +1,6 @@
-// The extensions screens of the terminal app: the page of the installed extensions with each one's own page, installing one from the
-// catalog or an address after a review of what it may do, and the widgets and styles the extensions bring
+// Package app draws the extensions screens in the terminal app: the installed extensions page with a page for each extension, the install
+// flow that adds an extension from the catalog or an address after the user reviews its permissions, and the widgets and styles that
+// extensions add.
 package app
 
 import (
@@ -22,10 +23,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 )
 
-// Screen of the extensions
+// Screen is the ID for the extensions screen
 const Screen = "extensions"
 
-// Keymap context of the extensions pages
+// extensionsContext is the keymap context for the extensions pages
 const extensionsContext = "extensions"
 
 var actions = []keys.Action{
@@ -37,8 +38,8 @@ var actions = []keys.Action{
 	{ID: "extensions.restart", Context: extensionsContext, Label: "restart", Doc: "Start the extension's code again", Default: []string{"r"}},
 }
 
-// The screens of the extensions, and the widgets the window in view shows around its transcript: one shelf of widgets and styles for each
-// connection, which both sides of that connection share
+// screens registers the extensions screens and the ambient widgets around the transcript in the visible window. It keeps one widget shelf
+// for each connection. The screens and the ambient view for a connection share that shelf.
 type screens struct {
 	mu      sync.Mutex
 	shelves map[*connect.Client]*widgets
@@ -50,7 +51,7 @@ func Register(host *app.App, views *toolsapp.Views) {
 	views.Register(s)
 }
 
-// Shelf of the widgets and styles read through the connection, made the first time either side asks for it
+// shelf returns the widget shelf for the connection, and creates the shelf on the first call for that connection
 func (s *screens) shelf(conn *connect.Client) *widgets {
 	s.mu.Lock()
 	defer s.mu.Unlock()

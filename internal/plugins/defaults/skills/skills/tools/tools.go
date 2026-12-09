@@ -82,6 +82,8 @@ func (r *registrant) Tools() []tools.Def {
 			Effect:   tools.ReadOnly,
 			Parallel: true,
 			Search:   tools.Listed,
+			// The instructions and files of a skill are long text, so a cut keeps their start
+			Preview: tools.Preview{Long: true},
 		},
 		{
 			Name:    skills.ManageTool,
@@ -105,7 +107,7 @@ func (r *registrant) Tools() []tools.Def {
 func (r *registrant) scope(call *tools.Call) *skills.Scope {
 	env := call.Env
 	s := r.skills.Scope(env.Config, env.Cwd)
-	s.Platform, s.Session, s.Approve = env.Platform, call.SessionID, env.Approve
+	s.Platform, s.Session, s.Gate = env.Platform, call.SessionID, env.Gate
 	if env.Clarify != nil {
 		s.Ask = func(ctx context.Context, skill string, v skills.Variable) (string, error) {
 			question := fmt.Sprintf("The %s skill needs %s. %s", skill, v.Name, v.Prompt)
@@ -195,8 +197,8 @@ func (r *registrant) view(ctx context.Context, call *tools.Call) string {
 		return tools.JSON(result)
 	}
 	text := tools.JSON(result)
-	if stub := r.dedup(call.SessionID, name, file, result, text); stub != "" {
-		return stub
+	if notice := r.dedup(call.SessionID, name, file, result, text); notice != "" {
+		return notice
 	}
 	resolved := cmp.Or(result.Text("name"), name)
 	s.Viewed(ctx, resolved)
@@ -204,7 +206,7 @@ func (r *registrant) view(ctx context.Context, call *tools.Call) string {
 	return text
 }
 
-// The unchanged stub when the session was served this very view before, otherwise records it
+// The unchanged notice when the session was served this very view before, otherwise records it
 func (r *registrant) dedup(session, name, file string, result skills.Result, text string) string {
 	needed, _ := result["setup_needed"].(bool)
 	if session == "" || needed || result.Text("readiness_status") == skills.SetupNeeded {
@@ -240,7 +242,7 @@ func (r *registrant) dedup(session, name, file string, result skills.Result, tex
 }
 
 // The session's context was compacted: the views it was served are no longer in the model's context, so none of them is answered with
-// the unchanged stub again, as the stub itself promises. What the compaction of a session calls
+// the unchanged notice again, as the notice itself promises. What the compaction of a session calls
 func (r *registrant) Compacted(_ *config.Config, session string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

@@ -19,31 +19,34 @@ import (
 )
 
 const (
-	// Address of OpenAI's API, where an OpenAI client goes when given none
+	// OpenAIBase is the OpenAI API address that an OpenAI client uses when BaseURL is empty
 	OpenAIBase = "https://api.openai.com/v1"
-	// Tries after the first a request gets, and the limit of each wait for the service
+	// openAIRetries is the number of tries a request gets after the first try
 	openAIRetries = 2
+	// openAITimeout limits each wait for the service
 	openAITimeout = 600 * time.Second
 )
 
-// Client of the images and videos APIs of OpenAI and of the services that copy them, such as DeepInfra and Meta
+// OpenAI is a client for the OpenAI images and videos APIs and for the services that copy them, such as DeepInfra and Meta. Every request
+// goes to BaseURL with the key, and the client follows redirects with httpx.Redirect, so the key and the extra headers stay on the
+// BaseURL origin.
 type OpenAI struct {
 	BaseURL string
 	Key     string
-	// Headers every request carries, such as OpenAI-Organization
+	// Headers are the extra headers on every request, such as OpenAI-Organization
 	Headers map[string]string
-	// Environment of the profile the requests are for, which names their proxy and the authorities they trust: no proxy and the system's
-	// authorities alone when nil
+	// Env is the profile environment for the requests. It sets their proxy and the authorities they trust. When Env is nil, the requests
+	// go direct and trust only the system authorities
 	Env httpx.Env
 }
 
-// One file of an images edit
+// Upload is one file for an images edit
 type Upload struct {
 	Name string
 	Data []byte
 }
 
-// Draws pictures: POST images/generations with the JSON body
+// Images draws pictures with a POST to images/generations and the JSON body
 func (c OpenAI) Images(ctx context.Context, body map[string]any) (map[string]any, error) {
 	encoded, err := json.Marshal(body)
 	if err != nil {
@@ -58,7 +61,7 @@ func (c OpenAI) Images(ctx context.Context, body map[string]any) (map[string]any
 	return reply(raw), nil
 }
 
-// Edits pictures: POST images/edits as a form, one image as image and several as image[]
+// Edit edits pictures with a POST to images/edits as a form. A single image goes in the image field, and several images go in image[]
 func (c OpenAI) Edit(ctx context.Context, fields map[string]any, images []Upload) (map[string]any, error) {
 	var form bytes.Buffer
 	w := multipart.NewWriter(&form)
@@ -92,7 +95,7 @@ func (c OpenAI) Edit(ctx context.Context, fields map[string]any, images []Upload
 	return reply(raw), nil
 }
 
-// Form fields of one value, lists as name[] and objects as name[key]
+// field writes the form fields for one value. A list item goes under name[], and an object entry goes under name[key]
 func field(w *multipart.Writer, name string, value any) error {
 	switch v := value.(type) {
 	case nil:
@@ -115,7 +118,7 @@ func field(w *multipart.Writer, name string, value any) error {
 	return w.WriteField(name, fmt.Sprint(value))
 }
 
-// Starts a video job: POST videos with the JSON body
+// CreateVideo starts a video job with a POST to videos and the JSON body
 func (c OpenAI) CreateVideo(ctx context.Context, body map[string]any) (map[string]any, error) {
 	encoded, err := json.Marshal(body)
 	if err != nil {
@@ -128,7 +131,7 @@ func (c OpenAI) CreateVideo(ctx context.Context, body map[string]any) (map[strin
 	return reply(raw), nil
 }
 
-// State of a video job
+// Video returns the state for a video job
 func (c OpenAI) Video(ctx context.Context, id string) (map[string]any, error) {
 	if id == "" {
 		return nil, fmt.Errorf("Expected a non-empty value for `video_id` but received ''")
@@ -140,7 +143,8 @@ func (c OpenAI) Video(ctx context.Context, id string) (map[string]any, error) {
 	return reply(raw), nil
 }
 
-// Bytes of the video a finished job made
+// Content returns the video bytes from a finished job. The address sits under BaseURL with the escaped job id, so the key goes only to
+// the API origin, and a redirect to a download host on another origin reaches that host without the key
 func (c OpenAI) Content(ctx context.Context, id string) ([]byte, error) {
 	if id == "" {
 		return nil, fmt.Errorf("Expected a non-empty value for `video_id` but received ''")
@@ -148,7 +152,7 @@ func (c OpenAI) Content(ctx context.Context, id string) ([]byte, error) {
 	return c.send(ctx, http.MethodGet, "videos/"+url.PathEscape(id)+"/content", http.Header{"Accept": {"application/binary"}}, nil)
 }
 
-// Object of a reply, empty when it is none
+// reply returns the reply body as an object, or an empty object when the body is not a JSON object
 func reply(raw []byte) map[string]any {
 	var out map[string]any
 	if json.Unmarshal(raw, &out) != nil || out == nil {
@@ -157,17 +161,17 @@ func reply(raw []byte) map[string]any {
 	return out
 }
 
-// Sends a request, tried again on a broken connection, a conflict, a rate limit or a failure of the service, as the service's x-should-retry
-// header and Retry-After say
+// send sends a request and tries again after a broken connection, a conflict, a rate limit or a service failure, following the
+// x-should-retry and Retry-After headers from the service
 func (c OpenAI) send(ctx context.Context, method, path string, header http.Header, body func() (io.Reader, string)) ([]byte, error) {
 	for attempt := 0; ; attempt++ {
-		status, h, raw, err := c.attempt(ctx, method, path, header, attempt, body)
+		status, h, raw, away, err := c.attempt(ctx, method, path, header, attempt, body)
 		left := openAIRetries - attempt
 		if err == nil && status >= 200 && status < 300 {
 			return raw, nil
 		}
 		if err == nil && (left <= 0 || !httpx.Retried(status, h)) {
-			return nil, apiError(status, raw)
+			return nil, apiError(status, raw, away)
 		}
 		if err != nil && (left <= 0 || ctx.Err() != nil) {
 			return nil, err
@@ -180,7 +184,10 @@ func (c OpenAI) send(ctx context.Context, method, path string, header http.Heade
 	}
 }
 
-func (c OpenAI) attempt(ctx context.Context, method, path string, header http.Header, attempt int, body func() (io.Reader, string)) (int, http.Header, []byte, error) {
+// attempt makes one try for a request and returns the status, the headers, the body and the sentence from moved for a redirect to another
+// origin. The client follows redirects with httpx.Redirect, so the key and the extra headers never reach another origin
+func (c OpenAI) attempt(ctx context.Context, method, path string, header http.Header, attempt int, body func() (io.Reader, string)) (int, http.Header, []byte,
+	string, error) {
 	var reader io.Reader
 	var kind string
 	if body != nil {
@@ -191,7 +198,7 @@ func (c OpenAI) attempt(ctx context.Context, method, path string, header http.He
 	base := cmp.Or(strings.TrimSpace(c.BaseURL), OpenAIBase)
 	request, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(base, "/")+"/"+path, reader)
 	if err != nil {
-		return 0, nil, nil, fmt.Errorf("Connection error: %w", err)
+		return 0, nil, nil, "", fmt.Errorf("Connection error: %w", err)
 	}
 	request.Header.Set("Accept", "application/json")
 	request.Header.Set("User-Agent", Agent)
@@ -215,37 +222,39 @@ func (c OpenAI) attempt(ctx context.Context, method, path string, header http.He
 	transport := httpx.Transport(env).Clone()
 	transport.ResponseHeaderTimeout = openAITimeout
 	defer transport.CloseIdleConnections()
-	response, err := (&http.Client{Transport: transport}).Do(request)
+	response, err := (&http.Client{Transport: transport, CheckRedirect: httpx.Redirect}).Do(request)
 	if err != nil {
 		if ctx.Err() != nil {
-			return 0, nil, nil, fmt.Errorf("Request timed out: %w", err)
+			return 0, nil, nil, "", fmt.Errorf("Request timed out: %w", err)
 		}
-		return 0, nil, nil, fmt.Errorf("Connection error: %w", err)
+		return 0, nil, nil, "", fmt.Errorf("Connection error: %w", err)
 	}
 	defer response.Body.Close()
 	raw, err := Idle(response.Body, openAITimeout, cancel)
 	if err != nil {
-		return 0, nil, nil, fmt.Errorf("Connection error: %w", err)
+		return 0, nil, nil, "", fmt.Errorf("Connection error: %w", err)
 	}
-	return response.StatusCode, response.Header, raw, nil
+	return response.StatusCode, response.Header, raw, moved(response), nil
 }
 
-// APIError is a failed status of an OpenAI style API: the status, the service's whole answer, and the error text the model reads.
+// APIError is a failed status from an OpenAI style API: the status, the full service answer, and the error text that the model reads.
 type APIError struct {
 	Status int
-	// Body is the service's whole answer, which a refusal reader reads for the field it refused and the values it accepts.
+	// Body is the full service answer. A refusal reader finds the refused field and the accepted values in it.
 	Body string
 	text string
 }
 
 func (e *APIError) Error() string { return e.text }
 
-// apiError returns the error for a failed status: the status and the service's whole answer, or its own message when the body is JSON
-// with one.
-func apiError(status int, raw []byte) error {
+// apiError returns the error for a failed status with the status and the full service answer. The error text gives the redirect sentence
+// in away when away is set, otherwise the message in a JSON body, otherwise the body.
+func apiError(status int, raw []byte, away string) error {
 	failure := &APIError{Status: status, Body: strings.ToValidUTF8(string(raw), "�")}
 	var parsed any
 	switch {
+	case away != "":
+		failure.text = fmt.Sprintf("Error code %d: %s", status, away)
 	case json.Unmarshal(raw, &parsed) == nil:
 		if message := httpx.Message(parsed); message != "" {
 			failure.text = fmt.Sprintf("Error code %d: %s", status, message)

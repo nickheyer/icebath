@@ -11,36 +11,42 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// What the index of a log keeps for the policy. The policy decides the next reply of a room from the events of the one discussion that
-// is not at rest, and the index holds those apart as the log grows, so no decision reads a whole log however long it gets. Nothing of
-// the log itself is ever removed for it
+// These constants size the log index that the policy reads. The policy picks the next room reply from the events in the one discussion
+// that has not come to rest. The index keeps those events apart while the log grows, so no decision reads a full log, however long the
+// log gets. The index never removes an event from the log itself
 const (
-	// Fewest events of one discussion the policy is always handed, whatever the settings ask
+	// minActive is the minimum discussion capacity, in events, that the index keeps for the policy, regardless of the settings
 	minActive = 64
-	// Most replies put off of one discussion the policy is handed
+	// maxDeferrals is the maximum number of deferred replies in one discussion that the policy reads
 	maxDeferrals = 64
-	// Messages of a thread kept for what its members are told of what was said before the discussion at hand
+	// transcriptKept is the number of recent thread messages in the transcript, so the members can read the messages that came before
+	// the current discussion
 	transcriptKept = 24
 )
 
-// Kinds a discussion that goes on again takes back into what the policy reads of it
-const reopened = "'message.member', 'turn.settled', 'turn.failed', 'turn.cancelled', 'turn.deferred', 'room.continued'"
+// reopened lists the event kinds that a continued discussion puts back into the events that the policy reads. The pick of who takes its
+// message comes back too, as the policy plans the first round of the discussion from it again
+const reopened = "'message.member', 'turn.settled', 'turn.failed', 'turn.cancelled', 'turn.deferred', 'room.continued', 'room.routed', " +
+	"'room.assignment'"
 
-// What the policy reads of a room at one point of its log
+// Snapshot is the room state that the policy reads at one point in the room log
 type Snapshot struct {
-	// Seq of the newest event the index has read, and of the newest stop of the room's work, 0 for none
+	// Through is the seq for the last indexed event, and Stopped is the seq for the last stop request. Stopped is 0 when the room work
+	// never stopped
 	Through int64
 	Stopped int64
-	// Thread of the oldest discussion that is not at rest and was not stopped, empty when every one is
+	// Thread is the thread for the oldest open discussion: a discussion that did not come to rest and was not stopped. Thread is empty
+	// when the room has no open discussion
 	Thread string
-	// Events of that discussion, with the last messages of its thread before it and how their replies ended, oldest first
+	// Events lists the discussion events together with the last thread messages before the discussion and the events that ended their
+	// replies, oldest first
 	Events []Event
-	// Seq of the newest event each member read on that thread, by the id of the member
+	// Watermarks maps each member id to the seq for the last event that the member read on that thread
 	Watermarks map[string]int64
 }
 
-// Has the index hold at least as many events of one discussion as given from now on, such as the settings of the discussions allow;
-// what it holds, which never gets less, so a discussion started under wider settings is still read whole
+// Widen raises the index capacity for one discussion to at least events, the count that the current discussion settings allow. It
+// returns the capacity, which never shrinks, so a discussion that started under wider settings is still read in full
 func (s *Store) Widen(ctx context.Context, events int64) (int64, error) {
 	var kept int64
 	err := s.write(ctx, func(t *tx) error {
@@ -53,7 +59,7 @@ func (s *Store) Widen(ctx context.Context, events int64) (int64, error) {
 	return kept, err
 }
 
-// Most events of one discussion the index hands the policy
+// capacityOf returns the index capacity: the maximum number of events in one discussion that the index gives the policy
 func capacityOf(ctx context.Context, q sqlitex.Querier) (int64, error) {
 	var kept int64
 	err := q.QueryRowContext(ctx, `SELECT events FROM capacity WHERE one = 1`).Scan(&kept)
@@ -63,7 +69,7 @@ func capacityOf(ctx context.Context, q sqlitex.Querier) (int64, error) {
 	return max(kept, minActive), err
 }
 
-// Brings the index of the room up to the newest event of its log, each event read once and in order, a read of events at a time
+// sync brings the room index up to the newest event in the room log. It reads each event once and in order, one log page at a time
 func (s *Store) sync(ctx context.Context, room string) error {
 	for {
 		done := false
@@ -113,11 +119,11 @@ func (s *Store) sync(ctx context.Context, room string) error {
 	}
 }
 
-// Takes one event of the log into the index, by its kind. Every kind the policy does not decide by is passed over
+// index adds one log event to the index by its kind. The index skips every kind that the policy does not use for its decisions
 func (t *tx) index(ctx context.Context, event Event) error {
 	switch said := event.Payload.(type) {
 	case Message:
-		// The thread goes on with this message as its discussion, whatever it was at before
+		// The message starts the thread discussion and replaces any earlier discussion on the thread
 		if _, err := t.ExecContext(ctx, `INSERT INTO threads (room_id, thread, discussion, user_seq) VALUES (?, ?, ?, ?) ON CONFLICT `+
 			`(room_id, thread) DO UPDATE SET discussion = excluded.discussion, user_seq = excluded.user_seq`, event.Room, said.Thread,
 			event.ID, event.Seq); err != nil {
@@ -128,7 +134,8 @@ func (t *tx) index(ctx context.Context, event Event) error {
 		}
 		return t.transcribe(ctx, event.Room, said.Thread, event.Seq, KindMessage, 0)
 	case Reply:
-		// A reply joins what is said in its thread only once its turn settled with it
+		// The reply joins the discussion events here. It joins the thread transcript later, when the settlement for its turn points at
+		// the reply
 		_, err := t.joined(ctx, event, said.Coordinates)
 		return err
 	case Settlement:
@@ -156,7 +163,7 @@ func (t *tx) index(ctx context.Context, event Event) error {
 	case Deferral:
 		return t.closed(ctx, event, said.Coordinates, said.Generation, said.Seen)
 	case Activity:
-		// A discussion at rest is no longer read, and its thread waits for the next message
+		// The policy stops reading a discussion that came to rest, and its thread waits for the next message
 		if _, err := t.ExecContext(ctx, `DELETE FROM active WHERE room_id = ? AND discussion = ?`, event.Room, said.Discussion); err != nil {
 			return err
 		}
@@ -164,6 +171,13 @@ func (t *tx) index(ctx context.Context, event Event) error {
 		return err
 	case Continuation:
 		return t.reopen(ctx, event, said)
+	case Routed:
+		// The pick of who takes the message joins the discussion events, as the policy plans its first round from it
+		_, err := t.joined(ctx, event, Coordinates{Discussion: said.Discussion, Thread: said.Thread})
+		return err
+	case Assignment:
+		_, err := t.joined(ctx, event, Coordinates{Discussion: said.Discussion, Thread: said.Thread})
+		return err
 	case Halt:
 		_, err := t.ExecContext(ctx, `UPDATE cursors SET stopped_seq = MAX(stopped_seq, ?) WHERE room_id = ?`, event.Seq, event.Room)
 		return err
@@ -171,14 +185,15 @@ func (t *tx) index(ctx context.Context, event Event) error {
 	return nil
 }
 
-// Puts the event among those the policy reads of the discussion
+// activate adds the event to the discussion events that the policy reads
 func (t *tx) activate(ctx context.Context, event Event, thread, discussion string) error {
 	_, err := t.ExecContext(ctx, `INSERT OR IGNORE INTO active (room_id, seq, thread, discussion, kind) VALUES (?, ?, ?, ?, ?)`, event.Room,
 		event.Seq, thread, discussion, event.Kind())
 	return err
 }
 
-// Puts an event of a reply among those the policy reads of its discussion, when that discussion is still read. Whether it is
+// joined adds a reply event to the discussion events that the policy reads, when the policy still reads that discussion. It reports
+// whether the policy still reads the discussion
 func (t *tx) joined(ctx context.Context, event Event, at Coordinates) (bool, error) {
 	var known bool
 	if err := t.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM active WHERE room_id = ? AND discussion = ?)`, event.Room,
@@ -188,8 +203,8 @@ func (t *tx) joined(ctx context.Context, event Event, at Coordinates) (bool, err
 	return true, t.activate(ctx, event, at.Thread, at.Discussion)
 }
 
-// Notes how a reply ended: among what the policy reads of its discussion, and as the outcome of its task that is in the log, of the try
-// given for a reply put off
+// ended records how a reply ended. It adds the end event to the discussion events that the policy reads, and records that the log has
+// the task outcome, with the try number for a deferred reply
 func (t *tx) ended(ctx context.Context, event Event, at Coordinates, generation int64) error {
 	if _, err := t.joined(ctx, event, at); err != nil {
 		return err
@@ -199,7 +214,8 @@ func (t *tx) ended(ctx context.Context, event Event, at Coordinates, generation 
 	return err
 }
 
-// Notes a reply that ended with nothing posted: how it ended, in its thread, and what its member had read
+// closed records a reply that ended without a posted message: how it ended, the end event in the thread transcript, and the last event
+// that its member read
 func (t *tx) closed(ctx context.Context, event Event, at Coordinates, generation, seen int64) error {
 	if err := t.ended(ctx, event, at, generation); err != nil {
 		return err
@@ -210,7 +226,7 @@ func (t *tx) closed(ctx context.Context, event Event, at Coordinates, generation
 	return t.mark(ctx, event.Room, at.Thread, at.Member, seen)
 }
 
-// Notes the newest event the member read on the thread, never an older one than noted before
+// mark records the last event that the member read on the thread. A mark never moves back to an older event
 func (t *tx) mark(ctx context.Context, room, thread, member string, seen int64) error {
 	if seen <= 0 {
 		return nil
@@ -220,8 +236,8 @@ func (t *tx) mark(ctx context.Context, room, thread, member string, seen int64) 
 	return err
 }
 
-// Keeps the event as part of what was said in the thread, with the event that settled it for a reply, and lets go of what was said
-// before the last messages the thread keeps
+// transcribe adds the event to the thread transcript, with the settling event for a reply. After a message or a reply, it drops every
+// transcript entry older than the transcriptKept newest messages
 func (t *tx) transcribe(ctx context.Context, room, thread string, seq int64, kind string, settled int64) error {
 	var by any
 	if settled > 0 {
@@ -248,8 +264,9 @@ func (t *tx) transcribe(ctx context.Context, room, thread string, seq int64, kin
 	return err
 }
 
-// Has the policy read a discussion again that the user lets go on: its thread is at it again and its replies and how they ended are
-// read again, unless a newer message of the user took the thread since
+// reopen puts a discussion that the user continued back into the events that the policy reads. The thread points at the discussion
+// again, and the discussion replies and their end events return too. It changes nothing when the log has no user message with the
+// discussion id, or when a newer user message on the thread came between the discussion start and the continuation
 func (t *tx) reopen(ctx context.Context, event Event, said Continuation) error {
 	source, ok, err := eventOf(ctx, t, event.Room, said.Discussion)
 	if err != nil {
@@ -278,8 +295,8 @@ func (t *tx) reopen(ctx context.Context, event Event, said Continuation) error {
 	return err
 }
 
-// Events the policy reads of the discussion: those of the discussion itself and what its thread keeps of what was said before, oldest
-// first. A discussion that holds more than the index hands over is refused rather than read in part
+// discussionEvents returns the events that the policy reads for the discussion, oldest first: the discussion events and the earlier
+// thread transcript. It refuses a discussion with more events than the index capacity instead of reading only part of the discussion
 func discussionEvents(ctx context.Context, q sqlitex.Querier, room, thread, discussion string) ([]Event, error) {
 	capacity, err := capacityOf(ctx, q)
 	if err != nil {
@@ -294,7 +311,8 @@ func discussionEvents(ctx context.Context, q sqlitex.Querier, room, thread, disc
 		thread).Scan(&said); err != nil {
 		return nil, err
 	}
-	// What a thread keeps of what was said is bounded by the messages it keeps and what may end between two of them
+	// The thread transcript has a bound: it keeps transcriptKept messages, and only a bounded number of end events fits between two
+	// messages
 	kept := int64(math.MaxInt64)
 	if capacity <= math.MaxInt64/transcriptKept-maxDeferrals-2 {
 		kept = transcriptKept * (capacity + maxDeferrals + 2)
@@ -308,8 +326,9 @@ func discussionEvents(ctx context.Context, q sqlitex.Querier, room, thread, disc
 		`room_id = ? AND thread = ? AND settled_seq IS NOT NULL) ORDER BY seq`, room, room, discussion, room, thread, room, thread)
 }
 
-// What the policy reads of the room now: the index brought up to the newest event of the log, then the oldest discussion that is not
-// at rest and was not stopped, with what each member read of its thread. ErrNoRoom for a room that is gone or disbanded
+// Snapshot brings the room index up to date and returns the state that the policy reads: the oldest open discussion, which did not come
+// to rest and was not stopped, and the last event that each member read on its thread. It refuses ErrNoRoom for a room that is gone or
+// disbanded
 func (s *Store) Snapshot(ctx context.Context, room string) (Snapshot, error) {
 	room, err := ident(room, "room id")
 	if err != nil {
@@ -361,22 +380,22 @@ func (s *Store) Snapshot(ctx context.Context, room string) (Snapshot, error) {
 	return shot, nil
 }
 
-// How a discussion that came to rest stands for letting it go on
+// Pause is the continue state for a discussion that came to rest
 type Pause struct {
-	// Id of the discussion, empty when no discussion of the room came to rest yet, and the thread it is on
+	// Discussion is the discussion id, and Thread is the discussion thread. Both are empty when no discussion in the room came to rest
 	Discussion string
 	Thread     string
-	// Times it was let go on already
+	// Grants counts the times that the user continued the discussion
 	Grants int
-	// It rests at the most rounds or replies it may take, and nothing stopped or replaced it since: no stop of the work of the room and
-	// no newer message of the user on its thread
+	// Paused reports whether the discussion rests at its round or reply limit and no event after its first message stopped or replaced
+	// it: no stop request, no roster edit and no newer user message on its thread
 	Paused bool
-	// Seq of the newest event of the log as this was read, which the event that lets the discussion go on is fenced on
+	// Latest is the log seq at the time of this read. The event that continues the discussion is fenced on this seq
 	Latest int64
 }
 
-// How the discussion stands for letting it go on, the one that came to rest last when none is named. ErrInvalid for an id that is no
-// discussion of the room, ErrNoRoom for a room that is gone or disbanded
+// Pause reads the continue state for the discussion, or for the discussion that came to rest last when the discussion id is empty. It
+// refuses ErrInvalid for an id that is not a discussion in the room, and ErrNoRoom for a room that is gone or disbanded
 func (s *Store) Pause(ctx context.Context, room, discussion string) (Pause, error) {
 	room, err := ident(room, "room id")
 	if err != nil {
@@ -422,8 +441,9 @@ func (s *Store) Pause(ctx context.Context, room, discussion string) (Pause, erro
 			return nil
 		}
 		var replaced bool
-		if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM events WHERE room_id = ? AND seq > ? AND (kind = 'room.stop_requested' `+
-			`OR (kind = 'message.user' AND thread = ?)))`, room, source.Seq, message.Thread).Scan(&replaced); err != nil {
+		if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM events WHERE room_id = ? AND seq > ? `+
+			`AND (kind IN ('room.stop_requested', 'room.members_changed') OR (kind = 'message.user' AND thread = ?)))`,
+			room, source.Seq, message.Thread).Scan(&replaced); err != nil {
 			return err
 		}
 		pause.Paused = !replaced
@@ -435,8 +455,8 @@ func (s *Store) Pause(ctx context.Context, room, discussion string) (Pause, erro
 	return pause, nil
 }
 
-// Whether the outcome of the task as it stands is in the log, as the index last read it: for a task put off, that it was put off at
-// its try. For one that ended, how it ended
+// Published reports whether the index recorded the log outcome for the current task state. For a deferred task, the outcome is the
+// deferral at the current try. For a task that ended, it is the event that ended the task
 func (s *Store) Published(ctx context.Context, task Task) (bool, error) {
 	query, args := `SELECT EXISTS (SELECT 1 FROM publications WHERE room_id = ? AND task_id = ? AND kind IN ('turn.settled', 'turn.failed', `+
 		`'turn.cancelled'))`, []any{task.Room, task.Task}
@@ -451,8 +471,8 @@ func (s *Store) Published(ctx context.Context, task Task) (bool, error) {
 	return published, err
 }
 
-// Tasks of the room that ended or were put off and whose outcome is not in the log, as the index last read it, in the order they go:
-// what is left to write of them
+// Unpublished returns the room tasks that ended or were deferred but have no recorded log outcome in the index, in task order. Those
+// outcomes remain to be written
 func (s *Store) Unpublished(ctx context.Context, room string) ([]Task, error) {
 	room, err := ident(room, "room id")
 	if err != nil {
@@ -470,9 +490,9 @@ func (s *Store) Unpublished(ctx context.Context, room string) ([]Task, error) {
 	return out, err
 }
 
-// Events of the log the task was made from and those written of it so far, oldest first, which telling its reply again as it was, and
-// deciding what is written of how it ended, read: the message it answers, the messages its member was handed, the newest message of the
-// person on its thread, and the reply and the outcome of the task already in the log
+// TaskEvents returns, oldest first, the source events for the task and the events written for the task so far. Replaying the reply and
+// choosing the outcome to write both read these events: the message that the task answers, the messages that its member received, the
+// newest user message on its thread, and the reply and the task outcome already in the log
 func (s *Store) TaskEvents(ctx context.Context, task Task) ([]Event, error) {
 	var out []Event
 	err := s.read(ctx, func(q sqlitex.Querier) error {
@@ -490,7 +510,7 @@ func (s *Store) TaskEvents(ctx context.Context, task Task) ([]Event, error) {
 			return err
 		}
 		if len(handed) != len(seqs) {
-			return errors.New("A message the reply was made from is no longer in the log, so the reply was left alone.")
+			return errors.New("A source message for the reply is no longer in the log, so the reply was left alone.")
 		}
 		var thread string
 		for _, event := range handed {

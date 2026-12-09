@@ -225,7 +225,7 @@ func (c *compressor) Prepare(ctx context.Context, env *contexts.Env, messages []
 	}
 	st.pending = token
 	st.mu.Unlock()
-	focus := deriveFocus(working)
+	focus := deriveFocus(profileOf(env), working)
 	turns := scan.turns
 	passEnv := *env
 	passEnv.Progress, passEnv.Notify = token.touch, nil

@@ -18,6 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/export"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/internal/trajectories"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
@@ -135,6 +136,11 @@ func (a *Agent) answer(ctx context.Context, store sessions.Store, r *run, settin
 func (a *Agent) endTurn(ctx context.Context, r *run, settings *config.Config, th *turning, err error) {
 	interrupted := ctx.Err() != nil
 	ctx = context.WithoutCancel(ctx)
+	// The usage deltas of the turn's model calls land before the turn's end is told, so the hooks and every read after the turn find
+	// them in the session counters. A drain that runs out of time lets the end go on
+	if store, serr := a.store(); serr == nil {
+		store.FlushUsage(ctx, sessions.UsageFlushWait)
+	}
 	failed := err != nil && !interrupted
 	r.mu.Lock()
 	r.final = ""
@@ -372,9 +378,17 @@ func (a *Agent) interim(ctx context.Context, settings *config.Config, th *turnin
 	}
 }
 
-// Text the user is asked, with its secrets masked, as the human input hooks read it
-func masked(text string) string {
-	return redact.Text(text, false, redact.Ends)
+// Text the user is asked, as the human input hooks read it: the values the profile holds and its secrets masked whatever the profile
+// says, and every hidden character shown, so a credential in a command never reaches a plugin. Empty when the masking fails, never the
+// text as it was
+func masked(cfg *config.Config, text string) (shown string) {
+	defer func() {
+		if p := recover(); p != nil {
+			log.Error().Str("error", fmt.Sprint(p)).Msg("A question for the human input hooks could not be masked, so they get none")
+			shown = ""
+		}
+	}()
+	return tools.Visible(redact.Text(cfg.Profile(), text, redact.Mode{Force: true}))
 }
 
 // Triggers of a compression as post_compaction tells them, where they are named otherwise

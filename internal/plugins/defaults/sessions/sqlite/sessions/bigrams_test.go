@@ -4,8 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // Text is split as alpha's tokenizer splits it: runs of two letters or more into their overlapping pairs, a run of one letter alone, every
@@ -94,6 +97,80 @@ func TestTheBigramIndexFindsWordsInsideRuns(t *testing.T) {
 	for query, want := range map[string][]int{"京都": nil, "大阪": {3}, "구글": nil} {
 		if got := found(query); !slices.Equal(got, want) {
 			t.Errorf("after the change, %q finds %v, want %v", query, got, want)
+		}
+	}
+}
+
+// The combining dot above, and the capital I written with the dot as one letter, built from their code points so the source holds no
+// combining character
+const (
+	dotAbove = string(rune(0x0307))
+	dottedI  = string(rune(0x0130))
+)
+
+// The bigram index serves a CJK query only when each of its words is a run of two letters or more that it pairs, because the pairs of such
+// a word match exactly where the word stands in a run. A word with a Latin letter after the run is matched by its pairs and the letter as a
+// whole token without its marks, so the run with a marked i would find the run with a plain i, and the query takes another route
+func TestPairedWordsKeepTheBigramIndexToRunsOfLetters(t *testing.T) {
+	for query, want := range map[string]bool{"東京": true, "東京都 大阪": true, `東京 OR "大阪"`: true, "東 京都": false, "東": false, "Go言語": false,
+		"山水湖i" + dotAbove: false, "山水湖": true, "東京、大阪": false, "OR": false} {
+		if got := pairedWords(query); got != want {
+			t.Errorf("pairedWords(%q) = %v, want %v", query, got, want)
+		}
+	}
+	if got := strings.Fields(bigrams("山水湖i" + dotAbove)); !slices.Equal(got, []string{"山水", "水湖", "i" + dotAbove}) {
+		t.Errorf("the run with a marked letter splits into %q", got)
+	}
+}
+
+// A combining mark after a CJK run stays part of the text a search matches, on each route a query of the run and a marked Latin letter
+// takes: the trigram index, and the scan of the stored rows when the trigram index does not serve, with or without the bigram index, which
+// never serves such a query. The cases are upstream's test_search_combining_marks.py: an upper case I with the mark folds to the marked
+// i, the dotted capital I is another letter, and the unmarked query finds the marked rows as well, as a part of their text
+func TestCombiningMarksAfterCJKStayPartOfTheSearchedText(t *testing.T) {
+	ctx := t.Context()
+	texts := []string{"山水湖I" + dotAbove, "山水湖i" + dotAbove, "山水湖" + dottedI, "山水湖i"}
+	cases := map[string][]int{"山水湖i" + dotAbove: {0, 1}, "山水湖i" + dotAbove + "*": {0, 1}, "山水湖i": {0, 1, 3}, `"山水湖i` + dotAbove + `"`: {0, 1}}
+	for _, route := range []struct {
+		name            string
+		trigram, bigram bool
+	}{{"trigram", true, true}, {"scan beside the bigram index", false, true}, {"scan", false, false}} {
+		st, _ := openTestStore(t, t.TempDir())
+		write := storeExec(t, st)
+		write(`INSERT INTO sessions (id, profile, source, started_at) VALUES ('marks', 'default', 'cli', 1)`)
+		for i, text := range texts {
+			write(`INSERT INTO messages (session_id, role, content, timestamp, message_uid) VALUES ('marks', 'user', ?, ?, ?)`, text, 1700000000+i,
+				"u"+strconv.Itoa(i))
+		}
+		db, done, err := st.read(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids := firstColumn(t, db, `SELECT id FROM messages WHERE session_id = 'marks' ORDER BY id`)
+		done()
+		positions := map[int64]int{}
+		for i, id := range ids {
+			n, err := strconv.ParseInt(id, 10, 64)
+			if err != nil {
+				t.Fatal(err)
+			}
+			positions[n] = i
+		}
+		st.trigram.Store(route.trigram)
+		st.bigram.Store(route.bigram)
+		for query, want := range cases {
+			hits, err := st.Search(ctx, &sessionsv1.SearchRequest{Query: query, Unlimited: true})
+			if err != nil {
+				t.Fatalf("%s: %q: %v", route.name, query, err)
+			}
+			var got []int
+			for _, hit := range hits {
+				got = append(got, positions[hit.GetId()])
+			}
+			slices.Sort(got)
+			if !slices.Equal(got, want) {
+				t.Errorf("%s: %q finds the rows %v, want %v", route.name, query, got, want)
+			}
 		}
 	}
 }

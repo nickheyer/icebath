@@ -131,7 +131,11 @@ func readDatabase(ctx context.Context, folder, home string) (held, error) {
 	if err := sqlitex.Copy(ctx, filepath.Join(folder, database), copied, copyWait); err != nil {
 		return held{}, fmt.Errorf("OpenBot's database could not be read: %w", err)
 	}
-	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(copied)+"?mode=ro")
+	uri, err := sqlitex.URI(copied, "mode=ro")
+	if err != nil {
+		return held{}, err
+	}
+	db, err := sql.Open("sqlite", uri)
 	if err != nil {
 		return held{}, err
 	}

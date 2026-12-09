@@ -11,21 +11,22 @@ import (
 
 	toolsapp "github.com/nickheyer/icebath/v2/internal/tools/app"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 )
 
-// A line the user ran in the window after the mark of a liner, and what it printed so far
+// A line the user ran in the window after a liner's mark, and what it printed so far
 type lineRun struct {
 	liner *toolsapp.Liner
 	ran   toolsapp.Ran
 	// Ends it while it runs
 	stop func()
-	// Fold id of its rows in the transcript
+	// Fold id for its rows in the transcript
 	id string
-	// Count that moves with every change of what it printed or how it ended, so its rows are drawn again only then
+	// Count that moves whenever its output or how it ended changes, so its rows are drawn again only then
 	version int
 }
 
-// Liner whose mark starts the text, with the line after the mark. false for text no liner takes
+// The liner with a mark that starts the text, and the line after the mark. false for text no liner takes
 func (d *desk) liner(text string) (*toolsapp.Liner, string, bool) {
 	for i := range d.liners {
 		liner := &d.liners[i]
@@ -46,8 +47,8 @@ func (c *chat) running() *lineRun {
 	return nil
 }
 
-// Runs the line in the window, what it prints shown under it as it comes. One line runs at a time. The user's shell is found off the UI
-// loop, as finding it reads the disk, and the line starts once it is
+// Runs the line in the window and shows its output under it while it prints. One line runs at a time. The user's shell is found off the
+// UI loop, because finding it reads the disk, and the line starts once the shell is found
 func (c *chat) runLine(liner *toolsapp.Liner, line string) tea.Cmd {
 	c.follow = true
 	if c.running() != nil {
@@ -72,8 +73,8 @@ func (c *chat) runLine(liner *toolsapp.Liner, line string) tea.Cmd {
 	})
 }
 
-// Takes what the line printed and how it ended as the liner tells it off the UI loop: each telling holds all of it so far, so the newest
-// kept stands for those before it, and the window takes it in at most once a frame however fast the line prints
+// Takes what the line printed and how it ended from the liner, which reports off the UI loop. Each report covers all output so far, so
+// the newest one kept replaces those before it, and the window takes it in at most once a frame however fast the line prints
 func (c *chat) printed(run *lineRun, epoch int) func(ran toolsapp.Ran) {
 	var mu sync.Mutex
 	var latest toolsapp.Ran
@@ -155,7 +156,7 @@ func (c *chat) keptLines(epoch int) tea.Cmd {
 				return nil
 			}
 			if failed != nil {
-				c.log.note("The lines you ran in this session could not be read. " + tui.Reason(failed))
+				c.log.note("The lines you ran in this session could not be read. " + lang.Reason(failed))
 			}
 			var live []*lineRun
 			for _, run := range c.runs {
@@ -175,7 +176,7 @@ func (c *chat) keptLines(epoch int) tea.Cmd {
 	})
 }
 
-// Whether two times are those of one line, as the app and the server each took it
+// Whether two times belong to one line, taken once by the app and once by the server
 func near(a, b time.Time) bool {
 	d := a.Sub(b)
 	return d < 5*time.Second && d > -5*time.Second

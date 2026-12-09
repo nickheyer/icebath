@@ -14,15 +14,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Guard of a POSIX shell, its control lines on descriptor 3, its answer on 4, the capture on 5, the real stderr on 6 and the terminal ends
-// on 7 and 8, the shell itself named as $0. It ignores the signals meant for the program. A mover copies the capture, never stopped, into
-// the input of a holder, and the controller reading the control adds lines of its own to that input: the marker and a letter, d once the
-// control said the session ended, t two seconds after that or once the control closed, x once the program is gone without a d, with the
-// letters of what failed. The program writes the marker and e to stderr at a clean end, and the mover adds the marker and c once the
-// capture ended. The holder keeps every byte until d with e or c, or t, or x. Then it shows what it held, answers unless the program is
-// gone, and passes the rest on, the marker lines cut, until its input ends. A controller that ends with q, or is gone, leaves it nothing
-// to show. A timer is a child subshell sending ALRM to the controller, which sleeps in wait. The controller signals only children it has
-// not reaped, and a timer that is told to stop with USR2 kills its own sleep only when its wait was cut short, so before reaping it
+// shellGuard is the guard script for a POSIX shell. It uses descriptor 3 for the control lines, 4 for its answer, 5 for the capture, 6 for
+// the real stderr, and 7 and 8 for the terminal input and output, and it gets the shell program as $0. The script ignores the signals meant
+// for the program. A mover copies the capture into the holder's input and never stops early, and the controller reads the control lines
+// and adds its own lines to that same input: the marker and a letter. The letter is d when the control reports that the session ended, t
+// two seconds after that or when the control closes, and x when the program is gone without a d, followed by a letter for each failed
+// step. The program writes the marker and e to stderr at a clean end, and the mover adds the marker and c when the capture ends. The holder
+// keeps every byte until it sees d together with e or c, or sees t or x. Then it shows the bytes it kept, answers unless the program is
+// gone, and passes the rest through with the markers cut out until its input ends. When the controller ends with q, or is gone, the holder
+// shows nothing. A timer is a child subshell that sends ALRM to the controller while the controller sleeps in wait. The controller signals
+// only children that it has not reaped, and a timer that gets USR2 kills its own sleep only when the signal cut its wait short, which is
+// before the timer reaps that sleep.
 const shellGuard = `trap '' INT TERM HUP QUIT TSTP TTIN TTOU WINCH PIPE
 m=$` + guardMarkerEnv + `
 reap() {
@@ -140,7 +142,8 @@ alarm() {
 }
 `
 
-// Command of the guard: the shell of the system, named to the script as $0, which the controller runs once to learn its own pid
+// guardCommand returns the guard command. The system shell runs the script with the shell itself as $0, and the controller runs $0 once
+// to learn its own process ID.
 func guardCommand() *exec.Cmd {
 	shell := proc.Shell()
 	return exec.Command(shell, "-c", shellGuard, shell)
@@ -172,7 +175,8 @@ func spawnGuard(cmd *exec.Cmd, files []*os.File) error {
 	return cmd.Start()
 }
 
-// Modes of the input end as the program found it, as the stty arguments that put back everything raw mode changes
+// saveOrig stores in t.orig the modes that the program found on the input end, written as stty arguments that restore everything raw
+// mode changes.
 func (t *ttyState) saveOrig() error {
 	tio, err := unix.IoctlGetTermios(int(t.in.Fd()), ioctlGetTermios)
 	if err != nil {

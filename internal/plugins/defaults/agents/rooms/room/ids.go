@@ -5,9 +5,9 @@ import (
 	"encoding/hex"
 	"regexp"
 	"strconv"
-	"strings"
 	"unicode/utf8"
 
+	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -17,9 +17,10 @@ const maxID = 128
 // What an id may be: letters, digits, dots, dashes, underscores and colons, starting with a letter or a digit
 var idShape = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]*$`)
 
-// The text as an id of what it names, trimmed. A refusal the user reads when it can't be one
+// The text as an id of what it names, trimmed of the whitespace Python's str.strip trims, as upstream's identifier rule trims it. A
+// refusal the user reads when it can't be one
 func ident(text, what string) (string, error) {
-	id := strings.TrimSpace(text)
+	id := jsonx.PyStrip(text)
 	if id == "" || utf8.RuneCountInString(id) > maxID || !idShape.MatchString(id) {
 		return "", refuse(causeInvalid, "%s is not a valid %s. It has up to %d letters, digits, dots, dashes, underscores and colons, and "+
 			"starts with a letter or a digit.", strconv.Quote(text), what, maxID)

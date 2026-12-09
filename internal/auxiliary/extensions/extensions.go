@@ -23,7 +23,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/transport"
 	"github.com/nickheyer/icebath/v2/pkg/extensionsdk/wire"
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -124,11 +123,13 @@ func (h helpers) complete(ctx context.Context, asker extensions.Asker, request p
 			return nil, fmt.Errorf("The helper model's answer can't be encoded as JSON: %s", strs.Full(err.Error()))
 		}
 	}
-	row := &sessionsv1.Usage{Input: used.Input, Output: used.Output, CacheRead: used.CacheRead, CacheWrite: used.CacheWrite,
-		Reasoning: used.Reasoning, ApiCalls: 1, CostStatus: "unknown", CostSource: "none"}
+	// The call as the session keeps it: a helper call of the task, on the route that answered, kept off the session's own counters
+	spent := sessions.AuxiliaryCall{Model: answer.Route.Model, Provider: answer.Route.Provider, BaseURL: answer.Route.Shown(),
+		Tokens: sessions.TokenCounts{Input: used.Input, Output: used.Output, CacheRead: used.CacheRead, CacheWrite: used.CacheWrite,
+			Reasoning: used.Reasoning}, Calls: 1, CostStatus: "unknown", CostSource: "none", Profile: asker.Config.Profile()}
 	if h.models != nil && used != (provider.Usage{}) {
 		cost := h.models.Cost(ctx, asker.Config, answer.Route, used)
-		row.EstimatedCost, row.CostStatus, row.CostSource, row.PricingVersion = cost.Amount(), cost.Status, cost.Source, cost.Version
+		spent.Estimated, spent.CostStatus, spent.CostSource = cost.Amount(), cost.Status, cost.Source
 		if cost.USD != nil {
 			out.Cost = new(cost.Amount())
 		}
@@ -136,8 +137,7 @@ func (h helpers) complete(ctx context.Context, asker extensions.Asker, request p
 	if session != "" && used != (provider.Usage{}) {
 		store, err := h.sessions.Of(asker.Config)
 		if err == nil {
-			err = store.RecordUsage(context.WithoutCancel(ctx), session, sessions.Billing{Model: answer.Route.Model,
-				Provider: answer.Route.Provider, BaseURL: answer.Route.Shown()}, name, row)
+			err = store.AuxiliaryUsage(context.WithoutCancel(ctx), session, name, spent)
 		}
 		if err != nil {
 			log.Debug().Str("session", session).Str("extension", asker.Title()).Err(err).Msg("Token persistence failed")

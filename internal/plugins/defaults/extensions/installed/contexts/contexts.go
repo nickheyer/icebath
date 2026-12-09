@@ -536,9 +536,10 @@ func (g *engine) Compress(ctx context.Context, env *contexts.Env, request *conte
 	return g.fallback.Compress(ctx, env, request)
 }
 
-func (g *engine) Prune(ctx context.Context, env *contexts.Env, messages []*sessionsv1.Message, tokens int) ([]*sessionsv1.Message, int) {
+func (g *engine) Prune(ctx context.Context, env *contexts.Env, messages []*sessionsv1.Message, tokens int) ([]*sessionsv1.Message, int,
+	map[string]any) {
 	if !g.spec.GetPrunes() {
-		return messages, 0
+		return messages, 0, nil
 	}
 	var pruned protocolv1.EnginePruned
 	err := g.ask(ctx, "prune", func(handle string) proto.Message {
@@ -548,11 +549,14 @@ func (g *engine) Prune(ctx context.Context, env *contexts.Env, messages []*sessi
 		if err != nil {
 			g.stoodIn("prune", err)
 		}
-		return messages, 0
+		return messages, 0, nil
 	}
 	g.take(pruned.GetState())
-	return pruned.GetMessages(), int(pruned.GetPruned())
+	return pruned.GetMessages(), int(pruned.GetPruned()), nil
 }
+
+// The extension's engine keeps its own runway in the state it hands back, so no outcome waits
+func (g *engine) Pruned(bool, bool) {}
 
 func (g *engine) Select(request, conversation []*sessionsv1.Message, incoming *sessionsv1.Message, budget int) []*sessionsv1.Message {
 	if !g.spec.GetSelects() {

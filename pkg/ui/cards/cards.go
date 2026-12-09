@@ -39,9 +39,6 @@ func wheelStep(w **wheel.Wheel, msg tea.MouseWheelMsg) int {
 	return (*w).Step(dir, msg.Mod&(tea.ModCtrl|tea.ModShift|tea.ModAlt) != 0, time.Now())
 }
 
-// DefaultScrollback is the number of scrollback rows a terminal window keeps when no setting gives a count.
-const DefaultScrollback = 10000
-
 // news counts the changes to the cards' content so far. A card drawn again reads its spec again only when the count moved since its last
 // read, so a frame that only moves a spinner, or that draws a card again beside another card, reads and measures nothing.
 var news atomic.Uint64

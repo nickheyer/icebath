@@ -1,5 +1,5 @@
-// The screen of security guidance: whether it warns and what it does on a dangerous write, each pattern of dangerous code with whether it
-// warns and how often it matched, turned on and off there, a file looked at for patterns, and the settings of security guidance
+// Security guidance screen: whether it warns and what it does on a dangerous write, the dangerous code patterns with their on or off state
+// and match counts, toggling each pattern, a file scan for patterns, and the security guidance settings
 package app
 
 import (
@@ -21,11 +21,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen of security guidance
+// Security guidance screen ID
 const Screen = "securityguidance"
 
 const guidanceContext = "securityguidance"
@@ -67,7 +68,7 @@ type row struct {
 	advanced bool
 }
 
-// The screen of one profile
+// Security guidance screen for one profile
 type page struct {
 	kit      *tui.Kit
 	service  securityguidancev1connect.SecurityGuidanceServiceClient
@@ -170,7 +171,7 @@ func (p *page) open(words string) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// Rows: the patterns, then the settings
+// Builds the rows once the status is read: the patterns, the settings, then the row that opens the advanced settings when there are any
 func (p *page) order() []row {
 	if !p.loaded {
 		return nil
@@ -191,7 +192,7 @@ func (p *page) order() []row {
 	return rows
 }
 
-// Cells of a row
+// Cells for one row
 func (p *page) cells(r row) []string {
 	t := p.kit.Env.Theme
 	switch {
@@ -211,7 +212,7 @@ func (p *page) cells(r row) []string {
 	return p.advanced
 }
 
-// Lines under the list about the row in hand
+// Detail pane lines for the selected row
 func (p *page) detail(r row) []string {
 	t := p.kit.Env.Theme
 	switch {
@@ -248,7 +249,7 @@ func (p *page) hints(_ *cards.List, i int) []wm.Hint {
 	return []wm.Hint{{Action: "hub.use", Label: "open"}, scan}
 }
 
-// load reads the security guidance status. A failed read raises its reason once as a toast.
+// Reads the security guidance status. A failed read raises its reason as a toast
 func (p *page) load() tea.Cmd {
 	return tui.AsyncTo(p.hub, func() func() tea.Cmd {
 		status, err := p.service.Status(p.kit.Env.Ctx, &securityguidancev1.StatusRequest{Profile: p.profile})
@@ -260,7 +261,7 @@ func (p *page) load() tea.Cmd {
 			}
 			p.list.Refresh()
 			if err != nil {
-				return p.hub.Fail(tui.Reason(err))
+				return p.hub.Fail(lang.Reason(err))
 			}
 			return nil
 		}
@@ -282,7 +283,7 @@ func (p *page) toggle(rule *securityguidancev1.Rule) tea.Cmd {
 	})
 }
 
-// Asks for a file of the computer of the server and shows the patterns it holds with the guidance they give
+// Asks for a path on the server computer, scans that file and shows the matching patterns with their guidance
 func (p *page) scan() tea.Cmd {
 	field := cards.Field{Label: "File", Help: "A file on the computer that runs icebath."}
 	return p.kit.Ask(p.hub, "Scan a file", field, "Scan", func(text string) tea.Cmd {
@@ -300,14 +301,14 @@ func (p *page) scan() tea.Cmd {
 	})
 }
 
-// show shows a long answer on its own page, which wraps it to its width.
+// Shows a long answer on its own page, which wraps the text to the page width
 func (p *page) show(title, text string) tea.Cmd {
 	lines := strings.Split(render.Untab(text), "\n")
 	page := cards.NewPage(p.kit.Env, cards.PageSpec{Title: title, Key: Screen + ":said", Lines: func(int) []string { return lines }})
 	return p.hub.Push(page)
 }
 
-// Runs words typed after /security-guidance on the screen: a short answer along the bottom, a longer one on a page of its own
+// Runs words typed after /security-guidance on the screen: a one-line answer shows along the bottom, a longer answer on its own page
 func (p *page) command(words string) tea.Cmd {
 	return tui.Call(p.hub, func() (*securityguidancev1.CommandResponse, error) {
 		return p.service.Command(p.kit.Env.Ctx, &securityguidancev1.CommandRequest{Profile: p.profile, Line: words})

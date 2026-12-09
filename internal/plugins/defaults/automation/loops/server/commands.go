@@ -67,6 +67,30 @@ func (l *Loops) owned(ctx context.Context, cfg *config.Config, session string) e
 	return nil
 }
 
+// The sessions a compression continued into the session, the nearest first, when the session is where its conversation goes on now: what
+// a command in it adopts of their loops and heartbeats. None for a session no summary continued, one a summary continued itself, or when
+// the store can't tell, and the scan of the loops hands them on then
+func (l *Loops) earlier(ctx context.Context, cfg *config.Config, session string) []string {
+	store, err := l.host.Store(cfg)
+	if err != nil {
+		return nil
+	}
+	if tip, err := store.Tip(ctx, session); err != nil || tip != session {
+		return nil
+	}
+	chain, err := store.Lineage(ctx, session)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for i := len(chain) - 1; i >= 0; i-- {
+		if chain[i] != session {
+			out = append(out, chain[i])
+		}
+	}
+	return out
+}
+
 // Answers /loop in the session: how its loop stands, a control of it, or a new loop
 func (l *Loops) Loop(ctx context.Context, cfg *config.Config, session, argument string) (string, error) {
 	if verb := control(argument); verb != "" {
@@ -115,7 +139,9 @@ func (l *Loops) SetLoop(ctx context.Context, cfg *config.Config, session string,
 		loop.MaxTicks = cfg.GetInt(loopsconfig.MaxTicks)
 	}
 	replacing := false
+	earlier := l.earlier(ctx, cfg, session)
 	err := l.storeOf(cfg).Change(ctx, func(sets map[string]*Set) error {
+		adopt(sets, session, earlier)
 		set := of(sets, session)
 		replacing = set.Loop != nil && set.Loop.Status != done
 		set.Loop = loop
@@ -164,7 +190,9 @@ func (l *Loops) SetHeartbeat(ctx context.Context, cfg *config.Config, session st
 	}
 	beat := &Heartbeat{Prompt: strings.TrimSpace(prompt), Interval: interval, Status: active, Created: time.Now()}
 	replacing := false
+	earlier := l.earlier(ctx, cfg, session)
 	err := l.storeOf(cfg).Change(ctx, func(sets map[string]*Set) error {
+		adopt(sets, session, earlier)
 		set := of(sets, session)
 		replacing = set.Heartbeat != nil
 		set.Heartbeat = beat
@@ -195,7 +223,9 @@ func (l *Loops) Control(ctx context.Context, cfg *config.Config, session, kind, 
 		return "", err
 	}
 	var said string
+	earlier := l.earlier(ctx, cfg, session)
 	err := l.storeOf(cfg).Change(ctx, func(sets map[string]*Set) error {
+		adopt(sets, session, earlier)
 		set := sets[session]
 		if set == nil {
 			set = &Set{}

@@ -3,7 +3,6 @@ package kanban
 import (
 	"github.com/nickheyer/icebath/v2/internal/plugins"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/api"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/app"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/board"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/dispatch"
@@ -18,9 +17,9 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/triage"
 )
 
-// The shared task board: boards of tasks every profile shares, the dispatcher that starts each ready task as a session of the profile it
-// names through the runner host, the kanban tools workers and planners call, the chats that follow tasks, /kanban, the Kanban screen, the
-// board as programs reach it over the HTTP API, and its boards as projects bind them
+// Registers the shared task board: the boards every profile shares, the dispatcher that starts each ready task through the runner host as
+// a session on the task's profile, the kanban tools workers and planners call, the chats that follow tasks, /kanban, the board routes for
+// programs over the HTTP API, and the binding between boards and projects
 func Register(registries *plugins.Registries) {
 	config.Register(registries.Config)
 	registerAuxiliary(registries.Auxiliary)
@@ -38,7 +37,6 @@ func Register(registries *plugins.Registries) {
 	api.Register(registries.API, verbs)
 	profile.Register(registries.Profile, boards, dispatcher)
 	registerProjects(registries.Projects, boards)
-	app.Register(registries.App)
 	status.Register(registries.Status, boards, dispatcher)
 	doctor.Register(registries.Doctor, boards)
 	monitoring.Register(registries.Monitoring, boards, dispatcher)

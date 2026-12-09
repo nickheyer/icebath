@@ -5,15 +5,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/rs/zerolog/log"
+	"golang.org/x/text/cases"
 
 	"github.com/nickheyer/icebath/v2/internal/mcp"
 	mcpconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/config"
 	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -459,18 +462,10 @@ func (p *pool) gate(ctx context.Context, call *tools.Call, s *spec, tool *mcp.To
 // What the user reads of a call not run for going past the session's spending limit
 const spendRefused = "Not run because it would exceed this session's spending limit."
 
-// Names of arguments that hold credentials, whose values an approval masks
-var secretArgument = []string{"password", "passwd", "secret", "token", "api_key", "apikey", "access_key", "private_key", "authorization", "credential",
-	"client_secret", "x-api-key", "cookie", "session"}
-
+// Whether an argument named name holds a credential, whose value an approval masks: a field name the redaction policy calls a credential,
+// or, case folded, the name of a header whose whole value is one
 func secretName(name string) bool {
-	folded := strings.ToLower(name)
-	for _, s := range secretArgument {
-		if strings.Contains(folded, s) {
-			return true
-		}
-	}
-	return false
+	return redact.SecretField(name) || slices.Contains(redact.SecretHeaders, cases.Fold().String(name))
 }
 
 // Value with every credential named field at any depth masked

@@ -154,7 +154,7 @@ func (s *scope) snapshot(ss *session) (string, any, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	snapshot, ok := redactAny(raw).(string)
+	snapshot, ok := s.redactAny(raw).(string)
 	if !ok {
 		return "", nil, errors.New("the snapshot reply has no snapshot text")
 	}
@@ -397,17 +397,17 @@ func (s *scope) typeText(ref, typed, task string) string {
 			if _, err := s.post(tabPath(sess, "type"), map[string]any{"userId": sess.userID, "ref": clean, "text": typed}, commandTimeout); err != nil {
 				return "", err
 			}
-			return dumps(redactTyped(map[string]any{"success": true, "typed": redactText(typed), "element": clean}, typed).(map[string]any)), nil
+			return dumps(s.redactTyped(map[string]any{"success": true, "typed": s.redactText(typed), "element": clean}, typed).(map[string]any)), nil
 		}
 		res, err := s.onTab(ss, body, false)
 		if err != nil {
 			return err
 		}
-		out = redactTyped(res, typed).(string)
+		out = s.redactTyped(res, typed).(string)
 		return nil
 	})
 	if err != nil {
-		return fail(redactTyped(err.Error(), typed).(string))
+		return fail(s.redactTyped(err.Error(), typed).(string))
 	}
 	return out
 }
@@ -489,7 +489,7 @@ func (s *scope) images(task string) string {
 		if err != nil {
 			return "", err
 		}
-		images := redactOutput(parsed, 0).([]any)
+		images := s.redactOutput(parsed, 0).([]any)
 		return dumps(map[string]any{"success": true, "images": images, "count": len(images)}), nil
 	}, true)
 }
@@ -546,7 +546,7 @@ func (s *scope) evaluate(expression, task string) string {
 				raw = o["result"]
 			}
 			parsed := evalValue(raw)
-			return dumps(map[string]any{"success": true, "result": redactOutput(parsed, 0), "result_type": kind(parsed)}), nil
+			return dumps(map[string]any{"success": true, "result": s.redactOutput(parsed, 0), "result_type": kind(parsed)}), nil
 		}
 		var err error
 		out, err = s.onTab(ss, body, false)
@@ -614,7 +614,7 @@ func (s *scope) vision(question, task string) string {
 		if s.call != nil {
 			s.call.Display = tools.ThumbnailFile(path)
 		}
-		return dumps(map[string]any{"success": true, "analysis": redactText(analysis), "screenshot_path": path}), nil
+		return dumps(map[string]any{"success": true, "analysis": s.redactText(analysis), "screenshot_path": path}), nil
 	}, true)
 }
 
@@ -883,6 +883,24 @@ func (r *registrant) Tools() []tools.Def {
 		return tools.Def{Name: name, Toolset: camofoxconfig.Toolset, Title: title, About: about, Group: "Browser", Icon: icon, Subject: subject,
 			Schema: spec, Handler: run, Check: check, Lacks: lacks, Effect: effect, Fallible: true, Untrusted: true}
 	}
+	snapshot := def(Snapshot, "Read page", "Read the open page's text and buttons", tools.IconRead, "", tools.ReadOnly, schema("Get a text-based snapshot of the current page's "+
+		"accessibility tree. Returns interactive elements with ref IDs (like @e1, @e2) for browser_click and browser_type. Snapshots over 15000 "+
+		"chars are truncated, and then the complete snapshot is saved to a file and the output includes its path so you can page "+
+		"through the rest with read_file. Requires browser_navigate first. Note: browser_navigate already returns a snapshot, so use this to "+
+		"refresh after interactions that change the page.", map[string]any{}), configured,
+		r.handler(func(s *scope, _ map[string]any, task string) string { return s.snapshotTool(task) }))
+	// A page's text is long: a cut keeps the result's JSON object with the snapshot cut short and the page's address, title and counts
+	snapshot.Preview = tools.Preview{Long: true, Bodies: []string{"snapshot"}, Scalars: []string{"url", "title", "truncated", "count", "total_count"}}
+	typed := def(Type, "Type", "Type text into a field on the page", tools.IconWrite, "ref", tools.Mutates, schema("Type text into an input field identified by its ref ID. Clears "+
+		"the field first, then types the new text. Requires browser_navigate and browser_snapshot to be called first.", map[string]any{
+		"ref":  stringParam("The element reference from the snapshot (e.g., '@e3')"),
+		"text": stringParam("The text to type into the field"),
+	}, "ref", "text"), configured,
+		r.handler(func(s *scope, a map[string]any, task string) string {
+			return s.typeText(arg(a, "ref", ""), arg(a, "text", ""), task)
+		}))
+	// The text a call types shows masked wherever the call is displayed, so a password it types never shows there
+	typed.Shown = shownType
 	return []tools.Def{
 		def(Navigate, "Open page", "Open a web page in the Camofox browser", tools.IconFetch, "url", tools.MayChange, schema("Navigate to a URL in the browser. Initializes the session "+
 			"and loads the page. Must be called before other browser tools. For simple information retrieval, prefer a lightweight retrieval tool "+
@@ -892,24 +910,12 @@ func (r *registrant) Tools() []tools.Def {
 			"content). Returns a compact page snapshot with interactive elements and ref IDs, so there is no need to call browser_snapshot separately after "+
 			"navigating.", map[string]any{"url": stringParam("The URL to navigate to (e.g., 'https://example.com')")}, "url"), configured,
 			r.handler(func(s *scope, a map[string]any, task string) string { return s.navigate(arg(a, "url", ""), task) })),
-		def(Snapshot, "Read page", "Read the open page's text and buttons", tools.IconRead, "", tools.ReadOnly, schema("Get a text-based snapshot of the current page's "+
-			"accessibility tree. Returns interactive elements with ref IDs (like @e1, @e2) for browser_click and browser_type. Snapshots over 15000 "+
-			"chars are truncated, and then the complete snapshot is saved to a file and the output includes its path so you can page "+
-			"through the rest with read_file. Requires browser_navigate first. Note: browser_navigate already returns a snapshot, so use this to "+
-			"refresh after interactions that change the page.", map[string]any{}), configured,
-			r.handler(func(s *scope, _ map[string]any, task string) string { return s.snapshotTool(task) })),
+		snapshot,
 		def(Click, "Click", "Click a button or a link on the page", tools.IconWrite, "ref", tools.Mutates, schema("Click on an element identified by its ref ID from the snapshot "+
 			"(e.g., '@e5'). The ref IDs are shown in square brackets in the snapshot output. Requires browser_navigate and browser_snapshot to be "+
 			"called first.", map[string]any{"ref": stringParam("The element reference from the snapshot (e.g., '@e5', '@e12')")}, "ref"), configured,
 			r.handler(func(s *scope, a map[string]any, task string) string { return s.click(arg(a, "ref", ""), task) })),
-		def(Type, "Type", "Type text into a field on the page", tools.IconWrite, "ref", tools.Mutates, schema("Type text into an input field identified by its ref ID. Clears "+
-			"the field first, then types the new text. Requires browser_navigate and browser_snapshot to be called first.", map[string]any{
-			"ref":  stringParam("The element reference from the snapshot (e.g., '@e3')"),
-			"text": stringParam("The text to type into the field"),
-		}, "ref", "text"), configured,
-			r.handler(func(s *scope, a map[string]any, task string) string {
-				return s.typeText(arg(a, "ref", ""), arg(a, "text", ""), task)
-			})),
+		typed,
 		def(Scroll, "Scroll", "Scroll the page up or down", tools.IconRead, "direction", tools.MayChange, schema("Scroll the page in a direction. Use this to reveal "+
 			"more content that may be below or above the current viewport. Requires browser_navigate to be called first.", map[string]any{
 			"direction": map[string]any{"type": "string", "enum": []string{"up", "down"}, "description": "Direction to scroll"},

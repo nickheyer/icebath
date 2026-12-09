@@ -16,7 +16,7 @@ func TestHeldAccountIsOffered(t *testing.T) {
 		}
 		return out
 	}
-	// The account in use as the settings write it is offered when it is none of the accounts op knows, so picking it keeps it so
+	// The held account is offered verbatim when op does not know it, so picking it keeps the setting unchanged
 	if got := ids(withHeld(accounts, " ${OP_ACCOUNT} ")); len(got) != 2 || got[0] != "my.1password.com" || got[1] != "${OP_ACCOUNT}" {
 		t.Fatalf("the choices are %v", got)
 	}

@@ -1,11 +1,20 @@
 package models
 
 import (
+	"context"
 	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/models"
 	azurefoundryprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/azurefoundry/provider"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
@@ -104,5 +113,110 @@ func TestTheCredentialGoesInTheHeaderItsKindTakes(t *testing.T) {
 	}
 	if _, ok := credential(provider.Route{}); ok {
 		t.Error("a route without a credential lists deployments")
+	}
+}
+
+// listRequest is one request that a loopback deployment list took: the host it was sent to, its path and its two credential headers
+type listRequest struct {
+	host, path, key, bearer string
+}
+
+// listing is a loopback deployment list. It records every request and answers a path it serves with the page for that path, and every
+// other path with 404
+type listing struct {
+	server *httptest.Server
+	mu     sync.Mutex
+	pages  map[string]string
+	took   []listRequest
+}
+
+// newListing starts a listing that serves no page yet
+func newListing(t *testing.T) *listing {
+	t.Helper()
+	l := &listing{pages: map[string]string{}}
+	l.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		l.mu.Lock()
+		l.took = append(l.took, listRequest{host: r.Host, path: r.URL.Path, key: r.Header.Get("api-key"), bearer: r.Header.Get("Authorization")})
+		page, ok := l.pages[r.URL.Path]
+		l.mu.Unlock()
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, page)
+	}))
+	t.Cleanup(l.server.Close)
+	return l
+}
+
+// serve sets the page that the listing answers for the path
+func (l *listing) serve(path, page string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.pages[path] = page
+}
+
+// take returns the requests that the listing took and forgets them
+func (l *listing) take() []listRequest {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	taken := l.took
+	l.took = nil
+	return taken
+}
+
+// TestNextLinksGetTheCredentialOnlyOnTheFirstOrigin checks that paged follows an absolute and a relative nextLink on the origin of the
+// first address with the route's credential, and that a nextLink on another port, on another host with the same port, or written
+// without a scheme for another host gets no request, so the key or the Entra token never leaves the first origin
+func TestNextLinksGetTheCredentialOnlyOnTheFirstOrigin(t *testing.T) {
+	cfg := config.New(t.TempDir())
+	if err := cfg.Use("default"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cfg.Close() })
+	env := &models.Env{Config: cfg}
+	home, away := newListing(t), newListing(t)
+	homeHost, awayHost := strings.TrimPrefix(home.server.URL, "http://"), strings.TrimPrefix(away.server.URL, "http://")
+	_, port, err := net.SplitHostPort(homeHost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	away.serve("/stray", `{"value": [{"name": "deployment-d"}]}`)
+	home.serve("/stray", `{"value": [{"name": "deployment-d"}]}`)
+	for _, route := range []provider.Route{{APIKey: "key-a", Auth: provider.AuthAPIKey}, {APIKey: "token-a", Auth: provider.AuthOAuth}} {
+		headers, ok := credential(route)
+		if !ok {
+			t.Fatalf("the route %+v has no credential", route)
+		}
+		for name, stray := range map[string]string{
+			"another port":                  away.server.URL + "/stray?$skiptoken=d",
+			"another host on the same port": "http://[::ffff:127.0.0.1]:" + port + "/stray?$skiptoken=d",
+			"another host without a scheme": "//" + awayHost + "/stray?$skiptoken=d",
+		} {
+			home.serve("/deployments", `{"value": [{"name": "deployment-a"}], "nextLink": "`+home.server.URL+`/page-2?$skiptoken=b"}`)
+			home.serve("/page-2", `{"value": [{"name": "deployment-b"}], "nextLink": "/page-3?$skiptoken=c"}`)
+			home.serve("/page-3", `{"value": [{"name": "deployment-c"}], "nextLink": "`+stray+`"}`)
+			rows := paged(context.Background(), env, home.server.URL+"/deployments?api-version=v1", headers, "value", ProjectDeployment)
+			var ids []string
+			for _, row := range rows {
+				ids = append(ids, row.ID)
+			}
+			if !slices.Equal(ids, []string{"deployment-a", "deployment-b", "deployment-c"}) {
+				t.Errorf("%s, %s: the list read %v", route.Auth, name, ids)
+			}
+			if strayed := away.take(); len(strayed) != 0 {
+				t.Errorf("%s, %s: the server on the other port took %+v", route.Auth, name, strayed)
+			}
+			asked := home.take()
+			if len(asked) != 3 {
+				t.Fatalf("%s, %s: the first server took %+v", route.Auth, name, asked)
+			}
+			for i, hop := range asked {
+				if hop.host != homeHost || hop.path == "/stray" || hop.key != headers["api-key"] || hop.bearer != headers["Authorization"] {
+					t.Errorf("%s, %s: request %d went as %+v", route.Auth, name, i, hop)
+				}
+			}
+		}
 	}
 }

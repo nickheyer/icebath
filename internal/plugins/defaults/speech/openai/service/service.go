@@ -23,6 +23,7 @@ import (
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	"github.com/nickheyer/icebath/v2/internal/speech"
 	"github.com/nickheyer/icebath/v2/internal/web"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -315,7 +316,7 @@ func Client(job *speech.Job, key, base string) (speech.OpenAI, error) {
 // settings, otherwise from OPENAI_ORG_ID and OPENAI_PROJECT_ID, plus the provider's own Headers. Other services do not get any headers. It fails
 // for a value that can't be sent, because the provider's own routes are refused with the same value.
 func attributed(job *speech.Job, base string) (map[string]string, error) {
-	if !provider.BaseHostMatches(strs.Filled(base, speech.OpenAIBase), openaiprovider.Host) {
+	if !httpx.BaseHostMatches(strs.Filled(base, speech.OpenAIBase), openaiprovider.Host) {
 		return nil, nil
 	}
 	spec := provider.Spec{HeaderSources: openaiprovider.Headers}

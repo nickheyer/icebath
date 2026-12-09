@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/nickheyer/icebath/v2/internal/mcp"
 	"github.com/nickheyer/icebath/v2/internal/web"
 )
 
@@ -49,8 +50,14 @@ type refusal struct {
 	Content   web.Text `json:"content"`
 }
 
+// page returns the page with the page's own status when Parallel gives one, and the page's body as its content. Without that status, what
+// Parallel said is the page's error, on one line, cut to 300 characters and with every credential and hidden character masked
+// (mcp.BodyHead), because the model and the user read it
 func (r refusal) page() *web.Page {
-	return web.Refused(r.URL.String(), r.Status, r.ErrorType.String(), r.Content.String())
+	if web.OriginError(r.Status, "") != "" {
+		return web.Refused(r.URL.String(), r.Status, r.ErrorType.String(), r.Content.String())
+	}
+	return web.Refused(r.URL.String(), r.Status, mcp.BodyHead(r.ErrorType.String()), mcp.BodyHead(r.Content.String()))
 }
 
 // Text of a field the SDK's model requires, set once the reply has it

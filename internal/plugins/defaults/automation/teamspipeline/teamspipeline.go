@@ -2,7 +2,6 @@ package teamspipeline
 
 import (
 	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/teamspipeline/app"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/teamspipeline/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/teamspipeline/doctor"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/teamspipeline/monitoring"
@@ -12,10 +11,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/teamspipeline/status"
 )
 
-// Teams pipeline: Microsoft tells of each Teams meeting's transcript through a subscription of Microsoft Graph, kept renewed and taken
-// in by the one keeper and receiver of Graph. The meeting is found, its transcript read (its recording turned into text when it has none),
-// summarized by a helper model and delivered where the profile wants it, through the Teams chat app among other places. Jobs and retries
-// kept across restarts; /teams-pipeline and the Teams meetings screen
+// Registers the Teams pipeline. A Microsoft Graph subscription reports each Teams meeting's transcript. The single Graph keeper and receiver
+// renews that subscription and takes in its notifications. The pipeline finds the meeting, reads its transcript (or turns its recording
+// into text when no transcript exists), summarizes it with a helper model and delivers it to the places the profile chose, the Teams chat
+// app among them. Jobs and retries survive restarts. It also adds /teams-pipeline
 func Register(registries *plugins.Registries) {
 	config.Register(registries.Config)
 	teams := pipeline.New(registries.Config, registries.Runner.Host(), registries.Speech.Host(), registries.Graph,
@@ -26,7 +25,6 @@ func Register(registries *plugins.Registries) {
 	registerRunner(registries.Runner, teams)
 	server.Register(registries.Server, registries.Config, teams)
 	registerSlash(registries.Slash, registries.Config, teams)
-	app.Register(registries.App)
 	doctor.Register(registries.Doctor, teams)
 	status.Register(registries.Status, teams)
 	security.Register(registries.Security)

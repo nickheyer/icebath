@@ -58,16 +58,18 @@ func (r registrant) Tools() []tools.Def {
 	check := func(env *tools.Env) bool {
 		return generation.On(env.Config, generation.Video) && generation.Chosen(env.Config, generation.Video) == xaiconfig.Name && r.services.Ready(env.Config)
 	}
+	// The results draw the video card of video_generate, which reads the whole of them, so a read of a transcript with previews never cuts them
+	whole := tools.Preview{Whole: true}
 	return []tools.Def{
 		{Name: Edit, Toolset: "video_gen", Title: "Edit video", About: "Change a video that xAI made earlier", Group: "Videos",
 			Icon: tools.IconEdit, Subject: "prompt", View: generation.VideoTool, Schema: schema("Edit", "editing", "modify", nil), Handler: r.edit,
-			Check: check, Lacks: lacks, Unfocused: true},
+			Check: check, Lacks: lacks, Unfocused: true, Preview: whole},
 		{Name: Extend, Toolset: "video_gen", Title: "Extend video", About: "Make a video that xAI made earlier longer", Group: "Videos",
 			Icon: tools.IconEdit, Subject: "prompt", View: generation.VideoTool,
 			Schema: schema("Extend", "extension", "continue", map[string]any{"duration": extensionDuration(0)}),
 			Dynamic: func(env *tools.Env) map[string]any {
 				return schema("Extend", "extension", "continue", map[string]any{"duration": extensionDuration(r.services.ExtensionLimit(env.Config))})
-			}, Handler: r.extend, Check: check, Lacks: lacks, Unfocused: true},
+			}, Handler: r.extend, Check: check, Lacks: lacks, Unfocused: true, Preview: whole},
 	}
 }
 

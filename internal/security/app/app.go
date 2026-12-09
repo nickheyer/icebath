@@ -23,10 +23,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen of the security audit
+// Screen identifies the security audit screen
 const Screen = "security"
 
-// Keymap context of the screen's own actions
+// context is the keymap context for the actions on this screen
 const context = "security"
 
 type screens struct{}
@@ -63,7 +63,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// One row of the page: a finding, or a check that found nothing, could not look or was left out
+// row is one page row: a finding, or a check that found nothing, failed to run or was skipped
 type row struct {
 	finding *securityv1.Finding
 	check   *securityv1.Check
@@ -72,7 +72,7 @@ type row struct {
 type screen struct {
 	kit     *tui.Kit
 	service securityv1connect.SecurityServiceClient
-	// Profile the page was opened on, the one in use when empty
+	// profile selects the profile for the page. Empty selects the profile in use
 	profile string
 	hub     *cards.Hub
 	list    *cards.List
@@ -81,8 +81,9 @@ type screen struct {
 	rows    []row
 	showAll bool
 	loaded  bool
-	err    error
-	// Count of the reports shown, and the cells of the rows as last made from one, with the look they were made in
+	err     error
+	// gen counts the reports shown. cells has the row cells from the last build, made is the gen value for that build, and look is the
+	// theme that the build used
 	gen   int
 	made  int
 	look  theme.ID
@@ -212,7 +213,7 @@ func (s *screen) status() string {
 			tally = append(tally, fmt.Sprintf("%d %s", n, severity))
 		}
 	}
-	at := "Audited " + render.Relative(s.report.GetAt().AsTime())
+	at := "Audited " + strs.Relative(s.report.GetAt().AsTime())
 	if len(tally) == 0 {
 		var failed, passed int
 		for _, check := range s.report.GetChecks() {
@@ -234,7 +235,8 @@ func (s *screen) status() string {
 	return at + " · " + strings.Join(tally, ", ")
 }
 
-// Cells of the rows, made again only once another report is shown or the look changed, the very rows handed back otherwise
+// table returns the row cells. It builds them again only after another report is shown or the look changes, and otherwise returns the
+// cached cells
 func (s *screen) table() [][]string {
 	if s.cells != nil && s.made == s.gen && s.look == s.kit.Env.Theme.ID() {
 		return s.cells
@@ -259,7 +261,7 @@ func (s *screen) table() [][]string {
 	return cells
 }
 
-// Title of a finding in the color of how serious it is
+// tinted colors a finding title by its severity
 func tinted(severity, title string, t theme.Theme) string {
 	switch severity {
 	case security.Critical.String(), security.High.String():
@@ -270,7 +272,7 @@ func tinted(severity, title string, t theme.Theme) string {
 	return title
 }
 
-// Heading of the row: the severity of a finding that stands, otherwise what became of it or of its check
+// group returns the row heading: the severity for an open finding, Dismissed for a dismissed finding, and the check outcome for a check row
 func group(r row) string {
 	switch {
 	case r.finding != nil && r.finding.GetDismissed():
@@ -332,7 +334,7 @@ func facts(r row) []render.Fact {
 		{Label: "Fix does", Value: repairs}, {Label: "ID", Value: f.GetId()}}
 }
 
-// How many findings that stand icebath can put right itself
+// repairable counts the open findings that icebath can fix automatically
 func (s *screen) repairable() int {
 	n := 0
 	for _, finding := range s.report.GetFindings() {
@@ -343,7 +345,7 @@ func (s *screen) repairable() int {
 	return n
 }
 
-// Shows the report: the findings as it orders them, then checks that could not run, plus skipped and passing checks when showAll is enabled
+// show shows the report: the findings in report order, then checks that could not run, plus skipped and passing checks when showAll is on
 func (s *screen) show(report *securityv1.Report) {
 	if report == nil {
 		return
@@ -372,7 +374,7 @@ func (s *screen) show(report *securityv1.Report) {
 	s.list.Refresh()
 }
 
-// Audits the profile again and shows what it found
+// audit audits the profile again and shows the new report
 func (s *screen) audit() tea.Cmd {
 	s.hub.Busy("Checking packages for known vulnerabilities...")
 	return tui.Call(s.hub, func() (*securityv1.AuditResponse, error) {
@@ -402,7 +404,7 @@ func (s *screen) audit() tea.Cmd {
 	})
 }
 
-// Asks before icebath puts the finding of the row right, saying what the repair does
+// fix asks before icebath fixes the finding in row i, and the question explains what the repair does
 func (s *screen) fix(l *cards.List, i int) tea.Cmd {
 	if i < 0 || i >= len(s.rows) || s.rows[i].finding == nil {
 		return nil
@@ -416,7 +418,7 @@ func (s *screen) fix(l *cards.List, i int) tea.Cmd {
 	return nil
 }
 
-// Has icebath put right the findings of the ids, every one it can for none, then shows the audit after
+// repair asks icebath to fix the findings with the given IDs, or every fixable finding when ids is empty, then shows the updated audit
 func (s *screen) repair(ids []string) tea.Cmd {
 	s.hub.Busy("Fixing...")
 	return tui.Call(s.hub, func() (*securityv1.RepairResponse, error) {
@@ -441,7 +443,7 @@ func (s *screen) repair(ids []string) tea.Cmd {
 	})
 }
 
-// Dismisses the finding, or counts it again when it was dismissed
+// dismiss dismisses the finding, or restores it to the totals when it was dismissed
 func (s *screen) dismiss(finding *securityv1.Finding) tea.Cmd {
 	restore := finding.GetDismissed()
 	return tui.Call(s.hub, func() (*securityv1.DismissResponse, error) {

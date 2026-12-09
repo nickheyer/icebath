@@ -89,11 +89,22 @@ func toolsets(t *tools.Tools, cfg *config.Config) ([]*toolsv1.Set, []*toolsv1.Pl
 		listed = append(listed, &toolsv1.Set{Name: set.Name, Title: set.Title, About: set.About, Members: set.Members,
 			Tools: slices.Sorted(maps.Keys(set.Tools)), Off: set.Off, Own: set.Own, Loose: set.Loose, Problems: set.Problems()})
 	}
+	troubles := t.PlaceProblems(cfg)
 	var places []*toolsv1.Place
 	for _, bundle := range t.Places() {
 		held := sets.Select(cfg, bundle.Surface, bundle)
+		// What its toolsets meet that holds itself or names nothing, then what is wrong with the place as the doctor and the check of the
+		// saved settings say it, which says each name of the place's own settings that is nothing with where it is written
+		problems := slices.DeleteFunc(slices.Clone(held.Problems), func(problem string) bool {
+			return strings.HasPrefix(problem, "No toolset or tool is called ")
+		})
+		for _, trouble := range troubles {
+			if trouble.Place.Surface == bundle.Surface || trouble.Place.Surface == "" {
+				problems = append(problems, trouble.Said)
+			}
+		}
 		place := &toolsv1.Place{Name: bundle.Surface, Title: bundle.Title, About: bundle.About, Bundle: bundle.Toolset, Base: held.Base,
-			Open: bundle.Open, Adds: bundle.Adds, Leaves: bundle.Leaves, On: held.On, Off: held.Off, Problems: held.Problems}
+			Open: bundle.Open, Adds: bundle.Adds, Leaves: bundle.Leaves, On: held.On, Off: held.Off, Problems: problems}
 		for _, name := range slices.Sorted(maps.Keys(held.Tools)) {
 			place.Tools = append(place.Tools, &toolsv1.Reached{Tool: name, From: held.Tools[name].Said()})
 		}

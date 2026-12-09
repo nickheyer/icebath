@@ -23,11 +23,13 @@ import (
 	petv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/pet/v1"
 	"github.com/nickheyer/icebath/v2/pkg/pet"
 	"github.com/nickheyer/icebath/v2/pkg/pet/hatch"
+	"github.com/nickheyer/icebath/v2/pkg/pictures"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/gfx"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
@@ -360,7 +362,7 @@ func pixelsOf(img *image.NRGBA) []byte {
 // pageMode returns the mode that the hatch's pictures and the preview are drawn in: the pet's Rendering setting, or the app's image
 // setting while the pet is set to Off, so looks can be picked with the pet hidden.
 func (c *companion) pageMode() string {
-	if c.set.way == petconfig.DrawOff {
+	if c.set.way == pictures.Off {
 		return c.kit.Env.Graphics.Mode()
 	}
 	return c.set.way
@@ -519,7 +521,7 @@ func (c *companion) hatchStatus(kit *tui.Kit) tea.Cmd {
 		listed, err := c.service.Hatches(kit.Env.Ctx, &petv1.HatchesRequest{})
 		return func() tea.Cmd {
 			if err != nil {
-				return kit.WM.Toast(tui.Reason(err), wm.Warn, wm.DefaultToastTTL)
+				return kit.WM.Toast(lang.Reason(err), wm.Warn, wm.DefaultToastTTL)
 			}
 			it := newestOf(listed.GetHatches())
 			if it == nil || ended(it) && it.GetState() != hatchFailed {
@@ -548,7 +550,7 @@ func (c *companion) stopHatch(kit *tui.Kit) tea.Cmd {
 		return func() tea.Cmd {
 			switch {
 			case err != nil:
-				return kit.WM.Toast(tui.Reason(err), wm.Warn, wm.DefaultToastTTL)
+				return kit.WM.Toast(lang.Reason(err), wm.Warn, wm.DefaultToastTTL)
 			case !stopped:
 				return kit.WM.Toast("No pet is being hatched.", wm.Info, wm.DefaultToastTTL)
 			case it.GetState() == hatchCancelled:
@@ -760,7 +762,7 @@ func (p *hatchPage) start(f *cards.Form, values map[string]string) tea.Cmd {
 		return func() tea.Cmd {
 			f.SetBusy(false)
 			if err != nil {
-				return p.hub.Fail(tui.Reason(err))
+				return p.hub.Fail(lang.Reason(err))
 			}
 			p.at = 0
 			done := p.hub.Done("Hatching " + started.GetHatch().GetTitle() + ".")

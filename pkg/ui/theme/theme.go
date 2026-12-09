@@ -12,10 +12,10 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
-// Palette and border set that a deck paints with
+// Theme is the palette and border set for drawing a deck
 type Theme struct {
 	Name string
-	// What the style looks like, in a few words
+	// About describes the style look in a few words
 	About       string
 	Bg          color.Color
 	Surface     color.Color
@@ -35,33 +35,35 @@ type Theme struct {
 	Plain       bool
 	// Sixteen ANSI colors programs in a terminal paint with, a nil entry leaving the host terminal color
 	Terminal [16]color.Color
-	// What a style file brings of its own beside its colors and marks, nothing for a style of the kit
+	// Brand has the extra parts that a style file adds beside its colors and marks. A kit style has an empty Brand
 	Brand Brand
-	// Serial a source handed the style in under, zero for a style of the kit, so a style handed in again under its name is told apart
+	// Serial is the number assigned when a source added the style, so a style that a source adds again under the same name counts as a
+	// different style. A kit style has a zero Serial
 	Serial uint64
 }
 
 // The words a style greets and parts with and its banner art, as alpha's skins have them
 type Brand struct {
-	// Line over the banner of a new session, and line the app writes as it quits. Empty for none
+	// Welcome is the line over the banner for a new session, and Goodbye is the line that the app writes when it quits. Each is empty
+	// when the style has no such line
 	Welcome, Goodbye string
-	// Banner art written in text, drawn in place of icebath's backdrop: the wide art where a window has room across for it, otherwise the
-	// stacked art. Empty for none. A color is marked as [#rrggbb], [on #rrggbb] for the ground or a part of the style such as [accent],
-	// [#rrggbb on surface] for both, and [/] ends it
+	// Logo and Hero are banner art written in text that replaces the icebath backdrop: Logo is the wide art for a window with enough
+	// width, and Hero is the stacked art otherwise. Each is empty when the style has no such art. A color mark is [#rrggbb], [on #rrggbb]
+	// for the ground or a style part such as [accent], [#rrggbb on surface] for both, and [/] ends the color
 	Logo, Hero string
 }
 
-// What tells one style from another: its name and the serial it was handed in under, so what is drawn with a style is drawn again once the
-// style of that name is another
+// ID identifies a style by its name and the serial from when a source added it, so drawings that use a style draw again once a different
+// style takes that name
 type ID struct {
 	Name   string
 	Serial uint64
 }
 
-// Identity of the style, for keeping what is drawn with it
+// ID returns the style identity, which drawing caches use as a key
 func (t Theme) ID() ID { return ID{Name: t.Name, Serial: t.Serial} }
 
-// Serials handed to the styles sources hand in, every style handed in taking the next
+// serials counts the serial numbers assigned to styles from sources. Each added style takes the next number
 var serials atomic.Uint64
 
 // Sixteen colors from their 24 bit values, dark then bright
@@ -73,7 +75,7 @@ func palette(v ...uint32) [16]color.Color {
 	return out
 }
 
-// Near black palette of icebath.app
+// Blackwall returns the near black palette from icebath.app
 func Blackwall() Theme {
 	return Theme{
 		Name:        "blackwall",
@@ -240,10 +242,8 @@ func Dracula() Theme {
 	}
 }
 
-// DefaultName is the theme a session starts in, Light standing in for it on a light terminal
-const DefaultName = "blackwall"
-
-// Styles of the kit by name, made once and never changed, so no style an application adds can replace one of them
+// builtin maps the kit style names to their constructors. The map is built once and never changes, so an application style can never
+// replace a kit style
 var builtin = func() map[string]func() Theme {
 	out := map[string]func() Theme{}
 	for _, style := range []func() Theme{Blackwall, Taro, Light, Contrast, Plain, Cyberpunk, Dracula} {
@@ -252,7 +252,7 @@ var builtin = func() map[string]func() Theme {
 	return out
 }()
 
-// Style of the kit by name, false for an unknown name
+// Named returns the kit style with the given name, or false when the name is unknown
 func Named(name string) (Theme, bool) {
 	fn, ok := builtin[strings.ToLower(strings.TrimSpace(name))]
 	if !ok {
@@ -261,7 +261,7 @@ func Named(name string) (Theme, bool) {
 	return fn(), true
 }
 
-// Every style of the kit, sorted by name
+// All returns every kit style, sorted by name
 func All() []Theme {
 	out := make([]Theme, 0, len(builtin))
 	for _, name := range Names() {
@@ -270,7 +270,7 @@ func All() []Theme {
 	return out
 }
 
-// Names of the styles of the kit, sorted
+// Names returns the kit style names, sorted
 func Names() []string {
 	out := make([]string, 0, len(builtin))
 	for name := range builtin {
@@ -280,13 +280,13 @@ func Names() []string {
 	return out
 }
 
-// Styles one surface draws with: those of the kit, and those it was handed by each source, such as the styles folder of a profile or its
-// extensions. Each surface keeps its own, so what one is handed never reaches another
+// Set is the style collection for one surface: the kit styles and the styles from each source, such as a profile styles folder or the
+// profile extensions. Each surface keeps a separate Set, so styles from a source for one surface never reach another surface
 type Set struct {
 	mu      sync.RWMutex
 	sources map[string]map[string]Theme
-	// Sources in the order they first handed styles, an earlier one's style winning over a later one's of the same name, so the styles a
-	// person keeps, handed as the surface starts, win over those of extensions
+	// order lists the sources in the order that they first added styles. A style from an earlier source wins over a style with the same
+	// name from a later source, so the styles that the user keeps, which arrive when the surface starts, win over extension styles
 	order []string
 }
 
@@ -294,8 +294,8 @@ func NewSet() *Set {
 	return &Set{sources: map[string]map[string]Theme{}}
 }
 
-// Puts the styles a source hands in place of those it handed before, one named like a style of the kit left out. Each style handed in takes
-// a serial of its own, so one handed in again is another style to whatever keeps what it drew
+// Replace swaps the earlier styles from a source for its new styles and skips any style with an empty name or a kit style name. Each
+// added style takes a new serial, so every cache keyed by style identity treats a style added again as a different style
 func (s *Set) Replace(source string, styles []Theme) {
 	added := map[string]Theme{}
 	for _, style := range styles {
@@ -314,7 +314,8 @@ func (s *Set) Replace(source string, styles []Theme) {
 	s.sources[source] = added
 }
 
-// Style by name, one of the kit first, then that of the first source that handed one of the name. false for an unknown name
+// Named returns the style with the given name: a kit style first, then the style from the first source that added that name. It returns
+// false when the name is unknown
 func (s *Set) Named(name string) (Theme, bool) {
 	if look, ok := Named(name); ok {
 		return look, true
@@ -357,7 +358,7 @@ func (s *Set) Names() []string {
 	return out
 }
 
-// Contrast ratio between two colors as the eye takes it, from 1 for the same lightness to 21 for black on white
+// Ratio returns the perceived contrast ratio between two colors, from 1 for the same lightness to 21 for black on white
 func Ratio(a, b color.Color) float64 {
 	hi, lo := luminance(a), luminance(b)
 	if hi < lo {
@@ -369,7 +370,8 @@ func Ratio(a, b color.Color) float64 {
 // Least contrast at which a color still reads as text on a background
 const legible = 3
 
-// Text color that reads on the background: that of the style, or its backdrop where the background is as light as the text
+// On returns a text color that is legible on the background: the style text color, or the style backdrop color when the background is
+// as light as the text
 func (t Theme) On(bg color.Color) color.Color {
 	if Ratio(t.Text, bg) >= Ratio(t.Bg, bg) {
 		return t.Text
@@ -403,7 +405,7 @@ func Hex(v uint32) color.Color {
 	return color.RGBA{R: uint8(v >> 16), G: uint8(v >> 8), B: uint8(v), A: 0xff}
 }
 
-// Color t of the way from a to b, treating a nil side as the other side
+// Mix returns the color at fraction t on the way from a to b, and treats a nil side as the other side
 func Mix(a, b color.Color, t float64) color.Color {
 	if a == nil {
 		a = b
@@ -452,7 +454,7 @@ func lerp8(a, b uint32, t float64) uint8 {
 
 // Glyphs is every mark the interface draws, swapped as one set so the full surface keeps one look.
 type Glyphs struct {
-	// Mark of the product beside its name
+	// Brand is the product mark beside the product name
 	Brand    string
 	Session  string
 	Trace    string
@@ -513,7 +515,7 @@ type Glyphs struct {
 	Bullet   string
 	Mask     string
 	Fork     string
-	// Arrow of the send button, the voice input mark and the spoken replies mark
+	// Send is the send button arrow, Voice is the voice input mark and Speak is the spoken replies mark
 	Send  string
 	Voice string
 	Speak string
@@ -554,11 +556,11 @@ type Glyphs struct {
 	Hit       string
 	Full      string
 	Empty     string
-	// Eight levels of a bar graph from lowest to highest
+	// Ramp has eight bar graph levels from lowest to highest
 	Ramp []rune
-	// Frames of the working spinner
+	// Spinner lists the working spinner frames
 	Spinner []string
-	// One cell symbols of bare navigation chords such as pgup, text labels stand in for chords missing here
+	// Chords maps bare navigation chords such as pgup to one cell symbols. A chord missing here shows as a text label
 	Chords map[string]string
 }
 

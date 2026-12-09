@@ -4,7 +4,6 @@ package camofox
 
 import (
 	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/camofox/app"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/camofox/cli"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/camofox/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/camofox/server"
@@ -16,7 +15,6 @@ func Register(registries *plugins.Registries) {
 	registerAuxiliary(registries.Auxiliary)
 	c := tools.Register(registries.Tools, registries.Sessions, registries.Browser, registries.Config)
 	server.Register(registries.Server, registries.Config, c)
-	app.Register(registries.Views)
 	cli.Register(registries.CLI)
 	registerBackup(registries.Backup)
 }

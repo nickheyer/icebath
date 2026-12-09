@@ -14,6 +14,7 @@ func Register(registry *provider.Registry) {
 func (specs) Specs() []provider.Spec {
 	return []provider.Spec{{
 		Name:               openrouterconfig.Name,
+		Rank:               4,
 		Settings:           settings(),
 		ExtraBody:          extraBody,
 		Shape:              shape,

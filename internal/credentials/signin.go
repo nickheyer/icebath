@@ -23,41 +23,42 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What a sign in that runs in the front end talks to the user through: the app's sign in page, or the terminal of a command
+// Talks to the user for a sign-in that runs in the front end: on the app's sign-in page, or at a command's terminal
 type Prompter struct {
 	Ctx context.Context
-	// What the sign in says as it goes
+	// Takes each line the sign-in prints while it runs
 	Out io.Writer
 	// Asks for a line of text, masked when secret. false once the user gave up
 	Ask func(label string, secret bool) (string, bool)
 	// Shows the address to open and the code to type there, the code empty when there is none
 	Show func(link, code string)
-	// Opens an address in a browser of this computer
+	// Opens an address in this computer's browser
 	Open func(link string) error
-	// Whether the sign in may open the browser by itself
+	// Whether the sign-in may open the browser without being asked
 	Browser bool
-	// How long one step may wait, zero for the flow's own
+	// How long one step may wait. Zero leaves each step to the flow's own limit
 	Timeout time.Duration
-	// Flags of the sign in by name, such as browser for a Codex browser sign in or region for MiniMax's
+	// Named options for the sign-in: browser to pick its browser flow, key for a key or key file given with the command, and those For
+	// declares for the kind it signs in
 	Options map[string]string
-	// The sign in runs at the terminal of a command rather than on the app's sign in page, so it may say what only a terminal does, such
-	// as how ctrl+c stops it
+	// The sign-in runs at a command's terminal rather than on the app's sign-in page, so it may say what only a terminal does, such as
+	// how ctrl+c stops it
 	Terminal bool
-	// Settings of the provider the account is of, by their names below it, as the front end read them
+	// Settings below the account's provider, by their names there. The front end reads them before the sign-in starts
 	Settings map[string]string
-	// Variables of the computer the sign in runs on as the front end that runs it reads them: what its requests' proxy and authorities
-	// come from and what it reads of that computer. The profile's own values come in Settings
+	// Looks up variables on the computer where the sign-in runs, in the environment the front end gives it: its requests' proxy and
+	// authorities come from them, and anything else the sign-in reads on that computer. The profile's own values come in Settings
 	Env httpx.Env
-	// Profile the account is of, as the front end names it. The one of its window when empty
+	// The account's profile, by the front end's name for it. Empty means the window's own profile
 	Profile string
 }
 
-// Flag of the sign in by name, trimmed
+// Option returns the sign-in option with the name, trimmed.
 func (p *Prompter) Option(name string) string {
 	return strings.TrimSpace(p.Options[name])
 }
 
-// Timeout of the sign in, otherwise the flow's own
+// Wait returns the timeout the sign-in was given, otherwise the fallback the flow passes.
 func (p *Prompter) Wait(fallback time.Duration) time.Duration {
 	if p.Timeout > 0 {
 		return p.Timeout
@@ -70,31 +71,47 @@ func (p *Prompter) Say(format string, args ...any) {
 	fmt.Fprintf(p.Out, format+"\n", args...)
 }
 
-// Fields an account keeps after a sign in, by their names below it, and who it signed in as
+// Result of a sign-in: the fields to keep in the account, by their names below it, and the identity it signed in as
 type Signed struct {
 	Fields map[string]any
-	// Such as an email, which names an account no name was asked for
+	// An email or a user name, which gives a new account its name when the user gave it none
 	Identity string
 }
 
-// Way to sign an account of a kind in that runs in the front end, which the plugin's app and cli hooks offer
+// Way to sign in an account at a kind, run in the front end: the terminal app's connectors and the auth add command offer it. A plugin
+// describes its sign-in through these fields, and the core commands read only the fields
 type SignIn struct {
 	// Kind of provider it signs in, by the name of its spec
 	Spec string
-	// Shown as the way to connect, such as "ChatGPT account"
+	// Shown as the way to connect, such as "Subscription account"
 	Title string
-	// Name auth add --type takes it by: oauth for a sign in, api-key for a key given some other way
+	// Name auth add --type takes it by: oauth for a sign-in, api-key for a key given some other way
 	Type string
 	Run  func(p *Prompter) (Signed, error)
+	// Other kinds that sign in their accounts through this OAuth sign-in, each with the options it runs with for that kind. auth add asked
+	// to sign in at one of them runs this sign-in and keeps the account at a provider with Spec as its kind
+	For map[string]map[string]string
+	// Help for the browser flow this sign-in offers beside its device code, which auth add --browser picks. Empty when it offers one flow
+	// alone
+	Browser string
+	// auth add with no --type picks this sign-in only at a terminal someone types in, and takes an API key from a script
+	Attended bool
+	// A new sign-in to an identity ends the older session at the vendor, so auth add warns when another account at the provider signs in
+	// as that identity
+	Exclusive bool
+	// Tells how an account at the kind signs in outside icebath, which auth add says when asked for an OAuth sign-in the kind lacks
+	Elsewhere string
+	// Variables a credential may come from that other programs also read, each with the words auth list adds to that credential's state
+	Shared map[string]string
 }
 
-// Ways of signing in by --type
+// Names auth add --type takes the two common ways to sign in by
 const (
 	OAuth  = "oauth"
 	APIKey = "api-key"
 )
 
-// Variables that mark a session whose browser runs on another machine, so a sign in can't open one nor be reached by its redirect
+// Variables that mark a session where the browser runs on another machine, so a sign-in can't open one nor be reached by its redirect
 var remote = []string{"SSH_CLIENT", "SSH_TTY", "CLOUD_SHELL", "CODESPACES", "CODESPACE_NAME", "GITPOD_WORKSPACE_ID", "REPL_ID", "STACKBLITZ"}
 
 // Whether this runs where the user's browser is not
@@ -116,7 +133,7 @@ func (p *Prompter) Pending(text string) {
 }
 
 // Tells the user where to go and what code to type there: through Show on a page that shows them itself, otherwise in lines. Then opens the
-// address when the sign in may
+// address when the sign-in is allowed to
 func (p *Prompter) Instructions(link, code string) {
 	if p.Show != nil {
 		p.Show(link, code)
@@ -143,9 +160,9 @@ func (p *Prompter) OpenBrowser(link, opened, failed string) {
 	p.Say("%s", opened)
 }
 
-// Local server a browser sign in sends its answer back to
+// Local server that takes the answer a browser sign-in sends back
 type Callback struct {
-	// Address the provider redirects the browser to
+	// Address where the provider sends the browser back
 	Redirect string
 	listener net.Listener
 	server   *http.Server
@@ -189,7 +206,7 @@ func listen(host string, port int, path, name, busy string, secure *tls.Config) 
 	served := listener
 	if secure != nil {
 		served = tls.NewListener(listener, secure)
-		// A browser that refuses the certificate of this computer at first ends its handshake, which is no failure worth a line of the log
+		// A browser that at first refuses this computer's certificate ends its handshake, and that failure is not worth a log line
 		c.server.ErrorLog = log.New(io.Discard, "", 0)
 	}
 	go c.server.Serve(served)
@@ -280,7 +297,7 @@ func (p Poll) Run(ctx context.Context) (map[string]any, error) {
 			}
 			return nil, err
 		}
-		// GitHub answers a pending code with 200 and the error in its body
+		// Some servers answer a pending code with 200 and the error in the body
 		if granted, _ := reply.JSON(); reply.Status == http.StatusOK && (Text(granted["error"]) == "" || Text(granted["access_token"]) != "") {
 			payload, err := reply.JSON()
 			if err != nil {

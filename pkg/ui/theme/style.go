@@ -2,174 +2,97 @@ package theme
 
 import (
 	"cmp"
-	"fmt"
 	"image/color"
 	"maps"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
-	"unicode/utf8"
 
-	"go.yaml.in/yaml/v3"
+	"github.com/nickheyer/icebath/v2/pkg/stylefile"
 )
 
-// A style file: its name, what it looks like, the style of the kit it starts from, the colors it sets, each by the part of the theme it
-// paints, the marks it sets by their names, the words it greets and parts with, and its banner art in text
-type styleFile struct {
-	Name  string `yaml:"name"`
-	About string `yaml:"about"`
-	Base  string `yaml:"base"`
-	// Marks by their names lower cased, such as prompt, tool or spinner: a text, the frames of the spinner as a list, the eight steps of
-	// the ramp as one text
-	Glyphs map[string]any `yaml:"glyphs"`
-	Brand  struct {
-		Welcome string `yaml:"welcome"`
-		Goodbye string `yaml:"goodbye"`
-	} `yaml:"brand"`
-	Banner struct {
-		Logo string `yaml:"logo"`
-		Hero string `yaml:"hero"`
-	} `yaml:"banner"`
-	Colors struct {
-		Bg          string   `yaml:"bg"`
-		Surface     string   `yaml:"surface"`
-		Text        string   `yaml:"text"`
-		TextDim     string   `yaml:"text_dim"`
-		Steel       string   `yaml:"steel"`
-		SteelBright string   `yaml:"steel_bright"`
-		Ghost       string   `yaml:"ghost"`
-		Accent      string   `yaml:"accent"`
-		Ice         string   `yaml:"ice"`
-		Pulse       string   `yaml:"pulse"`
-		Alive       string   `yaml:"alive"`
-		Alarm       string   `yaml:"alarm"`
-		Ring        []string `yaml:"ring"`
-	} `yaml:"colors"`
+// Where each color a style file sets goes in Theme, as a field index by part name
+var painted = fields(reflect.TypeFor[Theme](), stylefile.Parts())
+
+// Where each glyph a style file knows goes in Glyphs, as a field index by glyph name
+var drawn = fields(reflect.TypeFor[Glyphs](), slices.Collect(maps.Keys(stylefile.Glyphs())))
+
+// fields finds the field each name goes in, matched the way stylefile folds names, and gives the field index by name. A name with no
+// field is left out
+func fields(t reflect.Type, names []string) map[string]int {
+	out := make(map[string]int, len(names))
+	for _, name := range names {
+		field, ok := t.FieldByNameFunc(func(field string) bool { return stylefile.Fold(field) == stylefile.Fold(name) })
+		if ok && len(field.Index) == 1 {
+			out[name] = field.Index[0]
+		}
+	}
+	return out
 }
 
-// Theme of a style file: the colors it sets over those of the style of the kit it names as its base, the default style when it names none.
-// Its name is the file's own, otherwise the one given
+// Parse turns a style file into the theme it draws. The theme starts from the built-in style the file gives as its base, or from the
+// default style when the file leaves base out, and takes the colors, glyphs, greetings and banner art the file sets. The stylefile
+// package reads and checks the file, and Parse returns its errors unchanged.
 func Parse(fallback string, data []byte) (Theme, error) {
-	var file styleFile
-	if err := yaml.Unmarshal(data, &file); err != nil {
-		return Theme{}, fmt.Errorf("style %s contains invalid YAML: %w", fallback, err)
+	file, err := stylefile.Parse(fallback, data)
+	if err != nil {
+		return Theme{}, err
 	}
-	look, ok := Named(cmp.Or(file.Base, DefaultName))
-	if !ok {
-		return Theme{}, fmt.Errorf("style %s uses unknown base style %s", fallback, file.Base)
+	look, _ := Named(file.Base)
+	look.Name = file.Name
+	look.About = cmp.Or(file.About, "Custom style")
+	colors := reflect.ValueOf(&look).Elem()
+	for part, c := range file.Colors {
+		if i, ok := painted[part]; ok {
+			colors.Field(i).Set(reflect.ValueOf(paint(c)))
+		}
 	}
-	look.Name = strings.ToLower(cmp.Or(strings.TrimSpace(file.Name), fallback))
-	if _, kit := Named(look.Name); kit {
-		return Theme{}, fmt.Errorf("style %s uses a built-in style name", look.Name)
+	if len(file.Ring) > 0 {
+		look.Ring = make([]color.Color, 0, len(file.Ring))
+		for _, c := range file.Ring {
+			look.Ring = append(look.Ring, paint(c))
+		}
 	}
-	look.About = cmp.Or(strings.TrimSpace(file.About), "Custom style")
-	c := file.Colors
-	for _, part := range []struct {
-		into  *color.Color
-		key   string
-		value string
-	}{
-		{&look.Bg, "bg", c.Bg}, {&look.Surface, "surface", c.Surface}, {&look.Text, "text", c.Text}, {&look.TextDim, "text_dim", c.TextDim},
-		{&look.Steel, "steel", c.Steel}, {&look.SteelBright, "steel_bright", c.SteelBright}, {&look.Ghost, "ghost", c.Ghost},
-		{&look.Accent, "accent", c.Accent}, {&look.Ice, "ice", c.Ice}, {&look.Pulse, "pulse", c.Pulse}, {&look.Alive, "alive", c.Alive},
-		{&look.Alarm, "alarm", c.Alarm},
-	} {
-		if strings.TrimSpace(part.value) == "" {
+	glyphs := reflect.ValueOf(&look.Glyphs).Elem()
+	for name, glyph := range file.Glyphs {
+		i, ok := drawn[name]
+		if !ok {
 			continue
 		}
-		value, err := rgb(part.value)
-		if err != nil {
-			return Theme{}, fmt.Errorf("style %s sets %s to %q, which is not a #rrggbb color", look.Name, part.key, part.value)
-		}
-		*part.into = value
-	}
-	if len(c.Ring) > 0 {
-		look.Ring = nil
-		for _, value := range c.Ring {
-			ring, err := rgb(value)
-			if err != nil {
-				return Theme{}, fmt.Errorf("style %s has invalid ring color %q; use #rrggbb", look.Name, value)
-			}
-			look.Ring = append(look.Ring, ring)
+		switch glyph.Shape {
+		case stylefile.Frames:
+			glyphs.Field(i).Set(reflect.ValueOf(glyph.Frames))
+		case stylefile.Ramp:
+			glyphs.Field(i).Set(reflect.ValueOf(glyph.Symbols))
+		default:
+			glyphs.Field(i).SetString(glyph.Text)
 		}
 	}
-	if err := marked(&look.Glyphs, file.Glyphs); err != nil {
-		return Theme{}, fmt.Errorf("the style %s %w", look.Name, err)
-	}
-	look.Brand = Brand{Welcome: strings.TrimSpace(file.Brand.Welcome), Goodbye: strings.TrimSpace(file.Brand.Goodbye),
-		Logo: strings.Trim(file.Banner.Logo, "\n"), Hero: strings.Trim(file.Banner.Hero, "\n")}
+	look.Brand = Brand{Welcome: file.Welcome, Goodbye: file.Goodbye, Logo: file.Logo, Hero: file.Hero}
 	return look, nil
 }
 
-// Sets the marks a style file names over those of its base, each by its name lower cased with any underscores left out: one text for a
-// mark, a list of texts for the frames of the spinner, one text of eight symbols for the steps of the ramp. The ellipsis is always three
-// periods, so a style file can't set it.
-func marked(into *Glyphs, named map[string]any) error {
-	marks := reflect.ValueOf(into).Elem()
-	for _, name := range slices.Sorted(maps.Keys(named)) {
-		value := named[name]
-		key := strings.ReplaceAll(strings.ToLower(name), "_", "")
-		field := marks.FieldByNameFunc(func(field string) bool { return strings.ToLower(field) == key })
-		switch {
-		case !field.IsValid():
-			return fmt.Errorf("unknown glyph %s", name)
-		case key == "ellipsis":
-			return fmt.Errorf("glyph %s cannot be set in a style file", name)
-		case field.Kind() == reflect.String:
-			text, ok := value.(string)
-			if !ok || strings.TrimSpace(text) == "" {
-				return fmt.Errorf("glyph %s must be text, got %v", name, value)
-			}
-			field.SetString(text)
-		case field.Type() == reflect.TypeFor[[]rune]():
-			text, ok := value.(string)
-			if !ok || utf8.RuneCountInString(text) != len(into.Ramp) {
-				return fmt.Errorf("ramp %v must contain %d symbols", value, len(into.Ramp))
-			}
-			field.Set(reflect.ValueOf([]rune(text)))
-		case field.Type() == reflect.TypeFor[[]string]():
-			list, ok := value.([]any)
-			var frames []string
-			for _, item := range list {
-				if text, isText := item.(string); isText && strings.TrimSpace(text) != "" {
-					frames = append(frames, text)
-				}
-			}
-			if !ok || len(frames) == 0 || len(frames) != len(list) {
-				return fmt.Errorf("glyph %s must be a list of strings, got %v", name, value)
-			}
-			field.Set(reflect.ValueOf(frames))
-		default:
-			return fmt.Errorf("glyph %s cannot be set in a style file", name)
-		}
-	}
-	return nil
-}
-
-// Color of a part of the style by the name a style file sets it by, such as accent or text_dim. false for a name of no part
+// Part gives the color the style paints a part with, by the key a style file sets it under, such as accent or text_dim. False for any
+// other key, and for a part the style leaves without a color
 func (t Theme) Part(name string) (color.Color, bool) {
-	parts := map[string]color.Color{"bg": t.Bg, "surface": t.Surface, "text": t.Text, "text_dim": t.TextDim, "steel": t.Steel,
-		"steel_bright": t.SteelBright, "ghost": t.Ghost, "accent": t.Accent, "ice": t.Ice, "pulse": t.Pulse, "alive": t.Alive, "alarm": t.Alarm}
-	c, ok := parts[strings.ToLower(strings.TrimSpace(name))]
-	return c, ok && c != nil
+	i, ok := painted[strings.ToLower(strings.TrimSpace(name))]
+	if !ok {
+		return nil, false
+	}
+	c, _ := reflect.ValueOf(t).Field(i).Interface().(color.Color)
+	return c, c != nil
 }
 
-// Color of #rrggbb, for the banner art of a style
+// RGB reads a #rrggbb color for banner art in a style. False for any other text
 func RGB(value string) (color.Color, bool) {
-	c, err := rgb(value)
-	return c, err == nil
+	c, ok := stylefile.Color(value)
+	if !ok {
+		return nil, false
+	}
+	return paint(c), true
 }
 
-// Color of #rrggbb
-func rgb(value string) (color.Color, error) {
-	digits := strings.TrimPrefix(strings.TrimSpace(value), "#")
-	if len(digits) != 6 {
-		return nil, fmt.Errorf("not #rrggbb")
-	}
-	n, err := strconv.ParseUint(digits, 16, 32)
-	if err != nil {
-		return nil, err
-	}
-	return Hex(uint32(n)), nil
+// paint gives the opaque color for a color a style file sets
+func paint(c stylefile.RGB) color.Color {
+	return color.RGBA{R: c.R, G: c.G, B: c.B, A: 0xff}
 }

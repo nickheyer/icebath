@@ -6,6 +6,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/generation"
 	"github.com/nickheyer/icebath/v2/pkg/pet"
+	"github.com/nickheyer/icebath/v2/pkg/pictures"
 )
 
 // Styles has the hatching styles that the setting and the /hatch form offer.
@@ -33,14 +34,14 @@ func Register(cfg *config.Config, services *generation.Generation) {
 			{Key: Chosen, Title: "Pet", About: "Installed pet to display.", Help: "Leave empty to show the first installed pet.", Empty: true,
 				Default: "", Picks: PickPet, Slash: "pet"},
 			{Key: Drawing, Title: "Rendering", About: "How the terminal draws the pet.",
-				Help: "Automatic uses the best method the terminal supports.", Default: DrawAuto, Slash: "pet",
+				Help: "Automatic uses the best method the terminal supports.", Default: pictures.Auto, Slash: "pet",
 				Options: config.Options(
-					config.Option{Value: DrawAuto, Title: "Automatic", About: "Best supported graphics protocol"},
-					config.Option{Value: DrawKitty, Title: "Kitty graphics", About: "Images in kitty, Ghostty, WezTerm, and Konsole"},
-					config.Option{Value: DrawITerm, Title: "iTerm2 images", About: "Images in iTerm2, WezTerm, and VS Code"},
-					config.Option{Value: DrawSixel, Title: "Sixel", About: "Images in foot, xterm, Windows Terminal, and others"},
-					config.Option{Value: DrawText, Title: "Text blocks", About: "Colored blocks supported by all terminals"},
-					config.Option{Value: DrawOff, Title: "Off", About: "Hide the pet"},
+					config.Option{Value: pictures.Auto, Title: "Automatic", About: "Best supported graphics protocol"},
+					config.Option{Value: pictures.Kitty, Title: "Kitty graphics", About: "Images in kitty, Ghostty, WezTerm, and Konsole"},
+					config.Option{Value: pictures.ITerm, Title: "iTerm2 images", About: "Images in iTerm2, WezTerm, and VS Code"},
+					config.Option{Value: pictures.Sixel, Title: "Sixel", About: "Images in foot, xterm, Windows Terminal, and others"},
+					config.Option{Value: pictures.Blocks, Title: "Text blocks", About: "Colored blocks supported by all terminals"},
+					config.Option{Value: pictures.Off, Title: "Off", About: "Hide the pet"},
 				)},
 			{Key: Size, Title: "Size", About: "The pet's scale, such as 0.5 for half size.", Default: pet.DefaultScale,
 				Counts: "times", Least: config.Num(pet.MinScale), Most: config.Num(pet.MaxScale), Slash: "pet"},

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rs/zerolog/log"
+
 	"github.com/nickheyer/icebath/v2/internal/approvals"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
@@ -56,7 +58,7 @@ func (a *attempt) told(step runner.Step) {
 				a.tell("message.interim", text, "")
 			}
 			for _, call := range said.GetToolCalls() {
-				a.tell("tool.started", strs.Clip(call.GetArguments(), maxTold), call.GetName())
+				a.tell("tool.started", strs.Clip(cmp.Or(call.GetShown(), call.GetArguments()), maxTold), call.GetName())
 			}
 		case sessionsv1.Role_ROLE_TOOL:
 			a.tell("tool.completed", strs.Clip(said.GetText(), maxTold), said.GetToolName())
@@ -121,7 +123,8 @@ func choices(prompt runner.Approval) []string {
 
 // Takes the approvals of a running try to the room and their answers back: the oldest prompt its session waits on is what the room
 // shows, in place of the one before, nothing once it waits on none. And an answer given in the room, from whichever icebath, is given
-// to the session that asked, here where it runs, and the prompt let go
+// to the session that asked, here where it runs, and the prompt let go, while the member check of the room lets the member take it: an
+// answer the check keeps, or that it could not be run for, waits in the room for the next look
 func (w *worker) asks(ctx context.Context, a *attempt) {
 	r := w.runtime
 	a.mu.Lock()
@@ -149,12 +152,37 @@ func (w *worker) asks(ctx context.Context, a *attempt) {
 			ask.Choice == "" {
 			continue
 		}
+		if !w.approves(ctx, a, ask) {
+			return
+		}
 		r.gate.Resolve(ask.Session, approvals.Answer{ID: ask.Request, Choice: ask.Choice})
 		if !w.took(ctx, ask) {
 			return
 		}
 		a.asked = ""
 	}
+}
+
+// Whether the member check of the room lets the member of the try take the answer the room holds for its approval. A member the check
+// refuses keeps the answer waiting in the room, which is logged once for the approval, and so does a check that could not run
+func (w *worker) approves(ctx context.Context, a *attempt, ask room.Ask) bool {
+	r := w.runtime
+	_, allowed, err := r.allowed(ctx, a.found, a.member, nil, 0, guardApprove)
+	switch {
+	case err != nil:
+		if !w.fenced(err) {
+			r.troubled(ctx, err, "The room could not check that a member may take the answer to its approval")
+		}
+		return false
+	case !allowed:
+		if a.withheld != ask.Request {
+			a.withheld = ask.Request
+			log.Warn().Str("room", a.found.ID).Str("member", a.member.ID).Str("task", a.task.Task).Str("approval", ask.Request).
+				Msg("The room no longer lets a member take the answer to its approval, so the answer waits in the room")
+		}
+		return false
+	}
+	return true
 }
 
 // Has the room show what the try waits on now. false when that could not be written

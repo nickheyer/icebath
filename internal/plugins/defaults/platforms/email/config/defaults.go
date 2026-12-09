@@ -17,14 +17,14 @@ var Shape = access.Shape{Env: "EMAIL", ID: "an email address", Strangers: access
 func Register(cfg *config.Config) {
 	settings := []config.Setting{
 		{Key: Address, Title: "Address", About: "Mailbox address for incoming messages and replies.", Default: "",
-			Env: []string{"EMAIL_ADDRESS"}},
+			Env: []string{"EMAIL_ADDRESS"}, Private: true},
 		{Key: Password, Title: "Password", About: "Mailbox password.",
 			Help: "Most providers require an app password.", Default: "", Secret: true,
 			Env: []string{"EMAIL_PASSWORD"}},
 		{Key: IMAPHost, Title: "Incoming server", About: "IMAP server for incoming mail.", Default: "",
-			Env: []string{"EMAIL_IMAP_HOST"}},
+			Env: []string{"EMAIL_IMAP_HOST"}, Private: true},
 		{Key: SMTPHost, Title: "Outgoing server", About: "SMTP server for outgoing mail.", Default: "",
-			Env: []string{"EMAIL_SMTP_HOST"}},
+			Env: []string{"EMAIL_SMTP_HOST"}, Private: true},
 	}
 	settings = append(settings, gatewayconfig.Common(Name, "Email", gatewayconfig.Has{Tier: gatewayconfig.TierMinimal})...)
 	settings = append(settings,
@@ -70,7 +70,7 @@ func Register(cfg *config.Config) {
 		Title:    "Email",
 		About:    "Email access for the agent",
 		Order:    100,
-		Settings: slices.Concat(settings, access.Settings(Key, Shape)),
+		Settings: gatewayconfig.Private(slices.Concat(settings, access.Settings(Key, Shape))),
 	}})
 }
 

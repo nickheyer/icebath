@@ -241,16 +241,21 @@ func socketAddress(raw string) (*url.URL, error) {
 }
 
 // connect opens the socket within ten seconds through the environment's proxy and certificate authorities, and follows redirects that stay
-// on a secure address.
+// on a secure address. Every redirect goes through httpx.Redirect, the one redirect rule of every client with a credential: once the chain
+// leaves the first address's origin, that hop and every later one keep only the portable headers, so the xAI key never reaches another
+// origin, and the next address loses each credential query parameter of the first address that it repeats.
 func connect(ctx context.Context, env httpx.Env, address string, headers http.Header) (*websocket.Conn, error) {
 	dialing, cancel := context.WithTimeout(ctx, openTimeout)
 	defer cancel()
 	dialer := websocket.Dialer{Proxy: httpx.Proxy(env), TLSClientConfig: &tls.Config{RootCAs: httpx.Roots(env)}, NetDialContext: httpx.Dial}
+	// The handshakes dialed so far, in the form the redirect rule reads
+	var hops []*http.Request
 	for range maxRedirects {
 		current, err := socketAddress(address)
 		if err != nil {
 			return nil, err
 		}
+		hops = append(hops, &http.Request{URL: handshake(current)})
 		conn, response, err := dialer.DialContext(dialing, address, headers)
 		if err == nil {
 			return conn, nil
@@ -279,9 +284,30 @@ func connect(ctx context.Context, env httpx.Env, address string, headers http.He
 		if strings.EqualFold(current.Scheme, "wss") && !strings.EqualFold(target.Scheme, "wss") {
 			return nil, fmt.Errorf("cannot follow redirect to non-secure URI %s", target)
 		}
-		address = target.String()
+		if len(hops) == maxRedirects {
+			break
+		}
+		hop := &http.Request{URL: handshake(target), Header: headers.Clone()}
+		if err := httpx.Redirect(hop, hops); err != nil {
+			return nil, err
+		}
+		hop.URL.Scheme = target.Scheme
+		address, headers = hop.URL.String(), hop.Header
 	}
 	return nil, fmt.Errorf("more than %d redirects", maxRedirects)
+}
+
+// handshake returns a copy of a ws or wss address with the http or https scheme its opening handshake goes on, the form whose origin the
+// redirect rule reads, so a ws address has the default port 80 and a wss address the default port 443, as the dialer has them
+func handshake(address *url.URL) *url.URL {
+	copied := *address
+	switch strings.ToLower(copied.Scheme) {
+	case "ws":
+		copied.Scheme = "http"
+	case "wss":
+		copied.Scheme = "https"
+	}
+	return &copied
 }
 
 // keepalive pings every twenty seconds, and fails the socket with 1011 when a pong does not arrive in time.

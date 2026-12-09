@@ -8,6 +8,7 @@ import (
 
 	customconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/custom/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // Hosts with servers that refuse every reasoning field in a replayed message
@@ -74,7 +75,7 @@ func shape(call *provider.Call) (map[string]any, map[string]any) {
 		if ollama(call.Route.BaseURL) {
 			extra["think"] = false
 		}
-	case reasoned.Effort != "" && provider.BaseHostMatches(call.Route.BaseURL, "api.groq.com"):
+	case reasoned.Effort != "" && httpx.BaseHostMatches(call.Route.BaseURL, "api.groq.com"):
 		top[provider.FieldReasoningEffort] = "default"
 	case reasoned.Effort != "":
 		top[provider.FieldReasoningEffort] = provider.ClampEffort(reasoned.Effort, provider.Efforts, nil)
@@ -85,7 +86,7 @@ func shape(call *provider.Call) (map[string]any, map[string]any) {
 // carriers returns the reasoning fields your server reads back: an empty list for the hosts that refuse them, otherwise
 // reasoning_content and reasoning
 func carriers(base string) []string {
-	if slices.ContainsFunc(noCarriers, func(host string) bool { return provider.BaseHostMatches(base, host) }) {
+	if slices.ContainsFunc(noCarriers, func(host string) bool { return httpx.BaseHostMatches(base, host) }) {
 		return []string{}
 	}
 	return []string{"reasoning_content", "reasoning"}

@@ -1,9 +1,10 @@
 package plugins
 
 import (
+	"reflect"
+
 	"github.com/nickheyer/icebath/v2/internal/acp"
 	"github.com/nickheyer/icebath/v2/internal/api"
-	"github.com/nickheyer/icebath/v2/internal/app"
 	"github.com/nickheyer/icebath/v2/internal/approvals"
 	"github.com/nickheyer/icebath/v2/internal/auxiliary"
 	"github.com/nickheyer/icebath/v2/internal/backup"
@@ -29,19 +30,16 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/monitoring"
 	"github.com/nickheyer/icebath/v2/internal/msgraph"
 	"github.com/nickheyer/icebath/v2/internal/packages"
-	packagesapp "github.com/nickheyer/icebath/v2/internal/packages/app"
 	"github.com/nickheyer/icebath/v2/internal/pause"
 	"github.com/nickheyer/icebath/v2/internal/peers"
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/projects"
 	"github.com/nickheyer/icebath/v2/internal/prompt"
 	"github.com/nickheyer/icebath/v2/internal/provider"
-	providerapp "github.com/nickheyer/icebath/v2/internal/provider/app"
 	providercli "github.com/nickheyer/icebath/v2/internal/provider/cli"
 	"github.com/nickheyer/icebath/v2/internal/references"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/secrets"
-	secretsapp "github.com/nickheyer/icebath/v2/internal/secrets/app"
 	secretscli "github.com/nickheyer/icebath/v2/internal/secrets/cli"
 	"github.com/nickheyer/icebath/v2/internal/security"
 	"github.com/nickheyer/icebath/v2/internal/server"
@@ -54,7 +52,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tokenizers"
 	"github.com/nickheyer/icebath/v2/internal/tools"
-	toolsapp "github.com/nickheyer/icebath/v2/internal/tools/app"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/internal/trajectories"
 	"github.com/nickheyer/icebath/v2/internal/transport"
@@ -64,160 +61,171 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/worktrees"
 )
 
-// What a plugin can add to icebath, one registry per feature
+// Registries is the set of headless registries a plugin can add to, one registry per feature
 type Registries struct {
 	// Settings sections and their settings
 	Config *config.Config
 	// Connect services the server mounts
 	Server *server.Registry
-	// The windows that reach the server, whose sessions go to the next window that writes them once they are gone
+	// Windows that reach the server. When a window is gone, the next window that writes its sessions takes them
 	Windows *server.Windows
-	// Screens of the terminal app: windows, dialogs, slash commands, keys and the settings they follow
-	App *app.Registry
-	// Commands of the command line
+	// Commands for the command line
 	CLI *cli.Registry
-	// What each feature does when the profile in use changes, and when one is deleted
+	// Each feature's work when the profile in use changes, and when a profile is deleted
 	Profile *profile.Registry
 	// Kinds of model provider a profile can have
 	Provider *provider.Registry
-	// Ways to sign in the accounts of a kind of provider from the providers screen
-	Connectors *providerapp.Registry
-	// Ways to sign the accounts of a kind of provider in from the command line, which auth add runs
+	// Ways to sign in provider accounts from the command line, which auth add runs
 	SignIns *providercli.Registry
 	// Clients for each provider API format
 	Transport *transport.Registry
-	// Credentials of the accounts of providers
+	// Credentials for provider accounts
 	Credentials *credentials.Registry
-	// Model lists of providers
+	// Model lists for providers
 	Models *models.Registry
-	// Tools the agent can call, with how the app shows them and the risks they ask approval for
+	// Tools the agent can call, the way a client shows each, and the risks they ask approval for
 	Tools *tools.Registry
-	// Channels approval prompts can go through, and through the host the approvals and command guards every tool shares
+	// Channels approval prompts can go through. The host gives the approvals and command guards every tool shares
 	Approvals *approvals.Registry
 	// Session stores
 	Sessions *sessions.Registry
 	// Slash commands the server runs
 	Slash *slash.Registry
-	// Sections of the agent's system prompt
+	// Sections for the agent's system prompt
 	Prompt *prompt.Registry
-	// How a window shows the calls of tools whose arguments and text are not the best way to read them
-	Views *toolsapp.Registry
 	// Services that answer web searches and read pages
 	Web *web.Registry
 	// Side jobs that run on helper models, each with its settings
 	Auxiliary *auxiliary.Registry
-	// Places the agent's commands run, and through the host the environments and background processes of sessions
+	// Places where the agent's commands run. The host gives the environments and background processes that sessions use
 	Terminal *terminal.Registry
-	// Skills plugins bring, such as the bundled ones, beside the user's own
+	// Skills that plugins bring beside the skills a user wrote, for example the bundled set
 	Skills *skills.Registry
-	// MCP servers plugins offer for install, or ship to connect without one
+	// MCP servers that plugins offer for install, or ship ready to connect
 	MCP *mcp.Registry
-	// Tools, runtimes and Python dependency sets features need on this machine, and through the host the package manager that installs them
+	// Tools, runtimes and Python dependency sets that features need on this machine. The host gives the package manager that installs them
 	Packages *packages.Registry
-	// Engines that keep long conversations within the model's limit, such as the built-in compressor
+	// Engines that keep long conversations within the model's limit, for example the built-in compressor
 	Contexts *contexts.Registry
-	// Flags of the launch of the app from the command line, and what features do around it as it runs
+	// Flags for launching the app from the command line, and each feature's work around the app while it runs
 	Launch *launch.Registry
-	// What features that work in git worktrees add to their upkeep, and through the host the trees sessions work in
+	// Upkeep that features working in git worktrees add. The host gives the trees where sessions work
 	Worktrees *worktrees.Registry
-	// What features that keep boards of tasks bind to projects and hear of their changes, and through the host the named groups of folders
-	// sessions work in
+	// Task boards that features bind to projects and keep current. The host gives the named folder groups where sessions work
 	Projects *projects.Registry
-	// Secret stores keys and other variables come from, such as Bitwarden and 1Password, and through the host the environment each profile reads
+	// Secret stores that supply keys and other variables, for example Bitwarden and 1Password. The host gives the environment each profile
+	// reads
 	Secrets *secrets.Registry
-	// Commands of the secret stores, under icebath secrets
+	// Commands for the secret stores, under icebath secrets
 	SecretCommands *cli.Registry
-	// How the secret stores screen shows each store and what it can do with it
-	SecretStores *secretsapp.Registry
-	// Password managers the autofill vault reads website accounts from, and through the host the vault of each profile
+	// Password managers that supply website accounts to the autofill vault. The host gives each profile's vault
 	Vault *vault.Registry
-	// Cloud browser services and browsers that hold pages of their own, and through the host the Chromium of this machine
+	// Cloud browser services and browsers that keep their own pages. The host gives this machine's Chromium
 	Browser *browser.Registry
-	// Backends that route the tasks of delegate_task to where their subagents run, such as the default one following the delegation settings
+	// Backends that route delegate_task work to the place where its subagents run, for example the default backend that follows the
+	// delegation settings
 	Delegation *delegation.Registry
-	// What features do as a profile's Bot Desktop comes up, goes down or changes hands, and through the host the screens themselves
+	// Each feature's work when a profile's Bot Desktop comes up, goes down or changes owner. The host gives the screens themselves
 	Desktop *botdesktop.Registry
-	// Services that draw pictures and make videos, such as FAL and OpenAI, and through the host the one each profile uses
+	// Services that draw pictures and make videos, for example FAL and OpenAI. The host gives the service each profile uses
 	Generation *generation.Registry
-	// Callbacks set on the agent's lifecycle hook points, such as the user's shell hooks, and through the host what fires them
+	// Callbacks set on the agent's lifecycle hook points, for example the user's shell hooks. The host gives the code that fires them
 	Hooks *hooks.Registry
-	// Voices that read text aloud, recognizers that turn speech into text and engines that hear a wake word, and through the host the
-	// pipelines text_to_speech, transcription and voice mode run on
+	// Voices that read text aloud, recognizers that turn speech into text and engines that hear a wake word. The host gives the pipelines
+	// behind text_to_speech, transcription and voice mode
 	Speech *speech.Registry
-	// Delivery targets, sources of runs and the agent that drives them, through the host the one way a feature starts a session nobody types
+	// Delivery targets, sources for runs and the agent that drives them. The host is the single way a feature starts a session nobody types
 	// into, waits for its reply and delivers it
 	Runner *runner.Registry
-	// Forms the code of installed extensions runs in and the kinds of things it registers, and through the host the extensions each profile
-	// installed
+	// Runtimes for the code in installed extensions, and the kinds of things that code registers. The host gives the extensions each
+	// profile installed
 	Extensions *extensions.Registry
-	// Kinds of outside service that remember for the agent, and through the host the notes of each profile, the writes waiting for the
-	// user and the service each profile uses
+	// Kinds of outside service that remember for the agent. The host gives each profile's notes, the writes that wait for the user and the
+	// service each profile uses
 	Memory *memory.Registry
-	// Rows features add to the pages of their programs in Programs, such as where each is set up
-	Programs *packagesapp.Registry
-	// Chat apps people write to the agent on, such as Telegram and Slack, and what answers them, and through the host the connections each
-	// profile keeps to its apps and the chats they talk in
+	// Chat apps where people write to the agent, for example Telegram and Slack, and the code that answers them. The host gives each
+	// profile's connections to its apps and their chats
 	Gateway *gateway.Registry
-	// Routes the programs that reach a profile over HTTP are served beside those of the API, such as the scheduled jobs, and what answers
-	// them, such as the agent behind the requests of an OpenAI client. And through the host what the API keeps of each profile
+	// Routes served beside the API routes for programs that reach a profile over HTTP, for example the scheduled jobs, and the code that
+	// answers them, for example the agent behind an OpenAI client's requests. The host gives the data the API keeps for each profile
 	API *api.Registry
-	// What a user sets on a session from their code editor, such as the model that answers it, and what answers the editors that
-	// follow sessions over the Agent Client Protocol, and through the host what an editor set kept among the settings of a session
+	// Session settings that a user changes from their code editor, for example the model that answers the session, and the code that answers
+	// editors following sessions over the Agent Client Protocol. The host gives the editor settings kept with a session
 	ACP *acp.Registry
-	// What features count on the peers of a profile for, such as rooms shared with one, and through the host the other icebaths each
-	// profile reaches and the bots there
+	// Features that rely on a profile's peers, for example rooms shared with a peer. The host gives the other icebath installs each profile
+	// reaches and the bots there
 	Peers *peers.Registry
-	// What each feature checks of this install and repairs, and through the host the runs of those checks
+	// Checks and repairs each feature runs on this install. The host gives the runs for those checks
 	Doctor *doctor.Registry
-	// What each feature says of itself in the report of this install and the log files it keeps, and through the host that report
+	// Report lines that each feature adds to this install's report, and the log files it keeps. The host gives that report
 	Status *status.Registry
-	// What can make this install unsafe as each feature is set up, and the packages each runs, and through the host the audit of them
+	// Risks each feature can add to this install through its setup, and the packages each feature runs. The host gives the audit that covers
+	// them
 	Security *security.Registry
-	// What each feature keeps on disk and what of it a backup holds, and through the host the backups and restores of the installation
+	// Data files that each feature keeps on disk, and which parts a backup includes. The host gives the installation's backups and restores
 	Backup *backup.Registry
-	// What each feature leaves on this computer outside the folders of the profiles, and through the host the removal of icebath from it
+	// Leftover files from each feature on this computer, outside the profile folders. The host removes icebath from the computer
 	Uninstall *uninstall.Registry
-	// Paste services a debug report is shared through, such as paste.rs, and through the host the reports and the pastes kept to be deleted
+	// Paste services that share a debug report, for example paste.rs. The host gives the reports and the pastes kept for later deletion
 	Debug *debug.Registry
-	// Language packs extensions bring, and through the host the languages each profile speaks and which one each request, window and chat
-	// speaks
+	// Language packs that extensions bring. The host gives the languages each profile speaks and the language for each request, window and
+	// chat
 	Languages *languages.Registry
-	// What each feature measures of itself and the events it tells of, and through the host their export to a collector and the ids what a
-	// person named leaves as
+	// Metrics that each feature takes, and the events it reports. The host exports them to a collector and replaces names with ids
 	Monitoring *monitoring.Registry
-	// Other agent programs whose setup a profile can bring in, such as Claude Code, and the features that take in each thing they hold, and
-	// through the host the imports of each profile
+	// Other agent programs with a setup a profile can import, for example Claude Code, and the features that take in each part. The host
+	// gives each profile's imports
 	Migrate *migrate.Registry
-	// Files of trajectories each feature keeps, such as those of batches, and through the host the trajectories of sessions saved as their
-	// replies end, their upload and their compression to a token budget
+	// Trajectory files each feature keeps, for example batch files. The host saves session trajectories when replies end, uploads them and
+	// compresses them to a token budget
 	Trajectories *trajectories.Registry
-	// Which tokenizer each model of a provider counts with, and through the host the one count of tokens every feature reads
+	// Tokenizers for the models each provider serves. The host gives the single token count every feature reads
 	Tokenizers *tokenizers.Registry
-	// Prefixes a user writes after an @ in a message, such as @file:, and what each attaches, and through the host the one expansion
-	// every message goes through and the completion of what is typed after an @
+	// Reference prefixes that a user writes after an @ in a message, for example @file:, with the content each prefix attaches. The host
+	// expands every message and completes the text typed after an @
 	References *references.Registry
-	// What each feature that starts work on its own holds while icebath is paused and how it takes it up again, and through the host whether a
-	// stop of the emergency stop holds a profile now
+	// Work that self-starting features pause while icebath is paused, and the way each resumes. The host says whether an emergency stop
+	// pauses a profile now
 	Pause *pause.Registry
-	// What each feature subscribes to in Microsoft Graph and takes the notifications of, and through the host the one Graph client, the
-	// keeper of the subscriptions and the receiver of what Microsoft posts
+	// Subscriptions to Microsoft Graph that each feature keeps, with their notifications. The host gives the single Graph client, the
+	// subscription keeper and the receiver for Microsoft's posts
 	Graph *msgraph.Registry
-	// Patterns added to what is masked, such as those of extensions, and through the host the one redaction of logs, debug reports and
-	// what leaves this computer, which puts them in force
+	// Patterns added to the masked text, for example patterns from extensions. The host applies them in the single redaction for logs, debug
+	// reports and anything that leaves this computer
 	Redaction *redact.Registry
-	// Steps of setting icebath up each feature offers and what the blank slate turns off of it, and through the host the first run of each
-	// profile
+	// Setup steps each feature offers, and the parts a blank slate turns off. The host gives each profile's first run
 	Setup *setup.Registry
+	// Values that a plugin's headless facets made for the plugin's facets registered later, for example the flags a launch gave
+	Made *Made
+}
+
+// Made keeps values for facets that are registered after their plugin's headless facets, for example the screens a terminal app adds. Each
+// value is found again by its type
+type Made struct {
+	values []any
+}
+
+// Keep adds a value for the facets registered later
+func (m *Made) Keep(value any) {
+	m.values = append(m.values, value)
+}
+
+// Find returns the kept value with type T. It panics when no plugin kept such a value, because the headless facets must register first
+func Find[T any](m *Made) T {
+	for _, value := range m.values {
+		if found, ok := value.(T); ok {
+			return found
+		}
+	}
+	panic("plugins: no plugin kept a " + reflect.TypeFor[T]().String() + " for its later facets")
 }
 
 func New(
 	cfg *config.Config,
 	srv *server.Server,
-	a *app.App,
 	c *cli.CLI,
 	pr *profile.Profiles,
 	p *provider.Provider,
-	cn *providerapp.Connectors,
 	si *providercli.SignIns,
 	t *transport.Transport,
 	cr *credentials.Credentials,
@@ -226,7 +234,6 @@ func New(
 	s *sessions.Sessions,
 	sl *slash.Slash,
 	pm *prompt.Prompt,
-	tv *toolsapp.Views,
 	w *web.Web,
 	ax *auxiliary.Auxiliary,
 	tm *terminal.Terminal,
@@ -240,7 +247,6 @@ func New(
 	pj *projects.Projects,
 	sc *secrets.Secrets,
 	scc *secretscli.Commands,
-	ss *secretsapp.Stores,
 	va *vault.Vault,
 	br *browser.Browser,
 	bd *botdesktop.Desktop,
@@ -251,7 +257,6 @@ func New(
 	rn *runner.Runner,
 	ex *extensions.Extensions,
 	mh *memory.Memory,
-	pg *packagesapp.Programs,
 	gw *gateway.Gateway,
 	ah *api.API,
 	eh *acp.ACP,
@@ -277,11 +282,9 @@ func New(
 		Config:         cfg,
 		Server:         &srv.Registry,
 		Windows:        srv.Windows,
-		App:            &a.Registry,
 		CLI:            &c.Registry,
 		Profile:        &pr.Registry,
 		Provider:       &p.Registry,
-		Connectors:     &cn.Registry,
 		SignIns:        &si.Registry,
 		Transport:      &t.Registry,
 		Credentials:    &cr.Registry,
@@ -290,7 +293,6 @@ func New(
 		Sessions:       &s.Registry,
 		Slash:          &sl.Registry,
 		Prompt:         &pm.Registry,
-		Views:          &tv.Registry,
 		Web:            &w.Registry,
 		Auxiliary:      &ax.Registry,
 		Terminal:       &tm.Registry,
@@ -304,7 +306,6 @@ func New(
 		Projects:       &pj.Registry,
 		Secrets:        &sc.Registry,
 		SecretCommands: &scc.Registry,
-		SecretStores:   &ss.Registry,
 		Vault:          &va.Registry,
 		Browser:        &br.Registry,
 		Desktop:        &bd.Registry,
@@ -315,7 +316,6 @@ func New(
 		Runner:         &rn.Registry,
 		Extensions:     &ex.Registry,
 		Memory:         &mh.Registry,
-		Programs:       &pg.Registry,
 		Gateway:        &gw.Registry,
 		API:            &ah.Registry,
 		ACP:            &eh.Registry,
@@ -336,5 +336,6 @@ func New(
 		Graph:          &gr.Registry,
 		Redaction:      &rd.Registry,
 		Setup:          &st.Registry,
+		Made:           &Made{},
 	}
 }

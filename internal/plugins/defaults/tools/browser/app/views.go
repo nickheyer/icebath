@@ -15,7 +15,7 @@ import (
 // openRows is the number of rows a result shows open before it folds.
 const openRows = 12
 
-// Views of the browser tools
+// Views for the browser tools
 type views struct{}
 
 func newViews() views { return views{} }
@@ -31,8 +31,8 @@ func (v views) Views() []toolsapp.View {
 	}
 }
 
-// The step the code says it takes in the comment it starts with, which the model writes for the user. Empty for code that starts with
-// none
+// The step the code says it takes, read from the comment on its first line, which the model writes for the user. Empty when that line is
+// not a comment or is a #! line
 func execLine(call toolsapp.Call) string {
 	var args struct {
 		Code string `json:"code"`
@@ -52,7 +52,7 @@ func execLine(call toolsapp.Call) string {
 	return ""
 }
 
-// What a page script left: what it printed, how it exited and the screenshot it took
+// A page script result: what it printed, how it exited and the screenshot it took
 type ran struct {
 	Code       int    `json:"exit_code"`
 	Output     string `json:"output"`
@@ -66,7 +66,7 @@ type ran struct {
 func (v views) execResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	var r ran
 	if !call.Decode(&r) {
-		// A result too long for the session that went to a file, which the guard leaves to a view whose call carries a screenshot
+		// A result too long for the session that went to a file, which the guard leaves to a view when the call carries a screenshot
 		return toolsapp.Saved(toolsapp.Call{Result: call.Result}, look)
 	}
 	data, _, _ := generation.Inline(call.Display)
@@ -98,7 +98,7 @@ func (v views) execResult(call toolsapp.Call, width int, look theme.Theme) *tool
 	return shown
 }
 
-// Why a script stopped: the last line of its errors, such as the exception Python raised, without the tool's name the refusals lead with
+// Why a script stopped: the last line of its errors, such as the exception Python raised, without the tool name prefix on a refusal
 func stopped(r ran) string {
 	lines := toolsapp.Text(r.Stderr)
 	if len(lines) == 0 {
@@ -121,7 +121,7 @@ func (v views) cdpResult(call toolsapp.Call, width int, look theme.Theme) *tools
 	if !decoded {
 		return toolsapp.Saved(toolsapp.Call{Result: call.Result}, look)
 	}
-	reply := browsertools.Opaque(r.Method, r.Result, func(data string) any { return render.Bytes(int64(len(data)*3/4)) + " of data" })
+	reply := browsertools.Opaque(r.Method, r.Result, func(data string) any { return strs.Bytes(int64(len(data)*3/4)) + " of data" })
 	if object, ok := reply.(map[string]any); ok && len(object) == 0 {
 		return &toolsapp.Shown{Head: render.Dim("Done", look)}
 	}
@@ -144,7 +144,7 @@ func dialogLine(call toolsapp.Call) string {
 	return args.Action
 }
 
-// What a pop-up of each kind is called
+// The word for each pop-up kind
 var dialogKinds = map[string]string{"alert": "alert", "confirm": "confirmation", "prompt": "prompt", "beforeunload": "warning before leaving"}
 
 // The pop-up answered and the text it showed
@@ -170,7 +170,7 @@ func dialogResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	return &toolsapp.Shown{Head: render.Dim(verb+" the "+kind, look), Rows: toolsapp.Text(r.Dialog.Message), Open: true}
 }
 
-// What a vault call answered: the saved items, or what it filled, saved or unlocked and where
+// A vault call answer: the saved items, or what it filled, saved or unlocked and where
 type vaulted struct {
 	Display  string   `json:"display_name"`
 	Already  bool     `json:"already_unlocked"`
@@ -196,7 +196,7 @@ type vaulted struct {
 	} `json:"errors"`
 }
 
-// Site of an origin as a user names it, its host
+// The host in an origin, which is the site a user sees
 func site(origin string) string {
 	if _, host, ok := strings.Cut(origin, "://"); ok {
 		return host
@@ -212,7 +212,7 @@ func detailed(text, detail string) string {
 	return text + " · " + detail
 }
 
-// What the vault call does, and on which site or manager once it answered
+// The vault call action, plus its site or manager once the call answered
 func vaultLine(call toolsapp.Call) string {
 	var args struct {
 		Action string `json:"action"`
@@ -237,10 +237,10 @@ func vaultLine(call toolsapp.Call) string {
 	return ""
 }
 
-// What a filled item is, by its kind
+// The words for a filled item, by its kind
 var filledWords = map[string]string{"login": "the password", "payment": "the card", "address": "the address"}
 
-// What each kind of saved item is called
+// The name shown for each saved item kind
 var kindWords = map[string]string{"login": "Account", "payment": "Card", "address": "Address"}
 
 // vaultResult shows the saved items, or what was filled, saved or unlocked, by the call's action.

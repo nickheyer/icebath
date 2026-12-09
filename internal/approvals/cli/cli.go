@@ -159,11 +159,7 @@ func render(out io.Writer, proposals []*approvalsv1.Proposal, days int) {
 	}
 	fmt.Fprintf(out, "Commands you approved often in %s, which could run without asking:\n\n", window(days))
 	for i, p := range proposals {
-		kind := ""
-		if p.GetKind() == "class" {
-			kind = ", which stands for a kind of command"
-		}
-		fmt.Fprintf(out, "  %d. %s, approved %s%s\n", i+1, p.GetPattern(), strs.Count(int(p.GetCount()), "time"), kind)
+		fmt.Fprintf(out, "  %d. %s, approved %s\n", i+1, p.GetPattern(), strs.Count(int(p.GetCount()), "time"))
 		for _, class := range p.GetClasses() {
 			fmt.Fprintf(out, "       Kind: %s\n", class)
 		}

@@ -192,7 +192,7 @@ func (a *Agent) initTurn(r *run, text string) *ticket {
 		refresh := func() {
 			store, err := a.store()
 			if err == nil {
-				_, err = store.RefreshPrompts(context.WithoutCancel(a.ctx), r.sessionID())
+				_, _, err = store.RefreshPrompts(context.WithoutCancel(a.ctx), r.sessionID())
 			}
 			if err != nil {
 				log.Warn().Str("session", r.sessionID()).Err(err).Msg("Could not have the session read its new instruction file")

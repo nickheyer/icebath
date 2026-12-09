@@ -13,8 +13,9 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen of /theme, alpha's word: whether the app wears its light style or its style, like the terminal or always one, saved as Light or
-// dark; bare, what it wears now and why
+// themeScreen is the /theme screen, named after the alpha command. It sets the Color mode setting to auto, light or dark, which picks
+// between the light-background style and the main style to match the terminal background, or always picks one of them. With no argument,
+// it reports the style in use and the reason
 func themeScreen(settings configv1connect.ConfigServiceClient) tui.Screen {
 	return tui.Screen{
 		ID:    "theme",
@@ -37,7 +38,8 @@ func themeScreen(settings configv1connect.ConfigServiceClient) tui.Screen {
 	}
 }
 
-// What the app wears and why: the style by its name, and whether the terminal's background decided it, as it was told
+// Returns the /theme reply with no argument: a sentence with the style in use and the background that the terminal reported, dark or
+// light, or a note that the terminal did not report its background
 func wearing(kit *tui.Kit) string {
 	worn := strs.Capital(kit.Worn())
 	dark, told := kit.Dark()

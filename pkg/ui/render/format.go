@@ -12,7 +12,6 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
@@ -492,70 +491,6 @@ func Clock(d time.Duration) string {
 	return fmt.Sprintf("%ds", s)
 }
 
-// Duration rounded to a readable unit
-func Elapsed(d time.Duration) string {
-	switch {
-	case d < 0:
-		return "0s"
-	case d < time.Second:
-		return fmt.Sprintf("%dms", d.Milliseconds())
-	case d < time.Minute:
-		return fmt.Sprintf("%.1fs", d.Seconds())
-	case d < time.Hour:
-		return fmt.Sprintf("%dm%02ds", int(d.Minutes()), int(d.Seconds())%60)
-	}
-	return fmt.Sprintf("%dh%02dm", int(d.Hours()), int(d.Minutes())%60)
-}
-
-// When returns the moment in the user's own zone: the time for today, the day for this year, otherwise the day and the year. It returns
-// empty text for a zero time.
-func When(at time.Time) string {
-	if at.IsZero() || at.Unix() == 0 {
-		return ""
-	}
-	at = at.Local()
-	now := time.Now()
-	switch {
-	case at.Year() == now.Year() && at.YearDay() == now.YearDay():
-		return at.Format("15:04")
-	case at.Year() == now.Year():
-		return at.Format("Jan 2")
-	}
-	return at.Format("Jan 2 2006")
-}
-
-// On returns the moment the way a sentence puts it after a verb, in the user's own zone: at the time for today, on the day for this year,
-// otherwise on the day and the year. It returns empty text for a zero time.
-func On(at time.Time) string {
-	switch text := When(at); {
-	case text == "":
-		return ""
-	case strings.Contains(text, ":"):
-		return "at " + text
-	default:
-		return "on " + text
-	}
-}
-
-// Relative returns a future or past time in words: now, in 5 minutes, 3 hours ago, or the day and time beyond a day either way. It returns
-// empty text for a zero time.
-func Relative(at time.Time) string {
-	if at.IsZero() {
-		return ""
-	}
-	d := time.Until(at)
-	switch {
-	case d > -time.Minute && d < time.Minute:
-		return "now"
-	case d <= -24*time.Hour || d >= 24*time.Hour:
-		return at.Local().Format("Mon Jan 2 15:04")
-	case d < 0:
-		return strs.Span(-d.Truncate(time.Minute)) + " ago"
-	}
-	// A part of a minute left counts as a minute, so a time a minute away reads in 1 minute
-	return "in " + strs.Span((d + time.Minute - 1).Truncate(time.Minute))
-}
-
 // Token count with a k or M suffix past a thousand
 func Tokens(n int) string {
 	switch {
@@ -567,20 +502,6 @@ func Tokens(n int) string {
 		return trimZero(fmt.Sprintf("%.1fk", float64(n)/1000))
 	}
 	return trimZero(fmt.Sprintf("%.2fM", float64(n)/1_000_000))
-}
-
-// Bytes returns a byte count in the largest unit that fits, the way every screen shows a size: 512 bytes, 1.5 KB, 5 MB.
-func Bytes(n int64) string { return strs.Size(float64(max(n, 0))) }
-
-// Money returns dollars with cents, or with cent fractions for tiny amounts.
-func Money(f float64) string {
-	switch {
-	case f <= 0:
-		return "$0.00"
-	case f < 0.01:
-		return fmt.Sprintf("$%.4f", f)
-	}
-	return fmt.Sprintf("$%.2f", f)
 }
 
 // Share as a whole percentage

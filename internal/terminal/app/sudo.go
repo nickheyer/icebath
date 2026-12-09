@@ -10,25 +10,27 @@ import (
 	terminalv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/terminal/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/terminal/v1/terminalv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// How long the terminal waits before it listens again for the sudo passwords asked, once the server ended the listening
+// relisten is how long the terminal waits before it listens again for sudo password requests after the server ends the stream
 const relisten = 3 * time.Second
 
-// Listens for the sudo passwords the work of the terminal's profile asks of whoever sits at this terminal, from the start of the app to its
-// end: each ask shows a form of one masked field over whatever is in front, which goes away once another terminal answered the ask or it was
-// given up. A listening the server ended, such as one a restart of it cut, is taken up again a moment later, naming the asks heard and
-// still open, so the prompt of one that ended meanwhile goes away too
+// listenSudo listens for sudo password requests from commands that run under the terminal profile, from app start until the app exits.
+// Each request shows a form with one masked field over the current view. The form closes when another terminal answers the request or the
+// request is cancelled. When the server ends the stream, for example on a server restart, the terminal listens again a moment later and
+// sends the open request IDs it has heard, so the prompt for a request that ended in the meantime closes too
 func listenSudo(kit *tui.Kit, service terminalv1connect.SudoServiceClient) tea.Cmd {
-	// The prompts shown, by the id of their ask, touched on the UI loop alone
+	// shown maps each request ID to its open prompt. Only the UI loop touches it
 	shown := map[string]*cards.Hub{}
 	return func() tea.Msg {
 		ctx := kit.Env.Ctx
 		go func() {
-			// The asks heard and still open, touched by this listening alone
+			// heard has the open request IDs that this listener has heard. Only this goroutine touches it
 			heard := map[string]bool{}
 			for ctx.Err() == nil {
 				if stream, err := service.Asks(ctx, &terminalv1.SudoAsksRequest{Shown: slices.Collect(maps.Keys(heard))}); err == nil {
@@ -82,7 +84,7 @@ func promptSudo(kit *tui.Kit, service terminalv1connect.SudoServiceClient, shown
 			return func() tea.Cmd {
 				switch {
 				case err != nil:
-					return kit.WM.Toast("The sudo password did not reach icebath. "+strs.Full(tui.Reason(err)), wm.Error, wm.DefaultToastTTL)
+					return kit.WM.Toast("The sudo password did not reach icebath. "+strs.Full(lang.Reason(err)), wm.Error, wm.DefaultToastTTL)
 				case response.GetGone() && password != "":
 					return kit.WM.Toast("The sudo password came too late: another terminal answered, or icebath stopped waiting.", wm.Warn,
 						wm.DefaultToastTTL)
@@ -91,7 +93,10 @@ func promptSudo(kit *tui.Kit, service terminalv1connect.SudoServiceClient, shown
 			}
 		})
 	}
-	intro := []string{"icebath needs your sudo password to run this command as root:", ask.GetCommand()}
+	// The command shows as plain words: an escape sequence, a carriage return or a bidirectional control in it could hide a part of the
+	// command the password lets run as root
+	intro := []string{"icebath needs your sudo password to run this command as root:",
+		term.StripToolMetadata(term.SanitizeDisplay(ask.GetCommand()))}
 	// A toast reports a password that sudo turned down, so the form reads the same every time it asks
 	var refused tea.Cmd
 	if ask.GetAgain() {

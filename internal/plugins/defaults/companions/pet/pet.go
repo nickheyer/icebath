@@ -2,7 +2,6 @@ package pet
 
 import (
 	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/app"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/doctor"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/hatchery"
@@ -18,7 +17,6 @@ func Register(registries *plugins.Registries) {
 	hatches := hatchery.New(pets, services, mo)
 	config.Register(registries.Config, services)
 	server.Register(registries.Server, registries.Config, pets, hatches, mo)
-	app.Register(registries.App, registries.Views)
 	doctor.Register(registries.Doctor, pets, hatches)
 	status.Register(registries.Status, pets, hatches)
 	registerSecurity(registries.Security)

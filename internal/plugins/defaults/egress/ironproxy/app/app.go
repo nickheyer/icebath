@@ -1,5 +1,5 @@
-// Page of the key proxy, opened from Sandbox as the control of its switch: hiding the keys turns on by setting the proxy up on a page that
-// shows how it goes, and off by stopping it. Starting a proxy that stopped, setting it up again, and its options
+// The key proxy page, which Sandbox opens as the control for its switch. Turning key hiding on sets the proxy up on a page that shows the
+// progress, and turning it off stops the proxy. The page also starts a stopped proxy, sets it up again, and lists its options
 package app
 
 import (
@@ -28,11 +28,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/clip"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Keymap context of the stand-in tokens of the proxy
+// tokensContext is the keymap context for the proxy stand-in tokens
 const tokensContext = "proxy.tokens"
 
 var actions = []keys.Action{
@@ -83,10 +84,10 @@ type switchValue struct {
 	on    bool
 }
 
-// The switch as last read, which its row in Sandbox asks for on every paint of that page
+// lastSwitch is the last switch value read, which the switch row in Sandbox asks for each time that page paints
 var lastSwitch atomic.Pointer[switchValue]
 
-// What the row of the switch shows of a value of it: On or Off, or text that names a variable as ${NAME} as it is written
+// switchShown returns the switch row text for a switch value: On or Off, or the variable reference (${NAME}) exactly as written
 func switchShown(value string) string {
 	var written string
 	if yaml.Unmarshal([]byte(value), &written) == nil && config.Referencing(written) {
@@ -106,13 +107,13 @@ func hidden(value string) bool {
 	return on
 }
 
-// Screen of the key proxy
+// Screen is the key proxy screen ID
 const Screen = "proxy"
 
-// Screen of Sandbox, whose page opens this one at the word proxy
+// sandboxScreen is the Sandbox screen ID. The Sandbox page opens the key proxy page at the word proxy
 const sandboxScreen = "sandbox"
 
-// The page of the key proxy for one profile
+// page is the key proxy page for one profile
 type page struct {
 	kit      *tui.Kit
 	hub      *cards.Hub
@@ -124,14 +125,15 @@ type page struct {
 	status   *egressv1.StatusResponse
 	loaded   bool
 	err      error
-	// Count of the reads of how the proxy stands asked for, and the read whose answer was taken last
+	// asked counts the proxy state reads requested, and taken is the number for the read with the last accepted answer
 	asked, taken int
 	// A setup leaves the proxy stopped once it is done
 	stays bool
 }
 
-// Row of the page: the switch, starting the proxy, setting it up again with the tokens kept or new ones, whether a setup starts the
-// proxy, the stand-in tokens, an option, or the row of the advanced options with its cells
+// row is a page row: the switch, starting, stopping, restarting or reloading the proxy, the rules file, setting the proxy up again with
+// the current tokens or new tokens, whether a setup starts the proxy, the stand-in tokens, an option, or the advanced options row with its
+// cells
 type row struct {
 	hide, start, again, rotate   bool
 	starts, tokens               bool
@@ -281,7 +283,7 @@ func (p *page) rows() []row {
 		rows = append(rows, row{again: true}, row{rotate: true})
 	}
 	rows = append(rows, row{starts: true})
-	// The options are kept beside the switch as one choice of Sandbox, so they are rows of their own only here
+	// Sandbox shows the options beside the switch as one choice, so only this page gives them their own rows
 	everyday, rare := p.options.OwnCovered(ironconfig.Key, ironconfig.Enabled)
 	advanced, _, apart := p.options.OwnCoveredAdvanced(ironconfig.Key, ironconfig.Enabled)
 	if !apart {
@@ -326,7 +328,7 @@ func (p *page) cells(r row) []string {
 	return r.cells
 }
 
-// Lines under the rows about the row in hand
+// detail returns the lines under the rows about the current row
 func (p *page) detail(r row) []string {
 	t := p.kit.Env.Theme
 	switch {
@@ -366,7 +368,7 @@ func (p *page) detail(r row) []string {
 	return nil
 }
 
-// Reads how the proxy stands and the options, then draws the page again and runs said
+// load reads the proxy state and the options, then draws the page again and runs said
 func (p *page) load(said func() tea.Cmd) tea.Cmd {
 	return tea.Batch(p.readState(said), p.options.Load(nil))
 }
@@ -389,7 +391,7 @@ func (p *page) readState(said func() tea.Cmd) tea.Cmd {
 				}
 				p.list.Refresh()
 				if err != nil {
-					cmds = append(cmds, p.hub.Fail(tui.Reason(err)))
+					cmds = append(cmds, p.hub.Fail(lang.Reason(err)))
 				}
 			}
 			if said != nil {
@@ -417,21 +419,22 @@ func (p *page) off() tea.Cmd {
 	})
 }
 
-// Says how a turn of hiding the keys off ended under the page once the page is read again, and tells the screens that follow the switch of
-// the profile in use
+// ended shows the outcome of turning key hiding off under the page once the page is read again, and tells the screens that follow the
+// switch for the active profile
 func (p *page) ended(done *egressv1.TurnDone, outcome tui.Outcome) tea.Cmd {
 	switch {
 	case outcome.Err != nil && p.kit.Env.Ctx.Err() != nil:
 		return nil
 	case outcome.Err != nil:
-		return p.load(func() tea.Cmd { return p.hub.Fail(tui.Reason(outcome.Err)) })
+		return p.load(func() tea.Cmd { return p.hub.Fail(lang.Reason(outcome.Err)) })
 	case !done.GetOk():
 		return p.load(func() tea.Cmd { return p.hub.Fail(done.GetNote()) })
 	}
 	return tea.Batch(p.load(func() tea.Cmd { return p.hub.Done(done.GetNote()) }), p.changed(done))
 }
 
-// Tells the screens that follow the switch of the profile in use that it changed, none for another profile
+// changed tells the screens that follow the switch for the active profile that the switch changed. It returns nil when the page shows
+// another profile or the turn failed
 func (p *page) changed(done *egressv1.TurnDone) tea.Cmd {
 	if p.profile != "" || !done.GetOk() {
 		return nil
@@ -439,12 +442,12 @@ func (p *page) changed(done *egressv1.TurnDone) tea.Cmd {
 	return p.kit.Changed(ironconfig.Enabled, strconv.FormatBool(done.GetOn()))
 }
 
-// Tone of a line of a turn as a job page colors it
+// tones maps each turn line tone to the job page tone that colors the line
 var tones = map[egressv1.Tone]tui.Tone{egressv1.Tone_TONE_STEP: tui.ToneStep, egressv1.Tone_TONE_GOOD: tui.ToneGood,
 	egressv1.Tone_TONE_WARN: tui.ToneWarn, egressv1.Tone_TONE_BAD: tui.ToneBad, egressv1.Tone_TONE_DIM: tui.ToneDim}
 
-// Runs a turn of the server to its end, each step said to out, none when out is nil. How it ended, a turn that ends without saying so
-// being a failure
+// receive runs a server turn to its end and writes each step to out when out is set. It returns how the turn ended, and a turn that ends
+// without a done event counts as a failure
 func (p *page) receive(request *egressv1.TurnRequest, out tui.Output) (*egressv1.TurnDone, tui.Outcome) {
 	request.Profile = p.profile
 	stream, err := p.service.Turn(p.kit.Env.Ctx, request)
@@ -474,7 +477,8 @@ func (p *page) receive(request *egressv1.TurnRequest, out tui.Output) (*egressv1
 	return done, outcome
 }
 
-// Sets the proxy up, or hides the keys, on a job page that shows each step as it comes, carried on to its end when the page is closed
+// turn sets the proxy up, or hides the keys, on a job page that shows each step when it arrives. The turn runs to its end even when the
+// user closes the page
 func (p *page) turn(request *egressv1.TurnRequest, title string) tea.Cmd {
 	var done *egressv1.TurnDone
 	return p.kit.Job(p.hub, title, func(out tui.Output) tui.Outcome {
@@ -484,7 +488,7 @@ func (p *page) turn(request *egressv1.TurnRequest, title string) tea.Cmd {
 	}, func() tea.Cmd { return tea.Batch(p.load(nil), p.changed(done)) })
 }
 
-// What a setup says of the tokens it made, and of the provider keys the proxy can't cover
+// minted writes to out each token that a setup made, and the provider keys that the proxy cannot cover
 func minted(out tui.Output, minted *egressv1.Minted) {
 	for _, m := range minted.GetMappings() {
 		out.Line("A stand-in token for "+m.GetEnv()+".", tui.TonePlain)
@@ -494,7 +498,8 @@ func minted(out tui.Output, minted *egressv1.Minted) {
 	}
 }
 
-// Lists the stand-in tokens of the proxy, each provider key with the sites its token is swapped on, shown in part until shown in full
+// tokens lists the proxy stand-in tokens: each provider key with the sites where the proxy swaps its token. Tokens show in part until the
+// user shows them in full
 func (p *page) tokens() tea.Cmd {
 	t := p.kit.Env.Theme
 	mappings := p.status.GetMappings()
@@ -542,7 +547,7 @@ func (p *page) tokens() tea.Cmd {
 	return p.hub.Push(list)
 }
 
-// Starts the proxy with what it was set up with, saying why it did not when it did not
+// start starts the proxy with its current setup, and shows the refusal reason when the proxy does not start
 func (p *page) start() tea.Cmd {
 	p.hub.Busy("Starting the proxy...")
 	return tui.Call(p.hub, func() (*egressv1.StartResponse, error) {
@@ -575,7 +580,7 @@ func (p *page) restart() tea.Cmd {
 	}, func(*egressv1.StopResponse) tea.Cmd { return p.start() })
 }
 
-// Has the running proxy read its rules again
+// reload makes the running proxy read its rules again
 func (p *page) reload() tea.Cmd {
 	p.hub.Busy("Reloading the rules...")
 	return tui.Call(p.hub, func() (*egressv1.ReloadResponse, error) {

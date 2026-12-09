@@ -68,12 +68,21 @@ func run(record runner.Record, titles map[string]string) *runnerv1.Run {
 	return out
 }
 
-// A time as the windows read it, unset for none
+// stamped returns the time for the app, or nil when the time is zero.
 func stamped(at time.Time) *timestamppb.Timestamp {
 	if at.IsZero() {
 		return nil
 	}
 	return timestamppb.New(at)
+}
+
+// attempt returns the ledger attempt for the app.
+func attempt(a runner.Attempt) *runnerv1.Attempt {
+	return &runnerv1.Attempt{Id: a.ID, Kind: a.Kind, Run: a.Run, Source: a.Source, Origin: a.Origin, Title: a.Title,
+		Number: int32(a.Number), Pid: int32(a.PID), Status: a.Status, Scheduled: stamped(a.Scheduled), Claimed: stamped(a.Claimed),
+		Started: stamped(a.Started), Finished: stamped(a.Finished), Progress: stamped(a.Progress), Error: a.Error, Halt: a.Halt,
+		Cause: a.Cause, Exited: a.Exited, Exit: int32(a.Exit), InputTokens: a.Input, OutputTokens: a.Output, Cost: a.Cost,
+		Session: a.Session, Address: a.Address, Delivery: a.Delivery, Outcome: a.Outcome}
 }
 
 func (s *service) Attempts(ctx context.Context, request *runnerv1.AttemptsRequest) (*runnerv1.AttemptsResponse, error) {
@@ -82,21 +91,48 @@ func (s *service) Attempts(ctx context.Context, request *runnerv1.AttemptsReques
 		return nil, err
 	}
 	query := runner.Query{Run: request.GetRun(), Source: request.GetSource(), Origin: request.GetOrigin(), Kind: request.GetKind(),
-		Limit: int(request.GetLimit())}
+		Status: request.GetStatus(), Session: request.GetSession(), Limit: int(request.GetLimit()), Offset: int(request.GetOffset())}
 	if request.GetBefore() != nil {
 		query.Before = request.GetBefore().AsTime()
 	}
 	attempts, err := s.runner.Attempts(cfg, query)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeUnavailable, err.Error())
+		return nil, server.Refuse(connect.CodeUnavailable, err)
 	}
 	response := &runnerv1.AttemptsResponse{}
 	for _, a := range attempts {
-		response.Attempts = append(response.Attempts, &runnerv1.Attempt{Id: a.ID, Kind: a.Kind, Run: a.Run, Source: a.Source, Origin: a.Origin,
-			Title: a.Title, Number: int32(a.Number), Pid: int32(a.PID), Status: a.Status, Scheduled: stamped(a.Scheduled),
-			Claimed: stamped(a.Claimed), Started: stamped(a.Started), Finished: stamped(a.Finished), Progress: stamped(a.Progress),
-			Error: a.Error, Halt: a.Halt, Cause: a.Cause, Exited: a.Exited, Exit: int32(a.Exit), InputTokens: a.Input, OutputTokens: a.Output,
-			Cost: a.Cost, Session: a.Session, Address: a.Address, Delivery: a.Delivery, Outcome: a.Outcome})
+		response.Attempts = append(response.Attempts, attempt(a))
+	}
+	return response, nil
+}
+
+func (s *service) RunOf(ctx context.Context, request *runnerv1.RunOfRequest) (*runnerv1.RunOfResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	found, ok, err := s.runner.RunOf(ctx, cfg, request.GetSession())
+	if err != nil {
+		return nil, server.Refuse(connect.CodeUnavailable, err)
+	}
+	if !ok {
+		return &runnerv1.RunOfResponse{}, nil
+	}
+	return &runnerv1.RunOfResponse{Found: true, Attempt: attempt(found)}, nil
+}
+
+func (s *service) Runs(ctx context.Context, request *runnerv1.RunsRequest) (*runnerv1.RunsResponse, error) {
+	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	if err != nil {
+		return nil, err
+	}
+	runs, err := s.runner.Runs(ctx, cfg, request.GetSource(), request.GetOrigin(), int(request.GetLimit()), int(request.GetOffset()))
+	if err != nil {
+		return nil, server.Refuse(connect.CodeUnavailable, err)
+	}
+	response := &runnerv1.RunsResponse{}
+	for _, ran := range runs {
+		response.Runs = append(response.Runs, &runnerv1.RunSession{Attempt: attempt(ran.Attempt), Session: ran.Session})
 	}
 	return response, nil
 }
@@ -108,7 +144,7 @@ func (s *service) Deliveries(ctx context.Context, request *runnerv1.DeliveriesRe
 	}
 	queued, err := s.runner.Deliveries(cfg, request.GetRun(), int(request.GetLimit()), request.GetStates()...)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeUnavailable, err.Error())
+		return nil, server.Refuse(connect.CodeUnavailable, err)
 	}
 	response := &runnerv1.DeliveriesResponse{}
 	for _, q := range queued {
@@ -126,7 +162,7 @@ func (s *service) Resend(ctx context.Context, request *runnerv1.ResendRequest) (
 	}
 	done, err := s.runner.Resend(cfg, request.GetId())
 	if err != nil {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+		return nil, server.Refuse(connect.CodeFailedPrecondition, err)
 	}
 	return &runnerv1.ResendResponse{Done: done}, nil
 }
@@ -138,7 +174,7 @@ func (s *service) Drop(ctx context.Context, request *runnerv1.DropRequest) (*run
 	}
 	done, err := s.runner.Drop(cfg, request.GetId())
 	if err != nil {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+		return nil, server.Refuse(connect.CodeFailedPrecondition, err)
 	}
 	return &runnerv1.DropResponse{Done: done}, nil
 }
@@ -189,12 +225,12 @@ func (s *service) Services(context.Context, *runnerv1.ServicesRequest) (*runnerv
 func (s *service) Control(_ context.Context, request *runnerv1.ControlRequest) (*runnerv1.ControlResponse, error) {
 	done, err := s.runner.Control(request.GetName(), request.GetVerb(), int(request.GetPid()))
 	if err != nil {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+		return nil, server.Refuse(connect.CodeFailedPrecondition, err)
 	}
 	return &runnerv1.ControlResponse{Done: done}, nil
 }
 
-// Longest a wait for services waits when it names no time, and the most it may name
+// waitFor is the service wait when the request has no limit, and waitMost caps a requested limit.
 const (
 	waitFor  = time.Minute
 	waitMost = 10 * time.Minute
@@ -209,7 +245,7 @@ func (s *service) Wait(ctx context.Context, request *runnerv1.WaitRequest) (*run
 	defer cancel()
 	standings, met, err := s.runner.Await(ctx, request.GetNames(), request.GetUntil(), request.GetAny(), int(request.GetPid()))
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
+		return nil, server.Refuse(connect.CodeInvalidArgument, err)
 	}
 	response := &runnerv1.WaitResponse{Met: met}
 	for _, standing := range standings {
@@ -218,8 +254,8 @@ func (s *service) Wait(ctx context.Context, request *runnerv1.WaitRequest) (*run
 	return response, nil
 }
 
-// The services of this icebath that are not well, which the health of icebath counts: each wanted up that is not up and ready, and each
-// that stays down until a user brings it up
+// Unwell lists the services in this icebath that are not well, for the icebath health report: each service that should be up but is not up
+// and ready, and each service that stays down until the user brings it up.
 func (s *service) Unwell(context.Context) []server.Problem {
 	var out []server.Problem
 	for _, standing := range s.runner.Here() {
@@ -230,7 +266,7 @@ func (s *service) Unwell(context.Context) []server.Problem {
 	return out
 }
 
-// The service as the windows and other programs read it
+// serviceOf returns the service state for the app and other programs.
 func serviceOf(standing runner.Standing) *runnerv1.Service {
 	out := &runnerv1.Service{Name: standing.Name, Title: standing.Title, About: standing.About, Pid: int32(standing.PID),
 		Server: standing.Server, Elsewhere: standing.Elsewhere, Wanted: standing.Wanted, Held: standing.Held, Up: standing.Up,

@@ -9,16 +9,17 @@ import (
 )
 
 const (
-	// mcp is the free plan's anonymous MCP endpoint
-	mcp        = "https://search.parallel.ai/mcp"
-	unexpected = "Keyless Parallel search returned an unexpected payload: "
+	// freeEndpoint is the free plan's anonymous MCP endpoint
+	freeEndpoint = "https://search.parallel.ai/mcp"
+	unexpected   = "Keyless Parallel search returned an unexpected payload: "
 )
 
 // freeSearch searches on the free plan with the query as both the objective and the only query, and cuts the results to the limit
 // unless the limit is 0. An answer that is not JSON or does not contain a result list is unexpected. An answer that is not an object,
 // or with results that are not objects, fails the call.
 func (b backends) freeSearch(ctx context.Context, cfg *config.Config, query string, limit int) (*web.Results, error) {
-	text, err := web.FreeMCP(ctx, cfg, mcp, "web_search", map[string]any{"objective": query, "search_queries": []string{query}, "session_id": b.session})
+	text, err := web.FreeMCP(ctx, cfg, freeEndpoint, "web_search", map[string]any{"objective": query, "search_queries": []string{query},
+		"session_id": b.session})
 	if err != nil {
 		return web.Failed(freeFailure("search", err)), nil
 	}
@@ -54,7 +55,8 @@ func (b backends) freeSearch(ctx context.Context, cfg *config.Config, query stri
 // then the failed pages, then a failure for each URL missing from the answer. An answer that is not an object with these lists fails the
 // call.
 func (b backends) freeExtract(ctx context.Context, cfg *config.Config, urls []string) ([]*web.Page, error) {
-	text, err := web.FreeMCP(ctx, cfg, mcp, "web_fetch", map[string]any{"urls": urls, "objective": "Full page content", "session_id": b.session})
+	text, err := web.FreeMCP(ctx, cfg, freeEndpoint, "web_fetch", map[string]any{"urls": urls, "objective": "Full page content",
+		"session_id": b.session})
 	data := []byte(text)
 	if err == nil {
 		err = json.Unmarshal(data, new(json.RawMessage))

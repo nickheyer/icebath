@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -265,12 +266,16 @@ func contextAge(at, now time.Time) string {
 	}
 }
 
-// The metadata of a run as one line of JSON, cut at the limit of a field. Empty for none
+// The metadata of a run as one line of JSON, cut at the limit of a field. Empty for none. Every text, key and number in it that holds a
+// credential is masked as redact.Structured masks it, the values every profile holds among them, as a run of any profile of the board
+// wrote it and a worker of any profile reads it: the shape is kept, so a secret under any key is masked whole while the safe values beside
+// it stay, and metadata the redaction cannot vouch for shows as its content-free mark. Masked before it is cut, so no part of a secret is
+// left where the cut falls
 func contextMetadata(metadata map[string]any) string {
 	if len(metadata) == 0 {
 		return ""
 	}
-	text, err := spacedJSON(metadata)
+	text, err := spacedJSON(redact.Structured("", metadata))
 	if err != nil {
 		return ""
 	}

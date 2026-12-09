@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,6 +23,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 // Name the routes of event subscriptions carry as the feature that keeps them, and the source of the runs that tell of a subscription
@@ -102,16 +105,41 @@ func deliverOf(args map[string]any) string {
 	return deliver
 }
 
-// Error object of a refusal of a server, its data when it sent some
+// rpcRefusal returns the error object of a refusal from a server for the model: the code, the message through mcp.Redact, and the data
+// when the server sent some, with every number in the digits the server wrote and every string through mcp.Redact
 func rpcRefusal(e *mcp.RPCError) map[string]any {
-	out := map[string]any{"code": e.Code, "message": e.Message}
+	out := map[string]any{"code": e.Code, "message": mcp.Redact(e.Message)}
 	if len(e.Data) > 0 && string(e.Data) != "null" {
+		decoder := json.NewDecoder(bytes.NewReader(e.Data))
+		decoder.UseNumber()
 		var data any
-		if json.Unmarshal(e.Data, &data) == nil {
-			out["data"] = data
+		if decoder.Decode(&data) == nil {
+			out["data"] = redacted(data)
 		}
 	}
 	return out
+}
+
+// redacted returns a copy of a JSON value that a server sent with mcp.Redact applied to every string in it, map keys included. When two
+// keys redact to the same key, the value of the key that sorts later wins
+func redacted(v any) any {
+	switch x := v.(type) {
+	case string:
+		return mcp.Redact(x)
+	case []any:
+		out := make([]any, len(x))
+		for i, item := range x {
+			out[i] = redacted(item)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for _, key := range slices.Sorted(maps.Keys(x)) {
+			out[mcp.Redact(key)] = redacted(x[key])
+		}
+		return out
+	}
+	return v
 }
 
 // Runs one of the event utilities of a server: its arguments checked before anything is sent, a subscription approved by the user first
@@ -273,7 +301,7 @@ func (p *pool) listEventTypes(ctx context.Context, session *mcp.Session, server 
 			decoder.UseNumber()
 			var event any
 			if decoder.Decode(&event) == nil {
-				listed = append(listed, event)
+				listed = append(listed, eventType(event))
 			}
 		}
 		if cursor = page.NextCursor; cursor == "" || pages >= events.MaxPages {
@@ -296,6 +324,26 @@ func (p *pool) listEventTypes(ctx context.Context, session *mcp.Session, server 
 		out["truncated"] = fmt.Sprintf("The server has more than %d pages of event types. These are the first %d.", events.MaxPages, len(listed))
 	}
 	return out, nil
+}
+
+// eventType returns an event type that a server listed in the form the model reads: every string in it, map keys included, without
+// Unicode TAG characters through term.StripTagsDeep, as in a resource list. The name stays exact through exact, because subscribe_event
+// sends it back and the server matches it. The input schema goes through annotations, as the input schema of a server tool does, so the
+// argument names and the values that the server matches stay exact while its free text loses the hidden characters
+func eventType(event any) any {
+	fields, ok := event.(map[string]any)
+	if !ok || fields == nil {
+		return term.StripTagsDeep(event)
+	}
+	out := term.StripTagsDeep(fields).(map[string]any)
+	name, named := fields["name"].(string)
+	if named {
+		out["name"] = exact(name, "event name")
+	}
+	if schema, ok := fields["inputSchema"]; ok {
+		out["inputSchema"], _ = annotations(schema, "event "+strconv.Quote(name), false, false, false)
+	}
+	return out
 }
 
 // Keeps the route the server delivers the event to, then subscribes at the server. The route as it was put back when the server refuses
@@ -364,9 +412,10 @@ func (p *pool) subscribe(ctx context.Context, session *mcp.Session, server strin
 		return map[string]any{"error": fmt.Sprintf("The subscription to '%s' was removed while it was being made.", name)}, nil
 	}
 	p.m.wake(p.profile, server)
+	// The server writes refreshBefore, so the model reads it without Unicode TAG characters
 	refresh := any(nil)
 	if answer.RefreshBefore != "" {
-		refresh = answer.RefreshBefore
+		refresh = term.StripTags(answer.RefreshBefore)
 	}
 	return map[string]any{"subscribed": map[string]any{"name": name, "arguments": arguments, "deliver": sub.Deliver, "refreshBefore": refresh}}, nil
 }

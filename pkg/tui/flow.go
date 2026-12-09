@@ -7,6 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/nickheyer/icebath/v2/pkg/term"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
@@ -89,8 +90,10 @@ func (f *Flow) at() int {
 // Ask asks the next question in a form of fields under the intro, with verb on the button that enter presses from the last field, and Next
 // when verb is empty. Every step says what is asked once: above its fields, or in the form's help pane for a single-field step, before the
 // field's own help. Fields asked at this place before come back as they were left. A choice field with a long list opens it over the hub.
+// The intro shows as plain words, since a step words it from what a service said as often as from its own text.
 func (f *Flow) Ask(intro string, fields []cards.Field, verb string, next func(values map[string]string) tea.Cmd) tea.Cmd {
 	at := f.at()
+	intro = term.StripToolMetadata(term.SanitizeDisplay(intro))
 	fields = slices.Clone(fields)
 	if len(fields) == 1 {
 		if help := fields[0].Help; intro != "" && intro != help {

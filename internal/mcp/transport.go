@@ -69,7 +69,7 @@ func (s *SSEReader) Next() (*SSEEvent, error) {
 			return nil, err
 		}
 		if counted += len(line) + 1; counted > s.limit {
-			return nil, fmt.Errorf("The server at %s sent an event larger than %s, and %w.", s.source, strs.Size(float64(s.limit)), ErrBodyTooLarge)
+			return nil, fmt.Errorf("The server at %s sent an event larger than %s, and %w.", Redact(s.source), strs.Size(float64(s.limit)), ErrBodyTooLarge)
 		}
 		if len(line) == 0 {
 			if !seen {
@@ -125,7 +125,7 @@ func (s *SSEReader) line() ([]byte, error) {
 			buf = append(buf, window...)
 			s.r.Discard(len(window))
 			if len(buf) > s.limit {
-				return nil, fmt.Errorf("The server at %s sent a line larger than %s, and %w.", s.source, strs.Size(float64(s.limit)), ErrBodyTooLarge)
+				return nil, fmt.Errorf("The server at %s sent a line larger than %s, and %w.", Redact(s.source), strs.Size(float64(s.limit)), ErrBodyTooLarge)
 			}
 			continue
 		}
@@ -143,7 +143,7 @@ func readCapped(body io.Reader, limit int, source string) ([]byte, error) {
 		return nil, err
 	}
 	if len(data) > limit {
-		return nil, fmt.Errorf("The server at %s sent an answer larger than %s, and %w.", source, strs.Size(float64(limit)), ErrBodyTooLarge)
+		return nil, fmt.Errorf("The server at %s sent an answer larger than %s, and %w.", Redact(source), strs.Size(float64(limit)), ErrBodyTooLarge)
 	}
 	return data, nil
 }
@@ -163,8 +163,8 @@ func (c capped) RoundTrip(req *http.Request) (*http.Response, error) {
 	if declared := resp.Header.Get("Content-Length"); declared != "" {
 		if n, err := strconv.ParseInt(strings.TrimSpace(declared), 10, 64); err == nil && n > MaxBodyBytes {
 			resp.Body.Close()
-			return nil, fmt.Errorf("The server at %s says its answer has %s bytes, more than %s, and %w.", req.URL, declared, strs.Size(float64(MaxBodyBytes)),
-				ErrBodyTooLarge)
+			return nil, fmt.Errorf("The server at %s says its answer has %s bytes, more than %s, and %w.", Redact(req.URL.String()), declared,
+				strs.Size(float64(MaxBodyBytes)), ErrBodyTooLarge)
 		}
 	}
 	return resp, nil

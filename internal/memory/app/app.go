@@ -1,5 +1,5 @@
-// Screens of memory: the notes of the agent and the writes waiting on them, the outside memory services, and the journey of what the agent
-// learned
+// Package app draws the memory screens in the terminal app: the agent notes with their pending writes, the outside memory services, and
+// the journey screen that shows what the agent learned and when.
 package app
 
 import (
@@ -16,7 +16,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// Screens of memory
+// Memory and Journey are the IDs for the memory screens
 const (
 	Memory  = "memory"
 	Journey = "journey"

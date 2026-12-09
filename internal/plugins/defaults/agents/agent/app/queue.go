@@ -12,31 +12,32 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Page of the messages the user sent that the agent has not read yet in a window's session
+// Screen ID for the page listing the messages a user sent in a window's session that the agent has not read yet
 const queueScreen = "queue"
 
-// queueDockRows is the number of rows the queue dock shows at most under its head, the rest scrolled into view beside its scrollbar.
+// queueDockRows is the number of rows the queue dock shows under its head before the rest scroll into view beside its scrollbar.
 const queueDockRows = 3
 
-// Names in quotes as a user lists them
+// Names in quotes, joined with commas and a final and. A subagent's name comes from the model, so each goes through safeLine
 func quotedNames(names []string) string {
 	quoted := make([]string, len(names))
 	for i, name := range names {
-		quoted[i] = "“" + name + "”"
+		quoted[i] = "“" + safeLine(name) + "”"
 	}
 	return strs.And(quoted)
 }
 
-// Where a message the user sent is, in plain words: steering the reply and who read it so far, queued after it, or held
+// Plain words for the state of a sent message: steering the reply and who read it so far, queued after the reply, or held
 func whereIs(p *agentv1.Pending) string {
 	switch p.GetState() {
 	case agentv1.PendingState_PENDING_STATE_STEERING:
-		if p.GetSubagent() != "" {
-			return "for “" + p.GetSubagent() + "” at its next step"
+		if subagent := safeLine(p.GetSubagent()); subagent != "" {
+			return "for “" + subagent + "” at its next step"
 		}
 		if reached := p.GetReached(); len(reached) > 0 {
 			return "read by " + quotedNames(reached) + " · the agent reads it next"
@@ -58,22 +59,23 @@ func (c *chat) queueDock(w int) (head, items []string) {
 	t := c.kit.Env.Theme
 	cool := func(text string) string { return render.Cool(text, t) }
 	count := strs.Count(len(waiting), "message") + " waiting"
-	if held := c.log.queued.GetHeld(); held != "" && holds(waiting) {
+	if held := safeLine(c.log.queued.GetHeld()); held != "" && holds(waiting) {
 		count += ", held because " + held
 	}
+	// A waiting message is stored text, which another terminal on the session can have sent
 	for i, p := range waiting {
-		items = append(items, atDepth(1, "", render.Dim(fmt.Sprintf("%d. %s", i+1, strs.Line(p.GetText())), t)+cool(" · "+whereIs(p)), w, nil)...)
+		items = append(items, atDepth(1, "", render.Dim(fmt.Sprintf("%d. %s", i+1, safeLine(p.GetText())), t)+cool(" · "+whereIs(p)), w, nil)...)
 	}
 	return atLead(cool(t.Glyphs.Down), count, w, cool), items
 }
 
-// Whether a hold keeps any of the messages out of line
+// Whether any waiting message is held
 func holds(waiting []*agentv1.Pending) bool {
 	return slices.ContainsFunc(waiting, func(p *agentv1.Pending) bool { return p.GetState() == agentv1.PendingState_PENDING_STATE_HELD })
 }
 
-// /queue alone or with list opens the page of the waiting messages, and /queue edit N puts message N in the prompt, sending it changing the
-// message in its place. With anything else the command goes to the server
+// /queue alone or with list, ls or show opens the waiting messages page, and /queue edit N or set N puts message N in the prompt, where
+// sending it replaces the text of message N. With anything else the command goes to the server
 func (c *chat) queue(argument string) (tea.Cmd, bool) {
 	words := strings.Fields(argument)
 	switch {
@@ -97,10 +99,10 @@ func (c *chat) queue(argument string) (tea.Cmd, bool) {
 			c.say("/queue "+argument, fmt.Sprintf("Waiting message %d was not changed because it is a background result. Send it or remove it.", n))
 			return nil, true
 		}
-		// The message is held to by its id, so the reply taking one of those before it meanwhile changes the right one
+		// The message is tracked by its ID, so the edit still changes the right message if the reply takes an earlier one meanwhile
 		c.requeue = waiting[n-1].GetId()
 		c.composer.Hint = fmt.Sprintf("Enter makes this the text of waiting message %d.", n)
-		return c.composer.SetValue(waiting[n-1].GetText()), true
+		return c.composer.SetValue(safe(waiting[n-1].GetText())), true
 	}
 	return nil, false
 }
@@ -118,7 +120,7 @@ func (c *chat) requeued(text string) tea.Cmd {
 		return func() tea.Cmd {
 			changing()
 			if err != nil {
-				c.say("/queue edit", "✗ "+tui.Reason(err))
+				c.say("/queue edit", "✗ "+lang.Reason(err))
 				return nil
 			}
 			c.say("/queue edit", response.GetSaid())
@@ -127,8 +129,8 @@ func (c *chat) requeued(text string) tea.Cmd {
 	})
 }
 
-// Page of the messages the user sent that the agent has not read yet in a window's session: each one to change, take out, move, add to the
-// reply running or send now, and all of them to take out
+// Page listing the messages a user sent in a window's session that the agent has not read yet. Each message can be changed, taken out,
+// moved, added to the running reply or sent at once, and all of them can be taken out together
 type queueBoard struct {
 	chat    *chat
 	id      string
@@ -154,7 +156,7 @@ func (b *queueBoard) open() tea.Cmd {
 		refresh: func() tea.Cmd { return b.load() },
 	})
 	b.hub = kit.Hub(queueScreen, b.list)
-	// The window keeps the page to the queue while it shows alone, and lets go of it once it closed
+	// The window keeps this page as its board while the page is open, so queue changes reach it, and forgets it once the page closes
 	b.hub.OnClose(func() tea.Cmd {
 		if b.chat.board == b {
 			b.chat.board = nil
@@ -172,7 +174,7 @@ func (b *queueBoard) load() tea.Cmd {
 			b.loaded, b.failed = err == nil, err
 			if err != nil {
 				b.list.Refresh()
-				return b.hub.Fail(tui.Reason(err))
+				return b.hub.Fail(lang.Reason(err))
 			}
 			b.waiting = response.GetMessages()
 			b.list.Refresh()
@@ -181,8 +183,8 @@ func (b *queueBoard) load() tea.Cmd {
 	})
 }
 
-// Lists the waiting messages as the session's queue has them now, such as once the agent read one or a subagent read a steer, so every
-// row the page changes is where that message is
+// Lists the waiting messages in the session's current queue, for example after the agent read one or a subagent read a steer, so every
+// row shows the current state of its message
 func (b *queueBoard) follow(queue *agentv1.Queue) {
 	if !b.loaded {
 		return
@@ -195,13 +197,13 @@ func (b *queueBoard) follow(queue *agentv1.Queue) {
 	b.list.Refresh()
 }
 
-// What a change of the queue answers: what the user is told, and the messages that wait after it
+// Answer to a queue change: the text shown to the user, and the messages still waiting after the change
 type queueChange struct {
 	said    string
 	waiting []*agentv1.Pending
 }
 
-// Runs a change of the queue off the app's loop, the page showing the messages that wait after it
+// Runs a queue change off the app's loop, then shows the messages still waiting after the change on the page
 func (b *queueBoard) change(call func() (queueChange, error)) tea.Cmd {
 	b.hub.Busy("Saving...")
 	return tui.Call(b.hub, call, func(changed queueChange) tea.Cmd {
@@ -211,7 +213,7 @@ func (b *queueBoard) change(call func() (queueChange, error)) tea.Cmd {
 	})
 }
 
-// Choices of what to do with a waiting message, by the id each choice has
+// Choice IDs for what to do with a waiting message
 const (
 	queueEdit  = "change"
 	queueSteer = "steer"
@@ -222,9 +224,11 @@ func (b *queueBoard) rows() []pageRow {
 	kit, agents, ctx, id, on := b.chat.kit, b.chat.desk.agents, b.chat.kit.Env.Ctx, b.id, b.profile
 	t := kit.Env.Theme
 	edit := func(p *agentv1.Pending) tea.Cmd {
-		field := cards.Field{Label: "Message", Value: p.GetText(), Select: true}
+		// The field starts with the message as it is drawn, and a message left as it was changes nothing
+		shown := safe(p.GetText())
+		field := cards.Field{Label: "Message", Value: shown, Select: true}
 		return kit.Ask(b.hub, "Waiting message", field, "Save", func(changed string) tea.Cmd {
-			if changed == p.GetText() {
+			if changed == shown {
 				return nil
 			}
 			return b.change(func() (queueChange, error) {
@@ -263,8 +267,8 @@ func (b *queueBoard) rows() []pageRow {
 			group = "Held"
 		}
 		where := whereIs(p)
-		row := pageRow{group: group, cells: []string{render.Dim(fmt.Sprint(i+1), t), strs.Line(p.GetText()), render.Dim(where, t)},
-			detail: []string{p.GetText(), render.Cool(strs.Capital(where)+".", t)}, words: p.GetText(),
+		row := pageRow{group: group, cells: []string{render.Dim(fmt.Sprint(i+1), t), safeLine(p.GetText()), render.Dim(where, t)},
+			detail: []string{safe(p.GetText()), render.Cool(strs.Capital(where)+".", t)}, words: p.GetText(),
 			hints: []wm.Hint{{Action: "hub.remove", Label: "remove"}}}
 		row.remove = func(*cards.List) tea.Cmd {
 			return b.change(func() (queueChange, error) {
@@ -277,7 +281,7 @@ func (b *queueBoard) rows() []pageRow {
 			row.hints = append([]wm.Hint{{Action: "hub.use", Label: "change"}}, row.hints...)
 			row.use = func(*cards.List) tea.Cmd { return edit(p) }
 		case steering:
-			// Subagents read it already, so it stays as it is
+			// Subagents read it already, so it stays unchanged
 		default:
 			if p.GetResult() {
 				// A background result's text can't be changed, so its row only sends the held messages

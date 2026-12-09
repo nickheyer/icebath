@@ -1,5 +1,6 @@
-// Page of Profiles in the settings menu: the profiles with the one this terminal uses marked, a profile's own page, adding one in steps
-// and exporting one; /profiles with a name switches this terminal to it, and /export exports one
+// Package app draws the Profiles page in the settings menu. The page lists the profiles and marks the profile this terminal uses, opens a
+// page for each profile, adds a profile in steps and exports a profile. /profiles with a name switches this terminal to that profile, and
+// /export exports a profile
 package app
 
 import (
@@ -21,28 +22,27 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
 const (
-	// Screen of Profiles, the page of its area
+	// Screen identifies the Profiles screen, the page for the profile settings area
 	Screen = "profiles"
-	// Export of a profile to an archive, opened by /export
+	// ExportScreen identifies the screen that exports a profile to an archive. /export opens it
 	ExportScreen = "export"
 )
 
-// What the page of Profiles is opened at: the export of the profile in use, the export of the profile and to the file named after the prefix
-// as a shell splits them, adding a profile, or the page of the profile named after the prefix
+// Arguments that open the Profiles page at a step: atExport exports the profile in use, atExportTo exports the profile and the file named
+// after the prefix, split into words with shell quoting, atAdd adds a profile, and atProfile opens the page for the profile named after the
+// prefix
 const (
 	atExport   = "export"
 	atExportTo = "export:"
 	atAdd      = "add"
 	atProfile  = "profile:"
 )
-
-// Rows of the first view after the profiles
-const rowAdd = "add"
 
 type screens struct{}
 
@@ -85,7 +85,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 			Short: "Switch the terminal profile; use /profile for a single session",
 			Slash: []string{"profiles"},
 			Usage: "[<name>]",
-			// The profiles /profiles switches to, as its line is completed, each by its name with what a user calls it
+			// Values offers each profile name while the user completes a /profiles line, with the profile label beside the name
 			Values: func(kit *tui.Kit, _ string, _ []string) []cards.Offer {
 				listed, err := service.List(kit.Env.Ctx, &profilev1.ListRequest{})
 				if err != nil {
@@ -122,19 +122,20 @@ type profiles struct {
 	hub      *cards.Hub
 	list     *cards.List
 	rows     []*profilev1.Profile
-	// Shell command of each profile by its name, read with the profiles
+	// aliases maps each profile name to its shell command, read together with the profiles
 	aliases map[string]string
 	// Lists stacked over the first one, refreshed whenever the profiles are read
 	views  cards.Watched
 	loaded bool
 	err    error
-	// Cells of the first view as handed to its list last, and the profiles they were made of, handed again while those are the same and the
-	// cells read the same
+	// shown keeps the cells that the first view last gave its list, and listed keeps the profiles behind them. The view gives the list the
+	// same slice again while the profiles and the cells are unchanged
 	shown  [][]string
 	listed []*profilev1.Profile
 }
 
-// Name a profile shows under, its display name beside it when it has one
+// label returns the text that lists show for a profile: the display name with the profile name in parentheses, or only the profile name
+// when the profile has no separate display name
 func label(row *profilev1.Profile) string {
 	return profile.Label(row.GetName(), row.GetDisplayName())
 }
@@ -155,7 +156,8 @@ func state(row *profilev1.Profile) string {
 	return ""
 }
 
-// Other terminals that use the profile, as said before a rename or delete: empty for none
+// elsewhere returns the sentence about other terminals that use the profile, shown before a rename or delete. It returns an empty string
+// when no other terminal uses the profile
 func elsewhere(row *profilev1.Profile) string {
 	switch n := int(row.GetWindows()); {
 	case n == 1:
@@ -276,8 +278,8 @@ func (p *profiles) open(target string) tea.Cmd {
 	}))
 }
 
-// Cells of rows as made now, or those made before when the rows are the same and their cells read the same: the very slice handed back
-// again tells a list that nothing it shows changed, so it sifts, measures and asks for the panes of its rows nothing again
+// same returns the cells built now, or the earlier cells when the rows and their cells are unchanged. Returning the same slice tells a list
+// that its content did not change, so the list skips filtering, measuring and asking for row panes again
 func same[R comparable](rows, before []R, cells, was [][]string) [][]string {
 	if was != nil && slices.Equal(rows, before) && slices.EqualFunc(cells, was, func(a, b []string) bool { return slices.Equal(a, b) }) {
 		return was
@@ -285,7 +287,7 @@ func same[R comparable](rows, before []R, cells, was [][]string) [][]string {
 	return cells
 }
 
-// Profile on row i of the first view, nil for the rows after the profiles
+// at returns the profile on row i in the first view, or nil when row i comes after the profile rows
 func (p *profiles) at(i int) *profilev1.Profile {
 	if i < 0 || i >= len(p.rows) {
 		return nil
@@ -311,7 +313,7 @@ func (p *profiles) load(then func() tea.Cmd) tea.Cmd {
 			p.views.Refresh()
 			switch {
 			case err != nil:
-				return p.hub.Fail(tui.Reason(err))
+				return p.hub.Fail(lang.Reason(err))
 			case then == nil:
 				return nil
 			}
@@ -369,8 +371,8 @@ func (p *profiles) listFacts(row *profilev1.Profile) []render.Fact {
 		{Label: "Distribution", Value: dist}, {Label: "Was called", Value: strings.Join(row.GetPreviousNames(), ", ")}}
 }
 
-// Switches this terminal to the profile, then tells every screen the profile's values of the settings it follows. Other terminals keep
-// their profile, and new terminals open with the profile Opens with names
+// use switches this terminal to the profile, then sends every screen the profile values for the settings that the screen follows. Other
+// terminals keep their profile, and new terminals open with the startup profile
 func (p *profiles) use(name string) tea.Cmd {
 	if p.hub != nil && p.hub.Shown() {
 		p.hub.Busy("Switching to " + name + "...")
@@ -379,19 +381,20 @@ func (p *profiles) use(name string) tea.Cmd {
 	followed := tui.Followed(p.kit.Screens())
 	return tui.Async(func() func() tea.Cmd {
 		ctx := p.kit.Env.Ctx
-		// A switch that would move this terminal off its own server while work is under way there switches nothing and says why
+		// A switch that would move this terminal off its own server during active work there fails and shows the reason
 		if why := p.kit.Refuses(name, "", "switch"); why != "" {
 			return func() tea.Cmd { return p.fail(why) }
 		}
 		used, err := p.service.Switch(ctx, &profilev1.SwitchRequest{Name: name})
 		var values map[string]string
 		if err == nil {
-			// Read on the new profile by name, since this terminal's requests name it only once the screens hear of the switch
+			// The values are read for the new profile by name, because this terminal's requests carry the new profile only after the screens
+			// learn about the switch
 			values = followedOf(ctx, p.settings, followed, used.GetProfile().GetName())
 		}
 		return func() tea.Cmd {
 			if err != nil {
-				return p.fail("This terminal did not switch to " + name + ". " + strs.Full(tui.Reason(err)))
+				return p.fail("This terminal did not switch to " + name + ". " + strs.Full(lang.Reason(err)))
 			}
 			now := used.GetProfile().GetName()
 			told := "This terminal now uses " + now + ", and open sessions keep their profile."
@@ -407,8 +410,8 @@ func (p *profiles) use(name string) tea.Cmd {
 	})
 }
 
-// Value as YAML of each setting the screens follow, as the profile has it and as it is read for use, which is what the screens act on; one
-// that could not be read left out
+// followedOf returns, for each setting that the screens follow, the YAML value that the profile uses with every reference resolved. The
+// screens act on this value. A setting that cannot be read is left out
 func followedOf(ctx context.Context, settings configv1connect.ConfigServiceClient, followed []string, profile string) map[string]string {
 	values := map[string]string{}
 	for _, key := range followed {
@@ -448,7 +451,7 @@ func (p *profiles) fail(text string) tea.Cmd {
 	return wm.Notify(text, wm.Error)
 }
 
-// Sentences joined into one paragraph, empty ones left out
+// joined joins the sentences into one paragraph and skips empty sentences
 func joined(sentences ...string) string {
 	var out []string
 	for _, said := range sentences {

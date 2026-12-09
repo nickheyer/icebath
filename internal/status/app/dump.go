@@ -9,24 +9,25 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/clip"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Keymap context of the page of the setup summary
+// dumpContext is the keymap context for the setup summary page.
 const dumpContext = "system.summary"
 
-// The setup summary of the profile on a page of its own: the text a user pastes when asking for help, read again with the ends of keys
-// shown or hidden
+// dump shows the profile setup summary on its own page: the text that the user pastes when asking for help. The page reads the summary
+// again when the user shows or hides the key ends.
 type dump struct {
 	page *page
 	view *cards.Page
-	// The summary as last read, and whether it shows the ends of keys
+	// text is the summary from the last read, and keys reports whether it shows the key ends
 	text string
 	keys bool
 }
 
-// Opens the page of the setup summary over the report and reads the summary, the ends of its keys shown when asked
+// summary opens the setup summary page over the report and reads the summary. When keys is true, the summary shows the key ends.
 func (p *page) summary(keys bool) tea.Cmd {
 	d := &dump{page: p, keys: keys}
 	d.view = cards.NewPage(p.kit.Env, cards.PageSpec{
@@ -57,7 +58,7 @@ func (p *page) summary(keys bool) tea.Cmd {
 	return tea.Batch(p.hub.Push(d.view), d.read())
 }
 
-// Reads the summary as the page asks for it now
+// read reads the summary with the current key setting.
 func (d *dump) read() tea.Cmd {
 	p := d.page
 	p.hub.Busy("Writing the setup summary...")
@@ -68,7 +69,7 @@ func (d *dump) read() tea.Cmd {
 			p.hub.Quiet()
 			if err != nil {
 				// The page keeps what it showed, and the toast says why the summary could not be written
-				return p.hub.Fail(tui.Reason(err))
+				return p.hub.Fail(lang.Reason(err))
 			}
 			d.text = response.GetText()
 			return nil

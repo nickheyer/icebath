@@ -14,6 +14,7 @@ import (
 	azurefoundryconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/azurefoundry/config"
 	azurefoundryprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/azurefoundry/provider"
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // projectVersion and openAIVersion are the API versions for the Foundry project API and the Azure OpenAI authoring API.
@@ -147,10 +148,14 @@ func rootOf(base string) string {
 }
 
 // paged reads a list at the address and every page in its nextLink, and returns the rows that read finds in the items under key. A reply
-// without a list under key is logged, and the reading stops.
+// without a list under key is logged, and the reading stops. A nextLink comes from the service's answer and is a new request, not a
+// redirect, so httpx.Redirect never checks it: a relative nextLink is resolved against the page that named it, and the credential headers
+// go to a nextLink only when httpx.SameBaseOrigin puts it on the origin of the first address. A nextLink on another origin gets no
+// request, and the reading stops with a warning that names only its host.
 func paged(ctx context.Context, env *models.Env, address string, headers map[string]string, key string,
 	read func(item map[string]any) (provider.Facts, bool)) []provider.Facts {
 	var rows []provider.Facts
+	first := address
 	for page := 0; address != "" && page < pages; page++ {
 		reply, err := models.Request(ctx, env.Config, http.MethodGet, address, headers, nil, wait)
 		if err != nil {
@@ -171,7 +176,18 @@ func paged(ctx context.Context, env *models.Env, address string, headers map[str
 				rows = append(rows, row)
 			}
 		}
-		address, _ = reply["nextLink"].(string)
+		next, _ := reply["nextLink"].(string)
+		if link, err := url.Parse(next); err == nil && next != "" && !link.IsAbs() {
+			if current, err := url.Parse(address); err == nil {
+				next = current.ResolveReference(link).String()
+			}
+		}
+		if next != "" && !httpx.SameBaseOrigin(first, next) {
+			log.Warn().Str("host", httpx.BaseHost(next)).Msg("An Azure Foundry deployment list named its next page on another address, so " +
+				"icebath did not send the credential there and read no more pages")
+			return rows
+		}
+		address = next
 	}
 	return rows
 }

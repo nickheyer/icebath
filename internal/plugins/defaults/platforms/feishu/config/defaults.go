@@ -51,6 +51,6 @@ func Register(cfg *config.Config) {
 		Title:    "Feishu",
 		About:    "Your Feishu or Lark bot",
 		Order:    130,
-		Settings: slices.Concat(settings, access.Settings(Key, Shape)),
+		Settings: gatewayconfig.Private(slices.Concat(settings, access.Settings(Key, Shape))),
 	}})
 }

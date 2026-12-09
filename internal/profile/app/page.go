@@ -14,12 +14,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Rows of a profile's page
+// Row kinds on a profile page
 const (
 	rowSwitch  = "switch"
 	rowStartup = "startup"
@@ -68,7 +69,7 @@ func standing(row *profilev1.Profile) string {
 	return joined(said, elsewhere(row))
 }
 
-// Opens the page of one profile over the hub
+// page opens the page for one profile over the hub
 func (p *profiles) page(name string) tea.Cmd {
 	return p.hub.Push(p.pageList(name))
 }
@@ -77,7 +78,8 @@ func (p *profiles) page(name string) tea.Cmd {
 func (p *profiles) pageList(name string) *cards.List {
 	t := p.kit.Env.Theme
 	var shown []string
-	// Cells as handed to the list last and the profile they were made of, handed again while it is the same and they read the same
+	// drawn keeps the cells last given to the list, and of keeps the profile behind them. The list gets the same slice again while the
+	// profile and the cells are unchanged
 	var drawn [][]string
 	var of *profilev1.Profile
 	now := func() *profilev1.Profile { return p.find(name) }
@@ -283,7 +285,7 @@ func (p *profiles) pageHints(row *profilev1.Profile, kind string) []wm.Hint {
 	return []wm.Hint{{Action: "hub.use", Label: "delete"}}
 }
 
-// What enter does on a switch that is on or off
+// turn returns the Enter hint for a switch: disable when the switch is on, and enable when it is off
 func turn(on bool) string {
 	if on {
 		return "disable"
@@ -291,7 +293,7 @@ func turn(on bool) string {
 	return "enable"
 }
 
-// What enter does on a row of a profile's page
+// act runs the Enter action for a row kind on a profile page
 func (p *profiles) act(l *cards.List, row *profilev1.Profile, kind string) tea.Cmd {
 	switch kind {
 	case rowSwitch:
@@ -318,13 +320,13 @@ func (p *profiles) act(l *cards.List, row *profilev1.Profile, kind string) tea.C
 	return nil
 }
 
-// Renames a profile, the one this terminal uses included, or sets the name the default profile shows. Its shell command follows. What
-// failed is said
+// rename renames a profile, including the profile this terminal uses, or sets the display name for the default profile. The shell command
+// follows the new name, and icebath reports every failure
 func (p *profiles) rename(row *profilev1.Profile, page *cards.List) tea.Cmd {
 	field := cards.Field{Label: "Profile name", Value: row.GetName(), Select: true, Help: "Lowercase letters, digits and dashes.",
 		Check: func(value string) string {
 			if _, err := profile.Canon(strings.TrimSpace(value)); err != nil {
-				return tui.Reason(err)
+				return lang.Reason(err)
 			}
 			return ""
 		}}
@@ -378,11 +380,11 @@ func (p *profiles) renamed(row *profilev1.Profile, page *cards.List, done *profi
 		p.point(renamed)
 		return nil
 	})}
-	// The page of the profile goes on under its new name
+	// The profile page reopens under the new name
 	if page != nil {
 		cmds = append(cmds, p.hub.Close(page), p.hub.Push(p.pageList(renamed)))
 	}
-	// Screens that follow the profile in use hear of its new name
+	// Screens that follow the profile in use learn the new name
 	if row.GetActive() {
 		cmds = append(cmds, p.kit.Changed(profileconfig.Active, strconv.Quote(renamed)))
 	}
@@ -406,7 +408,8 @@ func (p *profiles) remove(l *cards.List, row *profilev1.Profile, page *cards.Lis
 	if alias := p.aliases[name]; alias != "" {
 		what += ", plus the shell command " + alias
 	}
-	// Terminals on it the user was told of move to the default profile. More that came meanwhile have the user asked again
+	// The terminals on this profile that the user saw in the question move to the default profile. When more terminals arrive meanwhile,
+	// the user gets asked again
 	moving := func(windows int32) string {
 		return joined(elsewhere(&profilev1.Profile{Name: name, Windows: windows}), "They move to the default profile.")
 	}
@@ -433,7 +436,7 @@ func (p *profiles) remove(l *cards.List, row *profilev1.Profile, page *cards.Lis
 				cmds = append(cmds, p.hub.Close(page))
 			}
 			told := "Deleted " + name + "."
-			// A folder that would not go is said whatever else failed, with what to do about it
+			// A folder that could not be removed is always reported, along with the other failures and the step that fixes it
 			if failure := done.GetFailure(); failure != "" {
 				failed = append(failed, failure, "Remove "+filepath.Clean(done.GetPath())+" yourself.")
 			}
@@ -454,7 +457,7 @@ func (p *profiles) shell(row *profilev1.Profile) tea.Cmd {
 	return tui.Call(p.hub, func() (string, error) {
 		if alias != "" {
 			if _, err := profile.RemoveAlias(alias); err != nil {
-				return "", errors.New("The shell command " + alias + " could not be removed. " + strs.Full(tui.Reason(err)))
+				return "", errors.New("The shell command " + alias + " could not be removed. " + strs.Full(lang.Reason(err)))
 			}
 			return "Shell command is now Off. " + alias + " no longer opens icebath.", nil
 		}
@@ -478,7 +481,7 @@ func (p *profiles) bundled(row *profilev1.Profile) tea.Cmd {
 	})
 }
 
-// Has a profile keep pulling what the profile in use imports from other agents, or stop
+// syncImports starts or stops a profile pulling the imports that the profile in use brings in from other agents
 func (p *profiles) syncImports(row *profilev1.Profile) tea.Cmd {
 	p.hub.Busy("Saving...")
 	return tui.Call(p.hub, func() (*profilev1.SyncImportsResponse, error) {
@@ -503,8 +506,8 @@ func (p *profiles) info(row *profilev1.Profile) tea.Cmd {
 	})
 }
 
-// Asks how a profile is updated from its distribution, the last question before it is: its settings left as they are, as an update leaves
-// them, or replaced with the distribution's
+// askUpdate asks how to update a profile from its distribution, as the last question before the update runs. The user either keeps the
+// profile settings unchanged, which is the default, or replaces them with the distribution settings
 func (p *profiles) askUpdate(row *profilev1.Profile) tea.Cmd {
 	const keep, replace = "keep", "replace"
 	choices := []tui.Choice{
@@ -517,7 +520,7 @@ func (p *profiles) askUpdate(row *profilev1.Profile) tea.Cmd {
 	})
 }
 
-// Pulls a profile's distribution again, its config.yaml kept unless the distribution's is to replace it
+// update pulls the profile distribution again and keeps the profile config.yaml unless settings asks for the distribution copy instead
 func (p *profiles) update(row *profilev1.Profile, settings bool) tea.Cmd {
 	p.hub.Busy("Updating " + row.GetName() + " from its distribution...")
 	return tui.Call(p.hub, func() (*profilev1.UpdateResponse, error) {
@@ -572,7 +575,7 @@ func manifestLines(m *profilev1.Manifest, w int, t theme.Theme) []string {
 	return render.Blocks(head, render.Facts(facts, w, t), render.Section("Keys it uses", render.Facts(keys, w, t), t))
 }
 
-// Version of a distribution as said after its name, nothing when it has none
+// version returns the version text shown after a distribution name, or an empty string when the distribution has no version
 func version(v string) string {
 	if v == "" {
 		return ""

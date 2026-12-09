@@ -11,15 +11,15 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/memory"
 	memoryconfig "github.com/nickheyer/icebath/v2/internal/memory/config"
+	"github.com/nickheyer/icebath/v2/internal/prompt"
 	"github.com/nickheyer/icebath/v2/internal/slash"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 )
 
-// What /memory takes in a chat app
+// usage is the /memory argument summary in a chat app
 const usage = "[pending|approve <id|all>|reject <id|all>|approval on|off]"
 
-// What /memory says when asked what it takes
+// guide is the /memory help text for a user who asks what the command takes
 const guide = "/memory lists pending changes to the agent's notes. Changes that need approval wait here when no one can approve them immediately, such as during scheduled jobs or reviews.\n" +
 	"Use /memory approve <id> to apply a change or /memory reject <id> to discard it. Use all instead of an ID to handle every pending change.\n" +
 	"/memory approval on or off enables or disables approval for changes to notes."
@@ -85,14 +85,14 @@ func (c commands) answer(ctx context.Context, call *slash.Call) (string, error) 
 
 // Whether changes to the notes ask first, as a line
 func state(cfg *config.Config) string {
-	if cfg.GetBool(memoryconfig.WriteApproval) {
+	if memoryconfig.Approval(cfg) {
 		return "Changes to the agent's notes ask for your approval first (memory.write_approval is on)."
 	}
 	return "Changes to the agent's notes are made without asking (memory.write_approval is off). Changes held before stay until you " +
 		"answer them."
 }
 
-// Who asked for a held change, as a user reads it
+// origin returns who asked for a held change, in words for the user
 func origin(name string) string {
 	if name == memory.OriginReview {
 		return "a review"
@@ -116,12 +116,13 @@ func listed(cfg *config.Config) (string, error) {
 	}
 	lines = append(lines, fmt.Sprintf("**%s waiting:**", strs.Count(len(writes), "change")))
 	for _, w := range writes {
-		lines = append(lines, fmt.Sprintf("- `%s` %s (%s, %s)", w.ID, w.Summary(), origin(w.Origin), render.Relative(w.Created)))
+		lines = append(lines, fmt.Sprintf("- `%s` %s (%s, %s)", w.ID, w.Summary(), origin(w.Origin), strs.Relative(w.Created)))
 	}
 	return strings.Join(append(lines, "", "/memory approve <id> applies a change, /memory reject <id> drops it."), "\n"), nil
 }
 
-// Applies the change of the id, or every change held in the order they were made. One that can't be applied still waits, its reason said
+// approved applies the change with the given id, or every held change in creation order. A change that cannot be applied still waits,
+// and the answer gives the reason
 func (c commands) approved(ctx context.Context, cfg *config.Config, id string) (string, error) {
 	ids := []string{id}
 	if strings.EqualFold(id, "all") {
@@ -164,21 +165,21 @@ func items(lines []string) string {
 	return "- " + strings.Join(lines, "\n- ")
 }
 
-// Why a change could not be applied, as the user reads it. It still waits
+// waits explains to the user why a change could not be applied and still waits
 func waits(result memory.Result) string {
 	switch result.Problem {
 	case memory.Full:
 		return "Applying it would put the file at " + strs.Thousands(result.Used) + " of " + strs.Thousands(result.Limit) +
 			" characters. Make room first, then approve it again."
 	case memory.Flagged:
-		return "Its text looks like it could steer the agent (" + result.Detail + "), so it still waits."
+		return prompt.Refusal([]string{result.Detail}) + " The notes go into every prompt, so it still waits."
 	case memory.Unreadable:
 		return "The file could not be read, so it still waits. Check that it is plain text icebath may read."
 	}
 	return "The entry has changed since this edit was proposed, so the edit is still pending. Drop it, or ask the agent again."
 }
 
-// Drops the change of the id, or every change held
+// refused drops the change with the given id, or every held change
 func (c commands) refused(ctx context.Context, cfg *config.Config, id string) (string, error) {
 	if !strings.EqualFold(id, "all") {
 		if err := c.memory.Reject(ctx, cfg, id); err != nil {
@@ -199,7 +200,7 @@ func (c commands) refused(ctx context.Context, cfg *config.Config, id string) (s
 	return "Dropped " + strs.Count(n, "change") + " to the agent's notes. Nothing was written.", nil
 }
 
-// Turns the asking before changes to the notes on or off, or says how it stands
+// approval turns approval for note changes on or off, or reports the current approval state
 func approval(cfg *config.Config, given slash.Given) (string, error) {
 	if len(given.Words) == 0 {
 		return state(cfg) + "\nSet it with /memory approval on or off.", nil

@@ -140,6 +140,10 @@ func automatic(srv *server) bool {
 	return ok && !srv.custom && r.strategy != manualInstall
 }
 
+// Whether a missing server is installed the first time a file needs it: Autoinstall is on, and so is Download when needed of /programs,
+// which holds back every download no user asked for
+func (s *service) installs() bool { return s.settings.auto && s.m.packages.LazyAllowed(s.cfg) }
+
 // How the server gets installed, for one that is not there: icebath does it the first time a file needs it, or does it when asked, or the
 // person does it as the server's own entry says, which names the program to install. A server a user added is told of by its command as
 // they wrote it, and one whose command names a variable that is not set is told so, rather than to install what the reference stands for
@@ -152,8 +156,11 @@ func (s *service) advice(srv *server) string {
 			return unset
 		}
 		return "Install " + srv.shown.program + " yourself, since icebath can't install a server you added."
-	case automatic(srv) && s.settings.auto:
+	case automatic(srv) && s.installs():
 		return "icebath installs it the first time a file needs it."
+	case automatic(srv) && s.settings.auto:
+		return "icebath installs it with " + installers[recipes[recipeKey(srv.id)].strategy] + " when you ask, since Download when needed is off " +
+			"in /programs."
 	case automatic(srv):
 		return "icebath installs it with " + installers[recipes[recipeKey(srv.id)].strategy] + "."
 	case srv.install != "":

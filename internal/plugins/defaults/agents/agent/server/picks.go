@@ -10,12 +10,13 @@ import (
 	agentprompt "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/prompt"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
+	"github.com/nickheyer/icebath/v2/pkg/lang"
 )
 
 const (
-	// Id of the one question a command asks
+	// Question id for the single question a command asks
 	pickQuestion = "pick"
-	// What a user picks, or writes, to have the session take the setting of new sessions again, as the commands take it
+	// The value a user picks or writes to reset the session to the setting new sessions get, in the form the commands take
 	resetPick = "reset"
 )
 
@@ -24,7 +25,7 @@ type offer struct {
 	label, value string
 }
 
-// The label of an offer, marked when it is what the session has now
+// An offer's label, marked when the offer is what the session has now
 func marked(label string, now bool) string {
 	if now {
 		return label + " · In use"
@@ -32,10 +33,10 @@ func marked(label string, now bool) string {
 	return label
 }
 
-// Asks the user the question with the offers as its choices, in place of the list a command typed bare in a chat app gives elsewhere,
-// and has then do the command with the value of the offer picked, or with what the user wrote in place of a choice where the window
-// that shows the question takes that. Only its choices answer it in a chat app, so whatever else the user writes there goes on as a
-// message and the question waits no more. False where questions wait already, which the user answers first
+// Asks the user the question with the offers as its choices, in place of the list a bare command typed in a chat app gives elsewhere.
+// Then runs the command with the value of the picked offer, or with the text the user wrote in place of a choice when the window showing
+// the question accepts text. In a chat app only the choices answer it, so anything else the user writes there continues as a message
+// and the question stops waiting. False when questions wait already, which the user answers first
 func (a *Agent) choose(r *run, text string, offers []offer, then func(ctx context.Context, value string) (string, error)) bool {
 	labels := make([]string, len(offers))
 	for i, o := range offers {
@@ -61,19 +62,23 @@ func (a *Agent) choose(r *run, text string, offers []offer, then func(ctx contex
 	return true
 }
 
-// Ends the question a command asked, r.mu held: the session shows it no more, and the command goes on in the background with the first
-// of the values answered, telling the session what came of it as the command typed whole would. With no value it only ends
-func (a *Agent) pickedAnswer(r *run, values []string) {
+// Ends the question a command asked, r.mu held. The session stops showing it, and the command continues in the background with the
+// first answered value. It tells the session the outcome just like the full command typed by the user. The background work runs on the
+// agent's context and speaks the answering request's language, or the session language when that request does not carry one. With no
+// value it only ends
+func (a *Agent) pickedAnswer(ctx context.Context, r *run, values []string) {
 	picked := r.picked
 	r.questions, r.settled, r.picked = nil, nil, nil
 	r.publish(questionsEvent(&agentv1.Questions{}))
 	if len(values) == 0 {
 		return
 	}
+	answered, _ := lang.Spoken(ctx)
 	a.aside(func() {
-		note, err := picked(a.ctx, values[0])
+		work := a.speaking(lang.With(a.ctx, answered), r)
+		note, err := picked(work, values[0])
 		if err != nil {
-			note = refused(err)
+			note = refused(work, err)
 		}
 		if note == "" {
 			return
@@ -84,9 +89,9 @@ func (a *Agent) pickedAnswer(r *run, values []string) {
 	})
 }
 
-// /model alone in a chat app: asks which of the providers of the profile that are ready answers, then which of its models, and holds the
-// session to the model picked. A provider alone goes straight to its models. What /model alone says elsewhere where nothing can be
-// picked or a question waits already
+// /model typed bare in a chat app: asks which ready provider in the profile answers, then which of its models, and sets the session to
+// the picked model. A single ready provider goes straight to its models. When nothing can be picked or a question waits already, it
+// answers the way /model with no argument answers elsewhere
 func (a *Agent) PickModel(ctx context.Context, id string) (string, error) {
 	r, err := a.run(id)
 	if err != nil {
@@ -100,7 +105,7 @@ func (a *Agent) PickModel(ctx context.Context, id string) (string, error) {
 		}
 	}
 	current, route, _ := a.routeBy(r, settings, a.viewing(r))
-	// The model in use, marked among those of its own provider alone
+	// The model in use, marked only in its provider's model list
 	now := func(instance provider.Instance) string {
 		if instance.ID != current.ID {
 			return ""
@@ -138,11 +143,12 @@ func (a *Agent) PickModel(ctx context.Context, id string) (string, error) {
 	return "", nil
 }
 
-// Asks which model of the provider answers in the session, then how far the pick reaches, the model in use marked. false with
-// what to do instead where the provider lists no models to pick from or a question waits already
+// Asks which provider model answers in the session, then how far the pick reaches, and marks the model in use. Returns false with a
+// note on what to do instead when the provider has no model list to pick from or a question waits already
 func (a *Agent) pickModel(ctx context.Context, r *run, instance provider.Instance, now string) (string, bool) {
 	settings := a.settings(r)
-	// The models picked for the provider, each labelled as its settings write it, otherwise those it offers as its list was last read
+	// The models picked for the provider, each labelled in the form its settings write it. When none are picked, the models the provider
+	// offered in its last read list
 	ids, labels := instance.Models, instance.Listed
 	if len(ids) == 0 {
 		if route, err := a.viewing(r)(instance, ""); err == nil {
@@ -173,8 +179,8 @@ func (a *Agent) pickModel(ctx context.Context, r *run, instance provider.Instanc
 	return "", true
 }
 
-// /reasoning alone in a chat app: asks how hard the session's model thinks, the effort of new chats among the choices, and sets the one
-// picked. What /reasoning alone says elsewhere where a question waits already
+// /reasoning typed bare in a chat app: asks how hard the session's model thinks, with the effort for new chats among the choices, and
+// sets the picked effort. When a question waits already, it answers the way /reasoning with no argument answers elsewhere
 func (a *Agent) PickEffort(ctx context.Context, id string) (string, error) {
 	r, err := a.run(id)
 	if err != nil {
@@ -199,11 +205,11 @@ func (a *Agent) PickEffort(ctx context.Context, id string) (string, error) {
 	return "", nil
 }
 
-// What a user picks to set the effort of the model in use in every session of the profile, which no effort's word can be
+// The value a user picks to set the effort for the model in use in every profile session. It never collides with an effort name
 const modelPick = ":model"
 
-// Asks how hard the model the session runs on thinks in every session of the profile, each level of the ladder and the profile's Reasoning
-// effort among the choices, and sets the one picked. What to say instead where a question waits already
+// Asks how hard the session's model thinks in every profile session, with each ladder level and the profile Reasoning effort among the
+// choices, and sets the picked level. Returns what to say instead when a question waits already
 func (a *Agent) pickModelEffort(r *run) string {
 	model, now := a.effortModel(r, false), a.modelEffort(r)
 	if model == "" {
@@ -222,8 +228,9 @@ func (a *Agent) pickModelEffort(r *run) string {
 	return ""
 }
 
-// /fast alone in a chat app: asks how fast the session's model answers, among the speeds its model has and the speed of new chats, and
-// sets the one picked. What /fast alone says elsewhere where the model has no faster speed or a question waits already
+// /fast typed bare in a chat app: asks how fast the session's model answers, among the speeds its model has and the speed for new chats,
+// and sets the picked speed. When the model has no faster speed or a question waits already, it answers the way /fast with no argument
+// answers elsewhere
 func (a *Agent) PickSpeed(ctx context.Context, id string) (string, error) {
 	r, err := a.run(id)
 	if err != nil {
@@ -249,8 +256,8 @@ func (a *Agent) PickSpeed(ctx context.Context, id string) (string, error) {
 	return "", nil
 }
 
-// /personality alone in a chat app: asks which personality every session of the profile speaks with, none among them, and sets the one
-// picked. What /personality alone says elsewhere where a question waits already
+// /personality typed bare in a chat app: asks which personality every profile session speaks with, with None among the choices, and
+// sets the picked personality. When a question waits already, it answers the way /personality with no argument answers elsewhere
 func (a *Agent) PickPersonality(ctx context.Context, id string) (string, error) {
 	r, err := a.run(id)
 	if err != nil {

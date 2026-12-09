@@ -19,6 +19,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/nickheyer/icebath/v2/internal/config/remote"
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/logx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -102,8 +103,10 @@ func (s *stoodLayer) stand() *stoodLayer {
 var NoticeOut io.Writer = os.Stderr
 
 // Gives a warning about the file of settings at the path to the user, and to the log as a record the terminal never shows: through the
-// teller once one is named, so it reaches the window of every profile, otherwise on the terminal
+// teller once one is named, so it reaches the window of every profile, otherwise on the terminal. Both are masked as a log masks its
+// records, as a parse error or a refusal can quote a line of the file, and a line of it can hold a secret
 func (c *core) tell(notice, record, path string) {
+	notice, record = redact.Logged(notice), redact.Logged(record)
 	c.toldMu.Lock()
 	teller := c.teller
 	c.toldMu.Unlock()
@@ -170,6 +173,141 @@ type fileLayer struct {
 	took []byte
 	// Whether the file was read once at all, and whether it parsed once in this process, so a broken file goes on serving what it held then
 	read, good bool
+	// Why the last read served a fallback rather than the file, nil while the file reads and parses, and the fallback it served
+	failed   error
+	fallback Fallback
+	// Newest good copy kept beside the file as the last read that needed it found it, parsed once and served while the copies kept stay
+	spare *goodCopy
+}
+
+// Newest good copy of a config file that reads and parses, as one look at the copies kept found it: the stamp of the copies then, whether
+// every one was settled (fsx.Settled), and the settings and the order of their names, none when no copy read
+type goodCopy struct {
+	stamp   string
+	settled bool
+	tree    map[string]any
+	names   map[string][]string
+}
+
+// What the settings of a scope are served from while its file does not read or parse
+type Fallback int
+
+const (
+	// The file as it is: no failure
+	Fresh Fallback = iota
+	// What the file held when it last parsed in this process
+	LastGood
+	// The newest good copy kept beside the file
+	GoodCopy
+	// Nothing: every setting of the scope reads its default
+	Defaults
+)
+
+// What icebath runs on meanwhile, as a user reads it in the warning about a file that does not read or parse
+func (f Fallback) meanwhile() string {
+	switch f {
+	case LastGood:
+		return "Until it is fixed, icebath uses the settings it had before the edit, so recent changes have no effect."
+	case GoodCopy:
+		return "Until it is fixed, icebath uses the last settings that worked, so recent changes have no effect."
+	}
+	return "Until it is fixed, icebath uses the default settings, so none of your saved settings have an effect."
+}
+
+// What a refused write of a file that does not read or parse leaves, said where the fallback is said
+const unsaved = "Nothing was saved, so the file is unchanged."
+
+// Why the settings of a scope are served from a fallback rather than from their file, and which: the file, the error reading or parsing
+// it gave, and the fallback
+type ReadError struct {
+	Path     string
+	Err      error
+	Fallback Fallback
+}
+
+// What a user reads about the file: that it could not be read or where it does not parse, what icebath runs on meanwhile and how to fix it
+func (e *ReadError) Error() string {
+	return parseFailure(e.Path, e.Err, e.Fallback.meanwhile())
+}
+
+func (e *ReadError) Unwrap() error { return e.Err }
+
+// Why the settings every profile shares (global) or the profile's own are a fallback now, a *ReadError naming the file, the error and the
+// fallback; nil while their file reads and parses, and for settings Remote Config serves. The file is looked at first, so the answer is for
+// what it holds now: a file fixed, or one that reads again after a failure that passed, answers nil at once. The profile's own settings
+// that Remote Config can't serve give why, its *remote.UnavailableError
+func (c *Config) Failed(global bool) error {
+	store := layer(c.shared)
+	if !global {
+		own, err := c.own()
+		if err != nil {
+			return err
+		}
+		store = own
+	}
+	f, ok := store.(*fileLayer)
+	if !ok {
+		return nil
+	}
+	return f.failure()
+}
+
+// Why the settings of the scope the key is kept in are a fallback now, as Failed says it
+func (c *Config) FailedFor(key string) error {
+	return c.Failed(c.Global(key))
+}
+
+// Why the file serves a fallback as it is now, nil while it reads and parses
+func (f *fileLayer) failure() error {
+	f.current()
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	if f.failed == nil {
+		return nil
+	}
+	return &ReadError{Path: f.path, Err: f.failed, Fallback: f.fallback}
+}
+
+// Write refused because the profile it goes to is gone: its folder was deleted, as when the profile was, and the write would make it again
+type GoneError struct{ Profile string }
+
+func (e *GoneError) Error() string {
+	return fmt.Sprintf("The profile %s is gone, so nothing was saved to it.", e.Profile)
+}
+
+// Profile every install has, whose folder the first write into it makes
+const defaultProfile = "default"
+
+// Why a write can't go to the file now: the folder of the named profile it is of is gone. The file every profile shares, and the default
+// profile's, are made by the write
+func (f *fileLayer) gone() error {
+	name := f.core.profileOfFile(f.path)
+	if name == "" || name == defaultProfile || fsx.IsDir(filepath.Dir(f.path)) {
+		return nil
+	}
+	return &GoneError{Profile: name}
+}
+
+// Value a write keeps with every Null in it, at any depth, made nothing, the "no value" YAML and the plane write as null
+func nulled(value any) any {
+	switch v := value.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for name, item := range v {
+			out[name] = nulled(item)
+		}
+		return out
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = nulled(item)
+		}
+		return out
+	}
+	if value == Null {
+		return nil
+	}
+	return value
 }
 
 func newFile(c *core, path string) *fileLayer {
@@ -273,21 +411,12 @@ func (f *fileLayer) stand() *stoodLayer {
 // Names of the mapping under the key in a tree of settings, in the order the names of each mapping give, by the names on the way to it;
 // none when the tree holds no mapping there
 func orderIn(tree map[string]any, names map[string][]string, key keyPath) []string {
-	var node any = tree
-	var held []string
-	for i, part := range key.parts {
-		m, ok := node.(map[string]any)
-		if !ok {
-			return nil
-		}
-		name, ok := pickIn(m, part, key.match[i])
-		if !ok {
-			return nil
-		}
-		held, node = append(held, name), m[name]
+	r := walked(tree, key)
+	if !r.found {
+		return nil
 	}
-	m, _ := node.(map[string]any)
-	return ordered(m, names[strings.Join(held, "\x00")])
+	m, _ := r.node.(map[string]any)
+	return ordered(m, names[strings.Join(r.names, "\x00")])
 }
 
 // Names of the mapping in the order given, those the order lacks, such as names a << takes from another mapping, after them in order
@@ -317,7 +446,9 @@ func (f *fileLayer) load() error {
 }
 
 // Reads the file under f.mu: a good read keeps a copy of it, a failed one falls back and is told. The same bytes the last good read parsed
-// serve as they are, as while the file changed too lately for its version to tell it is read at each look
+// serve as they are, as while the file changed too lately for its version to tell it is read at each look. A file the system could not
+// read is read again at the next look, though its version stays: it is as it was, and a read that ran out of handles or met a file another
+// program held may pass the next time
 func (f *fileLayer) reread() {
 	f.read = true
 	f.seen, f.settled = fsx.Settled(f.path)
@@ -329,10 +460,12 @@ func (f *fileLayer) reread() {
 	f.took = data
 	if errors.Is(err, fs.ErrNotExist) {
 		f.tree, f.names, f.good, f.parsed = map[string]any{}, nil, true, nil
+		f.failed, f.fallback = nil, Fresh
 		return
 	}
 	if err == nil && f.parsed != nil && bytes.Equal(data, f.parsed) {
 		f.tree, f.names = f.parsedTree, f.parsedNames
+		f.failed, f.fallback = nil, Fresh
 		return
 	}
 	var doc *yaml.Node
@@ -343,30 +476,52 @@ func (f *fileLayer) reread() {
 	if err == nil {
 		f.tree, f.names, f.good = next, orderOf(doc), true
 		f.parsed, f.parsedTree, f.parsedNames = data, f.tree, f.names
+		f.failed, f.fallback = nil, Fresh
 		Backup(f.path, Good, BackupKeep)
 		return
+	}
+	if osError(err) {
+		f.settled = false
 	}
 	f.broken(err)
 }
 
-// Falls back from a read that failed and tells the user once for this version of the file, keeping a copy of a broken one
+// Falls back from a read that failed and tells the user once for this version of the file, keeping a copy of a broken one: what the file
+// held when it last parsed in this process, otherwise the newest good copy kept beside it, otherwise nothing
 func (f *fileLayer) broken(err error) {
-	fallback := "last-known-good"
 	if !f.good {
-		fallback, f.tree, f.names = "defaults", map[string]any{}, nil
-		if doc, tree := newestGood(f.path); tree != nil {
-			f.tree, f.names, fallback = tree, orderOf(doc), "last-known-good-backup"
+		f.tree, f.names, f.fallback = map[string]any{}, nil, Defaults
+		if spare := f.goodCopy(); spare.tree != nil {
+			f.tree, f.names, f.fallback = spare.tree, spare.names, GoodCopy
 		}
+	} else {
+		f.fallback = LastGood
 	}
-	f.warn(err, fallback)
+	f.failed = err
+	f.warn(err, f.fallback.meanwhile())
+}
+
+// Newest good copy kept beside the file, under f.mu: the one the last look found while the copies kept stay as they were, so a file that
+// keeps failing to read has its copy parsed once rather than at each look. Copies changed too lately to tell are looked at again
+func (f *fileLayer) goodCopy() *goodCopy {
+	stamp, settled := versions(Backups(f.path, Good)...)
+	if spare := f.spare; spare != nil && spare.settled && settled && spare.stamp == stamp {
+		return spare
+	}
+	spare := &goodCopy{stamp: stamp, settled: settled}
+	if doc, tree := newestGood(f.path); tree != nil {
+		spare.tree, spare.names = tree, orderOf(doc)
+	}
+	f.spare = spare
+	return spare
 }
 
 // Tells once for this version of the file why it does not read or parse and what icebath does meanwhile, keeping a copy of a broken one
-func (f *fileLayer) warn(err error, fallback string) {
+func (f *fileLayer) warn(err error, meanwhile string) {
 	if !f.core.once("parse", f.path, version(f.path)) {
 		return
 	}
-	message := parseFailure(f.path, err, fallback)
+	message := parseFailure(f.path, err, meanwhile)
 	if !osError(err) {
 		if copied := Backup(f.path, Corrupt, BackupKeep); copied != "" {
 			message += " A copy of the broken file was saved to " + copied + "."
@@ -383,18 +538,30 @@ func (f *fileLayer) onDisk() ([]byte, *yaml.Node, map[string]any, error) {
 	case errors.Is(err, fs.ErrNotExist):
 		return nil, &yaml.Node{}, map[string]any{}, nil
 	case err != nil:
-		return nil, nil, nil, refuseOverwrite(f.path, "can't be read", err, fixPerms)
+		return nil, nil, nil, refuseOverwrite(f.path, "can't be read", err, readFix(err))
 	}
 	doc, settings, err := parse(data)
 	if shape, ok := errors.AsType[*shapeError](err); ok {
-		f.warn(err, "refuse-write")
+		f.warn(err, unsaved)
 		return nil, nil, nil, refuseOverwrite(f.path, "must hold named settings, and it holds "+shape.kind, err, f.fixYAML())
 	}
 	if err != nil {
-		f.warn(err, "refuse-write")
+		f.warn(err, unsaved)
 		return nil, nil, nil, refuseOverwrite(f.path, "has a formatting error", err, f.fixYAML())
 	}
 	return data, doc, settings, nil
+}
+
+// Text a config.yaml this write makes starts with: the example of its scope, every setting commented out at its default, so a file carries
+// its guide whichever write made it. Nil when the guide can't be made, which leaves the file to start empty. Made before the file is taken
+// for the write, as making it reads the settings, this file's among them
+func (f *fileLayer) example() []byte {
+	text, err := (&Config{core: f.core, profile: f.core.profileOfFile(f.path)}).Example(f == f.core.shared)
+	if err != nil {
+		log.Warn().Err(err).Str("path", f.path).Msg("The guide of a new settings file could not be made, so it starts empty")
+		return nil
+	}
+	return text
 }
 
 func (f *fileLayer) writable() error {
@@ -411,17 +578,35 @@ func (f *fileLayer) set(key keyPath, value any) error {
 
 // Saves the value as set does while the file on disk keeps the table at within, writing nothing once that table is gone. Always for no
 // within. The file is changed where the key is and kept as the user wrote it elsewhere, with every name the schema declares spelled as
-// declared
+// declared, and Null kept as YAML's null, which no layer below the file fills. A file the write makes is the example of its scope with the
+// key written into it, and a write into a named profile whose folder is gone is refused with a *GoneError rather than making the folder
+// again. The file keeps its mode, without the bits others have on it unless someone other than icebath decides the modes; a new one is
+// 0600
 func (f *fileLayer) amend(within, key keyPath, value any, declares *declared) error {
+	var example []byte
+	if value != nil && len(within.parts) == 0 && !fsx.Lexists(f.path) {
+		example = f.example()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := f.gone(); err != nil {
+		return err
+	}
 	text, doc, settings, err := f.onDisk()
 	if err != nil {
 		return err
 	}
+	// The key as the file holds it, a run of its parts the file holds as one name with dots taken as that name, so what is declared
+	// there is found by the names the file holds
+	key = joined(settings, key)
 	if held, _ := lookup(settings, within); len(within.parts) > 0 && !isTable(held) {
 		f.reread()
 		return nil
+	}
+	if text == nil && example != nil {
+		if guide, _, err := parse(example); err == nil {
+			text, doc = example, guide
+		}
 	}
 	empty := content(doc) == nil
 	mapping := top(doc)
@@ -434,17 +619,19 @@ func (f *fileLayer) amend(within, key keyPath, value any, declares *declared) er
 	} else {
 		place := declares.walk(key.parts)
 		var fresh yaml.Node
-		if err := fresh.Encode(place.canon(value)); err != nil {
+		if err := fresh.Encode(place.canon(nulled(value))); err != nil {
 			return err
 		}
-		put(mapping, key, &fresh, place)
+		if err := put(mapping, key, &fresh, place); err != nil {
+			return err
+		}
 	}
 	settle(doc)
 	data, err := render(doc, text, empty)
 	if err != nil {
 		return err
 	}
-	if err := fsx.Write(f.path, data, 0o600); err != nil {
+	if err := fsx.Keep(f.path, data, 0o600, f.core.othersKept()); err != nil {
 		return err
 	}
 	f.reread()
@@ -457,13 +644,14 @@ func (f *fileLayer) amend(within, key keyPath, value any, declares *declared) er
 func (f *fileLayer) rename(key keyPath, to string, place *declared) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	text, doc, _, err := f.onDisk()
+	text, doc, settings, err := f.onDisk()
 	if err != nil {
 		return err
 	}
 	if content(doc) == nil {
 		return nil
 	}
+	key = joined(settings, key)
 	mapping := top(doc)
 	place.respell(mapping)
 	renamed, err := rename(mapping, key, to, place.walk(key.parts[:len(key.parts)-1]).caseless())
@@ -476,7 +664,7 @@ func (f *fileLayer) rename(key keyPath, to string, place *declared) error {
 	if err != nil {
 		return err
 	}
-	if err := fsx.Write(f.path, data, 0o600); err != nil {
+	if err := fsx.Keep(f.path, data, 0o600, f.core.othersKept()); err != nil {
 		return err
 	}
 	f.reread()
@@ -491,8 +679,8 @@ func isTable(value any) bool {
 
 // fixYAML returns how to fix a config file that does not parse, with its good copies' full folder.
 func (f *fileLayer) fixYAML() string {
-	return fmt.Sprintf("Fix it in Settings files in /settings, or copy the newest good file from %s over config.yaml.",
-		filepath.Clean(BackupsDir(f.path))+"/")
+	return fmt.Sprintf("Fix it in Settings files in /settings and run the Config files check in /doctor, or copy the newest good file "+
+		"from %s over config.yaml.", filepath.Clean(BackupsDir(f.path))+"/")
 }
 
 // Line a YAML error points at, and the same leading its text
@@ -525,23 +713,18 @@ func osError(err error) bool {
 
 const fixPerms = "Fix the file's permissions, or move the file away."
 
+// How to get past a file the system could not read: its permissions for a refusal of them, otherwise another try, as a read that ran out
+// of handles or met a file another program held passes later, with the checks to run when it does not
 func readFix(err error) string {
 	if errors.Is(err, fs.ErrPermission) {
 		return fixPerms
 	}
-	return "Try again, and check the file in Settings files in /settings if it keeps failing."
+	return "Try again, and run the checks in /doctor if it keeps failing."
 }
 
-// What a user reads about a config file that does not read or parse: what icebath runs on meanwhile and how to fix it
-func parseFailure(path string, err error, fallback string) string {
-	meanwhile := map[string]string{
-		"last-known-good":        "Until it is fixed, icebath uses the settings it had before the edit, so recent changes have no effect.",
-		"last-known-good-backup": "Until it is fixed, icebath uses the last settings that worked, so recent changes have no effect.",
-		"refuse-write":           "Nothing was saved, so the file is unchanged.",
-	}[fallback]
-	if meanwhile == "" {
-		meanwhile = "Until it is fixed, icebath uses the default settings, so none of your saved settings have an effect."
-	}
+// What a user reads about a config file that does not read or parse: what icebath runs on meanwhile and how to fix it, a file the system
+// could not read told apart from one that does not parse, which another try does not fix
+func parseFailure(path string, err error, meanwhile string) string {
 	if osError(err) {
 		return fmt.Sprintf("Your settings file %s could not be read. %s %s", path, meanwhile, readFix(err))
 	}
@@ -549,8 +732,8 @@ func parseFailure(path string, err error, fallback string) string {
 	if where := location(err); where != "" {
 		at, fix = " at "+where, where
 	}
-	return fmt.Sprintf("Your settings file %s has a formatting error%s. %s Open it in Settings files in /settings and fix %s.",
-		path, at, meanwhile, fix)
+	return fmt.Sprintf("Your settings file %s has a formatting error%s. %s Open it in Settings files in /settings, fix %s, then run the "+
+		"Config files check in /doctor.", path, at, meanwhile, fix)
 }
 
 // Write that would replace a config file icebath can't read or parse, refused with how to fix the file

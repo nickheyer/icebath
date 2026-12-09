@@ -18,6 +18,8 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/ansi/kitty"
+
+	"github.com/nickheyer/icebath/v2/pkg/pictures"
 )
 
 // Environment lookup over pairs of names and values
@@ -29,7 +31,7 @@ func envOf(kv ...string) func(string) string {
 	return func(k string) string { return m[k] }
 }
 
-// Clock a test moves by hand
+// A clock that a test moves by hand
 type testClock struct{ now time.Time }
 
 func (c *testClock) add(d time.Duration) time.Time {
@@ -37,7 +39,7 @@ func (c *testClock) add(d time.Duration) time.Time {
 	return c.now
 }
 
-// Terminal of the environment with its answers stamped by the test clock and shared memory off (alpha's)
+// A terminal for the environment, with its answers stamped by the test clock and shared memory off (from alpha)
 func fake(kv ...string) (*Terminal, *testClock) {
 	c := &testClock{now: time.Unix(1_700_000_000, 0)}
 	t := NewWith(envOf(kv...))
@@ -46,7 +48,7 @@ func fake(kv ...string) (*Terminal, *testClock) {
 	return t, c
 }
 
-// Text a command writes to the terminal, empty for nil
+// The text that a command writes to the terminal, empty for nil
 func rawText(t *testing.T, cmd tea.Cmd) string {
 	t.Helper()
 	if cmd == nil {
@@ -59,7 +61,7 @@ func rawText(t *testing.T, cmd tea.Cmd) string {
 	return raw.Msg.(string)
 }
 
-// Frame of w by h pixels ramping red across and green down (alpha's)
+// A frame w by h pixels, ramping red across and green down (from alpha)
 func ramp(w, h int) []byte {
 	out := make([]byte, w*h*3)
 	for y := range h {
@@ -71,7 +73,7 @@ func ramp(w, h int) []byte {
 	return out
 }
 
-// Frame of w by h pixels of a lit scene with grain, as a rendered floor compresses (alpha's)
+// A frame w by h pixels showing a lit scene with grain, which compresses like a rendered floor (from alpha)
 func grainy(w, h int) []byte {
 	out := make([]byte, w*h*3)
 	seed := uint32(7)
@@ -92,7 +94,7 @@ type gcmd struct {
 	payload string
 }
 
-// Removes tmux passthrough wrapping, undoubling the escapes inside it (alpha's)
+// Removes tmux passthrough wrapping, undoubling the escapes inside it (from alpha)
 func untmux(s string) string {
 	var b strings.Builder
 	for {
@@ -119,7 +121,7 @@ func untmux(s string) string {
 	}
 }
 
-// Every kitty graphics command in the text in order (alpha's)
+// Every kitty graphics command in the text in order (from alpha)
 func gcmds(out string) []gcmd {
 	var cmds []gcmd
 	for {
@@ -140,8 +142,8 @@ func gcmds(out string) []gcmd {
 	}
 }
 
-// Pixels a direct kitty transmission carries, checking the chunk keys as konsole and kitty read them: the first with its keys and the
-// quiet the caller names, each later one with its more flag alone, every chunk but the last whole base64 quads (alpha's)
+// The pixels in a direct kitty transmission, checking the chunk keys as konsole and kitty read them: the first chunk with its keys and the
+// quiet the caller names, each later chunk with only its more flag, and every chunk but the last in whole base64 quads (from alpha)
 func directPixels(t *testing.T, cmds []gcmd, quiet string) []byte {
 	t.Helper()
 	var payload strings.Builder
@@ -163,7 +165,7 @@ func directPixels(t *testing.T, cmds []gcmd, quiet string) []byte {
 			}
 		}
 		if len(c.payload) > 4096 || (i < len(cmds)-1 && len(c.payload)%4 != 0) {
-			t.Fatalf("chunk %d carries %d base64 bytes", i, len(c.payload))
+			t.Fatalf("chunk %d has %d base64 bytes", i, len(c.payload))
 		}
 		payload.WriteString(c.payload)
 	}
@@ -182,7 +184,7 @@ func directPixels(t *testing.T, cmds []gcmd, quiet string) []byte {
 	return px
 }
 
-// Transmission commands of an emit, leaving out deletes
+// Transmission commands in an emit, leaving out deletes
 func transmissions(cmds []gcmd) []gcmd {
 	var out []gcmd
 	for _, c := range cmds {
@@ -198,7 +200,7 @@ func kittyAnswer(id uint32, payload string) uv.KittyGraphicsEvent {
 	return uv.KittyGraphicsEvent{Options: kitty.Options{ID: int(id)}, Payload: []byte(payload)}
 }
 
-// Decodes terminal bytes as the program reads them
+// Decodes terminal bytes the way the program reads them
 func decodeSeq(t *testing.T, seq string) uv.Event {
 	t.Helper()
 	var d uv.EventDecoder
@@ -209,7 +211,7 @@ func decodeSeq(t *testing.T, seq string) uv.Event {
 	return ev
 }
 
-// Terminal of the identity verified for kitty graphics with a measured cell (alpha's)
+// A terminal with the identity verified for kitty graphics and a measured cell (from alpha)
 func kittyTerm(kv ...string) (*Terminal, *testClock) {
 	term, c := fake(kv...)
 	term.Update(kittyAnswer(queryID, "OK"))
@@ -217,7 +219,7 @@ func kittyTerm(kv ...string) (*Terminal, *testClock) {
 	return term, c
 }
 
-// Sixel terminal of the given color registers and largest image, cells of 10 by 20 (alpha's)
+// A sixel terminal with the given color registers and largest image, and cells 10 by 20 (from alpha)
 func sixelTerm(registers, gw, gh int) (*Terminal, *testClock) {
 	term, c := fake("XTERM_VERSION", "XTerm(411)")
 	term.Update(uv.PrimaryDeviceAttributesEvent{63, 4})
@@ -231,7 +233,7 @@ func sixelTerm(registers, gw, gh int) (*Terminal, *testClock) {
 	return term, c
 }
 
-// Picture decoded from sixel text: its size, its palette and the color of each pixel with how often each was painted (alpha's)
+// A picture decoded from sixel text: its size, its palette, and each pixel's color with how often it was painted (from alpha)
 type sixelImg struct {
 	w, h    int
 	palette map[int][3]int
@@ -239,7 +241,7 @@ type sixelImg struct {
 	hits    []int
 }
 
-// Decodes one sixel DCS, failing on anything out of shape (alpha's)
+// Decodes one sixel DCS, failing on anything out of shape (from alpha)
 func decodeSixel(t *testing.T, dcs string) sixelImg {
 	t.Helper()
 	body, ok := strings.CutPrefix(dcs, "\x1bP0;1;q\"1;1;")
@@ -317,7 +319,7 @@ func decodeSixel(t *testing.T, dcs string) sixelImg {
 	return img
 }
 
-// Writer the pictures write to from the workers that lay them out, read by the test
+// A writer that the pictures write to from the workers laying them out, read by the test
 type lockedBuffer struct {
 	mu sync.Mutex
 	b  strings.Builder
@@ -361,8 +363,8 @@ func waitLaid(t *testing.T, term *Terminal, past uint64) {
 	}
 }
 
-// Cells of rows drawn into a screen of w by h cells from the cell x, y, as the window manager composes a card's rows: a screen that
-// measures by grapheme, so a kitty placeholder and its marks are one cell
+// The cells in rows drawn into a screen of w by h cells from the cell x, y, as the window manager composes a card's rows: a screen that
+// measures by grapheme, so a kitty image cell and its marks are one cell
 func linesOf(rows []string, x, y, w, h int) []uv.Line {
 	scr := uv.ScreenBuffer{RenderBuffer: uv.NewRenderBuffer(w, h), Method: ansi.GraphemeWidth}
 	for i, row := range rows {
@@ -371,8 +373,9 @@ func linesOf(rows []string, x, y, w, h int) []uv.Line {
 	return scr.Lines
 }
 
-// The terminal is named by its environment, leaked variables of a parent terminal losing to fresher ones, and asked what its traits allow,
-// device attributes last, nothing through tmux or GNU screen (alpha's cases, GNU screen and the names the notifications read added)
+// The terminal is named by its environment, with leaked variables from a parent terminal losing to fresher ones, and asked what its
+// traits allow, device attributes last, nothing through tmux or GNU screen (alpha's cases, plus GNU screen and the names the notifications
+// read)
 func TestTheTerminalIsNamedAndAsked(t *testing.T) {
 	const da1 = "\x1b[c"
 	for _, c := range []struct {
@@ -460,16 +463,18 @@ func TestThePickFromIdentityAndAnswers(t *testing.T) {
 		mode     string
 		want     Protocol
 	}{
-		{"kitty", ModeAuto, KittyCells}, {"kitty", ModeKitty, KittyCells}, {"kitty", ModeSixel, None}, {"kitty", ModeITerm, None},
-		{"kitty", ModeBlocks, None}, {"kitty", ModeOff, off}, {"kitty unasked", ModeAuto, None}, {"kitty unasked", ModeKitty, None},
-		{"konsole", ModeAuto, KittyPlaced}, {"konsole", ModeKitty, KittyPlaced}, {"konsole", ModeSixel, Sixel},
-		{"xterm", ModeAuto, Sixel}, {"xterm", ModeSixel, Sixel}, {"xterm", ModeKitty, None}, {"xterm no cell", ModeSixel, None},
-		{"iterm", ModeAuto, ITerm}, {"iterm", ModeITerm, ITerm}, {"iterm", ModeKitty, None},
-		{"wezterm", ModeAuto, None}, {"wezterm", ModeITerm, ITerm},
-		{"kitty in tmux", ModeAuto, KittyCells}, {"kitty in tmux", ModeITerm, None},
-		{"xterm in tmux", ModeAuto, None}, {"xterm in tmux", ModeSixel, None},
-		{"screen", ModeAuto, None}, {"screen", ModeKitty, None}, {"screen", ModeOff, off},
-		{"alacritty", ModeAuto, None}, {"alacritty", ModeSixel, None}, {"alacritty", "unheard of", None},
+		{"kitty", pictures.Auto, KittyCells}, {"kitty", pictures.Kitty, KittyCells}, {"kitty", pictures.Sixel, None},
+		{"kitty", pictures.ITerm, None}, {"kitty", pictures.Blocks, None}, {"kitty", pictures.Off, off},
+		{"kitty unasked", pictures.Auto, None}, {"kitty unasked", pictures.Kitty, None},
+		{"konsole", pictures.Auto, KittyPlaced}, {"konsole", pictures.Kitty, KittyPlaced}, {"konsole", pictures.Sixel, Sixel},
+		{"xterm", pictures.Auto, Sixel}, {"xterm", pictures.Sixel, Sixel}, {"xterm", pictures.Kitty, None},
+		{"xterm no cell", pictures.Sixel, None},
+		{"iterm", pictures.Auto, ITerm}, {"iterm", pictures.ITerm, ITerm}, {"iterm", pictures.Kitty, None},
+		{"wezterm", pictures.Auto, None}, {"wezterm", pictures.ITerm, ITerm},
+		{"kitty in tmux", pictures.Auto, KittyCells}, {"kitty in tmux", pictures.ITerm, None},
+		{"xterm in tmux", pictures.Auto, None}, {"xterm in tmux", pictures.Sixel, None},
+		{"screen", pictures.Auto, None}, {"screen", pictures.Kitty, None}, {"screen", pictures.Off, off},
+		{"alacritty", pictures.Auto, None}, {"alacritty", pictures.Sixel, None}, {"alacritty", "hologram", None},
 	} {
 		pick := terminals[c.terminal]().Pick(c.mode)
 		got := pick.Protocol
@@ -482,8 +487,8 @@ func TestThePickFromIdentityAndAnswers(t *testing.T) {
 	}
 }
 
-// Kitty's bytes: alpha's chunks of whole base64 quads with the keys on the first only. A picture in kitty cells handed over once, quiet
-// but for errors, as RGBA pixels at the size of its box of cells, and its rows the placeholder cells naming it in their color
+// Kitty's bytes: alpha's chunks of whole base64 quads with the keys on the first only. A picture in kitty cells goes out once in RGBA
+// pixels at the size of its cell box, quiet except for errors, and its rows are the kitty image cells naming it in their color
 func TestKittyBytes(t *testing.T) {
 	term, c := kittyTerm("KONSOLE_VERSION", "1")
 	s := term.NewSurface(KittyPlaced)
@@ -513,7 +518,7 @@ func TestKittyBytes(t *testing.T) {
 	}
 	sent := transmissions(gcmds(out.String()))
 	if len(sent) == 0 {
-		t.Fatal("the picture was never handed to kitty")
+		t.Fatal("the picture was never sent to kitty")
 	}
 	keys := sent[0].keys
 	if keys["U"] != "1" || keys["f"] != "32" || keys["s"] != "30" || keys["v"] != "20" || keys["c"] != "3" || keys["r"] != "1" {
@@ -527,7 +532,7 @@ func TestKittyBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := placeholders(uint32(id), 3, 1)[0]; rows[0] != want {
+	if want := imageCells(uint32(id), 3, 1)[0]; rows[0] != want {
 		t.Fatalf("row %q, want %q", rows[0], want)
 	}
 	cells := linesOf(rows, 0, 0, 6, 1)[0]
@@ -538,19 +543,19 @@ func TestKittyBytes(t *testing.T) {
 		}
 	}
 	if got, ok := idOf(&cells[0]); !ok || got != uint32(id)&0xffffff || pictured != 3 {
-		t.Fatalf("placeholder cells name %d, want %d, %d of them, want 3", got, id, pictured)
+		t.Fatalf("image cells name %d, want %d, %d of them, want 3", got, id, pictured)
 	}
 	if placed := kit.Pictures(kit.Scan(linesOf(rows, 0, 0, 6, 1))).Placed; len(placed) != 0 {
 		t.Fatalf("kitty cells placed by position: %v", placed)
 	}
 	kit.Release()
 	if !strings.Contains(out.String(), "\x1b_Ga=d,d=I,i="+keys["i"]+",q=2\x1b\\") {
-		t.Fatal("the image was not deleted as the window was left")
+		t.Fatal("the image was not deleted when the window was left")
 	}
 }
 
 // TestSixelBytes checks Sixel's bytes: alpha's images that cover the box at the native cell size from the cursor, with the cursor staying
-// beside them, a palette from the picture's own colors and its bands, and tiles at most as large as the largest image the terminal accepts
+// beside them, a palette from the picture's own colors and its bands, and tiles that stay within the terminal's image size limit
 func TestSixelBytes(t *testing.T) {
 	term, c := sixelTerm(0, 0, 0)
 	s := term.NewSurface(term.Protocol())
@@ -570,7 +575,7 @@ func TestSixelBytes(t *testing.T) {
 	if rel := s.Release(); rel != "\x1b7\x1b[0m\x1b[3;4H  \x1b8" {
 		t.Fatalf("release %q", rel)
 	}
-	// Red over blue, four pixels across and six down: a palette of the two, one band of each
+	// Red over blue, four pixels across and six down: a palette with both colors, and one band for each
 	pixels := make([]byte, 4*6*4)
 	for i := 0; i < len(pixels); i += 4 {
 		if i < len(pixels)/2 {
@@ -666,7 +671,7 @@ func TestThePictureIsPlacedWhereItsCellsSurvived(t *testing.T) {
 		t.Fatalf("a covered picture is placed at %+v", placed)
 	}
 	blocks := term.Picture(pngOf(t, 30, 20, color.NRGBA{B: 180, A: 255}))
-	blocks.Draw(ModeBlocks)
+	blocks.Draw(pictures.Blocks)
 	before := term.Laid()
 	blocks.Rows(10, 5, color.Black)
 	waitLaid(t, term, before)
@@ -676,7 +681,7 @@ func TestThePictureIsPlacedWhereItsCellsSurvived(t *testing.T) {
 }
 
 // Under tmux kitty cells come from identity and every escape goes through passthrough one sequence at a time. Nothing else is offered
-// there (alpha's)
+// there (from alpha)
 func TestTmuxWrapping(t *testing.T) {
 	term, c := fake("KITTY_WINDOW_ID", "1", "TMUX", "/tmp/tmux-1000/default,1,0", "TERM", "tmux-256color")
 	if term.Protocol() != KittyCells || term.Probe() != nil || term.Measure() != nil {
@@ -707,8 +712,8 @@ func TestTmuxWrapping(t *testing.T) {
 	}
 }
 
-// Answers reach the terminal as the program decodes them: kitty's OK verifies kitty, device attributes listing 4 and a cell report verify
-// sixel (alpha's)
+// Answers reach the terminal the way the program decodes them: kitty's OK verifies kitty, and device attributes listing 4 with a cell
+// report verify sixel (from alpha)
 func TestAnswersAsDecoded(t *testing.T) {
 	kon, _ := fake("KONSOLE_VERSION", "260801")
 	if kon.Update(decodeSeq(t, "\x1b_Gi=31;EINVAL:bad\x1b\\")) || kon.Protocol() != None {

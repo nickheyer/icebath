@@ -84,13 +84,15 @@ func (c *chat) docking(ctx context.Context, profile string, epoch int) {
 	if len(docks) == 0 || len(known) == 0 {
 		return
 	}
-	// The sessions before the first the window followed, such as those of a window opened again on a continued conversation
+	// before lists the sessions earlier than the first session that the window followed, for example when a window opens again on a
+	// continued conversation
 	before := c.earlier(ctx, profile, known[0])
-	// Whether the window may show something of this reading's docks, so a reading that finds nothing again is never handed over: an idle
-	// session docks nothing, and costs the UI loop nothing. The first reading is always handed over, as the window may show older docks
+	// A reading must reach the window even when it finds nothing while the window may still show docks from the previous reading. That is
+	// the case for the first reading and for each reading after a reading that found docks or failed. An idle session therefore costs the
+	// UI loop nothing.
 	handed := true
 	for {
-		// The sessions a compression continued the conversation in are read from then on, as the window follows them
+		// Each new session that continues the conversation after a compression joins the list, because the window follows that session
 		if next, ok := c.docksOf.Load().([]string); ok && len(next) > 0 {
 			known = next
 		}
@@ -112,7 +114,7 @@ func (c *chat) docking(ctx context.Context, profile string, epoch int) {
 			return
 		}
 		if handed || found {
-			// The docks show above the prompt of this window alone, so it alone is drawn again
+			// The docks show only above the prompt in this window, so only this window is drawn again
 			c.kit.ApplyTo(c, func() tea.Cmd {
 				if epoch != c.epoch {
 					return nil
@@ -141,7 +143,7 @@ func (c *chat) docking(ctx context.Context, profile string, epoch int) {
 	}
 }
 
-// Has the docks read again at once
+// nudge makes the docking loop read the docks again at once
 func (c *chat) nudge() {
 	select {
 	case c.poke <- struct{}{}:

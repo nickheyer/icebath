@@ -39,7 +39,8 @@ func identity(ctx context.Context, env *prompt.Env) string {
 		return defaultIdentity
 	}
 	path := filepath.Join(env.Config.ProfileDir(env.Config.Profile()), soulFile)
-	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+	// A link that points nowhere or back at itself is replaced by the default identity, never written through
+	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) || err != nil && fsx.Loops(path) {
 		if fsx.IsDir(filepath.Dir(path)) {
 			if err := fsx.Write(path, []byte(defaultIdentity), 0o600); err != nil {
 				env.Notify("⚠ icebath could not write the default " + soulFile + " to " + path + ", so the agent uses its default identity. " +

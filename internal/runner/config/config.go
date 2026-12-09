@@ -24,6 +24,14 @@ const (
 	// Attempts of runs and deliveries that ended the ledger of each profile keeps, and for how long
 	LedgerKept = Key + ".ledger_kept"
 	LedgerAge  = Key + ".ledger_age"
+	// How the ledger of each profile writes changes to disk: JournalWAL or JournalDelete
+	LedgerJournal = Key + ".ledger_journal"
+)
+
+// Values of LedgerJournal: a write-ahead log kept beside the ledger, or a rollback journal deleted as each write ends
+const (
+	JournalWAL    = "wal"
+	JournalDelete = "delete"
 )
 
 // Kind of thing the picker of delivery addresses picks, which the forms of scheduled jobs and webhooks open

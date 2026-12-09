@@ -1,5 +1,5 @@
-// Page of Server in the settings menu: which icebath server the terminals of a profile use, their own or one on another computer, and the
-// address and password other apps use to reach this computer's server
+// Package app draws the Server page in the settings menu: the icebath server that the terminals on a profile use, the built-in server or a
+// server on another computer, and the address and password that other apps use to reach the server on this computer.
 package app
 
 import (
@@ -21,11 +21,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/clip"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen of Server
+// Screen is the screen ID for the Server page.
 const Screen = "server"
 
 // ConnectionState exposes the client's active server attachment and profile server settings.
@@ -41,6 +42,7 @@ type screens struct {
 	state ConnectionState
 }
 
+// Register adds the Server screen to the terminal app.
 func Register(host *app.App, st ConnectionState) {
 	host.Register(screens{state: st})
 }
@@ -58,7 +60,7 @@ func (s screens) Screens(conn *connect.Client) []tui.Screen {
 		Area:  serverconfig.Key,
 		Open: func(kit *tui.Kit, argument string) tea.Cmd {
 			name, _ := profile.Split(argument)
-			// A name of no profile is kept as typed, so the page says why it can't be read
+			// An unknown profile name stays as typed, so the page can explain why it cannot read that profile
 			if canon, err := profile.Canon(name); name != "" && err == nil {
 				name = canon
 			}
@@ -73,23 +75,26 @@ type page struct {
 	kit      *tui.Kit
 	state    ConnectionState
 	settings configv1connect.ConfigServiceClient
-	// Profile the page was opened with, empty for the one in use, whose settings its rows show
+	// profile is the profile from the page argument. It is empty when the page shows the profile in use. The page rows show the settings
+	// for this profile.
 	profile string
-	// Profile whose terminals the page sets the server of: the one named, otherwise this terminal's
+	// named is the profile that receives the server choice on this page: the profile from the argument, otherwise the profile that this
+	// terminal uses
 	named   string
 	hub     *cards.Hub
 	list    *cards.List
 	options *configapp.Rows
-	// Server this terminal uses now, empty for its own, and why the one it was set to use could not be reached as it started
+	// using is the server that this terminal uses, or empty when it uses the built-in server. unreached explains why this terminal could
+	// not reach its configured server at start.
 	using, unreached string
-	// Server new terminals of the profile use, read off the UI thread
+	// saved is the server that new terminals on the profile use. load reads it off the UI thread.
 	saved  string
 	loaded bool
 	err    error
 	rows   []row
 }
 
-// Row of the page: using a server, the address apps reach this one with, or a setting of this server
+// row is one page row: use another server, go back to the built-in server, copy the connect address for this server, or a server setting.
 type row struct {
 	other, own, copy bool
 	setting          *configv1.Setting
@@ -103,8 +108,8 @@ func (p *page) open() tea.Cmd {
 		Key:     Screen,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		// The intro is the server this terminal uses, known as the page opens, and the server new terminals use sits in the frame's trailer
-		// once it is read, so no row moves when it is
+		// The intro shows the server that this terminal uses, which is known when the page opens. The frame trailer shows the server for
+		// new terminals after load reads it, so no row moves when that read finishes.
 		Intro:   p.intro,
 		Status:  p.status,
 		Columns: configapp.Columns,
@@ -119,7 +124,7 @@ func (p *page) open() tea.Cmd {
 		Group: func(i int) string {
 			switch {
 			case p.rows[i].setting != nil && p.using != "":
-				// The settings of the server this terminal uses, on its own computer
+				// These settings belong to the server that this terminal uses, on that server computer
 				return "Server at " + backendAddress(p.using)
 			case p.rows[i].setting != nil || p.rows[i].copy:
 				return "This computer's server"
@@ -181,7 +186,7 @@ func (p *page) open() tea.Cmd {
 	return tea.Batch(cmd, p.load(read), p.options.Load(read))
 }
 
-// Reads which server new terminals of the profile use, then runs then
+// load reads the server that new terminals on the profile use, then runs then.
 func (p *page) load(then func() tea.Cmd) tea.Cmd {
 	return tui.Async(func() func() tea.Cmd {
 		saved, err := p.state.Backend(p.named)
@@ -189,14 +194,14 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 			p.saved, p.err, p.loaded = saved, err, true
 			p.list.Refresh()
 			if err != nil {
-				return tea.Batch(p.hub.Fail(tui.Reason(err)), then())
+				return tea.Batch(p.hub.Fail(lang.Reason(err)), then())
 			}
 			return then()
 		}
 	})
 }
 
-// intro returns the line over the rows: the server this terminal uses now, which is known as the page opens.
+// intro returns the line over the rows: the server that this terminal uses, which is known when the page opens.
 func (p *page) intro() []string {
 	t := p.kit.Env.Theme
 	switch {
@@ -221,7 +226,7 @@ func (p *page) status() string {
 	return ""
 }
 
-// Server in words: icebath's own for none, otherwise its address without the password
+// serverWords describes a server in words: icebath's own server when backend is empty, otherwise its address without the password.
 func serverWords(backend string) string {
 	if backend == "" {
 		return "icebath's own server"
@@ -288,8 +293,8 @@ func (p *page) detail(r row) []string {
 	return p.options.Detail(r.setting)
 }
 
-// The note after the profile's server is saved: this terminal connects to it at once when it is on the profile, other terminals when they
-// next connect
+// saving returns the note after the profile server is saved: this terminal connects to it at once when the terminal is on the profile,
+// and other terminals follow on their next connection.
 func (p *page) saving(backend string) string {
 	if p.named == p.state.Profile() {
 		return "This terminal connects to " + serverWords(backend) + " now. Other terminals on " + p.named + " follow when they next connect."
@@ -297,7 +302,7 @@ func (p *page) saving(backend string) string {
 	return "Terminals on " + p.named + " use " + serverWords(backend) + " when they next connect."
 }
 
-// Asks for the address and password of another server and keeps it for new terminals of the profile
+// connect asks for the address and password for another server and saves that server for new terminals on the profile.
 func (p *page) connect() tea.Cmd {
 	f := p.kit.Flow(p.hub, "Use another server")
 	address, password := "", ""
@@ -316,14 +321,15 @@ func (p *page) connect() tea.Cmd {
 	}, "Use", func(values map[string]string) tea.Cmd {
 		backend, err := backendURL(values["address"], values["password"])
 		if err != nil {
-			return p.hub.Fail(tui.Reason(err))
+			return p.hub.Fail(lang.Reason(err))
 		}
 		if u, _ := url.Parse(backend); u == nil || u.User == nil {
 			return p.hub.Fail("Type that server's password, or paste its connect address.")
 		}
 		p.hub.Busy("Saving...")
 		return tui.Call(p.hub, func() (struct{}, error) {
-			// A server saved for the profile this window is on moves the terminal there, which work under way on its own server refuses
+			// Saving a server for the profile on this window moves the terminal there, and active work on its current server can refuse
+			// that move
 			if p.named == p.state.Profile() {
 				if why := p.kit.Refuses(p.named, backend, "save the server"); why != "" {
 					return struct{}{}, errors.New(why)
@@ -338,7 +344,7 @@ func (p *page) connect() tea.Cmd {
 	})
 }
 
-// Has new terminals of the profile use icebath's own server again
+// disconnect asks the user to confirm, then makes new terminals on the profile use icebath's own server again.
 func (p *page) disconnect(l *cards.List) tea.Cmd {
 	l.Confirm(cards.Question{Text: "Stop using " + backendAddress(p.saved) + " for " + p.named + "?", Verb: "Stop"}, func() tea.Cmd {
 		p.hub.Busy("Saving...")
@@ -353,9 +359,9 @@ func (p *page) disconnect(l *cards.List) tea.Cmd {
 	return nil
 }
 
-// Copies the address another computer connects to this computer's server with, its password inside: Public address when set, otherwise the
-// listen address, with this computer's network address in place of one that listens everywhere. A server that listens on loopback only
-// is refused, as no other computer reaches it
+// copyAddress copies the connect address for the server on this computer, with its password inside. It uses Public address when set,
+// otherwise the listen address, with this computer's network address in place of an address that listens everywhere. A server that
+// listens on loopback only gets an error, because no other computer can reach it.
 func (p *page) copyAddress() tea.Cmd {
 	p.hub.Busy("Reading the address...")
 	return tui.Call(p.hub, func() (string, error) {
@@ -377,8 +383,8 @@ func (p *page) copyAddress() tea.Cmd {
 	})
 }
 
-// The connect address of this computer's server with its password, from its public address when set, otherwise from the address it listens
-// on. An error says why no other computer reaches it
+// connectAddress builds the connect address for the server on this computer, with its password, from the public address when set,
+// otherwise from the listen address. The error explains why no other computer can reach the server.
 func connectAddress(public, listen, password string) (string, error) {
 	if public != "" {
 		if !strings.Contains(public, "://") {
@@ -410,7 +416,7 @@ func connectAddress(public, listen, password string) (string, error) {
 	return (&url.URL{Scheme: "http", User: url.UserPassword("icebath", password), Host: net.JoinHostPort(host, port)}).String(), nil
 }
 
-// An address of this computer on a network, IPv4 first, empty for none
+// reachable returns a network address for this computer, IPv4 first, or an empty string when the computer has no such address.
 func reachable() string {
 	addrs, err := net.InterfaceAddrs()
 	if err != nil {
@@ -432,7 +438,7 @@ func reachable() string {
 	return six
 }
 
-// Why the text is no address of a server, empty when it is one
+// checkAddress explains why the text is not a server address, or returns an empty string when the text is a valid address.
 func checkAddress(text string) string {
 	if _, err := backendURL(text, "x"); err != nil {
 		return "Type a host, or an http or https address."
@@ -440,8 +446,8 @@ func checkAddress(text string) string {
 	return ""
 }
 
-// The address of a server with its password, http and the usual port filled in when the text leaves them out, no password when none is
-// given
+// backendURL builds a server address with its password. It fills in http and the usual port when the text leaves them out. When neither
+// the text nor the password field has a password, the address has no password.
 func backendURL(address, password string) (string, error) {
 	address = strings.TrimSpace(address)
 	if !strings.Contains(address, "://") {
@@ -454,7 +460,7 @@ func backendURL(address, password string) (string, error) {
 	if u.Port() == "" {
 		u.Host += ":" + serverconfig.Port
 	}
-	// A connect address copied whole keeps the password it holds unless another is typed
+	// A full connect address keeps its embedded password unless the user types a different password
 	if kept, ok := u.User.Password(); password == "" && ok {
 		password = kept
 	}

@@ -9,9 +9,9 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
-// Pages inside Voice that a search of Settings finds: Speech to text, Text to speech and Wake word, the page of each service and of each
-// program of yours under its part, and each listener of the wake word in hand on the listeners. A setting of a service is found on that
-// service's page, the most specific page that shows it
+// voicePages lists the pages inside Voice that a Settings search finds: Speech to text, Text to speech and Wake word, each service page
+// and each user-defined program page under its part, and each wake word listener on the Listener page. A search for a service setting
+// opens that service page, which is more specific than the part page above it
 func voicePages(kit *tui.Kit, service speechv1connect.SpeechServiceClient, sp *speech.Speech, name string) []tui.Page {
 	wake := "Wake word"
 	pages := []tui.Page{
@@ -19,7 +19,8 @@ func voicePages(kit *tui.Kit, service speechv1connect.SpeechServiceClient, sp *s
 		{Title: voices.title, About: voices.about, Words: "speech tts voice", Argument: AtSpeech, Keys: []string{speechconfig.TTS + "."}},
 		{Title: wake, About: "Say a phrase to start talking, hands-free", Argument: AtWake, Keys: []string{speechconfig.Wake + "."}},
 	}
-	// Listing the services looks at what is installed on this computer, which takes time, so they come as last read while read again
+	// Listing the services checks what is installed on this computer, which takes time, so the search shows the last listing while a new
+	// listing runs
 	pages = append(pages, tui.Remembered("voice:"+name, func() []tui.Page { return servicePages(kit, service, name) })...)
 	for _, e := range sp.Engines(voice.Here(sp, name)) {
 		pages = append(pages, tui.Page{Title: e.Title, Trail: []string{wake, "Listener"}, About: e.About, Words: e.Name, Argument: AtWake + ":" + e.Name})
@@ -27,7 +28,7 @@ func voicePages(kit *tui.Kit, service speechv1connect.SpeechServiceClient, sp *s
 	return pages
 }
 
-// Pages of each service and each program of yours under its part, nil when they could not be read
+// servicePages lists the page for each service and each user-defined program under its part, or nil when the services could not be read
 func servicePages(kit *tui.Kit, service speechv1connect.SpeechServiceClient, name string) []tui.Page {
 	pages := []tui.Page{}
 	if services, err := service.Services(kit.Env.Ctx, &speechv1.ServicesRequest{Profile: name}); err == nil {

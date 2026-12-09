@@ -31,7 +31,7 @@ type Loops struct {
 	host   *runner.Runner
 
 	mu sync.Mutex
-	// Wakeups this icebath started whose loop is not yet told what came of them, by profile and session
+	// Wakeups this icebath started whose loop is still to be told what came of them, by profile and session
 	ending map[string]bool
 	// The files of loops of every profile as read
 	files shelf
@@ -45,7 +45,7 @@ func New(cfg *config.Config, host *runner.Runner) *Loops {
 	return &Loops{config: cfg, host: host, ending: map[string]bool{}, woken: make(chan struct{}, 1)}
 }
 
-// Marks the wakeup of the profile's session as started here and its loop not yet told what came of it, or done with that
+// Marks the wakeup of the profile's session as started here and its loop still to be told what came of it, or done with that
 func (l *Loops) settling(profile, session string, on bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -164,7 +164,16 @@ func (l *Loops) due(ctx context.Context, cfg *config.Config) bool {
 				beat.Awaiting = false
 			}
 			// One wakeup of a session at a time, and none while its own reply runs or a standing goal drives it
-			waiting := (set.Loop != nil && set.Loop.Awaiting) || (set.Heartbeat != nil && set.Heartbeat.Awaiting)
+			waiting := set.waiting()
+			// A session a compression continued hands its loop and its heartbeat on to the session the conversation goes on in, once no
+			// wakeup of it runs, so they wake the conversation and not a session no turn runs in again
+			if err == nil && !waiting && found.GetEndReason() == sessions.EndCompression {
+				if tip, err := store.Tip(ctx, session); err == nil && tip != "" && tip != session {
+					follow(sets, session, tip)
+					superseded(set)
+					continue
+				}
+			}
 			if err != nil || waiting || !l.host.Idle(session) || l.host.Owned(ctx, session) {
 				continue
 			}

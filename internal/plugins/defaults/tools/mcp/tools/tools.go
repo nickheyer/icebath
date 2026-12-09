@@ -134,6 +134,8 @@ func (m *Manager) manageDef() tools.Def {
 		// It waits on the user and its own deadline, so no other limit cuts it short
 		Timeout: -1,
 		Search:  tools.Listed,
+		// The results draw a card of each server asked for and where its connection got to, so they are never cut
+		Preview: tools.Preview{Whole: true},
 	}
 }
 

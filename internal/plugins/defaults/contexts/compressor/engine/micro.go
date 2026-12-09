@@ -61,7 +61,7 @@ func rollingFrom(text string) string {
 	return strings.TrimSpace(body)
 }
 
-// First index of the window not yet folded, the rolling summary read back from a marker that survived when it was lost
+// First index of the window still to fold, the rolling summary read back from a marker that survived when it was lost
 func (c *compressor) microCursor(messages []*sessionsv1.Message, headEnd, tailStart int) int {
 	if headEnd < c.micro.cursor && c.micro.cursor < tailStart {
 		return c.micro.cursor
@@ -174,7 +174,7 @@ func (c *compressor) microMerge(ctx context.Context, env *contexts.Env, exchange
 	return content
 }
 
-// Folds the oldest exchange not yet folded into the rolling summary after a turn, or summarises the rolling summary again once it grew;
+// Folds the oldest exchange still unfolded into the rolling summary after a turn, or summarises the rolling summary again once it grew;
 // nil when the turn left nothing to do or the merge failed
 func (c *compressor) Finished(ctx context.Context, env *contexts.Env, messages []*sessionsv1.Message) (*contexts.Result, error) {
 	c.mu.Lock()
@@ -228,7 +228,7 @@ func (c *compressor) Finished(ctx context.Context, env *contexts.Env, messages [
 		return &contexts.Result{Messages: result, Record: contexts.Record{Method: "micro_defrag", Before: before, After: c.messageTokens(result)}}, nil
 	}
 	cumulative := strings.TrimSpace(c.micro.rolling) != ""
-	exchange := strings.Join(records(messages[start:end]), "\n\n")
+	exchange := strings.Join(records(profileOf(env), messages[start:end]), "\n\n")
 	cost := c.textTokens(exchange)
 	updated := c.microMerge(ctx, env, exchange)
 	if updated == "" {
@@ -304,18 +304,22 @@ func (c *compressor) splice(messages []*sessionsv1.Message, start, end int, supe
 	return mergeUsers(kept)
 }
 
-// Messages of the user left side by side merged into one
+// Messages of the user left side by side merged into one. The merged message records the uids of the messages folded into it, counts the
+// stored messages it joins while it stands for stored messages alone, and takes over the stored messages each one stood for
 func mergeUsers(messages []*sessionsv1.Message) []*sessionsv1.Message {
 	plain := func(m *sessionsv1.Message) bool {
 		return m != nil && isUser(m) && !m.GetSummary() && len(m.GetMedia()) == 0
 	}
 	var out []*sessionsv1.Message
+	// Whether each message of out gives the model its stored message as it was read, which a merge that changes its text ends
+	var replays []bool
 	for _, m := range messages {
 		if len(out) == 0 || !plain(m) || !plain(out[len(out)-1]) {
-			out = append(out, m)
+			out, replays = append(out, m), append(replays, m.GetId() > 0)
 			continue
 		}
-		previous := out[len(out)-1]
+		last := len(out) - 1
+		previous := out[last]
 		var parts []string
 		for _, s := range []string{contexts.Text(previous), contexts.Text(m)} {
 			if s != "" {
@@ -324,8 +328,20 @@ func mergeUsers(messages []*sessionsv1.Message) []*sessionsv1.Message {
 		}
 		joined := contexts.Rewritten(previous, strings.Join(parts, "\n\n"))
 		joined.ModelOnly = true
-		joined.Absorbed = append(joined.Absorbed, append([]string{m.GetUid()}, m.GetAbsorbed()...)...)
-		out[len(out)-1] = joined
+		for _, uid := range append([]string{m.GetUid()}, m.GetAbsorbed()...) {
+			if uid != "" && uid != joined.GetUid() && !slices.Contains(joined.Absorbed, uid) {
+				joined.Absorbed = append(joined.Absorbed, uid)
+			}
+		}
+		// A message that was never stored folded in ends the count: the merged message no longer stands for stored messages alone
+		if (replays[last] || previous.GetMerged() > 0) && m.GetId() > 0 {
+			joined.Merged = max(previous.GetMerged(), 1) + 1
+		} else {
+			joined.Merged = 0
+		}
+		replays[last] = replays[last] && contexts.Text(joined) == contexts.Text(previous)
+		absorb(joined, m)
+		out[last] = joined
 	}
 	return out
 }

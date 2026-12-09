@@ -44,7 +44,8 @@ var taskRef = regexp.MustCompile(`\bt_[a-f0-9]{8,}\b`)
 // words say what was done, when a verifier did not pass the gate, when a declared file can't be kept, or when the pull request its contract
 // names fails acceptance. The tasks that waited on it move on, and its workspace goes once nothing needs it
 func (s *Store) Complete(ctx context.Context, id string, done Completion) (Landed, []Attachment, error) {
-	summary, result := strings.TrimSpace(redact.File(done.Summary, false)), strings.TrimSpace(redact.File(done.Result, false))
+	summary := strings.TrimSpace(redact.Text("", done.Summary, redact.Mode{Force: true, Read: true, Secret: true}))
+	result := strings.TrimSpace(redact.Text("", done.Result, redact.Mode{Force: true, Read: true, Secret: true}))
 	metadata := scrubbed(done.Metadata)
 	if session := strings.TrimSpace(done.Session); session != "" {
 		metadata["worker_session_id"] = session
@@ -382,34 +383,11 @@ func (s *Store) discard(ctx context.Context, kept []Attachment) {
 	}
 }
 
-// Copy of the metadata with the secrets in its words masked, nested ones too. Never nil
+// Copy of the metadata with every text, key and number in it that holds a credential masked as redact.Structured masks it, the values
+// every profile holds among them, its shape kept. Never nil
 func scrubbed(metadata map[string]any) map[string]any {
-	out := make(map[string]any, len(metadata))
-	for key, value := range metadata {
-		out[key] = masked(value)
+	if masked, ok := redact.Structured("", metadata).(map[string]any); ok && masked != nil {
+		return masked
 	}
-	return out
-}
-
-// The value with the secrets in its words masked
-func masked(value any) any {
-	switch v := value.(type) {
-	case string:
-		return redact.File(v, false)
-	case map[string]any:
-		return scrubbed(v)
-	case []any:
-		out := make([]any, len(v))
-		for i, item := range v {
-			out[i] = masked(item)
-		}
-		return out
-	case []string:
-		out := make([]string, len(v))
-		for i, item := range v {
-			out[i] = redact.File(item, false)
-		}
-		return out
-	}
-	return value
+	return map[string]any{}
 }

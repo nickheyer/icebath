@@ -6,7 +6,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// Card with a title of its own that keeps every message handed to it
+// named is a card with its own title that records every message sent to it.
 type named struct {
 	heard
 	title string
@@ -19,7 +19,8 @@ func (c *named) Update(msg tea.Msg) (Card, tea.Cmd) {
 	return c, nil
 }
 
-// Card that puts another card in its own place when it is told to, and returns itself from that update, as a card's update does
+// swapping is a card that replaces itself with another card when it receives swapMsg, and its update still returns the card itself, the
+// way a normal update does.
 type swapping struct {
 	named
 	model *Model

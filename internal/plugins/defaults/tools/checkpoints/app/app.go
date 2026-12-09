@@ -35,12 +35,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Keymap contexts of the checkpoints of a session and of the checkpoint storage
+// Keymap contexts for a session's checkpoints and for the checkpoint storage
 const (
 	rollbackContext = "checkpoints.rollback"
 	storageContext  = "checkpoints.storage"
@@ -105,17 +106,17 @@ type clients struct {
 	settings    configv1connect.ConfigServiceClient
 }
 
-// Said with the settings of checkpoints opened, when /rollback finds them off
+// Said when /rollback finds checkpoints off, with the checkpoint settings opened
 const turnOn = "Checkpoints are off, so none were saved. Turn on Save to have the agent save one before it changes your files."
 
-// Lists, diffs or restores the checkpoints of the session the focused window shows
+// Lists, diffs or restores the checkpoints for the session in the focused window
 func (c *clients) rollback(kit *tui.Kit, argument string) tea.Cmd {
 	shown, chat := kit.Focused().(tui.Sessioned)
 	if !chat {
 		return wm.Notify("Focus a session first. Rollback restores the focused session's files.", wm.Info)
 	}
 	session := shown.Session()
-	// A new window nothing was sent in has no session, so nothing of it was saved
+	// A new window where nothing was sent yet has no session, so it has no checkpoints
 	if session == "" {
 		return wm.Notify("This session has no checkpoints yet. Send a message first.", wm.Info)
 	}
@@ -151,12 +152,12 @@ func (c *clients) rollback(kit *tui.Kit, argument string) tea.Cmd {
 	return r.open(func() tea.Cmd { return r.ask(words[0], all) })
 }
 
-// Checkpoints of one session in a list
+// One session's checkpoints in a list
 type rollback struct {
 	*clients
 	kit     *tui.Kit
 	session string
-	// Profile the session runs on, which requests about it name
+	// The profile the session runs on, named in every request about the session
 	profile string
 	hub     *cards.Hub
 	list    *cards.List
@@ -165,27 +166,27 @@ type rollback struct {
 	titles map[string]string
 	loaded bool
 	err    error
-	// Count of the notes of work in flight the list put under it, so a read again on the user's word clears its own note alone
+	// Count of in-flight work notes the list put under it, so a read the user asks for clears only its own note
 	noted int
-	// Context of the reads made while the list is on screen, which ends as it leaves, and whether a read was dropped because it left,
-	// which is made again once the list is back
+	// Context for reads made while the list is on screen, which ends when the list leaves, and whether a read was dropped because the
+	// list left, which is then made again once the list is back
 	reads   func() context.Context
 	dropped bool
 }
 
-// Opens the settings of checkpoints of the session's profile, the one in use when unnamed, saying what to turn on there
+// Opens the checkpoint settings for the session profile, or for the profile in use when the name is empty, and says what to turn on there
 func (r *rollback) off(name string) tea.Cmd {
 	return tea.Batch(r.kit.Open(configapp.Settings, profile.Join(name, checkpointsconfig.Key)), wm.Notify(turnOn, wm.Info))
 }
 
-// Says under the view of the hub that work is in flight, beside a spinner until its answer says how it went
+// Says under the hub view that work is in flight, beside a spinner until its answer says how it went
 func (r *rollback) busy(hub *cards.Hub, text string) {
 	r.noted++
 	hub.Busy(text)
 }
 
-// Dialog of its own a command that opens no list shows at once while it reads or restores, a spinner beside what it does until the page
-// of what it came to replaces the one it shows
+// A separate dialog shown at once by a command without a list while it reads or restores. It shows a spinner beside the work until the
+// result page takes its place
 func (r *rollback) waiting(key, title, doing string) (*cards.Hub, tea.Cmd) {
 	since := time.Now()
 	hub := r.kit.Hub(key, cards.NewPage(r.kit.Env, cards.PageSpec{
@@ -197,14 +198,14 @@ func (r *rollback) waiting(key, title, doing string) (*cards.Hub, tea.Cmd) {
 	return hub, r.kit.WM.ShowOverlay(hub)
 }
 
-// What a command that opens no list comes to while the session's checkpoints are not on, read off the UI loop: why they could not be read,
-// or their settings opened in place of the dialog the command waits in. nil while they are on
+// The outcome for a command without a list when the session checkpoints are off or unreadable, read off the UI loop: why they could not
+// be read, or the checkpoint settings opened in place of the waiting dialog. Returns nil while checkpoints are on
 func (r *rollback) refused(hub *cards.Hub) func() tea.Cmd {
 	response, err := r.checkpoints.List(r.kit.Env.Ctx, &checkpointsv1.ListRequest{SessionId: r.session, Profile: r.profile})
 	switch {
 	case err != nil:
 		return func() tea.Cmd {
-			return r.ended(hub, true, "Could not read the checkpoints. "+strs.Full(tui.Reason(err)), wm.Error)
+			return r.ended(hub, true, "Could not read the checkpoints. "+strs.Full(lang.Reason(err)), wm.Error)
 		}
 	case !response.GetEnabled():
 		return func() tea.Cmd { return tea.Batch(r.kit.WM.DismissCard(hub), r.off(response.GetProfile())) }
@@ -245,7 +246,7 @@ func (r *rollback) open(then func() tea.Cmd) tea.Cmd {
 		Rows: func() [][]string {
 			rows := make([][]string, len(r.state.GetCheckpoints()))
 			for i, entry := range r.state.GetCheckpoints() {
-				rows[i] = []string{strconv.Itoa(i + 1), render.When(entry.GetWhen().AsTime()), r.reason(entry.GetReason()), render.Dim(changed(entry), t)}
+				rows[i] = []string{strconv.Itoa(i + 1), strs.When(entry.GetWhen().AsTime()), r.reason(entry.GetReason()), render.Dim(changed(entry), t)}
 			}
 			return rows
 		},
@@ -304,7 +305,7 @@ func (r *rollback) reread() tea.Cmd {
 	})
 }
 
-// Puts the checkpoint the reference names in hand and asks before restoring the project to it, the user's own edits too when all is
+// Selects the checkpoint the reference names and asks before restoring the project to it, the user's own edits too when all is
 // set: a restore takes back the last message and its reply
 func (r *rollback) ask(reference string, all bool) tea.Cmd {
 	i := r.index(reference)
@@ -322,7 +323,7 @@ func (r *rollback) ask(reference string, all bool) tea.Cmd {
 	return nil
 }
 
-// Row of the checkpoint a reference names, by its number in the list or the start of its hash; -1 for none
+// Index of the checkpoint a reference names, by its number in the list or the start of its hash, or -1 when no checkpoint matches
 func (r *rollback) index(reference string) int {
 	entries := r.state.GetCheckpoints()
 	if n, err := strconv.Atoi(reference); err == nil {
@@ -345,7 +346,7 @@ func everything(number string) cards.Question {
 		Verb: "Restore all"}
 }
 
-// Files and lines a checkpoint changed against the one before it, empty for none
+// Count of files a checkpoint changed against the previous checkpoint, empty when it changed nothing
 func changed(entry *checkpointsv1.Checkpoint) string {
 	if entry.GetFiles() == 0 {
 		return ""
@@ -353,7 +354,7 @@ func changed(entry *checkpointsv1.Checkpoint) string {
 	return strs.Count(int(entry.GetFiles()), "file")
 }
 
-// Why a checkpoint was saved, in words: before a command, before a tool of the agent, before a rollback
+// Why a checkpoint was saved, in words: before a command, before an agent tool, before a rollback
 func (r *rollback) reason(text string) string {
 	text = strings.TrimSpace(text)
 	switch {
@@ -389,8 +390,8 @@ func (r *rollback) facts(i int) []render.Fact {
 		{Label: "Command", Value: "/rollback " + strconv.Itoa(i+1)}, {Label: "Folder", Value: r.state.GetDirectory()}, {Label: "Hash", Value: entry.GetHash()}}
 }
 
-// Reads the checkpoints, and the titles of the tools their reasons name, then runs then once they were read. Opens the settings of
-// checkpoints in place of the list when they are off
+// Reads the checkpoints, and the titles of the tools their reasons name, then runs then once they were read. Opens the checkpoint
+// settings in place of the list when checkpoints are off
 func (r *rollback) load(then func() tea.Cmd) tea.Cmd { return r.read(then, nil) }
 
 // read reads the checkpoints and the titles of the tools in their reasons, then runs settled on the UI loop for any outcome, and
@@ -412,7 +413,7 @@ func (r *rollback) read(then func() tea.Cmd, settled func()) tea.Cmd {
 			}
 		}
 		return func() tea.Cmd {
-			// The list left the screen while its checkpoints were read: the read stopped with it and what it answers is no answer, so
+			// The list left the screen while its checkpoints were read: the read stopped with it and its answer is dropped, so
 			// they are read again once the list is back
 			if ctx.Err() != nil {
 				r.dropped = true
@@ -435,7 +436,7 @@ func (r *rollback) read(then func() tea.Cmd, settled func()) tea.Cmd {
 			}
 			switch {
 			case told:
-				return r.hub.Fail(tui.Reason(err))
+				return r.hub.Fail(lang.Reason(err))
 			case err == nil && !response.GetEnabled():
 				return r.off(response.GetProfile())
 			case err == nil && then != nil:
@@ -446,9 +447,9 @@ func (r *rollback) read(then func() tea.Cmd, settled func()) tea.Cmd {
 	})
 }
 
-// Pages what changed in the project since the checkpoint, the oldest kept when none is named: over the list, which says meanwhile that it
-// reads them. For a command, which opens no list, in a dialog of its own shown at once with a spinner until they come, once the checkpoints
-// are found to be on, their settings opened in its place when they are off
+// Pages what changed in the project since the checkpoint, or since the oldest checkpoint kept when none is named. The list shows a note
+// while the changes are read. A command without a list shows a separate dialog with a spinner at once, checks that checkpoints are on, and
+// opens the checkpoint settings in place of that dialog when checkpoints are off
 func (r *rollback) diff(hub *cards.Hub, checkpoint string) tea.Cmd {
 	since := "checkpoint " + checkpoint
 	if checkpoint == "" {
@@ -476,7 +477,7 @@ func (r *rollback) diff(hub *cards.Hub, checkpoint string) tea.Cmd {
 		return func() tea.Cmd {
 			switch {
 			case err != nil:
-				return r.ended(hub, command, "Could not show the changes since "+since+". "+strs.Full(tui.Reason(err)), wm.Error)
+				return r.ended(hub, command, "Could not show the changes since "+since+". "+strs.Full(lang.Reason(err)), wm.Error)
 			case response.GetHash() == "":
 				return r.ended(hub, command, "There are no checkpoints for this folder yet.", wm.Info)
 			case strings.TrimSpace(response.GetStat()) == "" && strings.TrimSpace(response.GetDiff()) == "":
@@ -503,9 +504,9 @@ func (r *rollback) diff(hub *cards.Hub, checkpoint string) tea.Cmd {
 	}))
 }
 
-// What changed since a checkpoint as its page shows it: the lines of the summary that are not blank, and every line of the diff with what
-// it is, split off the UI loop as the diff was read. The page reads them painted in their colors and cut to its width, painted off the UI
-// loop once for each width and look it is read at, so a diff of any length never holds the loop
+// The changes since a checkpoint for its page: the summary lines that are not blank, and every diff line with its kind, split off the UI
+// loop when the diff was read. The page reads them painted in their colors and cut to its width. Painting runs off the UI loop once for
+// each width and look the page asks for, so a diff of any length never blocks the loop
 type changes struct {
 	env   *cards.Env
 	page  *cards.Page
@@ -513,7 +514,7 @@ type changes struct {
 	stat  []string
 	patch []string
 	kinds []diff.Kind
-	// Lines as last painted and the width and look they were painted at, the width and look asked for last, and whether a painting runs
+	// Lines as last painted with their width and look, the width and look asked for last, and whether a painting runs
 	shown   []string
 	painted bool
 	at      paintAt
@@ -521,13 +522,13 @@ type changes struct {
 	running bool
 }
 
-// Width and look lines were painted at
+// The width and look used to paint lines
 type paintAt struct {
 	w    int
 	look theme.ID
 }
 
-// The summary and the diff a service answered, split into their lines, each line of the diff with what it is
+// The summary and the diff a service answered, split into their lines, with the kind of each diff line
 func split(response *checkpointsv1.DiffResponse) *changes {
 	c := &changes{}
 	for _, line := range strings.Split(response.GetStat(), "\n") {
@@ -559,7 +560,7 @@ func (c *changes) lines(w int) []string {
 	return []string{cards.Spinning("Drawing the changes", c.since, c.env.Theme)}
 }
 
-// Frame of the spinner the page shows until the lines were first painted
+// The spinner frame the page shows until the lines are first painted
 func (c *changes) frame() (int, bool) {
 	if c.painted {
 		return -1, false
@@ -590,7 +591,7 @@ func (c *changes) start(at paintAt) {
 	}()
 }
 
-// The summary dimmed, then each line of the diff in the color of what it is, each wrapped to the width
+// The summary dimmed, then each diff line in the color for its kind, each wrapped to the width
 func (c *changes) draw(w int, t theme.Theme) []string {
 	var stat, patch []string
 	for _, line := range c.stat {
@@ -606,7 +607,7 @@ func (c *changes) draw(w int, t theme.Theme) []string {
 	return render.Blocks(stat, patch)
 }
 
-// A diff line in the color of what it is
+// A diff line in the color for its kind
 func paint(shown, line string, kind diff.Kind, t theme.Theme) string {
 	switch kind {
 	case diff.Header:
@@ -625,10 +626,10 @@ func paint(shown, line string, kind diff.Kind, t theme.Theme) string {
 	return shown
 }
 
-// Restores the project, or one file of it, to the checkpoint. A restore of the whole project also takes back the session's last message,
-// so the agent doesn't remember changes rolled back. Over the list, which says meanwhile that it restores. For a command, which opens no
-// list, in a dialog of its own shown at once with a spinner until it is done, once the checkpoints are found to be on, their settings
-// opened in its place when they are off. What happened is paged, with the restore of the edits it kept on a key of its own
+// Restores the project, or one file in it, to the checkpoint. A whole-project restore also takes back the session's last message, so the
+// agent doesn't remember changes rolled back. The list shows a note while the restore runs. A command without a list shows a separate
+// dialog with a spinner at once, checks that checkpoints are on, and opens the checkpoint settings in place of that dialog when checkpoints
+// are off. The result is paged, and a key on that page restores the edits the restore kept
 func (r *rollback) restore(hub *cards.Hub, checkpoint, file string, all bool) tea.Cmd {
 	doing := "Restoring checkpoint " + checkpoint
 	command := hub == nil
@@ -653,10 +654,10 @@ func (r *rollback) restore(hub *cards.Hub, checkpoint, file string, all bool) te
 		}
 		return func() tea.Cmd {
 			if err != nil {
-				return r.ended(hub, command, "Could not restore checkpoint "+checkpoint+". "+strs.Full(tui.Reason(err)), wm.Error)
+				return r.ended(hub, command, "Could not restore checkpoint "+checkpoint+". "+strs.Full(lang.Reason(err)), wm.Error)
 			}
-			// The outcome and the last message's fate are raised once as a toast. The page lists the files that the restore put back and kept,
-			// worded here because this code has the tool titles that the list read
+			// The outcome and the last message's fate are raised once as a toast. The page lists the files that the restore put back and
+			// kept, worded here because this code has the tool titles that the list read
 			said := "Restored checkpoint " + checkpoint + "."
 			if response.GetSafe() && len(response.GetRestored()) == 0 && len(response.GetKeptEdits()) > 0 {
 				said = "Nothing was restored from checkpoint " + checkpoint + " because you edited every file changed after it was saved."
@@ -727,12 +728,12 @@ func (r *rollback) report(restored *checkpointsv1.RestoreResponse) []string {
 		restored.GetKeptOversize()), files("Could not be removed, so they are still there", restored.GetFailedDeletes()))
 }
 
-// Takes back the session's last message after a restore of its whole project: what became of it, as a line
+// Takes back the session's last message after a whole-project restore, and returns a line saying what happened to that message
 func (r *rollback) takeBack() string {
 	ctx := r.kit.Env.Ctx
 	got, err := r.sessions.Get(ctx, &sessionsv1.GetRequest{Id: r.session, Profile: r.profile})
 	if err != nil {
-		return "Your last message was kept. " + strs.Full(tui.Reason(err))
+		return "Your last message was kept. " + strs.Full(lang.Reason(err))
 	}
 	var last *sessionsv1.Message
 	for _, message := range slices.Backward(got.GetMessages()) {
@@ -746,58 +747,58 @@ func (r *rollback) takeBack() string {
 	}
 	edited, err := r.agents.Edit(ctx, &agentv1.EditRequest{SessionId: r.session, MessageId: last.GetId(), Profile: r.profile})
 	if err != nil {
-		return "Your last message was kept. " + strs.Full(tui.Reason(err))
+		return "Your last message was kept. " + strs.Full(lang.Reason(err))
 	}
 	return "Took back your last message and the reply to it, " + strs.Count(int(edited.GetRemoved()), "message") +
 		" in all, so the agent does not remember the changes you rolled back."
 }
 
-// Opens the checkpoint storage of the profile named, otherwise of the one in use: what it takes by project, and the cleanups
+// Opens the checkpoint storage for the named profile, or for the profile in use: the space it takes by project, and the cleanups
 func (c *clients) storage(kit *tui.Kit, argument string) tea.Cmd {
 	name, _ := profile.Split(argument)
 	return (&storage{clients: c, kit: kit, profile: name}).open()
 }
 
-// Checkpoint storage of a profile in a list of its projects
+// A profile's checkpoint storage in a list of its projects
 type storage struct {
 	*clients
 	kit *tui.Kit
-	// Profile the storage was opened on, the one in use when empty
+	// The profile this storage view shows, or the profile in use when the field is empty
 	profile string
 	hub     *cards.Hub
 	list    *cards.List
 	state   *checkpointsv1.StatusResponse
-	// Checkpoints options of the profile that a prune starts from, how long checkpoints are kept and how much disk they may take, and why
-	// they could not be read
+	// The profile's Checkpoints options a prune starts from, for how long checkpoints are kept and how much disk they may take, and the
+	// error when they could not be read
 	keep, limit *configv1.Setting
 	missing     error
 	// What those options come to for use, read with them: the days checkpoints are kept and the MB they may take
 	days, megabytes int
-	// Projects with checkpoints as last read, the one saved to last first, put in that order off the UI loop as they were read
+	// Projects with checkpoints as last read, the most recently saved first, sorted off the UI loop when they were read
 	projects []*checkpointsv1.Project
 	loaded   bool
 	err      error
-	// Count of the notes of work in flight the list put under it, so a read again on the user's word clears its own note alone
+	// Count of in-flight work notes the list put under it, so a read the user asks for clears only its own note
 	noted int
-	// Context of the reads made while the list is on screen, which ends as it leaves, and whether a read was dropped because it left,
-	// which is made again once the list is back
+	// Context for reads made while the list is on screen, which ends when the list leaves, and whether a read was dropped because the
+	// list left, which is then made again once the list is back
 	reads   func() context.Context
 	dropped bool
 }
 
-// Projects with checkpoints, the one saved to last first
+// Projects with checkpoints, the most recently saved first
 func sorted(projects []*checkpointsv1.Project) []*checkpointsv1.Project {
 	projects = slices.Clone(projects)
 	slices.SortStableFunc(projects, func(a, b *checkpointsv1.Project) int { return b.GetTouched().AsTime().Compare(a.GetTouched().AsTime()) })
 	return projects
 }
 
-// Projects whose folder is gone
+// Projects with a missing folder
 func (s *storage) orphans() []*checkpointsv1.Project {
 	return slices.DeleteFunc(slices.Clone(s.state.GetProjects()), func(project *checkpointsv1.Project) bool { return project.GetExists() })
 }
 
-// Folder of a project, or what stands for one that is not known
+// The project folder, or Unknown folder when it is not known
 func folder(project *checkpointsv1.Project) string {
 	return cmp.Or(project.GetWorkdir(), "Unknown folder")
 }
@@ -873,7 +874,7 @@ func (s *storage) open() tea.Cmd {
 					return nil
 				}
 				l.Confirm(cards.Question{Text: "Delete the " + strs.Count(archives, "old checkpoint archive") + "? That frees " +
-					render.Bytes(s.state.GetLegacyBytes()) + ", and their contents can't be recovered.", Verb: "Delete", Deletes: true}, s.clearLegacy)
+					strs.Bytes(s.state.GetLegacyBytes()) + ", and their contents can't be recovered.", Verb: "Delete", Deletes: true}, s.clearLegacy)
 				return nil
 			},
 			"checkpoints.clear": func(l *cards.List, _ int) tea.Cmd {
@@ -929,19 +930,19 @@ func (s *storage) status() string {
 	if !s.loaded || s.err != nil || (len(s.state.GetProjects()) == 0 && len(s.state.GetArchives()) == 0) {
 		return ""
 	}
-	status := render.Bytes(s.state.GetTotalBytes()) + " in " + s.state.GetBase()
+	status := strs.Bytes(s.state.GetTotalBytes()) + " in " + s.state.GetBase()
 	if archives := len(s.state.GetArchives()); archives > 0 {
-		status += " · " + render.Bytes(s.state.GetLegacyBytes()) + " in " + strs.Count(archives, "old archive")
+		status += " · " + strs.Bytes(s.state.GetLegacyBytes()) + " in " + strs.Count(archives, "old archive")
 	}
 	return status
 }
 
-// When a checkpoint of the project was saved last, in words
+// When the last checkpoint for the project was saved, in words
 func (s *storage) last(project *checkpointsv1.Project) string {
 	if project.GetTouched() == nil {
 		return ""
 	}
-	return render.When(project.GetTouched().AsTime())
+	return strs.When(project.GetTouched().AsTime())
 }
 
 // detail returns the lines under the list about a project: why a missing folder may only look missing. Its facts follow.
@@ -960,12 +961,12 @@ func (s *storage) facts(project *checkpointsv1.Project, hidden bool) []render.Fa
 		last = s.last(project)
 	}
 	if project.GetCreated() != nil {
-		first = render.When(project.GetCreated().AsTime())
+		first = strs.When(project.GetCreated().AsTime())
 	}
 	return []render.Fact{{Label: "Last saved", Value: last}, {Label: "First saved", Value: first}}
 }
 
-// Reads the storage, then the Checkpoints options of the profile it is of
+// Reads the storage, then the Checkpoints options for its profile
 func (s *storage) load() tea.Cmd { return s.read(nil) }
 
 // read reads the storage, then the profile's Checkpoints options, and puts its projects in the list's order off the UI loop. Settled runs
@@ -989,8 +990,8 @@ func (s *storage) read(settled func()) tea.Cmd {
 			if missing == nil {
 				limit, missing = s.option(ctx, response.GetProfile(), checkpointsconfig.MaxTotalSize)
 			}
-			// What a prune starts from and the limit warned of are the options as they are read for use, a number written as ${NAME}
-			// the number its variable holds
+			// The prune start values and the limit in warnings are the options as they are read for use, so a number written as ${NAME}
+			// becomes the value of that variable
 			if missing == nil {
 				days, missing = s.used(ctx, response.GetProfile(), checkpointsconfig.Retention, 24*time.Hour)
 			}
@@ -999,7 +1000,7 @@ func (s *storage) read(settled func()) tea.Cmd {
 			}
 		}
 		return func() tea.Cmd {
-			// The list left the screen while its storage was read: the read stopped with it and what it answers is no answer, so it is
+			// The list left the screen while its storage was read: the read stopped with it and its answer is dropped, so the storage is
 			// read again once the list is back
 			if ctx.Err() != nil {
 				s.dropped = true
@@ -1018,14 +1019,14 @@ func (s *storage) read(settled func()) tea.Cmd {
 				settled()
 			}
 			if told {
-				return s.hub.Fail(tui.Reason(err))
+				return s.hub.Fail(lang.Reason(err))
 			}
 			return nil
 		}
 	})
 }
 
-// Option of the profile as the settings service has it: its title, its value and the words for its zero value
+// A profile option from the settings service: its title, its value and the words for its zero value
 func (s *storage) option(ctx context.Context, name, key string) (*configv1.Setting, error) {
 	got, err := s.settings.Get(ctx, &configv1.GetRequest{Key: key, Profile: name})
 	if err != nil {
@@ -1034,7 +1035,7 @@ func (s *storage) option(ctx context.Context, name, key string) (*configv1.Setti
 	return got.GetSetting(), nil
 }
 
-// Whole number an option of the profile comes to for use, as whole reads it, zero when it holds none
+// The whole number a profile option resolves to for use, parsed by whole, or zero when the option has no number
 func (s *storage) used(ctx context.Context, name, key string, unit time.Duration) (int, error) {
 	value, err := app.Used(ctx, s.settings, key, name)
 	if err != nil {
@@ -1052,14 +1053,14 @@ func failures(failed int32) string {
 	return " " + strs.Number(float64(failed)) + " could not be deleted. The log says why."
 }
 
-// Deletes the archives of what the checkpoint folder held before checkpoints had a store of their own
+// Deletes the old archives left in the checkpoint folder from before checkpoints had their own store
 func (s *storage) clearLegacy() tea.Cmd {
 	s.busy("Deleting the old archives...")
 	name := s.state.GetProfile()
 	return tui.Call(s.hub, func() (*checkpointsv1.ClearLegacyResponse, error) {
 		return s.checkpoints.ClearLegacy(s.kit.Env.Ctx, &checkpointsv1.ClearLegacyRequest{Profile: name})
 	}, func(cleared *checkpointsv1.ClearLegacyResponse) tea.Cmd {
-		text := "Deleted " + strs.Count(int(cleared.GetDeleted()), "old archive") + " and freed " + render.Bytes(cleared.GetFreed()) + "."
+		text := "Deleted " + strs.Count(int(cleared.GetDeleted()), "old archive") + " and freed " + strs.Bytes(cleared.GetFreed()) + "."
 		if cleared.GetErrors() > 0 {
 			return tea.Batch(s.hub.Fail(text+failures(cleared.GetErrors())), s.load())
 		}
@@ -1067,18 +1068,18 @@ func (s *storage) clearLegacy() tea.Cmd {
 	})
 }
 
-// Deletes every checkpoint of the profile
+// Deletes every checkpoint for the profile
 func (s *storage) clear() tea.Cmd {
 	s.busy("Deleting every checkpoint...")
 	name := s.state.GetProfile()
 	return tui.Call(s.hub, func() (*checkpointsv1.ClearResponse, error) {
 		return s.checkpoints.Clear(s.kit.Env.Ctx, &checkpointsv1.ClearRequest{Profile: name})
 	}, func(cleared *checkpointsv1.ClearResponse) tea.Cmd {
-		return tea.Batch(s.hub.Done("Deleted every checkpoint and freed "+render.Bytes(cleared.GetFreed())+"."), s.load())
+		return tea.Batch(s.hub.Done("Deleted every checkpoint and freed "+strs.Bytes(cleared.GetFreed())+"."), s.load())
 	})
 }
 
-// Deletes the checkpoints of one project whose folder is gone, and no other
+// Deletes the checkpoints for just one project with a missing folder
 func (s *storage) drop(project *checkpointsv1.Project) tea.Cmd {
 	s.busy("Deleting the checkpoints for " + folder(project) + "...")
 	request := &checkpointsv1.PruneRequest{Orphans: true, AllowListed: true, Allow: []string{project.GetHash()}, Profile: s.state.GetProfile()}
@@ -1088,11 +1089,11 @@ func (s *storage) drop(project *checkpointsv1.Project) tea.Cmd {
 		if pruned.GetErrors() > 0 || pruned.GetOrphans() == 0 {
 			return tea.Batch(s.hub.Fail("Could not delete the checkpoints for "+folder(project)+". The log says why."), s.load())
 		}
-		return tea.Batch(s.hub.Done("Deleted the checkpoints for "+folder(project)+" and freed "+render.Bytes(pruned.GetFreed())+"."), s.load())
+		return tea.Batch(s.hub.Done("Deleted the checkpoints for "+folder(project)+" and freed "+strs.Bytes(pruned.GetFreed())+"."), s.load())
 	})
 }
 
-// Whole number a setting holds, its YAML read as a length of time in unit when unit is set
+// The whole number in a setting value, reading the YAML as a length of time in unit when unit is set
 func whole(value string, unit time.Duration) (int, bool) {
 	var decoded any
 	if yaml.Unmarshal([]byte(value), &decoded) != nil || decoded == nil {
@@ -1111,14 +1112,14 @@ func whole(value string, unit time.Duration) (int, bool) {
 	return 0, false
 }
 
-// Said when the options were not read and the service gave no reason
+// Said when the options were not read and the service did not say why
 var errUnread = errors.New("The settings service did not give a reason.")
 
 // Prune in steps: which checkpoints go when some projects' folders are gone, then how old checkpoints may get and how much disk they may
 // take, starting from the Checkpoints options. A question before anything is deleted
 func (s *storage) prune() tea.Cmd {
 	if s.missing != nil || s.keep == nil || s.limit == nil {
-		return s.hub.Fail("Could not read the Checkpoints options for a prune. " + strs.Full(tui.Reason(cmp.Or(s.missing, errUnread))))
+		return s.hub.Fail("Could not read the Checkpoints options for a prune. " + strs.Full(lang.Reason(cmp.Or(s.missing, errUnread))))
 	}
 	flow := s.kit.Flow(s.hub, "Prune checkpoints")
 	orphans := s.orphans()
@@ -1142,8 +1143,8 @@ func (s *storage) prune() tea.Cmd {
 	})
 }
 
-// Asks how old checkpoints may get and how much disk they may take, each field starting from its option. The projects whose folder is
-// gone named go too
+// Asks how old checkpoints may get and how much disk they may take, with each field starting from its option. The named projects with a
+// missing folder go too
 func (s *storage) ages(flow *tui.Flow, orphans []*checkpointsv1.Project) tea.Cmd {
 	fields := []cards.Field{
 		number("days", s.keep, s.days, "Days after a project's last checkpoint."),
@@ -1156,7 +1157,7 @@ func (s *storage) ages(flow *tui.Flow, orphans []*checkpointsv1.Project) tea.Cmd
 	})
 }
 
-// Field of a whole number a prune starts from an option with: the option's title, its value, and under it what to type
+// A whole-number prune field that starts from an option: the option title, its value, and under it what to type
 func number(id string, option *configv1.Setting, value int, what string) cards.Field {
 	return cards.Field{ID: id, Label: option.GetTitle(), Kind: cards.FieldNumber, Value: strconv.Itoa(value), Help: what, Check: func(text string) string {
 		if n, err := strconv.Atoi(strings.TrimSpace(text)); err != nil || n < 0 {
@@ -1166,8 +1167,8 @@ func number(id string, option *configv1.Setting, value int, what string) cards.F
 	}}
 }
 
-// Prune of the profile's checkpoints older than the days, then of the oldest beyond the megabytes, and of the projects whose folder is gone
-// named
+// A prune request for the profile checkpoints older than the days, then for the oldest beyond the megabytes, and for the named projects
+// with a missing folder
 func (s *storage) request(days, megabytes int, orphans []*checkpointsv1.Project) *checkpointsv1.PruneRequest {
 	request := &checkpointsv1.PruneRequest{RetentionDays: int32(days), MaxSizeMb: int32(megabytes), Orphans: len(orphans) > 0, AllowListed: true,
 		Profile: s.state.GetProfile()}
@@ -1189,7 +1190,7 @@ func (s *storage) confirm(flow *tui.Flow, request *checkpointsv1.PruneRequest) t
 	}
 	what := strs.And(parts)
 	if mb := int64(request.GetMaxSizeMb()); mb > 0 {
-		fit := render.Bytes(mb * 1024 * 1024)
+		fit := strs.Bytes(mb * 1024 * 1024)
 		if what == "" {
 			what = "the oldest checkpoints until all fit in " + fit
 		} else {
@@ -1217,9 +1218,9 @@ func (s *storage) run(request *checkpointsv1.PruneRequest) tea.Cmd {
 		if n := pruned.GetStale(); n > 0 {
 			parts = append(parts, strs.Count(int(n), "untouched project"))
 		}
-		text := "Freed " + render.Bytes(pruned.GetFreed()) + "."
+		text := "Freed " + strs.Bytes(pruned.GetFreed()) + "."
 		if len(parts) > 0 {
-			text = "Deleted the checkpoints for " + strs.And(parts) + " and freed " + render.Bytes(pruned.GetFreed()) + "."
+			text = "Deleted the checkpoints for " + strs.And(parts) + " and freed " + strs.Bytes(pruned.GetFreed()) + "."
 		}
 		if pruned.GetErrors() > 0 {
 			return tea.Batch(s.hub.Fail(text+failures(pruned.GetErrors())), s.load())

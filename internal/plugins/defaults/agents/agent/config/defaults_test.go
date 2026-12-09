@@ -8,10 +8,11 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
-	"github.com/nickheyer/icebath/v2/pkg/ui/toggle"
+	"github.com/nickheyer/icebath/v2/pkg/display"
 )
 
-// Settings with the agent's sections registered as the agent registers them, a profile with no providers, personalities or chat apps in use
+// Settings with the agent's sections registered the way the agent registers them, and a profile with no providers, personalities or
+// chat apps in use
 func settings(t *testing.T) (*config.Config, string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -29,11 +30,11 @@ func settings(t *testing.T) (*config.Config, string) {
 	return cfg, dir
 }
 
-// How session windows show, what they do while the agent works and how a command line session prints are kept once for every profile, in the file every
-// profile shares. The agent's own settings are kept by each profile
+// How session windows show, what they do while the agent works and how a command line session prints are kept once for every profile,
+// in the file every profile shares. The agent's own settings are kept by each profile
 func TestWhatTheChatsShowIsKeptOnceForEveryProfile(t *testing.T) {
 	cfg, dir := settings(t)
-	for key, value := range map[string]any{agentconfig.Density: toggle.DensityCompact, agentconfig.BellDone: true,
+	for key, value := range map[string]any{agentconfig.Density: display.DensityCompact, agentconfig.BellDone: true,
 		agentconfig.Markup: agentconfig.MarkupRaw} {
 		if !cfg.Global(key) {
 			t.Errorf("%s is kept by each profile", key)
@@ -52,16 +53,16 @@ func TestWhatTheChatsShowIsKeptOnceForEveryProfile(t *testing.T) {
 	own, _ := os.ReadFile(filepath.Join(dir, "profiles", "default", "config.yaml"))
 	for _, section := range []string{agentconfig.DisplayKey, agentconfig.WorkingKey, agentconfig.PrintedKey} {
 		if !strings.Contains(string(every), section+":") || strings.Contains(string(own), section+":") {
-			t.Errorf("%s is not in the shared file alone: shared %q, profile %q", section, every, own)
+			t.Errorf("%s is not only in the shared file: shared %q, profile %q", section, every, own)
 		}
 	}
 	if !strings.Contains(string(own), "max_turns: 5") || strings.Contains(string(every), "max_turns") {
-		t.Errorf("max_turns is not in the profile's file alone: shared %q, profile %q", every, own)
+		t.Errorf("max_turns is not only in the profile's file: shared %q, profile %q", every, own)
 	}
 	if err := cfg.Use("work"); err != nil {
 		t.Fatal(err)
 	}
-	if got := cfg.GetString(agentconfig.Density); got != toggle.DensityCompact {
+	if got := cfg.GetString(agentconfig.Density); got != display.DensityCompact {
 		t.Errorf("another profile reads density %q", got)
 	}
 	if !cfg.GetBool(agentconfig.BellDone) {
@@ -75,8 +76,8 @@ func TestWhatTheChatsShowIsKeptOnceForEveryProfile(t *testing.T) {
 	}
 }
 
-// Each section the agent registers is listed once, and one that says it is kept once for every profile is kept so: the scope of a key is
-// the scope of its first name, which no section that comes and goes with a profile can set
+// The agent registers each section once, and a section that says it is kept once for every profile really is: a key takes its scope
+// from its first name, and no section that comes and goes with a profile can set that scope
 func TestEverySectionOfTheAgentIsKeptAsItSays(t *testing.T) {
 	cfg, _ := settings(t)
 	listed := map[string]int{}
@@ -94,7 +95,7 @@ func TestEverySectionOfTheAgentIsKeptAsItSays(t *testing.T) {
 	}
 	for _, key := range []string{agentconfig.DisplayKey, agentconfig.WorkingKey, agentconfig.PrintedKey} {
 		if section, ok := cfg.Section(key); !ok || !section.Global || section.Parent != "" {
-			t.Errorf("%s is no section at the top kept once for every profile: found %t, global %t, under %q", key, ok, section.Global,
+			t.Errorf("%s is not a section at the top kept once for every profile: found %t, global %t, under %q", key, ok, section.Global,
 				section.Parent)
 		}
 	}

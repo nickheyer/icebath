@@ -13,15 +13,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Environment variable naming the marker the program writes to stderr at a clean end, after which the guard holds nothing back
+// guardMarkerEnv is the environment variable that carries the marker the program writes to stderr at a clean end. The guard buffers stderr
+// until the program writes that marker and ends the session.
 const guardMarkerEnv = "ICEBATH_TTY_GUARD_MARKER"
 
 // Longest the end of a session waits for the guard's answer, above the two seconds the guard waits for the marker
 const answerWait = 3 * time.Second
 
-// Program side of the guard, a process of another program that holds what the program writes to stderr while it owns the terminal, so
-// a program that dies without ending the session still has the terminal put back and that stderr shown. The guard reads lines: m and the
-// modes the terminal had, u and the bytes that undo the session as printf %b reads them back, d at a clean end, q once it was lost
+// guard is the program side of the terminal guard: a separate process that buffers everything the program writes to stderr while the
+// program owns the terminal, so a program that dies without ending the session still gets its terminal restored and that stderr shown. The
+// guard reads lines: m with the original terminal modes, u with the bytes that undo the session in printf %b form, d at a clean end, and q
+// when the program lost the guard.
 type guard struct {
 	cmd    *exec.Cmd
 	ctrl   *os.File
@@ -33,8 +35,8 @@ type guard struct {
 	err    error
 }
 
-// Writes one line to the guard, taking stderr back from a guard that can no longer read it. The write holds no lock, so one the guard
-// does not read leaves the rest of the program free
+// send writes one line to the guard and takes stderr back when the guard can no longer read it. The write runs without the lock, so a
+// write that the guard leaves unread blocks only the caller and leaves the rest of the program free.
 func (g *guard) send(line string) {
 	g.mu.Lock()
 	over := g.over
@@ -57,10 +59,11 @@ func (g *guard) lostLocked(err error) {
 	g.err = errors.Join(err, restoreStderr(g.real))
 }
 
-// Tells the guard the bytes that undo the session as it stands
+// restore sends the guard the bytes that undo the session in its current state.
 func (g *guard) restore(b []byte) { g.send("u" + escaped(b)) }
 
-// Bytes as printf %b reads them back: printable ASCII as it is, the backslash and every other byte as \0 and three octal digits
+// escaped encodes b for printf %b: printable ASCII stays unchanged, and the backslash and every other byte become \0 and three octal
+// digits.
 func escaped(b []byte) string {
 	var s strings.Builder
 	for _, c := range b {
@@ -93,7 +96,7 @@ func (g *guard) finish() error {
 	var err error
 	done := make(chan error, 1)
 	if over {
-		// What may still run of a guard that was lost hears that the session ended without it, so it leaves the terminal as it is
+		// Any part of a lost guard that still runs learns that the session ended without the guard, so it leaves the terminal unchanged
 		go func() {
 			g.ctrl.WriteString("q\n")
 			done <- nil
@@ -169,7 +172,7 @@ func startGuard(in, out *os.File, st *ttyState) (_ *guard, err error) {
 	opened = append(opened, real)
 	g.ctrl, g.ack, g.real = ctrlW, ackR, real
 	g.cmd = guardCommand()
-	// The guard reads nothing of the program's environment but its marker, so it starts with this machine's variables alone
+	// The guard reads only its marker from the program environment, so it starts with this machine's variables and the marker
 	vars := proc.Machine()
 	vars[guardMarkerEnv] = g.marker
 	g.cmd.Env = proc.Environ(vars)

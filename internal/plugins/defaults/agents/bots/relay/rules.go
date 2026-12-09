@@ -71,7 +71,7 @@ func (r *Relay) Rule(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := store.RefreshPrompts(ctx, chat.GetId()); err != nil {
+	if _, _, err := store.RefreshPrompts(ctx, chat.GetId()); err != nil {
 		return err
 	}
 	if err := r.prompts.Refresh(ctx, cfg, chat.GetId()); err != nil && !errors.Is(err, prompt.ErrNoKeeper) {

@@ -339,9 +339,10 @@ func (c *call) text(name string) string {
 	return strings.TrimSpace(textOf(c.Args[name]))
 }
 
-// Text the argument holds, trimmed, with the secrets in it masked, for words the board keeps
+// Text the argument holds, trimmed, with the secrets in it masked, for words the board keeps: assignments, JSON fields and the values
+// every profile holds among them, each by a mark that keeps nothing of it
 func (c *call) kept(name string) string {
-	return redact.File(c.text(name), false)
+	return redact.Text("", c.text(name), redact.Mode{Force: true, Read: true, Secret: true})
 }
 
 // Words a boolean argument may be given as
@@ -408,9 +409,9 @@ func (c *call) list(name, what string) ([]string, bool, error) {
 	return out, true, nil
 }
 
-// Object the metadata argument holds with the secrets in its words masked through its JSON, nil when it is left out. A strict call refuses
-// metadata whose masked JSON no longer reads. Any other keeps it as given, for the board masks each of its values
-func (c *call) metadata(strict bool) (map[string]any, error) {
+// Object the metadata argument holds with every text, key and number in it that holds a credential masked as redact.Structured masks
+// it, nil when it is left out
+func (c *call) metadata() (map[string]any, error) {
 	value := c.Args["metadata"]
 	if value == nil {
 		return nil, nil
@@ -419,18 +420,10 @@ func (c *call) metadata(strict bool) (map[string]any, error) {
 	if !ok {
 		return nil, refused("metadata must be a mapping, got " + kind(value))
 	}
-	encoded, err := json.Marshal(object)
-	if err != nil {
-		return nil, err
+	if masked, ok := redact.Structured("", object).(map[string]any); ok && masked != nil {
+		return masked, nil
 	}
-	var masked map[string]any
-	if err := json.Unmarshal([]byte(redact.File(string(encoded), false)), &masked); err != nil || masked == nil {
-		if strict {
-			return nil, refused("metadata could not be safely serialized")
-		}
-		return object, nil
-	}
-	return masked, nil
+	return map[string]any{}, nil
 }
 
 // Copy of the metadata with the artifacts a hand-off declares added to the paths it names as artifacts, each once

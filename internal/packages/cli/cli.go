@@ -18,7 +18,15 @@ import (
 	packagesv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/packages/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/packages/v1/packagesv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
+	iceterm "github.com/nickheyer/icebath/v2/pkg/term"
 )
+
+// Text the server sent, as a terminal shows it safely: without escape sequences, without control characters but tabs and line breaks,
+// and without Unicode TAG characters, which a terminal shows as nothing, so what a download server or a program said can hide nothing
+// in it
+func safe(text string) string {
+	return iceterm.StripTags(iceterm.SanitizeDisplay(text))
+}
 
 // Exit status a command ends with, its lines already printed
 type exit int
@@ -111,9 +119,9 @@ func (s *screen) clear() {
 var marks = map[packagesv1.Tone]string{packagesv1.Tone_TONE_GOOD: "✓ ", packagesv1.Tone_TONE_WARN: "⚠ ", packagesv1.Tone_TONE_BAD: "✗ ",
 	packagesv1.Tone_TONE_DIM: "  "}
 
-func (s *screen) line(line *packagesv1.Line) {
+func (s *screen) line(tone packagesv1.Tone, text string) {
 	s.clear()
-	fmt.Fprintln(s.out, marks[line.GetTone()]+line.GetText())
+	fmt.Fprintln(s.out, marks[tone]+text)
 }
 
 func (s *screen) status(text string) {
@@ -127,15 +135,16 @@ func (s *screen) status(text string) {
 	s.shown = text != ""
 }
 
-// Where the lines and statuses of a job go: the screen of a pm command, or the console of a feature's own command
+// Where the lines and statuses of a job go: the screen of a pm command, or the console of a feature's own command. Each text is safe to
+// print by then
 type printer interface {
-	line(line *packagesv1.Line)
+	line(tone packagesv1.Tone, text string)
 	status(text string)
 	clear()
 }
 
 // Follows a streamed job to its end, its lines and statuses printed as they come: whether it did all it was asked, and the failure it did
-// not say as a line
+// not say as a line. Every text the server sent goes through safe first
 func follow(p printer, receive func() (*packagesv1.Event, error)) (bool, string, error) {
 	for {
 		event, err := receive()
@@ -149,12 +158,12 @@ func follow(p printer, receive func() (*packagesv1.Event, error)) (bool, string,
 		}
 		switch kind := event.GetKind().(type) {
 		case *packagesv1.Event_Line:
-			p.line(kind.Line)
+			p.line(kind.Line.GetTone(), safe(kind.Line.GetText()))
 		case *packagesv1.Event_Status:
-			p.status(kind.Status)
+			p.status(safe(kind.Status))
 		case *packagesv1.Event_Done:
 			p.clear()
-			return kind.Done.GetOk(), kind.Done.GetError(), nil
+			return kind.Done.GetOk(), safe(kind.Done.GetError()), nil
 		}
 	}
 }
@@ -187,8 +196,8 @@ func streamed[S interface {
 // Lines of a job said on a console in their tones, its statuses left out
 type console struct{ c *cli.Console }
 
-func (o console) line(line *packagesv1.Line) {
-	switch text := line.GetText(); line.GetTone() {
+func (o console) line(tone packagesv1.Tone, text string) {
+	switch tone {
 	case packagesv1.Tone_TONE_GOOD:
 		o.c.Success(text)
 	case packagesv1.Tone_TONE_WARN:
@@ -335,7 +344,7 @@ func updates(cmd *cobra.Command, service packagesv1connect.PackageServiceClient,
 		nothing = false
 		switch {
 		case p.GetFailure() != "":
-			fmt.Fprintf(out, "✗ %s: %s\n", p.GetName(), strs.Full(p.GetFailure()))
+			fmt.Fprintf(out, "✗ %s: %s\n", p.GetName(), strs.Full(safe(p.GetFailure())))
 		case p.GetRebuilt():
 			fmt.Fprintf(out, "  %s %s takes newer downloads\n", p.GetName(), p.GetNewest())
 		default:
@@ -451,16 +460,16 @@ func history(service packagesv1connect.PackageServiceClient) *cobra.Command {
 					if !step.GetOk() {
 						mark = "✗ "
 					}
-					fmt.Fprintf(out, "  %s%s: %s\n", mark, step.GetName(), step.GetDetail())
-					if step.GetLog() != "" {
-						fmt.Fprintf(out, "      %s\n", step.GetLog())
+					fmt.Fprintf(out, "  %s%s: %s\n", mark, step.GetName(), safe(step.GetDetail()))
+					if log := safe(step.GetLog()); log != "" {
+						fmt.Fprintf(out, "      %s\n", log)
 					}
 				}
 				for _, warning := range run.GetWarnings() {
-					fmt.Fprintf(out, "  ⚠ %s\n", warning)
+					fmt.Fprintf(out, "  ⚠ %s\n", safe(warning))
 				}
-				if run.GetRefusal() != "" {
-					fmt.Fprintf(out, "  ✗ %s\n", run.GetRefusal())
+				if refusal := safe(run.GetRefusal()); refusal != "" {
+					fmt.Fprintf(out, "  ✗ %s\n", refusal)
 				}
 			}
 			return nil

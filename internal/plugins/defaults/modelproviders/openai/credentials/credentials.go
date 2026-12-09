@@ -24,7 +24,7 @@ const (
 	probeEvery = 5 * time.Minute
 )
 
-// Client of the Codex CLI's sign-in and the endpoints it signs in at.
+// The Codex CLI's sign-in client and the endpoints where it signs in.
 const (
 	ClientID    = "app_EMoamEEZ73f0CkXaXp7hrann"
 	Issuer      = "https://auth.openai.com"
@@ -33,9 +33,17 @@ const (
 	RateLimited = "codex_rate_limited"
 )
 
+// Codex refuses a model that the account's ChatGPT plan doesn't include with this message
+const unplanned = "model is not supported when using codex with a chatgpt account"
+
 type source struct {
 	mu     sync.Mutex
 	probes map[string]probe
+}
+
+// Excludes reports whether OpenAI refused a model because the account's ChatGPT plan doesn't include it, for any OpenAI account
+func (s *source) Excludes(account credentials.Account, failure *provider.APIError) bool {
+	return account.Spec() == openaiconfig.Name && strings.Contains(strings.ToLower(failure.Message), unplanned)
 }
 
 type probe struct {
@@ -199,7 +207,7 @@ func timeout(account credentials.Account) time.Duration {
 // Refresh renews ChatGPT OAuth tokens using the refresh token.
 func Refresh(ctx context.Context, env httpx.Env, refresh, label string, wait time.Duration) (Tokens, error) {
 	if strings.TrimSpace(refresh) == "" {
-		return Tokens{}, failed("This ChatGPT sign-in keeps no way to renew itself. "+credentials.Relogin(label), "codex_auth_missing_refresh_token", true)
+		return Tokens{}, failed("This ChatGPT sign-in can't renew itself. "+credentials.Relogin(label), "codex_auth_missing_refresh_token", true)
 	}
 	form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}, "client_id": {ClientID}}
 	header := map[string]string{"Accept": "application/json", "User-Agent": provider.UserAgent("icebath-cli")}

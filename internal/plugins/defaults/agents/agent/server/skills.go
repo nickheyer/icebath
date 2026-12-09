@@ -25,7 +25,10 @@ func (a *Agent) Submit(ctx context.Context, id, text, display string) error {
 
 // Queues the message behind a reply in progress, starting its turn when none runs. The user's own lets what the queue held go. What runs
 // nobody types into send waits behind what is held, one a run's command line sends among it, which takes what the run asks of its turn.
-// A message whose turn takes a run's settings keeps no record in the store, so a restart never sends it, or picks its turn up, without them
+// A message whose turn takes a run's settings keeps no record in the store, so a restart never sends it, or picks its turn up, without
+// them: it is admitted as its turn begins. Any other is admitted as it queues, for the principal, under the request id and behind the
+// member check of a room that its run gives, as a room member's reply has them, and for the run's own sender under a fresh request id
+// otherwise. A member the check refuses is not admitted, and the message's turn ends with the refusal before it begins
 func (a *Agent) submit(ctx context.Context, id string, message queued) error {
 	r, err := a.run(id)
 	if err != nil {
@@ -52,7 +55,7 @@ func (a *Agent) submit(ctx context.Context, id string, message queued) error {
 		r.release()
 	}
 	if message.wants == nil {
-		message = message.admitted(a.admit(r, message.text))
+		message = message.admitted(a.admitAs(r, message.text, message.principal, message.request, message.hosted))
 	}
 	r.push(message)
 	r.publishQueue()

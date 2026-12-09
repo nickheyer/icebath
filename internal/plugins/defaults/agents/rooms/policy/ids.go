@@ -72,6 +72,11 @@ type seed struct {
 // Id of the task of a reply: dtask: and the first 48 hex digits of the SHA-256 of what it is made from, so the same reply planned again
 // is the same task
 func taskID(identity room.Identity, work room.Work) (string, error) {
+	// A routing task's id leaves its prompt out: the plan makes the task again on every read to find how it ended, and the prompt names the
+	// room and its members, which a rename changes after the task ran
+	if work.Routing {
+		work.Prompt = ""
+	}
 	encoded, err := json.Marshal(seed{Room: identity.Room, Thread: identity.Thread, Turn: identity.Turn, Work: work})
 	if err != nil {
 		return "", err

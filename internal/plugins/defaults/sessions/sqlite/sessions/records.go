@@ -4,18 +4,15 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
 
-	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/types/known/timestamppb"
-
 	"github.com/nickheyer/icebath/v2/internal/sessions"
-	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
+	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
+	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -27,23 +24,47 @@ const columns = `s.id, s.profile, s.source, s.surface, s.owner, s.owner_since, s
 	s.tool_call_count, s.api_call_count, s.input_tokens, s.output_tokens, s.cache_read_tokens, s.cache_write_tokens, s.reasoning_tokens,
 	COALESCE(s.cwd, ''), COALESCE(s.git_branch, ''), COALESCE(s.git_repo_root, ''), COALESCE(s.billing_provider, ''), COALESCE(s.billing_base_url, ''),
 	COALESCE(s.estimated_cost_usd, 0), COALESCE(s.actual_cost_usd, 0), COALESCE(s.cost_status, ''), COALESCE(s.cost_source, ''),
-	COALESCE(s.pricing_version, ''), COALESCE(s.title, ''), COALESCE(s.title_source, ''), COALESCE(s.last_activity_at, s.started_at),
-	COALESCE(s.last_activity_description, ''), s.rewind_count, s.archived, s.auto_archived, s.pinned, s.hidden, s.yolo, s.last_read_at`
+	COALESCE(s.pricing_version, ''), COALESCE(s.title, ''), COALESCE(s.title_source, ''), ` + rowRecency + `, COALESCE(s.last_activity_at, s.started_at),
+	COALESCE(s.last_activity_description, ''), COALESCE(s.last_activity_provenance, ''), s.rewind_count, s.archived, s.auto_archived, s.pinned,
+	s.hidden, s.yolo, s.last_read_at, s.runtime_revision, s.runtime_generation, s.fork_after_row_id, COALESCE(s.billing_mode, ''),
+	COALESCE(s.project_id, ''), COALESCE(s.transport_profile, ''), ` + branchFirst + `, s.actual_cost_usd IS NOT NULL, COALESCE(s.project_id = '', 0)`
 
-// previewSQL returns the first message the user sent in the session the alias names, whole.
+// branchFirst is the SQL expression, over the session row under the alias s, for the full text of the first message the user sent in the
+// branch that opens the row's conversation, after the messages the branch copied from its source: of the rows that branchPrompt allows,
+// the first by place whose place is past the highest id the branch copied, as the branch's own messages are stored after every row it
+// copied whatever their times. A branch is its conversation's first session, so the row of the branch and the row of each continuation
+// of it read the same message, and every other row reads an empty text (upstream portability.hydrate_branch_first_messages)
+const branchFirst = `CASE WHEN s.relation IN ('` + sessions.RelationBranch + `', '` + sessions.RelationContinuation + `') THEN COALESCE((SELECT fm.content
+	FROM sessions fb JOIN messages fm ON fm.session_id = fb.id WHERE fb.id = s.conversation_id AND fb.relation = '` + sessions.RelationBranch + `'
+	AND COALESCE(fm.display_slot, fm.id) > fb.fork_after_row_id AND ` + branchPrompt + ` ORDER BY COALESCE(fm.display_slot, fm.id) LIMIT 1), '')
+	ELSE '' END`
+
+// branchPrompt is firstPrompt("fm") written out, since columns is a constant
+const branchPrompt = `fm.role = 'user' AND fm.content IS NOT NULL AND COALESCE(fm.display_kind, '') <> 'hidden' AND fm.summary = 0 AND ` +
+	`fm.model_only = 0 AND (fm.active = 1 OR fm.compacted = 1) AND NOT EXISTS (SELECT 1 FROM messages peer WHERE peer.session_id = ` +
+	`fm.session_id AND peer.message_uid = fm.message_uid AND peer.model_only = 0 AND (peer.active = 1 OR peer.compacted = 1) AND ` +
+	`(peer.active > fm.active OR (peer.active = fm.active AND peer.id > fm.id)))`
+
+// rowRecency is lastActive("s") written out, since columns is a constant: the most recent trusted time of the session row, the newer of its
+// activity and its newest message time, else its start, and NULL when none of them is a trusted time. The unread state reads it, as
+// upstream's session_unread reads the last_active of _sql_session_last_active, so a reply stored after the read mark and before the next
+// activity stamp reads as unread
+const rowRecency = `COALESCE((SELECT MAX(act_v.v) FROM (SELECT s.last_activity_at AS v UNION ALL SELECT (SELECT MAX(act_m.timestamp) FROM messages
+	act_m INDEXED BY idx_messages_session_time WHERE act_m.session_id = s.id AND act_m.timestamp ` + routeTimes + `)) act_v WHERE act_v.v ` +
+	routeTimes + `), (SELECT win.v FROM (SELECT s.started_at AS v) win WHERE win.v ` + routeTimes + `))`
+
+// firstPrompt returns the SQL condition for the rows under the alias that can open what the user sent in a session: the row the shown-row
+// rule shows for its message, with text the user sent, neither hidden nor a summary
+func firstPrompt(alias string) string {
+	return alias + `.role = 'user' AND ` + alias + `.content IS NOT NULL AND COALESCE(` + alias + `.display_kind, '') <> 'hidden' AND ` + alias +
+		`.summary = 0 AND ` + shownRow(alias)
+}
+
+// previewSQL returns an SQL expression for the full text of the first message that the user sent in the session row under the alias, or an
+// empty string when there is no such message: of the rows that firstPrompt allows, the first by place, as the user is shown them.
 func previewSQL(alias string) string {
-	return `COALESCE((SELECT m.content FROM messages m WHERE m.session_id = ` + alias + `.id AND m.role = 'user' AND m.content IS NOT NULL
-		AND (m.active = 1 OR m.compacted = 1) AND COALESCE(m.display_kind, '') <> 'hidden' AND m.summary = 0 ORDER BY m.id LIMIT 1), '')`
-}
-
-// Value of a JSON key of the model settings of the session the alias names, NULL for a row without it
-func configKey(alias, key string) string {
-	return "json_extract(CASE WHEN json_valid(" + alias + ".model_config) THEN " + alias + ".model_config ELSE '{}' END, '$." + key + "')"
-}
-
-// Session a compression continued in a later one, which listings show as its newest continuation instead
-func continuedSQL(alias string) string {
-	return `EXISTS (SELECT 1 FROM sessions c WHERE c.parent_session_id = ` + alias + `.id AND c.relation = '` + sessions.RelationContinuation + `')`
+	return `COALESCE((SELECT m.content FROM messages m WHERE m.session_id = ` + alias + `.id AND ` + firstPrompt("m") +
+		` ORDER BY COALESCE(m.display_slot, m.id) LIMIT 1), '')`
 }
 
 type scanner interface {
@@ -53,31 +74,49 @@ type scanner interface {
 func scan(row scanner, extra ...any) (*sessionsv1.Session, error) {
 	s := &sessionsv1.Session{Peer: &sessionsv1.Peer{}, Usage: &sessionsv1.Usage{}}
 	var started, active float64
-	var ended, read, since sql.NullFloat64
-	var owner, createdBy string
+	var ended, read, since, recent sql.NullFloat64
+	var owner, createdBy, branched string
 	var archived, autoArchived, pinned, hidden, yolo int
 	dest := []any{&s.Id, &s.Profile, &s.Source, &s.Surface, &owner, &since, &createdBy, &s.Relation, &s.ConversationId, &s.SubagentId, &s.TranscriptPath,
 		&s.Account, &s.Effort, &s.Speed, &s.RouteFrom, &s.Peer.UserId, &s.Peer.SessionKey, &s.Peer.ChatId, &s.Peer.ChatType, &s.Peer.ThreadId,
 		&s.Peer.DisplayName, &s.Peer.Origin, &s.Model, &s.ModelConfig, &s.ParentId, &started, &ended, &s.EndReason, &s.Messages, &s.ToolCalls, &s.Usage.ApiCalls, &s.Usage.Input, &s.Usage.Output,
 		&s.Usage.CacheRead, &s.Usage.CacheWrite, &s.Usage.Reasoning, &s.Directory, &s.GitBranch, &s.GitRoot, &s.Provider, &s.BaseUrl,
-		&s.Usage.EstimatedCost, &s.Usage.ActualCost, &s.Usage.CostStatus, &s.Usage.CostSource, &s.Usage.PricingVersion, &s.Title, &s.TitleSource,
-		&active, &s.Activity, &s.Rewinds, &archived, &autoArchived, &pinned, &hidden, &yolo, &read}
+		&s.Usage.EstimatedCost, &s.Usage.ActualCost, &s.Usage.CostStatus, &s.Usage.CostSource, &s.Usage.PricingVersion, &s.Title, &s.TitleSource, &recent,
+		&active, &s.Activity, &s.LastActivityProvenance, &s.Rewinds, &archived, &autoArchived, &pinned, &hidden, &yolo, &read, &s.RuntimeRevision,
+		&s.RuntimeGeneration, &s.ForkAfterRowId, &s.BillingMode, &s.ProjectId, &s.TransportProfile, &branched, &s.Usage.Billed, &s.ProjectDetached}
 	if err := row.Scan(append(dest, extra...)...); err != nil {
 		return nil, err
 	}
-	s.Created, s.Updated = timestamppb.New(fromSeconds(started)), timestamppb.New(fromSeconds(active))
+	// The first message of a branch reads as a preview does: on one line, a skill turn as the command typed, and a summary as nothing
+	s.FirstBranchMessage = preview(branched)
+	// A session that no stamp reached, and a stored source outside the vocabulary, read as the unknown provenance, so a reader only ever
+	// meets the values that sessions.NormalizeProvenance gives
+	s.LastActivityProvenance = sessions.NormalizeProvenance(s.LastActivityProvenance)
+	// A stored instant reaches the record only inside the trust window of sessions.Trusted, so a time that a damaged or hand-edited row
+	// holds never reaches a client as a date. An activity time outside the window reads as the start, and a start outside it as no time
+	s.Created, s.Updated = trustedStamp(started), trustedStamp(active)
+	if s.Updated == nil {
+		s.Updated = trustedStamp(started)
+	}
 	if ended.Valid {
-		s.Ended = timestamppb.New(fromSeconds(ended.Float64))
+		s.Ended = trustedStamp(ended.Float64)
 	}
 	if read.Valid {
-		s.Read = timestamppb.New(fromSeconds(read.Float64))
+		s.Read = trustedStamp(read.Float64)
 	}
+	// The watermark reads as unread while the session's recency (rowRecency), or its start when no time of it is trusted, came after it:
+	// the 0 of a mark unread lies before every activity, and NULL, never marked, reads as read (upstream session_unread)
+	recency := started
+	if recent.Valid {
+		recency = recent.Float64
+	}
+	s.Unread = read.Valid && recency > read.Float64
 	if owner != "" {
 		s.Owner = &sessionsv1.Owner{Process: owner}
-		if since.Valid {
-			s.Owner.Since = timestamppb.New(fromSeconds(since.Float64))
+		if since.Valid && sessions.Trusted(since.Float64) {
+			s.Owner.Since = trustedStamp(since.Float64)
 		} else {
-			s.Owner.Since = timestamppb.New(fromSeconds(started))
+			s.Owner.Since = trustedStamp(started)
 		}
 	} else if createdBy != "" {
 		s.Owner = &sessionsv1.Owner{Process: createdBy}
@@ -86,8 +125,9 @@ func scan(row scanner, extra ...any) (*sessionsv1.Session, error) {
 	return s, nil
 }
 
-// preview returns a listed session's first message on one line and whole: what the user typed first, a skill turn as its command. Lists
-// show it whole where it fits and in the row's detail where it does not.
+// preview returns a listed session's first message on one line and in full: what the user typed first, or the command for a skill turn. It
+// returns an empty string when the message is a summary. Lists show the preview in full where it fits and in the row detail where it does
+// not.
 func preview(raw string) string {
 	if sessions.IsSummary(raw) {
 		return ""
@@ -99,9 +139,14 @@ func preview(raw string) string {
 }
 
 func (s *store) Create(ctx context.Context, session *sessionsv1.Session, list ...*sessionsv1.Message) (*sessionsv1.Session, error) {
+	// The start time and a minted id come from one clock reading, so the id carries the second the session started
+	at := time.Now()
+	if session.GetCreated() != nil {
+		at = session.GetCreated().AsTime()
+	}
 	id := session.GetId()
 	if id == "" {
-		id = newID(time.Now())
+		id = sessions.NewID(at, sessions.DefaultHex)
 	}
 	relation, parent := session.GetRelation(), session.GetParentId()
 	switch {
@@ -114,10 +159,7 @@ func (s *store) Create(ctx context.Context, session *sessionsv1.Session, list ..
 	case relation != "" && parent == "":
 		return nil, errors.New("A session that came from another session needs that session's id.")
 	}
-	started := now()
-	if session.GetCreated() != nil {
-		started = seconds(session.GetCreated().AsTime())
-	}
+	started := seconds(at)
 	title, err := sessions.SanitizeTitle(session.GetTitle())
 	if err != nil {
 		return nil, err
@@ -127,7 +169,18 @@ func (s *store) Create(ctx context.Context, session *sessionsv1.Session, list ..
 	if strings.TrimSpace(session.GetSurface()) != "" {
 		surface = surfaceName(session.GetSurface())
 	}
+	// freed is the session that gave its title up to the new one, which the watchers hear of too
+	var freed string
 	err = s.writeWithin(ctx, transcriptPatience, func(tx *sql.Tx) error {
+		freed = ""
+		// The id is checked first in the write, so a racing create of the same id sees the row. A session with the id is a conflict, and
+		// an id a delete retired is never made again: a plain create answers it as not found
+		if err := createConflict(ctx, tx, id); err != nil {
+			if retired, ok := errors.AsType[*fault.Retired](err); ok {
+				return &fault.Retired{Session: retired.Session, Reason: fault.ReasonNotFound}
+			}
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (id, profile, source, surface, created_by, relation, conversation_id, subagent_id, transcript_path,
 			user_id, session_key, chat_id, chat_type, thread_id, display_name, origin_json, model, model_config, parent_session_id, started_at, cwd,
 			git_branch, git_repo_root, billing_provider, billing_base_url, hidden, yolo, account)
@@ -138,6 +191,19 @@ func (s *store) Create(ctx context.Context, session *sessionsv1.Session, list ..
 			session.GetModel(), session.GetModelConfig(), parent, started, session.GetDirectory(), session.GetGitBranch(), session.GetGitRoot(),
 			session.GetProvider(), session.GetBaseUrl(), boolInt(session.GetHidden()), boolInt(session.GetYolo()), session.GetAccount()); err != nil {
 			return err
+		}
+		// A session made from another takes the working folder and the git facts of its parent where it has none, and one that is no
+		// subagent also the project of its parent, so it stays in the folder and project lists with its parent (upstream
+		// _inherit_parent_session_metadata)
+		if parent != "" {
+			if _, err := tx.ExecContext(ctx, `UPDATE sessions SET `+inheritFrom("cwd", "git_repo_root", "git_branch")+` WHERE id = ?`, id); err != nil {
+				return err
+			}
+			if relation != sessions.RelationSubagent {
+				if _, err := tx.ExecContext(ctx, `UPDATE sessions SET `+inheritFrom("project_id")+` WHERE id = ?`, id); err != nil {
+					return err
+				}
+			}
 		}
 		for _, m := range list {
 			if err := insert(ctx, tx, id, m); err != nil {
@@ -152,27 +218,193 @@ func (s *store) Create(ctx context.Context, session *sessionsv1.Session, list ..
 		if title == "" {
 			return nil
 		}
-		_, err := s.setTitle(ctx, tx, id, title, cmp.Or(session.GetTitleSource(), sessions.TitleUser))
+		// The session that holds the title gives it up when the title lands here, so the watchers hear of it too
+		var err error
+		freed, err = s.takeTitle(ctx, tx, id, title, cmp.Or(session.GetTitleSource(), sessions.TitleUser))
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
-	s.changed(id)
+	if freed != "" {
+		s.changed(id, freed)
+	} else {
+		s.changed(id)
+	}
 	return s.Get(ctx, id)
 }
 
-// Name a surface is kept under, the one rule for every session made or taken up: trimmed and lowercased, the app's for none
+// surfaceName returns the stored name for a surface. Every session that icebath creates or takes up uses this rule: the name is trimmed
+// and lowercased, and an empty name becomes tui, the terminal app surface.
 func surfaceName(given string) string {
 	return cmp.Or(strings.ToLower(strings.TrimSpace(given)), "tui")
 }
 
-// Session id carrying when it was made: date, time and six random hex digits
-func newID(at time.Time) string {
-	return at.Format("20060102_150405") + "_" + strs.Random(3)
+// createdSurface returns the source a session takes from the label of a surface it runs on: the label as surfaceName stores it, and an
+// empty string for a label that names no surface, empty, local or unknown, which then fills nothing
+func createdSurface(label string) string {
+	switch strings.ToLower(strings.TrimSpace(label)) {
+	case "", "local", "unknown":
+		return ""
+	}
+	return surfaceName(label)
+}
+
+// unsetSource is the SQL condition of a session source that no surface filled yet: empty, local or unknown, the labels a write stores
+// before the surface that made the session is known
+const unsetSource = `COALESCE(source, '') IN ('', 'local', 'unknown')`
+
+// stampSource fills the source of the session with source in the caller's write while it is unset (unsetSource), then gives the source of
+// the session to its compression ancestors (stampAncestors). An empty source fills nothing
+func stampSource(ctx context.Context, tx *sql.Tx, id, source string) error {
+	if source == "" {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET source = ? WHERE id = ? AND `+unsetSource, source, id); err != nil {
+		return err
+	}
+	return stampAncestors(ctx, tx, id)
+}
+
+// stampAncestors gives the source of the session to the compression ancestors that have none, in the caller's write, so a list that shows
+// a summarized conversation by its first session matches it by the surface its continuation ran on. The walk climbs from the session to
+// its parent while the parent ended for compression with the session as the continuation a walk of the chain takes (continuationStep), at
+// most sessions.ChainLimit steps. A parent with the same source is walked through, and a parent with another source stops the walk. A
+// session whose own source is unset stamps nothing
+func stampAncestors(ctx context.Context, tx *sql.Tx, id string) error {
+	var source string
+	var parent sql.NullString
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE(source, ''), parent_session_id FROM sessions WHERE id = ?`, id).Scan(&source, &parent)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && createdSurface(source) == "" {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	current := id
+	for range sessions.ChainLimit {
+		if !parent.Valid || parent.String == "" {
+			return nil
+		}
+		var above string
+		var next sql.NullString
+		err := tx.QueryRowContext(ctx, `SELECT COALESCE(source, ''), parent_session_id FROM sessions WHERE id = ?`, parent.String).Scan(&above, &next)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			return nil
+		case err != nil:
+			return err
+		case createdSurface(above) != "" && above != source:
+			return nil
+		}
+		var step string
+		err = tx.QueryRowContext(ctx, continuationStep, parent.String).Scan(&step)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			return nil
+		case err != nil:
+			return err
+		case step != current:
+			return nil
+		}
+		if above != source {
+			if _, err := tx.ExecContext(ctx, `UPDATE sessions SET source = ? WHERE id = ?`, source, parent.String); err != nil {
+				return err
+			}
+		}
+		current, parent = parent.String, next
+	}
+	return nil
+}
+
+// sessionFill is what the constructor upsert of a session row that exists fills, each value only where the row has none
+type sessionFill struct {
+	// source is the source the session takes from the surface it was made on (createdSurface), empty to fill none
+	source string
+	// model and prompt fill an unset model and system prompt, empty for none
+	model, prompt string
+	// config holds constructor settings, nil for none
+	config map[string]any
+	// parented is set when the upsert named the parent of the session
+	parented bool
+}
+
+// inheritFrom returns the assignments that fill each of the columns of a session row from its parent row while the column is unset
+func inheritFrom(columns ...string) string {
+	sets := make([]string, len(columns))
+	for i, column := range columns {
+		sets[i] = column + ` = COALESCE(` + column + `, (SELECT p.` + column + ` FROM sessions p WHERE p.id = sessions.parent_session_id))`
+	}
+	return strings.Join(sets, ", ")
+}
+
+// fillSession runs the constructor upsert on a session row that exists, in the caller's write: the receipt operation session.create runs
+// it after its own checks. The model fills an unset model, the prompt an unset system prompt, kept once by its hash, and the source an
+// unset source. Constructor settings land when the row has no settings, a nil value removing its key, and beside the reset marker when
+// that marker is all the row has. A subagent row a child.reserve made holds the marker of the session it was delegated from
+// (reserveDelegateKey), and the settings merge beside it as a JSON merge patch, an object merging into the stored object and a null
+// removing its key. Any other stored settings stay. When the upsert named the parent, the row takes the working folder and the git facts of
+// its parent where it has none, and a continuation of a summary also the chat facts and the transport profile of its parent, so a
+// continuation published before the chat facts were known stays routable. The source of the session then reaches its compression
+// ancestors (stampAncestors). A session the store does not have is sessions.ErrNotFound
+func fillSession(ctx context.Context, tx *sql.Tx, id string, fill sessionFill) error {
+	var settings sql.NullString
+	var prompted bool
+	err := tx.QueryRowContext(ctx, `SELECT model_config, system_prompt_hash IS NOT NULL FROM sessions WHERE id = ?`, id).
+		Scan(&settings, &prompted)
+	if errors.Is(err, sql.ErrNoRows) {
+		return sessions.ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET model = COALESCE(model, NULLIF(?1, '')),
+		source = CASE WHEN ?2 <> '' AND `+unsetSource+` THEN ?2 ELSE source END WHERE id = ?3`, fill.model, fill.source, id); err != nil {
+		return err
+	}
+	if fill.prompt != "" && !prompted {
+		if err := storePrompt(ctx, tx, id, fill.prompt, nil); err != nil {
+			return err
+		}
+	}
+	if len(fill.config) > 0 {
+		held := settingsOf(settings)
+		_, reset := held[resetMarker]
+		_, delegated := held[reserveDelegateKey]
+		switch {
+		case delegated:
+			patch, err := authority.StoredObject(fill.config)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE sessions SET model_config = json_patch(model_config, ?) WHERE id = ? AND json_valid(model_config)`,
+				patch, id); err != nil {
+				return err
+			}
+		case len(held) == 0, reset && len(held) == 1:
+			if err := mergeConfig(ctx, tx, id, fill.config); err != nil {
+				return err
+			}
+		}
+	}
+	if fill.parented {
+		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET `+inheritFrom("cwd", "git_repo_root", "git_branch")+
+			` WHERE id = ? AND parent_session_id IS NOT NULL`, id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET `+inheritFrom("user_id", "session_key", "chat_id", "chat_type", "thread_id",
+			"display_name", "origin_json", "transport_profile")+` WHERE id = ? AND relation = ? AND EXISTS (SELECT 1 FROM sessions p
+			WHERE p.id = sessions.parent_session_id AND p.end_reason = ?)`, id, sessions.RelationContinuation, sessions.EndCompression); err != nil {
+			return err
+		}
+	}
+	return stampAncestors(ctx, tx, id)
 }
 
 func (s *store) Get(ctx context.Context, id string) (*sessionsv1.Session, error) {
+	// The record is an exact read of the usage totals: the deltas queued before it are written first, waiting at most
+	// sessions.UsageFlushWait, after which the read gives the committed totals
+	s.FlushUsage(ctx, sessions.UsageFlushWait)
 	db, done, err := s.read(ctx)
 	if err != nil {
 		return nil, err
@@ -235,7 +467,8 @@ func get(ctx context.Context, q querier, id string) (*sessionsv1.Session, error)
 	return session, err
 }
 
-// What the calls of each helper task of the session took, the main loop's own rows left out. nil when no helper ran
+// helpers returns the usage totals for each helper task in the session and leaves out the main loop rows. It returns nil when no helper
+// ran.
 func helpers(ctx context.Context, q querier, id string) (map[string]*sessionsv1.Usage, error) {
 	rows, err := q.QueryContext(ctx, `SELECT task, SUM(api_call_count), SUM(input_tokens), SUM(output_tokens), SUM(cache_read_tokens),
 		SUM(cache_write_tokens), SUM(reasoning_tokens), SUM(estimated_cost_usd), SUM(actual_cost_usd) FROM session_model_usage
@@ -277,9 +510,10 @@ func (s *store) Resolve(ctx context.Context, profile, ref string) (*sessionsv1.S
 	return session, nil
 }
 
-// Session of the profile the ref names: its id, the unique start of one, otherwise its title
+// resolve returns the session in the profile that the ref identifies. The ref is the session id, a unique start of an id, otherwise the
+// session title.
 func resolve(ctx context.Context, db querier, profile, ref string) (*sessionsv1.Session, error) {
-	// Ids name only the profile's sessions when a profile is given, so the start of one is unique among them alone
+	// When a profile is given, ids match only that profile's sessions, so an id start only needs to be unique among them
 	scope, args := "", []any{ref, escapeLike(ref) + "%"}
 	if profile != "" {
 		scope, args = " AND profile = ?", append(args, profile)
@@ -302,502 +536,7 @@ func resolve(ctx context.Context, db querier, profile, ref string) (*sessionsv1.
 	return titled(ctx, db, profile, ref)
 }
 
-func (s *store) Titled(ctx context.Context, profile, title string) (*sessionsv1.Session, error) {
-	db, done, err := s.read(ctx)
-	if err != nil {
-		return nil, err
-	}
-	session, err := titled(ctx, db, profile, strings.TrimSpace(title))
-	done()
-	if err != nil {
-		return nil, err
-	}
-	s.owners(session)
-	return session, nil
-}
-
-// Session of the profile a title names, the latest numbered continuation of it first, save for a Bot Session, whose title is its own; any
-// profile's when none is given
-func titled(ctx context.Context, db querier, profile, title string) (*sessionsv1.Session, error) {
-	if title == "" {
-		return nil, sessions.ErrNotFound
-	}
-	scope, args := "", []any{}
-	if profile != "" {
-		scope, args = " AND profile = ?", []any{profile}
-	}
-	var id string
-	err := db.QueryRowContext(ctx, `SELECT id FROM sessions WHERE title = ?`+scope+` ORDER BY started_at DESC LIMIT 1`, append([]any{title}, args...)...).Scan(&id)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, err
-	}
-	if id == "" || title != sessions.BotChat {
-		var numbered string
-		err := db.QueryRowContext(ctx, `SELECT id FROM sessions WHERE title LIKE ? ESCAPE '\'`+scope+` ORDER BY started_at DESC LIMIT 1`,
-			append([]any{escapeLike(title) + " #%"}, args...)...).Scan(&numbered)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return nil, err
-		}
-		if numbered != "" {
-			id = numbered
-		}
-	}
-	if id == "" {
-		return nil, sessions.ErrNotFound
-	}
-	return get(ctx, db, id)
-}
-
-// Condition that a session's owner is a live process, with its arguments. One no session meets when none lives
-func ownedSQL(alias string, keys []string) (string, []any) {
-	if len(keys) == 0 {
-		return "0", nil
-	}
-	// The owner <> '' term lets SQLite use the partial index idx_sessions_owner.
-	return alias + ".owner <> '' AND " + alias + ".owner IN (" + marks(len(keys)) + ")", strings2any(keys)
-}
-
-// Conditions and arguments of a filter over the sessions alias s
-func (s *store) where(f *sessionsv1.Filter, upkeep bool) ([]string, []any) {
-	var where []string
-	var args []any
-	add := func(clause string, values ...any) {
-		where = append(where, clause)
-		args = append(args, values...)
-	}
-	if len(f.GetIds()) > 0 {
-		add("s.id IN ("+marks(len(f.GetIds()))+")", strings2any(f.GetIds())...)
-	}
-	if !upkeep {
-		if !f.GetIncludeArchived() && !f.GetOnlyArchived() {
-			add("s.archived = 0")
-		}
-		if !f.GetIncludeHidden() {
-			add("s.hidden = 0")
-		}
-		// Every session of a subagent's conversation was made by the subagent
-		if !f.GetIncludeChildren() && !s.config.GetBool(sessionsconfig.ShowSubagents) {
-			add("s.source <> 'subagent'")
-		}
-		if !f.GetIncludeEmpty() {
-			add("(s.message_count > 0 OR s.title IS NOT NULL OR s.pinned = 1)")
-		}
-		if len(f.GetIds()) == 0 {
-			add("NOT " + continuedSQL("s"))
-		}
-	}
-	if f.GetOnlyOwned() {
-		clause, values := ownedSQL("s", s.living())
-		add(clause, values...)
-	}
-	if relations := f.GetRelations(); len(relations) > 0 {
-		add("s.relation IN ("+marks(len(relations))+")", strings2any(relations)...)
-	}
-	if f.GetOnlyPinned() {
-		add("s.pinned = 1")
-	}
-	if f.GetOnlyArchived() {
-		add("s.archived = 1")
-	}
-	if f.GetSource() != "" {
-		add("(s.source = ? OR s.surface = ?)", f.GetSource(), f.GetSource())
-	}
-	if len(f.GetExcludeSources()) > 0 {
-		add("s.source NOT IN ("+marks(len(f.GetExcludeSources()))+")", strings2any(f.GetExcludeSources())...)
-	}
-	if f.GetProfile() != "" {
-		add("s.profile = ?", f.GetProfile())
-	}
-	if dir := strings.TrimRight(f.GetDirectory(), `/\`); dir != "" {
-		add(`(s.cwd = ? OR s.cwd LIKE ? ESCAPE '\')`, dir, escapeLike(dir)+"/%")
-	}
-	// The repository root, otherwise the folder, holding the words, which a last part that is them does too
-	if workspace := strings.ToLower(strings.TrimSpace(f.GetWorkspace())); workspace != "" {
-		add(`LOWER(COALESCE(NULLIF(s.git_repo_root, ''), s.cwd, '')) LIKE ? ESCAPE '\'`, "%"+escapeLike(workspace)+"%")
-	}
-	if words := f.GetSearch(); words != "" {
-		needle := "%" + escapeLike(words) + "%"
-		add(`(s.id LIKE ? ESCAPE '\' OR s.title LIKE ? ESCAPE '\' OR `+previewSQL("s")+` LIKE ? ESCAPE '\')`, needle, needle, needle)
-	}
-	last := "COALESCE(s.last_activity_at, s.started_at)"
-	if t := f.GetActiveBefore(); t != nil {
-		add(last+" < ?", seconds(t.AsTime()))
-	}
-	if t := f.GetActiveAfter(); t != nil {
-		add(last+" >= ?", seconds(t.AsTime()))
-	}
-	if t := f.GetStartedBefore(); t != nil {
-		add("s.started_at < ?", seconds(t.AsTime()))
-	}
-	if t := f.GetStartedAfter(); t != nil {
-		add("s.started_at >= ?", seconds(t.AsTime()))
-	}
-	like := func(column, value string) {
-		if value != "" {
-			add("LOWER(COALESCE("+column+`, '')) LIKE ? ESCAPE '\'`, "%"+escapeLike(strings.ToLower(value))+"%")
-		}
-	}
-	like("s.title", f.GetTitle())
-	like("s.model", f.GetModel())
-	like("s.git_branch", f.GetBranch())
-	equal := func(column, value string) {
-		if value != "" {
-			add(column+" = ?", value)
-		}
-	}
-	equal("s.end_reason", f.GetEndReason())
-	equal("s.user_id", f.GetUserId())
-	equal("s.chat_id", f.GetChatId())
-	equal("s.chat_type", f.GetChatType())
-	if f.GetProvider() != "" {
-		add("LOWER(COALESCE(s.billing_provider, '')) = ?", strings.ToLower(f.GetProvider()))
-	}
-	bound := func(expression string, low, high any) {
-		if low != nil {
-			add(expression+" >= ?", low)
-		}
-		if high != nil {
-			add(expression+" <= ?", high)
-		}
-	}
-	optional := func(value *int64) any {
-		if value == nil {
-			return nil
-		}
-		return *value
-	}
-	money := func(value *float64) any {
-		if value == nil {
-			return nil
-		}
-		return *value
-	}
-	bound("s.message_count", optional(f.MinMessages), optional(f.MaxMessages))
-	bound("(s.input_tokens + s.output_tokens)", optional(f.MinTokens), optional(f.MaxTokens))
-	bound("COALESCE(s.actual_cost_usd, s.estimated_cost_usd, 0)", money(f.MinCost), money(f.MaxCost))
-	bound("s.tool_call_count", optional(f.MinToolCalls), optional(f.MaxToolCalls))
-	return where, args
-}
-
-func (s *store) List(ctx context.Context, f *sessionsv1.Filter) ([]*sessionsv1.Session, bool, error) {
-	return s.list(ctx, f, true, narrowing{})
-}
-
-func (s *store) Bare(ctx context.Context, f *sessionsv1.Filter) ([]*sessionsv1.Session, bool, error) {
-	return s.list(ctx, f, false, narrowing{})
-}
-
-// Lists the sessions holding the key as Bare does with the condition that they hold it, every one the filter matches. Those holding a goal
-// read along the index of the goals, which the condition is written to match, so the other sessions of the profile are never read
-func (s *store) Holding(ctx context.Context, f *sessionsv1.Filter, key string) ([]*sessionsv1.Session, error) {
-	if !plainKey(key) {
-		return nil, fmt.Errorf("%q is not a valid model settings key for finding sessions. Use only letters, digits and underscores.", key)
-	}
-	narrow := narrowing{where: []string{configKey("s", key) + " IS NOT NULL"}}
-	if key == goalKey {
-		narrow.index = goalIndex
-	}
-	list, _, err := s.list(ctx, unlimited(f), false, narrow)
-	return list, err
-}
-
-// Lists the subagents of the parents as Bare does, every one the filter matches, read along the index of the sessions by the session they
-// came from, whatever profile they run on
-func (s *store) Subagents(ctx context.Context, f *sessionsv1.Filter, parents []string) ([]*sessionsv1.Session, error) {
-	if len(parents) == 0 {
-		return nil, nil
-	}
-	named, err := json.Marshal(parents)
-	if err != nil {
-		return nil, err
-	}
-	list, _, err := s.list(ctx, unlimited(f), false, narrowing{where: []string{"s.parent_session_id IN (SELECT value FROM json_each(?))",
-		"s.relation = '" + sessions.RelationSubagent + "'"}, args: []any{string(named)}, index: relationIndex})
-	return list, err
-}
-
-// Whether the key is letters, digits and underscores alone, which a JSON path written into a statement takes as they are
-func plainKey(key string) bool {
-	return key != "" && !strings.ContainsFunc(key, func(c rune) bool {
-		return c != '_' && (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9')
-	})
-}
-
-// The filter without its limit and offset
-func unlimited(f *sessionsv1.Filter) *sessionsv1.Filter {
-	if f.GetLimit() == 0 && f.GetOffset() == 0 {
-		return f
-	}
-	whole := proto.Clone(f).(*sessionsv1.Filter)
-	whole.Limit, whole.Offset = 0, 0
-	return whole
-}
-
-// What a listing reads besides what its filter matches: the conditions it adds, with their arguments, and the index it reads the sessions
-// along, which a condition of the listing matches. Empty for the one the query planner picks
-type narrowing struct {
-	where []string
-	args  []any
-	index string
-}
-
-// Sessions the filter matches and the narrowing lets through, with their previews when asked. A filter of one profile is read along the index
-// of its sessions in the order listed, so a page of them stops once it is full and only the sessions of the page are read for their previews
-func (s *store) list(ctx context.Context, f *sessionsv1.Filter, previews bool, narrow narrowing) ([]*sessionsv1.Session, bool, error) {
-	where, args := s.where(f, false)
-	where, args = append(where, narrow.where...), append(args, narrow.args...)
-	db, done, err := s.read(ctx)
-	if err != nil {
-		return nil, false, err
-	}
-	defer done()
-	order := "COALESCE(s.last_activity_at, s.started_at) DESC, s.started_at DESC, s.id DESC"
-	if f.GetByStart() {
-		order = "s.started_at DESC, s.id DESC"
-	}
-	selected := columns
-	if previews {
-		selected += ", " + previewSQL("s")
-	}
-	from := " FROM sessions s"
-	if narrow.index != "" {
-		from += " INDEXED BY " + narrow.index
-	}
-	query := `SELECT ` + selected + from + whereSQL(where) + ` ORDER BY ` + order
-	limit := int(f.GetLimit())
-	if limit > 0 {
-		query += " LIMIT ? OFFSET ?"
-		args = append(args, limit+1, f.GetOffset())
-	}
-	rows, err := db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, false, err
-	}
-	defer rows.Close()
-	var list []*sessionsv1.Session
-	for rows.Next() {
-		if !previews {
-			session, err := scan(rows)
-			if err != nil {
-				return nil, false, err
-			}
-			list = append(list, session)
-			continue
-		}
-		var raw string
-		session, err := scan(rows, &raw)
-		if err != nil {
-			return nil, false, err
-		}
-		session.Preview = preview(raw)
-		list = append(list, session)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, false, err
-	}
-	more := limit > 0 && len(list) > limit
-	if more {
-		list = list[:limit]
-	}
-	if f.GetStatus() {
-		for _, session := range list {
-			if session.Status, err = status(ctx, db, session.GetId()); err != nil {
-				return nil, false, err
-			}
-		}
-	}
-	s.owners(list...)
-	return list, more, nil
-}
-
-// How the session's last turn went, read from its last message: an error, cut short, complete, or no messages at all
-func status(ctx context.Context, q querier, id string) (string, error) {
-	var role, finish, calls sql.NullString
-	err := q.QueryRowContext(ctx, `SELECT role, finish_reason, tool_calls FROM messages WHERE session_id = ? AND active = 1 ORDER BY id DESC LIMIT 1`, id).
-		Scan(&role, &finish, &calls)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return "empty", nil
-	case err != nil:
-		return "", err
-	case finish.String == "error" || finish.String == "agent_error" || finish.String == "content_filter":
-		return "error", nil
-	case role.String == "user" || role.String == "tool" || role.String == "assistant" && calls.String != "" && calls.String != "[]":
-		return "interrupted", nil
-	}
-	return "complete", nil
-}
-
-func (s *store) SetTitle(ctx context.Context, id, title, source string) (string, error) {
-	var stored string
-	err := s.write(ctx, func(tx *sql.Tx) error {
-		if err := s.check(ctx, tx, id, false); err != nil {
-			return err
-		}
-		var err error
-		stored, err = s.setTitle(ctx, tx, id, title, source)
-		return err
-	})
-	if err == nil {
-		s.changed(id)
-	}
-	return stored, err
-}
-
-// Sets the title in the transaction at the authority of its source. A title held by another session is taken from it when that one is an
-// earlier session of the same conversation, or an ended session that never held a message. Otherwise it is refused
-func (s *store) setTitle(ctx context.Context, tx *sql.Tx, id, title, source string) (string, error) {
-	title, err := sessions.SanitizeTitle(title)
-	if err != nil {
-		return "", err
-	}
-	var current, currentSource sql.NullString
-	var hidden bool
-	err = tx.QueryRowContext(ctx, `SELECT title, title_source, hidden <> 0 FROM sessions WHERE id = ?`, id).Scan(&current, &currentSource, &hidden)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", sessions.ErrNotFound
-	}
-	if err != nil {
-		return "", err
-	}
-	if current.String == sessions.BotChat && hidden && title != sessions.BotChat {
-		if source == sessions.TitleUser {
-			return "", errors.New("This is a bot's Bot Session, which the bot finds by its name, so it can't be renamed. Make a new bot to start " +
-				"fresh.")
-		}
-		return "", nil
-	}
-	if source != sessions.TitleUser && current.Valid && sessions.TitleRank(currentSource.String) >= sessions.TitleRank(source) {
-		return "", nil
-	}
-	if title == "" {
-		_, err := tx.ExecContext(ctx, `UPDATE sessions SET title = NULL, title_source = NULL WHERE id = ?`, id)
-		return "", err
-	}
-	var holder string
-	var ghost, retired, same bool
-	err = tx.QueryRowContext(ctx, `SELECT o.id, o.message_count = 0 AND o.ended_at IS NOT NULL AND o.archived = 0 AND o.hidden = 0
-		AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.session_id = o.id), o.archived <> 0 AND o.hidden <> 0, o.conversation_id = me.conversation_id
-		FROM sessions o JOIN sessions me ON me.id = ? WHERE o.title = ? AND o.id <> me.id AND o.profile = me.profile`, id, title).
-		Scan(&holder, &ghost, &retired, &same)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-	case err != nil:
-		return "", err
-	default:
-		// A Bot Session retired, archived and hidden, gives its title up to the bot's new one
-		if !same && !ghost && !(title == sessions.BotChat && retired) {
-			return "", fmt.Errorf("The session %s already has the title %s. Pick another title.", holder, title)
-		}
-		// The title is taken from the other session only while no other live process runs it
-		if err := s.check(ctx, tx, holder, false); err != nil {
-			return "", err
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET title = NULL, title_source = NULL WHERE id = ?`, holder); err != nil {
-			return "", err
-		}
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET title = ?, title_source = ? WHERE id = ?`, title, source, id); err != nil {
-		return "", err
-	}
-	return title, nil
-}
-
-func (s *store) NextTitle(ctx context.Context, profile, base string) (string, error) {
-	db, done, err := s.read(ctx)
-	if err != nil {
-		return "", err
-	}
-	defer done()
-	return nextTitle(ctx, db, profile, base)
-}
-
-// Next free title of the lineage of the base among the profile's sessions, whose titles are their own
-func nextTitle(ctx context.Context, q querier, profile, base string) (string, error) {
-	if head, _, ok := sessions.NumberedTitle(base); ok {
-		base = head
-	}
-	rows, err := q.QueryContext(ctx, `SELECT title FROM sessions WHERE profile = ? AND (title = ? OR title LIKE ? ESCAPE '\')`, profile, base,
-		escapeLike(base)+" #%")
-	if err != nil {
-		return "", err
-	}
-	defer rows.Close()
-	highest, any := 1, false
-	for rows.Next() {
-		var title string
-		if err := rows.Scan(&title); err != nil {
-			return "", err
-		}
-		any = true
-		if _, n, ok := sessions.NumberedTitle(title); ok && n > highest {
-			highest = n
-		}
-	}
-	if err := rows.Err(); err != nil || !any {
-		return base, err
-	}
-	return fmt.Sprintf("%s #%d", base, highest+1), nil
-}
-
-func (s *store) Delete(ctx context.Context, id string) ([]string, error) {
-	var removed []string
-	owner := ""
-	err := s.write(ctx, func(tx *sql.Tx) error {
-		removed = nil
-		session, err := get(ctx, tx, id)
-		if err != nil {
-			return err
-		}
-		owner = session.GetProfile()
-		targets, err := family(ctx, tx, []string{id})
-		if err != nil {
-			return err
-		}
-		for _, target := range targets {
-			if err := s.check(ctx, tx, target, false); err != nil {
-				return err
-			}
-		}
-		if err := deleteRows(ctx, tx, targets); err != nil {
-			return err
-		}
-		removed = targets
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	s.changed(removed...)
-	// A session this process owned may be among them, so what it works on is looked at again
-	s.registry.Owning()
-	s.registry.Deleted(ctx, s.config.In(owner), removed, "delete", id)
-	return removed, nil
-}
-
-// deleteRows deletes the sessions with their messages, admissions, notices and kept background delegations, leaves the sessions cloned or
-// forked from them without a parent, and deletes the prompts that no session uses any more.
-func deleteRows(ctx context.Context, tx *sql.Tx, ids []string) error {
-	for _, chunk := range chunks(ids) {
-		marks, args := marks(len(chunk)), strings2any(chunk)
-		for _, query := range []string{
-			"UPDATE sessions SET parent_session_id = NULL WHERE parent_session_id IN (" + marks + ")",
-			"DELETE FROM messages WHERE session_id IN (" + marks + ")",
-			"DELETE FROM session_admissions WHERE session_id IN (" + marks + ")",
-			"DELETE FROM session_notes WHERE session_id IN (" + marks + ")",
-			"DELETE FROM session_delegations WHERE session_id IN (" + marks + ")",
-			"DELETE FROM sessions WHERE id IN (" + marks + ")",
-		} {
-			if _, err := tx.ExecContext(ctx, query, args...); err != nil {
-				return err
-			}
-		}
-	}
-	_, err := tx.ExecContext(ctx, `DELETE FROM system_prompts WHERE hash NOT IN (SELECT system_prompt_hash FROM sessions WHERE system_prompt_hash IS NOT NULL)`)
-	return err
-}
-
-// The sessions of the conversations the sessions are in
+// lineage returns every session that shares a conversation with one of the given sessions, in start order.
 func lineage(ctx context.Context, q querier, ids ...string) ([]string, error) {
 	if len(ids) == 0 {
 		return nil, nil
@@ -822,7 +561,8 @@ func lineage(ctx context.Context, q querier, ids ...string) ([]string, error) {
 	return out, nil
 }
 
-// The conversations the sessions are in and those of their subagents, theirs in turn, every session of them
+// family returns every session that shares a conversation with one of the given sessions, plus every session in each subagent conversation
+// below them, at every depth.
 func family(ctx context.Context, q querier, ids []string) ([]string, error) {
 	out, err := lineage(ctx, q, ids...)
 	if err != nil {
@@ -857,549 +597,11 @@ func family(ctx context.Context, q querier, ids []string) ([]string, error) {
 	return out, nil
 }
 
-func (s *store) Mark(ctx context.Context, mark *sessionsv1.MarkRequest) (*sessionsv1.Session, error) {
-	id := mark.GetId()
-	err := s.write(ctx, func(tx *sql.Tx) error {
-		if err := s.check(ctx, tx, id, false); err != nil {
-			return err
-		}
-		// Marks hold for the whole conversation, so a session reads the same whichever of its parts is listed. Each part is checked, as the
-		// newest one may run in another live process while an older one is listed
-		scope, err := lineage(ctx, tx, id)
-		if err != nil {
-			return err
-		}
-		for _, member := range scope {
-			if err := s.check(ctx, tx, member, false); err != nil {
-				return err
-			}
-		}
-		set := func(assignments string, args ...any) error {
-			_, err := tx.ExecContext(ctx, `UPDATE sessions SET `+assignments+` WHERE id IN (`+marks(len(scope))+`)`, append(args, strings2any(scope)...)...)
-			return err
-		}
-		if mark.Pinned != nil {
-			if err := set(`pinned = ?`, boolInt(mark.GetPinned())); err != nil {
-				return err
-			}
-			// Pinning brings a hidden session back into the lists, save a Bot Session, which stays hidden
-			var botChat bool
-			if err := tx.QueryRowContext(ctx, `SELECT hidden <> 0 AND COALESCE(title, '') = ? FROM sessions WHERE id = ?`, sessions.BotChat, id).Scan(&botChat); err != nil {
-				return err
-			}
-			if mark.GetPinned() && !botChat && mark.Hidden == nil {
-				if err := set(`hidden = 0`); err != nil {
-					return err
-				}
-			}
-		}
-		if mark.Archived != nil {
-			if err := set(`archived = ?, auto_archived = 0`, boolInt(mark.GetArchived())); err != nil {
-				return err
-			}
-		}
-		if mark.Hidden != nil {
-			if err := set(`hidden = ?`, boolInt(mark.GetHidden())); err != nil {
-				return err
-			}
-		}
-		if mark.GetRead() {
-			if err := set(`last_read_at = ?`, now()); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	s.changed(id)
-	return s.Get(ctx, id)
-}
-
-func (s *store) Update(ctx context.Context, id string, change sessions.Change) error {
-	var sets []string
-	var args []any
-	set := func(column string, value *string) {
-		if value != nil {
-			sets = append(sets, column+" = NULLIF(?, '')")
-			args = append(args, *value)
-		}
-	}
-	set("model", change.Model)
-	set("billing_provider", change.Provider)
-	set("billing_base_url", change.BaseURL)
-	set("cwd", change.Directory)
-	set("git_branch", change.GitBranch)
-	set("git_repo_root", change.GitRoot)
-	if change.Surface != nil && strings.TrimSpace(*change.Surface) != "" {
-		sets = append(sets, "surface = ?")
-		args = append(args, surfaceName(*change.Surface))
-	}
-	// Columns that keep an empty value as it is, as none of them is ever unknown
-	plain := func(column string, value *string) {
-		if value != nil {
-			sets = append(sets, column+" = ?")
-			args = append(args, *value)
-		}
-	}
-	plain("account", change.Account)
-	plain("effort", change.Effort)
-	plain("speed", change.Speed)
-	plain("route_from", change.RouteFrom)
-	if change.Activity != nil {
-		sets = append(sets, "last_activity_description = NULLIF(?, '')", "last_activity_at = MAX(COALESCE(last_activity_at, 0), ?)")
-		args = append(args, *change.Activity, now())
-	}
-	if change.Yolo != nil {
-		sets = append(sets, "yolo = ?")
-		args = append(args, boolInt(*change.Yolo))
-	}
-	if peer := change.Peer; peer != nil {
-		sets = append(sets, "user_id = COALESCE(NULLIF(?, ''), user_id)", "session_key = COALESCE(NULLIF(?, ''), session_key)",
-			"chat_id = COALESCE(NULLIF(?, ''), chat_id)", "chat_type = COALESCE(NULLIF(?, ''), chat_type)", "thread_id = COALESCE(NULLIF(?, ''), thread_id)",
-			"display_name = COALESCE(NULLIF(?, ''), display_name)", "origin_json = COALESCE(NULLIF(?, ''), origin_json)")
-		args = append(args, peer.GetUserId(), peer.GetSessionKey(), peer.GetChatId(), peer.GetChatType(), peer.GetThreadId(), peer.GetDisplayName(),
-			peer.GetOrigin())
-	}
-	err := s.write(ctx, func(tx *sql.Tx) error {
-		if err := s.check(ctx, tx, id, false); err != nil {
-			return err
-		}
-		if len(sets) > 0 {
-			if _, err := tx.ExecContext(ctx, `UPDATE sessions SET `+strings.Join(sets, ", ")+` WHERE id = ?`, append(args, id)...); err != nil {
-				return err
-			}
-		}
-		if len(change.ModelConfig) == 0 {
-			return nil
-		}
-		return reconfigure(ctx, tx, id, func(merged map[string]json.RawMessage) error {
-			for key, value := range change.ModelConfig {
-				if value == nil {
-					delete(merged, key)
-					continue
-				}
-				data, err := json.Marshal(value)
-				if err != nil {
-					return err
-				}
-				merged[key] = data
-			}
-			return nil
-		})
-	})
-	if err == nil {
-		s.changed(id)
-	}
-	return err
-}
-
-// Rewrites the model settings of the session in the transaction with the edit, each key kept as it was written unless the edit changes it
-func reconfigure(ctx context.Context, tx *sql.Tx, id string, edit func(merged map[string]json.RawMessage) error) error {
-	var raw sql.NullString
-	if err := tx.QueryRowContext(ctx, `SELECT model_config FROM sessions WHERE id = ?`, id).Scan(&raw); errors.Is(err, sql.ErrNoRows) {
-		return sessions.ErrNotFound
-	} else if err != nil {
-		return err
-	}
-	merged := map[string]json.RawMessage{}
-	if raw.Valid && raw.String != "" {
-		if err := json.Unmarshal([]byte(raw.String), &merged); err != nil {
-			merged = map[string]json.RawMessage{}
-		}
-	}
-	if err := edit(merged); err != nil {
-		return err
-	}
-	var text any
-	if len(merged) > 0 {
-		data, err := json.Marshal(merged)
-		if err != nil {
-			return err
-		}
-		text = string(data)
-	}
-	_, err := tx.ExecContext(ctx, `UPDATE sessions SET model_config = ? WHERE id = ?`, text, id)
-	return err
-}
-
-func (s *store) Swap(ctx context.Context, id, key, field, expected string, value any) (bool, error) {
-	swapped := false
-	err := s.write(ctx, func(tx *sql.Tx) error {
-		if err := s.check(ctx, tx, id, true); err != nil {
-			return err
-		}
-		swapped = false
-		return reconfigure(ctx, tx, id, func(merged map[string]json.RawMessage) error {
-			var current map[string]any
-			if kept, ok := merged[key]; ok {
-				if err := json.Unmarshal(kept, &current); err != nil {
-					current = nil
-				}
-			}
-			if stamp, _ := current[field].(string); stamp != expected {
-				return nil
-			}
-			if value == nil {
-				delete(merged, key)
-			} else {
-				data, err := json.Marshal(value)
-				if err != nil {
-					return err
-				}
-				merged[key] = data
-			}
-			swapped = true
-			return nil
-		})
-	})
-	if err != nil {
-		return false, err
-	}
-	if swapped {
-		s.changed(id)
-	}
-	return swapped, nil
-}
-
-func (s *store) Configure(ctx context.Context, id string, values map[string]any, bare *bool, fixed bool) (*sessions.Overrides, error) {
-	var stored *sessions.Overrides
-	err := s.write(ctx, func(tx *sql.Tx) error {
-		if err := s.check(ctx, tx, id, false); err != nil {
-			return err
-		}
-		return reconfigure(ctx, tx, id, func(merged map[string]json.RawMessage) error {
-			current := &sessions.Overrides{}
-			if kept, ok := merged[sessions.OverridesKey]; ok {
-				if err := json.Unmarshal(kept, current); err != nil {
-					current = &sessions.Overrides{}
-				}
-			}
-			next := current.Merge(nil, bare)
-			if fixed {
-				next = next.Fix(values)
-			} else {
-				next = next.Merge(values, nil)
-			}
-			data, err := json.Marshal(next)
-			if err != nil {
-				return err
-			}
-			merged[sessions.OverridesKey] = data
-			stored = next
-			return nil
-		})
-	})
-	if err != nil {
-		return nil, err
-	}
-	s.changed(id)
-	return stored, nil
-}
-
-// Moves the whole conversation and its subagents' conversations, each title the profile holds already numbered on from the highest of its
-// lineage there
-func (s *store) Move(ctx context.Context, id, profile string) error {
-	var moved []string
-	err := s.write(ctx, func(tx *sql.Tx) error {
-		if _, err := get(ctx, tx, id); err != nil {
-			return err
-		}
-		var err error
-		if moved, err = family(ctx, tx, []string{id}); err != nil {
-			return err
-		}
-		for _, member := range moved {
-			if err := s.check(ctx, tx, member, false); err != nil {
-				return err
-			}
-			var title sql.NullString
-			if err := tx.QueryRowContext(ctx, `SELECT title FROM sessions WHERE id = ?`, member).Scan(&title); err != nil {
-				return err
-			}
-			if title.Valid {
-				var taken int
-				err := tx.QueryRowContext(ctx, `SELECT 1 FROM sessions WHERE profile = ? AND title = ? AND id <> ?`, profile, title.String, member).Scan(&taken)
-				switch {
-				case err == nil:
-					next, err := nextTitle(ctx, tx, profile, title.String)
-					if err != nil {
-						return err
-					}
-					if _, err := tx.ExecContext(ctx, `UPDATE sessions SET title = ? WHERE id = ?`, next, member); err != nil {
-						return err
-					}
-				case !errors.Is(err, sql.ErrNoRows):
-					return err
-				}
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE sessions SET profile = ? WHERE id = ?`, profile, member); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if err == nil {
-		s.changed(moved...)
-		// A session this process owns is of another profile now, so what it works on is looked at again
-		s.registry.Owning()
-	}
-	return err
-}
-
-func (s *store) Clear(ctx context.Context, profile string) error {
-	err := s.write(ctx, func(tx *sql.Tx) error {
-		// No session another live process runs is removed from under it
-		if err := s.checkProfile(ctx, tx, profile); err != nil {
-			return err
-		}
-		rows, err := tx.QueryContext(ctx, `SELECT id FROM sessions WHERE profile = ?`, profile)
-		if err != nil {
-			return err
-		}
-		ids, err := collect(rows)
-		if err != nil {
-			return err
-		}
-		if err := deleteRows(ctx, tx, ids); err != nil {
-			return err
-		}
-		return purgeIdentity(ctx, tx, profile)
-	})
-	if err == nil {
-		s.changed()
-		// Sessions this process owned may be among them, so what it works on is looked at again
-		s.registry.Owning()
-	}
-	return s.failed(err)
-}
-
-func (s *store) End(ctx context.Context, id, reason string) error {
-	if !sessions.Boundary(reason) && reason != sessions.EndImported {
-		return fmt.Errorf("%s does not end a conversation.", reason)
-	}
-	err := s.write(ctx, func(tx *sql.Tx) error {
-		if err := s.check(ctx, tx, id, false); err != nil {
-			return err
-		}
-		_, err := tx.ExecContext(ctx, `UPDATE sessions SET ended_at = ?, end_reason = ? WHERE id = ? AND ended_at IS NULL`, now(), reason, id)
-		return err
-	})
-	if err == nil {
-		s.changed(id)
-	}
-	return err
-}
-
-func (s *store) Reopen(ctx context.Context, id string) error {
-	err := s.write(ctx, func(tx *sql.Tx) error {
-		if err := s.check(ctx, tx, id, false); err != nil {
-			return err
-		}
-		_, err := tx.ExecContext(ctx, `UPDATE sessions SET ended_at = NULL, end_reason = NULL WHERE id = ? AND ended_at IS NOT NULL
-			AND COALESCE(end_reason, '') <> ?`, id, sessions.EndCompression)
-		return err
-	})
-	if err == nil {
-		s.changed(id)
-	}
-	return err
-}
-
-func (s *store) Branch(ctx context.Context, branch *sessionsv1.BranchRequest) (*sessionsv1.Session, error) {
-	child := newID(time.Now())
-	err := s.writeWithin(ctx, transcriptPatience, func(tx *sql.Tx) error {
-		// A clone of the whole conversation, cut at no message, is made from its newest session, which holds all of it
-		from := branch.GetId()
-		if branch.GetBefore() == 0 {
-			err := tx.QueryRowContext(ctx, `SELECT c.id FROM sessions c WHERE c.conversation_id = (SELECT conversation_id FROM sessions WHERE id = ?)
-				ORDER BY c.started_at DESC, c.id DESC LIMIT 1`, from).Scan(&from)
-			if err != nil && !errors.Is(err, sql.ErrNoRows) {
-				return err
-			}
-		}
-		parent, err := get(ctx, tx, from)
-		if err != nil {
-			return err
-		}
-		// The clone is a new session of whoever makes it, made and had where they ask from, with the source's messages, own settings and
-		// prompt. It keeps none of what says who has the source: not its chat, its hand-over, its client's shell, its owner or its marks;
-		// not its goal, which stays with the session that set it. Nor the accounts the source is on, so it is on none and counts on none
-		// until it runs and its own choice gives it one
-		made := surfaceName(branch.GetSource())
-		if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (id, profile, source, surface, created_by, relation, conversation_id, model, model_config,
-			system_prompt_hash, tool_names, parent_session_id, started_at, cwd, git_branch, git_repo_root, billing_provider, billing_base_url, effort,
-			speed, yolo)
-			SELECT ?, profile, ?, ?, ?, ?, ?, model, CASE WHEN json_valid(model_config) THEN json_remove(model_config, '$.`+goalKey+`',
-			'$.`+sessions.SeatsKey+`', '$.`+sessions.ClientKey+`') ELSE NULL END, system_prompt_hash, tool_names, id, ?, cwd, git_branch, git_repo_root,
-			billing_provider, billing_base_url, effort, speed, yolo FROM sessions WHERE id = ?`, child, made, made, s.self(), sessions.RelationBranch, child, now(),
-			parent.GetId()); err != nil {
-			return err
-		}
-		before := branch.GetBefore()
-		if before == 0 {
-			before = 1 << 62
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO messages (session_id, role, content, tool_calls, tool_call_id, tool_name, timestamp, token_count,
-			finish_reason, reasoning, failed, payload, active, compacted, summary, api_content, display_kind, model_only, message_uid, absorbed_message_uids,
-			platform_message_id, observed)
-			SELECT ?, role, content, tool_calls, tool_call_id, tool_name, timestamp, token_count, finish_reason, reasoning, failed, payload, active, compacted,
-			summary, api_content, display_kind, model_only, message_uid, absorbed_message_uids, NULL, observed
-			FROM messages WHERE session_id = ? AND (active = 1 OR compacted = 1) AND id < ? ORDER BY id`, child, parent.GetId(), before); err != nil {
-			return err
-		}
-		if err := recount(ctx, tx, child); err != nil {
-			return err
-		}
-		if title := strings.TrimSpace(branch.GetTitle()); title != "" {
-			_, err := s.setTitle(ctx, tx, child, title, sessions.TitleUser)
-			return err
-		}
-		next, err := nextTitle(ctx, tx, parent.GetProfile(), cmp.Or(parent.GetTitle(), "clone"))
-		if err != nil {
-			return err
-		}
-		_, err = s.setTitle(ctx, tx, child, next, sessions.TitleDerived)
-		return err
-	})
-	if err != nil {
-		return nil, err
-	}
-	s.changed(child)
-	return s.Get(ctx, child)
-}
-
-// Counts the session's active messages and tool calls again into its record
+// recount counts the active messages and tool calls in the session again and writes the counts into the session record.
 func recount(ctx context.Context, tx *sql.Tx, id string) error {
 	_, err := tx.ExecContext(ctx, `UPDATE sessions SET
 		message_count = (SELECT COUNT(*) FROM messages WHERE session_id = ?1 AND active = 1),
 		tool_call_count = COALESCE((SELECT SUM(json_array_length(tool_calls)) FROM messages WHERE session_id = ?1 AND active = 1 AND json_valid(tool_calls)), 0)
 		WHERE id = ?1`, id)
 	return err
-}
-
-func (s *store) RecordUsage(ctx context.Context, id string, billed sessions.Billing, task string, usage *sessionsv1.Usage) error {
-	err := s.writeWithin(ctx, transcriptPatience, func(tx *sql.Tx) error {
-		if err := s.check(ctx, tx, id, false); err != nil {
-			return err
-		}
-		var provider, base sql.NullString
-		if err := tx.QueryRowContext(ctx, `SELECT billing_provider, billing_base_url FROM sessions WHERE id = ?`, id).Scan(&provider, &base); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return sessions.ErrNotFound
-			}
-			return err
-		}
-		// Calls run on a provider of their own, such as those of a helper task, are kept under it, any other under the session's
-		if billed.Provider != "" {
-			provider.String, base.String = billed.Provider, billed.BaseURL
-		}
-		unpriced, included := priced(usage)
-		at := now()
-		if _, err := tx.ExecContext(ctx, `INSERT INTO session_model_usage (session_id, model, billing_provider, billing_base_url, task, api_call_count,
-			input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, estimated_cost_usd, actual_cost_usd, unpriced_calls,
-			included_calls, first_seen, last_seen)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT (session_id, model, billing_provider, billing_base_url, task) DO UPDATE SET
-			api_call_count = api_call_count + excluded.api_call_count, input_tokens = input_tokens + excluded.input_tokens,
-			output_tokens = output_tokens + excluded.output_tokens, cache_read_tokens = cache_read_tokens + excluded.cache_read_tokens,
-			cache_write_tokens = cache_write_tokens + excluded.cache_write_tokens, reasoning_tokens = reasoning_tokens + excluded.reasoning_tokens,
-			estimated_cost_usd = estimated_cost_usd + excluded.estimated_cost_usd, actual_cost_usd = actual_cost_usd + excluded.actual_cost_usd,
-			unpriced_calls = unpriced_calls + excluded.unpriced_calls, included_calls = included_calls + excluded.included_calls,
-			last_seen = excluded.last_seen`,
-			id, cmp.Or(billed.Model, "unknown"), provider.String, base.String, task, usage.GetApiCalls(), usage.GetInput(), usage.GetOutput(),
-			usage.GetCacheRead(), usage.GetCacheWrite(), usage.GetReasoning(), usage.GetEstimatedCost(), usage.GetActualCost(), unpriced, included,
-			at, at); err != nil {
-			return err
-		}
-		_, err := tx.ExecContext(ctx, `UPDATE sessions SET api_call_count = api_call_count + ?, input_tokens = input_tokens + ?,
-			output_tokens = output_tokens + ?, cache_read_tokens = cache_read_tokens + ?, cache_write_tokens = cache_write_tokens + ?,
-			reasoning_tokens = reasoning_tokens + ?, estimated_cost_usd = COALESCE(estimated_cost_usd, 0) + ?, actual_cost_usd = COALESCE(actual_cost_usd, 0) + ?,
-			cost_status = COALESCE(NULLIF(?, ''), cost_status), cost_source = COALESCE(NULLIF(?, ''), cost_source),
-			pricing_version = COALESCE(NULLIF(?, ''), pricing_version) WHERE id = ?`,
-			usage.GetApiCalls(), usage.GetInput(), usage.GetOutput(), usage.GetCacheRead(), usage.GetCacheWrite(), usage.GetReasoning(), usage.GetEstimatedCost(),
-			usage.GetActualCost(), usage.GetCostStatus(), usage.GetCostSource(), usage.GetPricingVersion(), id)
-		return err
-	})
-	if err == nil {
-		s.changed(id)
-	}
-	return err
-}
-
-// Runs one statement that must change the session, which is not found otherwise, refused while another live process runs it
-func (s *store) change(ctx context.Context, id, query string, args ...any) error {
-	err := s.write(ctx, func(tx *sql.Tx) error {
-		if err := s.check(ctx, tx, id, false); err != nil {
-			return err
-		}
-		result, err := tx.ExecContext(ctx, query, args...)
-		if err != nil {
-			return err
-		}
-		if n, _ := result.RowsAffected(); n == 0 {
-			return sessions.ErrNotFound
-		}
-		return nil
-	})
-	if err == nil {
-		s.changed(id)
-	}
-	return err
-}
-
-func whereSQL(where []string) string {
-	if len(where) == 0 {
-		return ""
-	}
-	return " WHERE " + strings.Join(where, " AND ")
-}
-
-func marks(n int) string {
-	return strings.TrimSuffix(strings.Repeat("?, ", n), ", ")
-}
-
-func strings2any(values []string) []any {
-	out := make([]any, len(values))
-	for i, value := range values {
-		out[i] = value
-	}
-	return out
-}
-
-func collect(rows *sql.Rows) ([]string, error) {
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var value string
-		if err := rows.Scan(&value); err != nil {
-			return nil, err
-		}
-		out = append(out, value)
-	}
-	return out, rows.Err()
-}
-
-// Groups of ids small enough for one IN list
-func chunks(ids []string) [][]string {
-	var out [][]string
-	for len(ids) > 0 {
-		n := min(len(ids), 900)
-		out = append(out, ids[:n])
-		ids = ids[n:]
-	}
-	return out
-}
-
-func boolInt(on bool) int {
-	if on {
-		return 1
-	}
-	return 0
-}
-
-// Text as a LIKE pattern matches it literally, with backslash escapes
-func escapeLike(text string) string {
-	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(text)
 }

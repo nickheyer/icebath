@@ -6,17 +6,18 @@ import (
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Session actions that keys after the leader fire: the subagents of the session, and taking out the waiting message being changed
+// Session actions that keys after the leader fire: the session's subagents, and taking out the waiting message being changed
 const (
 	agentsAction    = "session.agents"
 	queueDropAction = "session.queue.drop"
 )
 
 // Session actions in the key map that keys after the leader fire, then the keys after the leader in a session window: a new session, the
-// sessions, the model and the subagents of the session. The prompt in the editor, the image on the clipboard, taking out the waiting
+// sessions, the model and the session's subagents. The prompt in the editor, the image on the clipboard, taking out the waiting
 // message being changed, and a recording into the prompt
 var leading = []keys.Action{
 	{ID: agentsAction, Context: keys.Session, Label: "subagents", Doc: "Show the subagents this session started, as /agents does"},
@@ -34,7 +35,7 @@ var leading = []keys.Action{
 	keys.Leading("prompt", voiceAction, "record", "Record your voice into the prompt", "R"),
 }
 
-// Runs an action of the window a key after the leader fires, false for any other
+// Runs the window action that a key after the leader fires, and returns false when the id is another action
 func (c *chat) led(id string) (tea.Cmd, bool) {
 	switch id {
 	case agentsAction:
@@ -46,8 +47,8 @@ func (c *chat) led(id string) (tea.Cmd, bool) {
 	return nil, false
 }
 
-// Takes out the waiting message the prompt is changing, as /queue edit put it there, clearing the prompt. With none being changed it says
-// how one is
+// Takes out the waiting message the prompt is changing, which /queue edit put there, and clears the prompt. When no message is being
+// changed, it says how to put a waiting message in the prompt
 func (c *chat) dropQueued() tea.Cmd {
 	if c.readOnly() {
 		return nil
@@ -65,7 +66,7 @@ func (c *chat) dropQueued() tea.Cmd {
 		return func() tea.Cmd {
 			dropping()
 			if err != nil {
-				c.say("/queue", "✗ "+tui.Reason(err))
+				c.say("/queue", "✗ "+lang.Reason(err))
 				return nil
 			}
 			c.say("/queue", response.GetSaid())

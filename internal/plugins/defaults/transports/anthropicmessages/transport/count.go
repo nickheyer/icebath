@@ -10,18 +10,21 @@ import (
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Fields of a Messages request the count_tokens endpoint reads. The others shape a reply, which a count makes none of
+// countFields lists the Messages request fields that the count_tokens endpoint reads. The other fields shape a reply, and a count does not
+// produce a reply.
 var countFields = []string{"model", "messages", "system", "tools", "tool_choice", "thinking", "mcp_servers"}
 
-// Longest a count is waited for
+// countTimeout limits how long icebath waits for a count
 const countTimeout = 20 * time.Second
 
-// The tokens of a request as Anthropic counts them: the body the request would be sent with, at the count_tokens endpoint of
-// Anthropic's own API. Endpoints that speak the API elsewhere, Bedrock's and Vertex's among them, count none this way
+// Count returns the input token count that Anthropic reports for the request body at the count_tokens endpoint on the Anthropic API host.
+// It returns provider.ErrNoCount for every other endpoint that speaks the API, Bedrock and Vertex among them, and when the endpoint answers
+// 404.
 func (c *client) Count(ctx context.Context, request *provider.Request) (int, error) {
-	if platform(c.route) != direct || cmp.Or(provider.BaseHost(normalized(c.route.BaseURL)), "api.anthropic.com") != "api.anthropic.com" {
+	if platform(c.route) != direct || cmp.Or(httpx.BaseHost(normalized(c.route.BaseURL)), "api.anthropic.com") != "api.anthropic.com" {
 		return 0, provider.ErrNoCount
 	}
 	p, err := c.prepare(ctx, request, nil)
@@ -32,13 +35,7 @@ func (c *client) Count(ctx context.Context, request *provider.Request) (int, err
 	if err != nil {
 		return 0, err
 	}
-	body := map[string]any{}
-	for _, field := range countFields {
-		if value, ok := p.body[field]; ok {
-			body[field] = value
-		}
-	}
-	payload, err := json.Marshal(body)
+	payload, err := json.Marshal(counted(p.body))
 	if err != nil {
 		return 0, err
 	}
@@ -70,4 +67,16 @@ func (c *client) Count(ctx context.Context, request *provider.Request) (int, err
 		return 0, errors.New("Anthropic's count of the request did not say a number of tokens.")
 	}
 	return *answer.InputTokens, nil
+}
+
+// counted returns the fields of a prepared request body that the count_tokens endpoint reads, so a count sends the tools, the tool choice
+// and the messages exactly as the request does: a none choice with its tools, or no tools and the tool history as text
+func counted(body map[string]any) map[string]any {
+	out := map[string]any{}
+	for _, field := range countFields {
+		if value, ok := body[field]; ok {
+			out[field] = value
+		}
+	}
+	return out
 }

@@ -2,7 +2,6 @@ package skills
 
 import (
 	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/skills/app"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/skills/cli"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/skills/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/skills/doctor"
@@ -28,5 +27,4 @@ func Register(registries *plugins.Registries) {
 	migrate.Register(registries.Migrate, registries.Skills, hub)
 	extensions.Register(registries.Extensions, registries.Skills, hub)
 	cli.Register(registries.CLI)
-	app.Register(registries.App, registries.Views)
 }

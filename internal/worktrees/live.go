@@ -17,6 +17,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/running"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
@@ -163,13 +164,19 @@ func (w *Worktrees) lockState(ctx context.Context, repo, tree string, timeout ti
 	return "live"
 }
 
+// The longest a check of a tree waits on the session store for each of its reads. A read the store can't answer in that time counts as the
+// store being unreadable, which keeps the tree, so a busy store never holds up the upkeep of trees
+const treeReadWait = 2 * time.Second
+
 // Sessions of the store whose folder is the tree or lies under it, by the tree as given and as its links resolve, each once in the order
-// first listed. None read for its preview, which none of the callers looks at
+// first listed. None read for its preview, which none of the callers looks at. The reads give up after treeReadWait
 func (w *Worktrees) inside(ctx context.Context, tree string) ([]*sessionsv1.Session, error) {
 	store, err := w.sessions.Current()
 	if err != nil {
 		return nil, err
 	}
+	ctx, cancel := context.WithTimeout(ctx, treeReadWait)
+	defer cancel()
 	folders := []string{filepath.Clean(tree)}
 	if resolved := fsx.Resolved(tree); resolved != folders[0] {
 		folders = append(folders, resolved)
@@ -204,16 +211,22 @@ func (w *Worktrees) retained(ctx context.Context, tree string, pendingOnly bool)
 	if err != nil {
 		return true
 	}
+	ids := make([]string, 0, len(found))
 	for _, session := range found {
 		if !pendingOnly && session.GetMessages() > 0 {
 			return true
 		}
-		pending, err := store.Pending(ctx, session.GetId())
-		if err != nil || len(pending) > 0 {
-			return true
-		}
+		ids = append(ids, session.GetId())
 	}
-	return false
+	if len(ids) == 0 {
+		return false
+	}
+	// An input queued, running or cut short in one of the sessions keeps the tree, in one read of the ledger for every session, which gives
+	// up after treeReadWait
+	ctx, cancel := context.WithTimeout(ctx, treeReadWait)
+	defer cancel()
+	pending, err := store.Ledger().HasPending(ctx, ids, authority.PendingStatuses())
+	return err != nil || pending
 }
 
 // Why the tree is still worked in: a session there that another process runs, one in the middle of a turn, one a messaging chat, a

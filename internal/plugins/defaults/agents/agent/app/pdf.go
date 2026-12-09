@@ -19,11 +19,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// What /image takes after it
+// Argument syntax for /image
 const imageUsage = "<path> [pages]"
 
-// /image <path> [pages]: attaches the image at the path, or the pages of a PDF, the first 25 or those named such as 3 or 2-5, to the
-// message being written, as their labels at the cursor
+// /image <path> [pages]: attaches the image at the path, or pages from a PDF, to the message being written, as their labels at the cursor.
+// The PDF pages are the first 25, or the pages that the argument lists, such as 3 or 2-5
 func (c *chat) attachImage(argument string) (tea.Cmd, bool) {
 	echo := strings.TrimSpace("/image " + argument)
 	if strings.TrimSpace(argument) == "" {
@@ -51,16 +51,16 @@ func (c *chat) attachImage(argument string) (tea.Cmd, bool) {
 	return nil, true
 }
 
-// Whether a program is on the search path of this computer
+// Whether a program is on this computer's search path
 func onPath(program string) bool {
 	_, err := exec.LookPath(program)
 	return err == nil
 }
 
-// Puts the pages of the PDF the words name, the first 25 for none, in at the cursor: rendered as images with poppler for a model that takes
-// them, the rendering said page by page beside the spinner of the window, and the next pages named when more are left. As their text
-// through @file for a model that takes none, or where poppler is missing. What came of it is said after the command echoed, or as a notice
-// for a PDF dropped on the terminal
+// Puts the PDF pages that spec lists at the cursor, or the first 25 pages when spec is empty. For a model that accepts images, poppler
+// renders the pages as images, the window spinner shows the progress page by page, and the result includes the command for the next pages
+// when more pages remain. For a model without image input, or when poppler is missing, an @file reference attaches the page text instead.
+// The result appears after the echoed command, or as a notice when the user dropped the PDF on the terminal
 func (c *chat) pages(path, spec, echo string) tea.Cmd {
 	name := filepath.Base(path)
 	tell := func(words string, level wm.Level) tea.Cmd {
@@ -122,8 +122,8 @@ func (c *chat) pages(path, spec, echo string) tea.Cmd {
 	})
 }
 
-// Puts the PDF in at the cursor as an @file reference, the pages named after it, which attaches their text as the message is sent, and
-// says why after the lead given
+// Puts an @file reference to the PDF at the cursor, with the page range from spec after the path. That reference attaches the page text when
+// the user sends the message. The notice starts with lead, which gives the reason
 func (c *chat) pagesAsText(path, spec, lead string, tell func(string, wm.Level) tea.Cmd) tea.Cmd {
 	ref := referenceTo(path, false)
 	what := "the text from " + filepath.Base(path) + " is attached instead"
@@ -142,13 +142,13 @@ func (c *chat) pagesAsText(path, spec, lead string, tell func(string, wm.Level) 
 	return tea.Batch(c.composer.Place(ref), tell(lead+what+" ("+ref+").", wm.Info))
 }
 
-// A path as /image takes it back, written as a shell writes it, which is how the path after /image is read: bare when it holds nothing a
-// shell reads otherwise, otherwise between single quotes, a quote mark in it closed, escaped and opened again as a POSIX shell writes it,
-// or doubled on Windows as PowerShell writes it
+// Returns the path in the shell quoting that /image reads back. A path without characters that a shell treats specially stays bare, and
+// any other path goes between single quotes. Inside the quotes outside Windows, each quote mark closes the quotes, adds an escaped quote
+// mark and opens the quotes again, the way a POSIX shell writes it. On Windows each quote mark doubles, the way PowerShell writes it
 func quotedPath(path string) string {
 	windows := runtime.GOOS == "windows"
-	// What the reading of a path takes for more than the path: a space, a quote mark and the escape, a backslash outside Windows and a
-	// backtick on it
+	// Characters that the path reader treats specially: whitespace, both quote marks and the escape character, which is a backslash
+	// outside Windows and a backtick on Windows
 	read := " \t\r\n'\"\\"
 	if windows {
 		read = " \t\r\n'\"`"

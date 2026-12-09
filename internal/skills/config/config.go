@@ -1,5 +1,11 @@
 package config
 
+import (
+	"strings"
+
+	"github.com/nickheyer/icebath/v2/internal/config"
+)
+
 const (
 	Key                = "skills"
 	Disabled           = Key + ".disabled"
@@ -26,3 +32,34 @@ const (
 	// Section of the environment variables skills need, one secret setting each by the variable's name
 	Variables = Key + ".env"
 )
+
+// Whether the agent's writes of skills wait for the user's approval: the setting as a bool, or as the text on, true, yes, 1 or enabled in
+// any case with spaces around it. Anything else leaves them free
+func Approval(cfg *config.Config) bool {
+	if cfg == nil {
+		return false
+	}
+	switch value := cfg.Get(WriteApproval).(type) {
+	case bool:
+		return value
+	case string:
+		switch strings.ToLower(strings.TrimSpace(value)) {
+		case "on", "true", "yes", "1", "enabled":
+			return true
+		}
+	}
+	return false
+}
+
+// Whether each write of a skill the agent makes in the foreground is scanned and undone when the scan blocks it, as a review's always is:
+// the setting as the text 1, true, yes or on in any case with spaces around it, or any other value that counts as given
+func Guarded(cfg *config.Config) bool {
+	if cfg == nil {
+		return false
+	}
+	value := cfg.Get(GuardAgentCreated)
+	if text, ok := value.(string); ok {
+		return config.Yes(text)
+	}
+	return config.Truthy(value)
+}

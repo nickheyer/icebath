@@ -11,12 +11,65 @@ import (
 )
 
 // An approval prompt as its chat shows it: the message that carries its buttons, what it says, the answers it takes and when it was
-// shown, and the emoji the bot set on it for its answers, where the app has no buttons
+// shown, the emoji the bot set on it for its answers, where the app has no buttons, whether a settle observer closes it with its reason,
+// whether an answer in this chat is waiting on the agent, and any settle reason heard meanwhile
 type shownPrompt struct {
 	message, text string
 	choices       []Choice
 	at            time.Time
 	seeded        []string
+	observed      bool
+	answering     bool
+	settled       string
+}
+
+// Optional approval-card operations implemented by an agent that enforces card authority, lifts deny-only once posted, and reports
+// settle reasons
+type cardAgent interface {
+	ApproveCard(ctx context.Context, session, id, choice, by string, may func(approvals.Authority) bool) error
+	RestrictCard(session, id string, restricted bool)
+	ObserveCard(session, id string, observe func(reason string)) bool
+}
+
+// mayAnswer reports whether a chat member's press, word or reaction may answer a prompt with the recorded authority
+func mayAnswer(from Person, choice string) func(approvals.Authority) bool {
+	actor := strings.TrimSpace(from.ID)
+	deny := approvals.Canonical(choice) == approvals.Deny
+	has := func(id string) bool {
+		return id != "" && (id == actor || slices.Contains(from.Aliases, id))
+	}
+	return func(auth approvals.Authority) bool {
+		if actor == "" {
+			return false
+		}
+		if auth.ApproversOnly {
+			if deny {
+				return true
+			}
+			return !slices.Contains(auth.Approvers, "*") && slices.ContainsFunc(auth.Approvers, has)
+		}
+		if slices.Contains(auth.Approvers, "*") {
+			return true
+		}
+		return has(auth.RequesterID) || slices.ContainsFunc(auth.Approvers, has)
+	}
+}
+
+// Closing line shown in the chat for each reason a prompt left the approval queue without being answered in this chat
+func settledOutcome(reason string) string {
+	switch reason {
+	case approvals.SettledResolved:
+		return "No longer waiting: answered elsewhere."
+	case approvals.SettledTimeout:
+		return "No longer waiting: no answer came in time."
+	case approvals.SettledInterrupted:
+		return "No longer waiting: the turn stopped before an answer came."
+	case approvals.SettledClosed:
+		return "No longer waiting: the session closed before an answer came."
+	case approvals.SettledUndelivered:
+		return "No longer waiting: the prompt could not be delivered."
+	}
+	return "No longer waiting: answered elsewhere, or no answer came in time."
 }
 
 // Words a user answers a waiting approval prompt with in place of a button, each with the answer it stands for
@@ -146,10 +199,20 @@ func (g *Gateway) opened(r *route, approval Approval, text, message string) {
 	r.prompts[approval.ID] = &shownPrompt{message: message, text: text, choices: approval.Choices, at: clock()}
 }
 
-// Closes the prompt of the id where the chat shows it, when the chat still shows it open
+// Closes the prompt of the id where the chat shows it, when the chat still shows it open and no answer in this chat is waiting on the
+// agent. When an answer in this chat is waiting on the agent, the settle reason is kept so the prompt closes with it if the agent refuses
 func (g *Gateway) closed(ctx context.Context, link *Link, r *route, id, outcome string) {
 	r.mu.Lock()
 	shown := r.prompts[id]
+	if shown == nil {
+		r.mu.Unlock()
+		return
+	}
+	if shown.answering {
+		shown.settled = outcome
+		r.mu.Unlock()
+		return
+	}
 	delete(r.prompts, id)
 	r.mu.Unlock()
 	g.shut(ctx, link, r, shown, outcome)
@@ -236,19 +299,45 @@ func (g *Gateway) settled(ctx context.Context, link *Link, r *route, agent Agent
 	// The prompt is this answer's to close from here on, whatever the agent tells of it meanwhile
 	r.mu.Lock()
 	waiting, shown := r.prompted[id], r.prompts[id]
-	delete(r.prompts, id)
-	r.mu.Unlock()
 	if !waiting {
+		r.mu.Unlock()
 		return "That prompt is not waiting for an answer here. It was already answered, or someone else must answer it."
 	}
-	if err := agent.Approve(ctx, session, id, choice); err != nil {
+	if shown != nil {
+		shown.answering = true
+	}
+	r.mu.Unlock()
+	who := strings.TrimSpace(strs.Filled(from.Name, from.ID))
+	var err error
+	if cards, ok := agent.(cardAgent); ok {
+		err = cards.ApproveCard(ctx, session, id, choice, who, mayAnswer(from, choice))
+	} else {
+		err = agent.Approve(ctx, session, id, choice)
+	}
+	if err != nil {
+		var outcome string
 		r.mu.Lock()
-		if shown != nil && r.prompted[id] {
-			r.prompts[id] = shown
+		if shown != nil {
+			shown.answering = false
+			if shown.settled != "" && r.prompts[id] == shown {
+				outcome = shown.settled
+				delete(r.prompts, id)
+			} else if !r.prompted[id] && !shown.observed && r.prompts[id] == shown {
+				outcome = settledOutcome("")
+				delete(r.prompts, id)
+			}
 		}
 		r.mu.Unlock()
+		if outcome != "" {
+			g.shut(ctx, link, r, shown, outcome)
+		}
 		return strs.Full(err.Error())
 	}
+	r.mu.Lock()
+	if r.prompts[id] == shown {
+		delete(r.prompts, id)
+	}
+	r.mu.Unlock()
 	label := choice
 	if shown != nil {
 		for _, known := range shown.choices {
@@ -262,7 +351,7 @@ func (g *Gateway) settled(ctx context.Context, link *Link, r *route, agent Agent
 		mark = "❌"
 	}
 	outcome := mark + " " + strs.Capital(label)
-	if who := strings.TrimSpace(strs.Filled(from.Name, from.ID)); who != "" {
+	if who != "" {
 		outcome += ", answered by " + who
 	}
 	g.shut(ctx, link, r, shown, outcome+".")

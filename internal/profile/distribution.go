@@ -743,12 +743,10 @@ func copyPayload(staged, target string, m *Manifest, preserveConfig bool) error 
 
 // Refusal of what copies the local config.yaml while the profiles' settings live in a backend that has none
 func (p *Profiles) fileTooling(what string) error {
-	backend, err := p.config.Backend()
-	if err != nil || backend == "file" {
-		return err
+	if err := p.config.FileTooling(what); err != nil {
+		return &ValueError{err.Error()}
 	}
-	return &ValueError{fmt.Sprintf("%s copies the settings file config.yaml, which does not exist when settings use the %q store. It does not work with that "+
-		"store.", what, backend)}
+	return nil
 }
 
 // Installs a distribution from a git address or a local folder into a new profile, or over one with force: its plan

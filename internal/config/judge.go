@@ -19,10 +19,13 @@ import (
 //  2. A setting that no source decides reads its default. That is the same value whatever the reason: nothing written, a reference to a
 //     variable that is not set, or a written value that the setting can't take.
 //  3. A number, a length or a toggle that the setting can't take reads the default: text that spells none, and a value outside its
-//     bounds. Nothing is brought inside a bound.
+//     bounds. Nothing is brought inside a bound. A toggle takes on, yes, true, 1 and the other toggle words in any case, spaces around
+//     them ignored. A number or a length whose zero means no limit (Unlimited) takes none, null, unlimited, infinite, infinity, inf and
+//     ∞ in any case, and any number under 0, as that zero.
 //  4. A blank text reads the default where blank is not a value. An Empty setting takes its empty value as a value.
 //  5. A text or a choice that is not blank is read as written, even when it is not an option or does not start as it must, and the row
 //     shows invalid. Its default would name another place or thing, and the reader that looks a name up refuses one that it does not know.
+//     A choice written in another case or with spaces around it is read as the option it spells.
 //  6. A path in a shape that no reader may use reads the default.
 //  7. A list is judged item by item: an item that is not text, a path in an unusable shape and a reference that stands for nothing are
 //     left out. A list or a table written as one text is read as JSON. A list written as one text that does not start with [ is also
@@ -34,11 +37,21 @@ import (
 //  10. A reader that must not fall back to a default asks Unusable and refuses.
 
 // plain returns the value that a written value spells for the setting's kind, before it is checked.
-// A toggle takes a word such as on or yes, and the numbers 1 and 0. A number takes text. A list and a table take one text.
+// A toggle takes a word such as on or yes, and the numbers 1 and 0. A number takes text. A list and a table take one text. A choice takes
+// its option in any case. A number or a length whose zero means no limit takes a word for no limit and a number under 0 as that zero.
 func (s Setting) plain(value any) any {
+	if s.limitless(value) {
+		return s.Zeroed()
+	}
 	text, isText := value.(string)
-	trimmed := strings.TrimSpace(text)
+	trimmed := strings.TrimFunc(text, strs.Space)
 	switch s.Kind() {
+	case Choice:
+		if isText {
+			if option, ok := s.optionSpelled(text); ok {
+				return option
+			}
+		}
 	case Toggle:
 		if isText {
 			if on, ok := toggleWords[strings.ToLower(trimmed)]; ok {
@@ -92,6 +105,74 @@ func (s Setting) plain(value any) any {
 		}
 	}
 	return value
+}
+
+// Words a setting whose zero means no limit reads as that zero, in lower case
+var limitlessWords = []string{"none", "null", "unlimited", "infinite", "infinity", "inf", "∞"}
+
+// limitless reports whether a written value means no limit to a setting whose zero means no limit (Unlimited): one of limitlessWords in
+// any case with spaces around it, or a number or a length under 0, written as one or as text of one, a unit after it or not. Always false
+// for any other setting
+func (s Setting) limitless(value any) bool {
+	if !s.Unlimited {
+		return false
+	}
+	text, isText := value.(string)
+	if isText {
+		text = strings.TrimFunc(text, strs.Space)
+		if slices.Contains(limitlessWords, strings.ToLower(text)) {
+			return true
+		}
+		if text == "" || Referencing(text) {
+			return false
+		}
+	}
+	switch s.Kind() {
+	case Number:
+		if isText {
+			typed, err := Typed(text, s.Counts, 0, "")
+			if err != nil {
+				return false
+			}
+			value = typed
+		}
+		if n, ok := numeric(value); ok {
+			return n < 0
+		}
+		// A number that a session's layer holds in another width
+		switch held := reflect.ValueOf(value); {
+		case held.CanInt():
+			return held.Int() < 0
+		case held.CanFloat():
+			return held.Float() < 0
+		}
+	case Duration:
+		if isText {
+			value = text
+		}
+		length, ok := Length(value, s.unit())
+		return ok && length < 0
+	}
+	return false
+}
+
+// optionSpelled returns the option of the choice that the text spells: the one written exactly so first, then the one it spells in any
+// case with spaces around it ignored. false when it spells none, or the choice lists no options
+func (s Setting) optionSpelled(text string) (string, bool) {
+	if s.Options == nil {
+		return "", false
+	}
+	options := s.Options()
+	if slices.ContainsFunc(options, func(option Option) bool { return option.Value == text }) {
+		return text, true
+	}
+	trimmed := strings.TrimFunc(text, strs.Space)
+	for _, option := range options {
+		if strings.EqualFold(option.Value, trimmed) {
+			return option.Value, true
+		}
+	}
+	return "", false
 }
 
 // Split is how a list written as one text splits into its items when the text is no JSON list.
@@ -273,6 +354,14 @@ func (s Setting) taken(value any, written bool) (any, bool) {
 	return out, set
 }
 
+// Taken is the reader's verdict on one value written for the setting, its references already read, as Expanded reads them: the value the
+// setting reads from it, whether the setting takes a value from it at all, and whether it took the whole of it. A list or a table written
+// as one text that the reader reads, such as a JSON list in quotes, is taken whole, so a check that judges a written value as the reader
+// does asks it before it calls the value invalid
+func (s Setting) Taken(value any) (out any, set, whole bool) {
+	return s.judge(value, false)
+}
+
 // judged applies the rule to the source that decides the setting.
 // It reports whether any source writes the setting, whether that source sets it, and whether its whole value was taken.
 func (c *Config) judged(setting Setting) (written, set, whole bool) {
@@ -302,6 +391,6 @@ func (c *Config) judged(setting Setting) (written, set, whole bool) {
 	if text, isText := stored.(string); isText && c.dangling(setting, text) {
 		return true, false, false
 	}
-	_, set, whole = setting.judge(c.Expanded(read.canon(stored)), false)
+	_, set, whole = setting.judge(c.expandedAt(setting.Key, read.canon(stored)), false)
 	return true, set, whole
 }

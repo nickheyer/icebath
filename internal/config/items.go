@@ -53,27 +53,60 @@ func (c *Config) Items(key string) []Item {
 		return asRead()
 	}
 	// What one text of the item reads as, false for one that stands for nothing
-	var expand func(text string) (string, bool)
 	switch source, _ := c.Source(setting); source {
 	case FromManaged:
-		// A pin reads the environment icebath started in
-		expand = func(text string) (string, bool) {
-			return cast.ToString(c.expand(text, pinLookup, pinPlace)), true
-		}
+		// A pin reads the administrator's .env first and otherwise the environment icebath started in
+		return c.itemsFrom(setting, c.Deciding(setting), used, func(text string) (string, bool) {
+			return cast.ToString(c.expand(text, c.pinLookup, pinPlace)), true
+		})
 	case FromEnvironment:
 		// A variable is not expanded, and one that holds a reference sets nothing
-		expand = func(text string) (string, bool) { return text, true }
+		return c.itemsFrom(setting, c.Deciding(setting), used, func(text string) (string, bool) { return text, true })
 	case FromFile:
-		expand = func(text string) (string, bool) {
-			if c.dangling(setting, text) {
-				return "", false
-			}
-			return cast.ToString(c.Expanded(text)), true
-		}
+		return c.ItemsOf(key, c.Deciding(setting))
 	default:
 		return asRead()
 	}
-	raw := c.Deciding(setting)
+}
+
+// ItemsOf returns each item of a value of the list setting under the key as its file holds it, each with what it reads as when the file
+// decides the list; held is what Edit hands its function, so a change is computed on the file's own list.
+func (c *Config) ItemsOf(key string, held any) []Item {
+	if held == nil {
+		return nil
+	}
+	_, setting, known := c.Setting(key)
+	if !known || setting.Kind() != List {
+		return nil
+	}
+	if _, records := setting.Default.([]any); records {
+		return nil
+	}
+	var used []string
+	if text, isText := held.(string); isText {
+		if !c.dangling(setting, text) {
+			expanded := c.expandedAt(setting.Key, text)
+			if taken, ok := setting.taken(expanded, false); ok {
+				used = texts(taken)
+			}
+		}
+	} else {
+		list, _ := setting.plain(held).([]any)
+		expanded := c.expandedAt(setting.Key, c.danglingDropped(setting, list))
+		if taken, ok := setting.taken(expanded, false); ok {
+			used = texts(taken)
+		}
+	}
+	expand := func(text string) (string, bool) {
+		if c.dangling(setting, text) {
+			return "", false
+		}
+		return cast.ToString(c.expandedAt(setting.Key, text)), true
+	}
+	return c.itemsFrom(setting, held, used, expand)
+}
+
+func (c *Config) itemsFrom(setting Setting, raw any, used []string, expand func(string) (string, bool)) []Item {
 	// The texts Get gives of what an item reads as, in the order it reads them
 	kept := func(candidates ...string) []string {
 		var out []string

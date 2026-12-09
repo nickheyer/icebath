@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rs/zerolog/log"
+
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/pausing"
 	filesconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/files/config"
@@ -170,10 +172,15 @@ func (s *Scheduler) apply(cfg *config.Config, job *Job, spec Spec, creating bool
 		job.Name = trimmed(spec.Name)
 	}
 	if spec.Prompt != nil {
-		job.Prompt = trimmed(spec.Prompt)
-		if problem := Scan(job.Prompt); problem != "" {
+		cleaned, removed := stripInvisible(trimmed(spec.Prompt))
+		if len(removed) > 0 {
+			log.Warn().Str("job", job.ID).Strs("removed", removed).Msg("Stripped invisible unicode from scheduled job prompt")
+		}
+		cleaned = strings.TrimSpace(cleaned)
+		if problem := Scan(cleaned); problem != "" {
 			return errors.New(problem)
 		}
+		job.Prompt = cleaned
 	}
 	if spec.Skills != nil {
 		job.Skills = strs.Unique(strs.List(*spec.Skills))

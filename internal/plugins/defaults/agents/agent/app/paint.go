@@ -20,40 +20,42 @@ import (
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	toolsapp "github.com/nickheyer/icebath/v2/internal/tools/app"
+	"github.com/nickheyer/icebath/v2/pkg/display"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
-	"github.com/nickheyer/icebath/v2/pkg/ui/toggle"
 )
 
 // Lines of a tool's result shown before the rest folds away
 const preview = 12
 
-// Kinds of the parts of a transcript, each drawn on its own
+// partEntry, partAside and partRun are the transcript part kinds. The window draws each part separately
 const (
 	partEntry = iota
 	partAside
 	partRun
 )
 
-// One part of the transcript as the window draws it: an entry, an aside or a line the user ran, by its place among those of its kind
+// part is one transcript part that the window draws: an entry, an aside or a line that the user ran, with its index among the parts of the
+// same kind
 type part struct {
 	kind, index int
 }
 
-// Where the order of the parts stands just past its last entry: the parts, entries, asides and lines run before that point. What comes
-// after it is all that a new entry or aside can move
+// orderMark marks the point in the part order just past its last entry: the counts of parts, entries, asides and line runs before that
+// point. A new entry or aside can move only the parts after that point
 type orderMark struct {
 	parts, entries, asides, runs int
 }
 
-// What every part is drawn for, a change of any of which draws them all again: the width, the look, how reasoning and calls fold, and the
-// tools and settings the views read as they were read
+// paintKey has the inputs for drawing every part, and a change to any input draws every part again: the width, the look, how reasoning and
+// calls fold, and the versions of the tools and settings that the views read
 type paintKey struct {
 	width    int
 	look     theme.ID
@@ -61,47 +63,47 @@ type paintKey struct {
 	expanded bool
 	tools    int
 	shown    int
-	// Times beside messages, room between parts and tool lines, as Session display sets them (display.go)
+	// The Session display settings for times beside messages, room between parts and tool lines (display.go)
 	display displayLook
 }
 
-// Rows of a part as drawn, and for a line run the change of the line they show
+// drawing has the drawn rows for a part and, for a line run, the line version that the rows show
 type drawing struct {
 	rows    []row
 	drawn   bool
 	version int
 }
 
-// What the window drew of its transcript, so a frame draws again only what changed: the rows of each part, the parts in order and the rows
-// of them all in a row, the live tail after them
+// painting records how the window drew its transcript, so a frame redraws only what changed: the rows for each part, the parts in order,
+// all part rows in sequence, and the live tail after them
 type painting struct {
 	key   paintKey
 	parts []part
 	mark  orderMark
-	// Place in parts of each entry, aside and line run, -1 for one not placed
+	// entryAt, asideAt and runAt have the place in parts for each entry, aside and line run, or -1 when that part has no place
 	entryAt, asideAt, runAt []int
 	entries, asides         []drawing
 	runs                    map[*lineRun]drawing
-	// First row of each part among the rows, where the blank row apart from the part before goes
+	// starts has the index in rows where each part begins, including the blank rows that separate it from the part before
 	starts []int
-	// Rows of the settled parts, then those of the live tail. The first row of each turn the user started among them, which the scrollbar
-	// ticks, and a count that moves each time the rows are laid out again
+	// rows has the settled part rows, then the live tail rows. settled counts the settled rows, turns has the first row for each turn that
+	// the user started, which the scrollbar ticks, and laid counts the layouts and grows each time the rows are laid out again
 	rows    []row
 	settled int
 	turns   []int
 	laid    int
-	// Part each fold is drawn in, so toggling it draws that part alone again, and whether each fold was drawn open
+	// owner has the part that draws each fold, so toggling a fold redraws only that part, and opens records whether each fold was drawn open
 	owner map[string]part
 	opens map[string]bool
 	// Parts drawn again for what the window changed in them, whether every part is drawn again, and whether the lines run moved among them
 	stale     map[part]bool
 	all       bool
 	runsMoved bool
-	// Key that stops a line still running, as the lines name it
+	// stop is the key that stops a running line, written the way the line rows show it
 	stop string
-	// Whether the painting started over and is not laid out whole yet, and since when. What the window shows of the transcript, which stays
-	// what it showed before the painting started over until it is laid out whole. And whether the markdown that messages took away goes
-	// once it is
+	// fresh reports whether the painting started over and has not finished its layout, and began is when it started over. view is the
+	// transcript view, which keeps the rows from before the restart until the layout finishes. collect reports whether markdown for removed
+	// messages is dropped once the layout finishes
 	fresh   bool
 	began   time.Time
 	view    laidOut
@@ -112,20 +114,20 @@ type painting struct {
 	ready   uint64
 }
 
-// Most time one drawing of the window spends laying out parts, the frames after it going on from where it stopped, so a long transcript drawn
-// whole, as when a long session opens, the width or the look changes or every call folds, or many parts that came while the window was out of
-// view, never holds the UI loop
+// layoutBudget is the maximum time that one window drawing spends laying out parts. The next frames continue from where it stopped, so a
+// long transcript laid out in full never blocks the UI loop. That happens when a long session opens, when the width or the look changes, when
+// every call folds, or when many parts arrived while the window was hidden
 const layoutBudget = 8 * time.Millisecond
 
-// Rows of the transcript as the window shows them: the rows, how many of them come before the live tail, and the first row of each turn the
-// person started among them
+// laidOut has the transcript rows that the window shows: the rows, how many rows come before the live tail, and the first row for each turn
+// that the user started
 type laidOut struct {
 	rows    []row
 	settled int
 	turns   []int
 }
 
-// Markdown of a text as drawn, and the drawing of the whole transcript that last read it
+// markdownLines has the drawn markdown lines for a text, and the transcript drawing generation that last read them
 type markdownLines struct {
 	lines []string
 	used  int
@@ -144,8 +146,9 @@ type markdownOf struct {
 	width int
 }
 
-// Takes the markdown drawn at the width and look of the key, kept from when they were last in use, in place of that of the width and look
-// before, which is kept in its turn: a window that opens beside the window and closes again has none of the transcript's markdown drawn again
+// rewrap swaps the markdown cache when the width or look changes: it restores the markdown drawn earlier for the width and look in key, and
+// keeps the markdown for the previous width and look in turn. So when a window opens beside this window and closes again, the transcript
+// markdown is not drawn again
 func (c *chat) rewrap(key paintKey) {
 	was := markdownAt{width: c.painted.key.width, look: c.painted.key.look, lines: c.rendered}
 	c.rendered = nil
@@ -176,13 +179,13 @@ func (c *chat) paint(w int) []row {
 			c.rewrap(key)
 		}
 		if t.cut {
-			// Messages went for good or came to say something else, whose markdown goes once every part kept read its own again, and that
-			// kept for another width or look at once
+			// Messages were removed or rewritten. Their markdown is dropped once every kept part has read its markdown again, and the
+			// markdown kept for another width or look is dropped at once
 			collect = true
 			c.markGen++
 			c.drawnBefore = markdownAt{}
 		}
-		// The count of layouts goes on, so the scrollbar drawn for a layout before is never taken for one of this painting
+		// The layout count continues, so a scrollbar drawn for an earlier layout is never mistaken for a layout in this painting
 		*p = painting{key: key, runsMoved: true, laid: p.laid, fresh: true, began: time.Now(), view: p.view, collect: collect}
 		t.moved, t.cut = false, false
 	}
@@ -237,8 +240,8 @@ func (c *chat) paint(w int) []row {
 		c.layout(from, w)
 	}
 	if len(p.starts) < len(p.parts) {
-		// A painting that started over shows what the window showed before until it is laid out whole, or that the session opens when that was
-		// nothing. One that only grew shows the parts laid out so far, those after them coming over the frames to come
+		// A painting that started over shows the earlier window rows until its layout finishes, or the opening line when there were no
+		// earlier rows. A painting that only grew shows the parts laid out so far, and the parts after them arrive over the next frames
 		switch {
 		case !p.fresh:
 			p.view = laidOut{rows: p.rows, settled: p.settled, turns: p.turns}
@@ -265,7 +268,7 @@ func (c *chat) paint(w int) []row {
 	return p.rows
 }
 
-// Forgets the rows of a part, answering its place among the parts, past them all for one not placed
+// unpaint forgets the rows for a part and returns its place among the parts, or the part count when the part has no place
 func (c *chat) unpaint(pt part) int {
 	p := &c.painted
 	places := p.entryAt
@@ -291,15 +294,16 @@ func (c *chat) unpaint(pt part) int {
 	return len(p.parts)
 }
 
-// Draws the part of the fold again, the fold having been toggled
+// restyle redraws the part that owns a fold after the fold was toggled
 func (c *chat) restyle(id string) {
 	if owner, ok := c.painted.owner[id]; ok {
 		c.painted.stale[owner] = true
 	}
 }
 
-// Lays out the order of the parts from the mark on, all of it from a zero mark: the asides noted before each entry and the lines the user
-// ran before it come ahead of it, those after the last entry after it. Answers the first place whose part is not the one there before
+// order lays out the part order after the mark, or the full order from a zero mark: the asides noted before each entry and the lines that
+// the user ran before an entry come ahead of that entry, and the asides and lines after the last entry come after it. It returns the first
+// place with a part that differs from the part there before
 func (c *chat) order(mark orderMark) int {
 	p, t := &c.painted, &c.log
 	if mark.parts == 0 {
@@ -350,7 +354,7 @@ func (c *chat) order(mark orderMark) int {
 	return mark.parts + same
 }
 
-// The places with the one of the index set, those before it that were never placed at none
+// placed sets the place for index to at, and fills every earlier place that was never set with -1
 func placed(places []int, index, at int) []int {
 	for len(places) <= index {
 		places = append(places, -1)
@@ -413,7 +417,8 @@ func (c *chat) draw(pt part, w int) []row {
 		if kept := p.asides[pt.index]; kept.drawn {
 			return kept.rows
 		}
-		d.prose(c.markup(t.asides[pt.index].text, d.body()))
+		// An aside can show a command answer, which can quote stored titles, ids and text
+		d.prose(c.markup(safe(t.asides[pt.index].text), d.body()))
 		p.asides[pt.index] = drawing{rows: d.rows, drawn: true}
 	case partRun:
 		run := c.runs[pt.index]
@@ -442,27 +447,30 @@ func (c *chat) draw(pt part, w int) []row {
 
 // tail lays out the live tail after the settled rows: the streaming reasoning and reply, the running subagents, the working line, and each
 // wait the window started itself beside its spinner. The streaming reply, the subagents, the working line and each wait are separate parts,
-// so each gets the gap between parts above it, and the reply gets the gap between blocks under its reasoning.
+// so each gets the gap between parts above it, and the reply gets the gap between blocks under its reasoning. The streams go through
+// safe like the settled messages (entry), so a reply that ends draws the same text it streamed.
 func (c *chat) tail(w int) {
 	p, t := &c.painted, &c.log
 	look := c.kit.Env.Theme
 	d := &drawer{c: c, w: w, look: look, rows: p.rows[:p.settled], opening: true}
 	c.dueAt = time.Time{}
 	if t.reasoning.Len() > 0 {
-		d.thinking("live:thinking", func() []string { return c.paced(&c.liveThought, &c.thought, t.reasoning.String(), d.body(), look) })
+		d.thinking("live:thinking", func() []string {
+			return c.paced(&c.liveThought, &c.thought, safe(t.reasoning.String()), d.body(), look)
+		})
 	}
 	if t.text.Len() > 0 {
-		d.prose(c.paced(&c.liveReply, &c.streaming, t.text.String(), d.body(), look))
+		d.prose(c.paced(&c.liveReply, &c.streaming, safe(t.text.String()), d.body(), look))
 	}
 	// The subagents and the activity show unless their parts are hidden (display.go)
-	if c.fold(agentconfig.PartSubagents) != toggle.FoldHidden {
+	if c.fold(agentconfig.PartSubagents) != display.FoldHidden {
 		if spawned := c.spawnRows(w); len(spawned) > 0 {
 			d.opening = true
 			d.gap()
 			d.rows = append(d.rows, spawned...)
 		}
 	}
-	working := c.fold(agentconfig.PartActivity) != toggle.FoldHidden
+	working := c.fold(agentconfig.PartActivity) != display.FoldHidden
 	if working && t.busy && t.text.Len() == 0 && t.reasoning.Len() == 0 && len(t.approvals) == 0 && t.questions == nil {
 		d.opening = true
 		d.gap()
@@ -486,8 +494,8 @@ func spinning(text string, since time.Time, w int, look theme.Theme) []string {
 	return atLead(mark, text, w, func(part string) string { return render.Dim(part, look) })
 }
 
-// A stream drawn at the foot of the transcript as it comes: the text it drew last and its lines, the width and look they were drawn for,
-// and when that drawing began and how long it took
+// pacing tracks a stream drawn at the transcript foot while it arrives: the text that it drew last and its lines, the width and look for
+// those lines, and when that drawing began and how long it took
 type pacing struct {
 	text  string
 	lines []string
@@ -501,8 +509,9 @@ type pacing struct {
 // as a long piece of code being written, is drawn again less often rather than slowing every frame
 const paceFactor = 4
 
-// Lines of the text from its stream: those drawn last while the text only grew since and the wait the last drawing earned is not over,
-// the window drawn again once it is. Else drawn now, at once for a text that started over or another width or look
+// paced returns the lines for the text from its stream. While the text only grew since the last drawing and the wait that drawing earned is
+// not over, it returns the lines drawn last and schedules a redraw for the end of the wait. Otherwise it draws the lines at once, which
+// covers a text that started over and a new width or look
 func (c *chat) paced(p *pacing, s *render.Stream, text string, w int, look theme.Theme) []string {
 	if p.lines != nil && p.width == w && p.look == look.ID() && len(text) > len(p.text) && strings.HasPrefix(text, p.text) {
 		if due := p.at.Add(paceFactor * p.took); time.Now().Before(due) {
@@ -540,7 +549,7 @@ var indent = strings.Repeat(" ", space.Lead)
 // apart is the run of blanks between a title and its details on one row, the gap between two cells in a row.
 var apart = strings.Repeat(" ", render.ColumnGap)
 
-// markCell returns the mark followed by the blanks that bring the text after it to space.Lead, the blanks alone for no mark.
+// markCell returns the mark followed by the blanks that bring the text after it to space.Lead, or only the blanks when the mark is empty.
 func markCell(mark string) string {
 	return mark + strings.Repeat(" ", max(space.Lead-ansi.StringWidth(mark), 1))
 }
@@ -570,7 +579,7 @@ func hanging(head, text string, w int, paint func(string) string) []string {
 	return parts
 }
 
-// atLead lays the text out at space.Lead wrapped to the width, the mark in the mark column of its first row.
+// atLead lays the text out at space.Lead wrapped to the width, with the mark in the first row's mark column.
 func atLead(mark, text string, w int, paint func(string) string) []string {
 	return atDepth(0, mark, text, w, paint)
 }
@@ -581,9 +590,9 @@ func atDepth(depth int, mark, text string, w int, paint func(string) string) []s
 	return hanging(strings.Repeat(" ", depth*space.Lead)+markCell(mark), text, w, paint)
 }
 
-// hangs reports whether a markdown row starts with a mark that belongs in the mark column: a symbol one cell wide and a space, as a
-// notice opens with a check or a warning. Box drawing marks such as the bar of a quote are left at space.Lead, so only a message the user
-// sent has its bar in the mark column.
+// hangs reports whether a markdown row starts with a mark that belongs in the mark column: a symbol one cell wide and a space, like the
+// check or warning that opens a notice. Box drawing marks such as a quote bar stay at space.Lead, so only a user message has its bar in the
+// mark column.
 func hangs(line string) (string, bool) {
 	plain := ansi.Strip(line)
 	r, size := utf8.DecodeRuneInString(plain)
@@ -724,10 +733,24 @@ func (d *drawer) foldText(text, id string, open bool) {
 	d.fold(atLead(d.dim(d.mark(open)), text, d.span(), d.dim), id, open)
 }
 
-// Text in the dim color of the look
+// dim paints the text in the dim color for the look
 func (d *drawer) dim(text string) string { return render.Dim(text, d.look) }
 
-// Mark of a fold, open or folded
+// safe returns stored or untrusted text ready to draw with its line breaks kept: a title, a message, a goal, a question, a subagent's
+// words or a tool's output. term.SanitizeDisplay removes the escape sequences and control characters that could clear the screen,
+// retitle the window or hide a line behind a carriage return, and term.StripToolMetadata removes the bidi controls that would turn the
+// text around and the TAG characters a terminal never shows.
+func safe(text string) string {
+	return term.StripToolMetadata(term.SanitizeDisplay(text))
+}
+
+// safeLine returns stored or untrusted text ready to draw in one cell or on one row: safe, with every run of spaces and line breaks one
+// space and none at its ends.
+func safeLine(text string) string {
+	return strs.Line(safe(text))
+}
+
+// mark returns the fold mark for an open or folded fold
 func (d *drawer) mark(open bool) string {
 	if open {
 		return d.look.Glyphs.Down
@@ -748,7 +771,8 @@ func (d *drawer) quote(lines []string) {
 }
 
 // block adds lines of text beside a bar in the mark column, wrapped at the block's text column, in the bad color for a failure. A tab
-// takes the columns up to its next stop. A narrow span leaves the bar out, so no text is ever drawn right beside it.
+// takes the columns up to its next stop. A narrow span leaves the bar out, so no text is ever drawn right beside it. The lines come from a
+// tool, a stored session or a paste, so every escape sequence and control character goes before they are drawn.
 func (d *drawer) block(lines []string, bad bool) {
 	look := d.look
 	bar := d.pad() + markCell(render.Dim(look.Glyphs.Bar, look))
@@ -761,6 +785,9 @@ func (d *drawer) block(lines []string, bad bool) {
 		if at := strings.LastIndex(line, "\r"); at >= 0 {
 			line = line[at+1:]
 		}
+		// The bell, a backspace, a C1 control or a byte that is not UTF-8 would still act on the terminal, and a bidi control or a TAG
+		// character would turn the line around or hide words in it
+		line = safe(line)
 		for _, part := range strings.Split(ansi.Hardwrap(render.Untab(line), d.body(), true), "\n") {
 			if bad {
 				part = render.Bad(part, look)
@@ -847,8 +874,8 @@ type keptFile struct {
 	reading bool
 }
 
-// kept returns a view's rows with each kept file's lines in place of the rows the file stands for, once the file is read. Until then the run is
-// unchanged, and a dim line under it says the file is being read: the reading starts off the UI loop and draws the fold's part again when
+// kept returns a view's rows with each kept file's lines in place of the rows the file stands for, once the file is read. Until then the run
+// is unchanged, and a dim line under it says the file is being read: the reading starts off the UI loop and draws the fold's part again when
 // it ends. A file this window can't read keeps its run, with a dim line under it naming the file and the reason. Only views without kept
 // files have pictures, so the row numbers in their pictures stay right.
 func (d *drawer) kept(id string, shown *toolsapp.Shown) []string {
@@ -880,12 +907,13 @@ func (d *drawer) kept(id string, shown *toolsapp.Shown) []string {
 				})
 			}()
 		}
+		// The path comes from the stored tool result (toolsapp.Saved), and the reason quotes it
 		switch {
 		case file.reading:
-			rows = append(append(rows, shown.Rows[from:at]...), d.dim("Reading the full text from "+run.Path+"..."))
+			rows = append(append(rows, shown.Rows[from:at]...), d.dim("Reading the full text from "+safeLine(run.Path)+"..."))
 		case file.err != nil:
 			rows = append(append(rows, shown.Rows[from:at]...),
-				d.dim("This window could not read the full text in "+run.Path+". "+strs.Full(tui.Reason(file.err))))
+				d.dim("This window could not read the full text in "+safeLine(run.Path)+". "+safeLine(strs.Full(lang.Reason(file.err)))))
 		default:
 			rows = append(rows, file.lines...)
 		}
@@ -925,25 +953,33 @@ func (d *drawer) result(id string, message *sessionsv1.Message) {
 	d.foldText(fmt.Sprintf("%d more lines", len(lines)-preview), id, false)
 }
 
-// entry adds an entry's rows: a notice, a user's message, a result without a call, or a reply with its reasoning and its calls.
+// entry adds an entry's rows: a notice, a user's message, a result without a call, or a reply with its reasoning and its calls. A session
+// opened again replays its stored messages through these same rows, so the notice, the message text and the reasoning go through
+// safe first: a stored message can never clear the screen, retitle the window, move the cursor, restyle the rows around it, turn its
+// words around or hide words in TAG characters.
 func (d *drawer) entry(i int) {
 	c, t := d.c, &d.c.log
 	e := &t.entries[i]
 	if e.message == nil {
-		d.prose(c.markup(e.notice, d.body()))
+		d.prose(c.markup(safe(e.notice), d.body()))
 		return
 	}
 	id := strconv.Itoa(i)
 	switch e.message.GetRole() {
 	case sessionsv1.Role_ROLE_USER:
-		// A message the agent sent itself for the model alone, such as the request to sum up at the step limit, is not shown
+		// A message that the agent sent itself only for the model, such as the request to sum up at the step limit, is not shown
 		if e.message.GetDisplay() != "hidden" {
 			// A message sent with long pastes folded shows as typed, a fold under it for each paste (pastes.go)
 			if !d.pasted(id, e.message) {
-				d.quote(c.markup("> "+strings.ReplaceAll(e.message.GetText(), "\n", "\n> "), d.span()))
+				d.quote(c.markup("> "+strings.ReplaceAll(safe(e.message.GetText()), "\n", "\n> "), d.span()))
 			}
 			d.attached(e.message)
 			d.images(e.message)
+			// A message whose turn the provider's safety filter refused shows the notice of the refusal under it
+			if notice := e.message.GetRefused(); notice != "" {
+				d.gap()
+				d.text("", safeLine(notice), d.dim)
+			}
 		}
 	case sessionsv1.Role_ROLE_TOOL:
 		if !e.answered {
@@ -952,14 +988,15 @@ func (d *drawer) entry(i int) {
 			d.flagged(e.message)
 		}
 	default:
-		if reasoning := e.message.GetReasoning(); reasoning != "" {
+		if reasoning := safe(e.message.GetReasoning()); reasoning != "" {
 			d.thinking(id+":thinking", func() []string { return c.markup(reasoning, d.body()) })
 		}
-		// What a turn held for the hooks that rewrite replies said before its tool calls is never shown
-		if e.message.GetText() != "" && e.message.GetDisplay() != "withheld" && c.said(len(e.message.GetToolCalls())) {
-			d.prose(c.markup(e.message.GetText(), d.body()))
+		// Reply text that a turn withheld for the reply-rewriting hooks before its tool calls is never shown
+		if text := safe(e.message.GetText()); text != "" && e.message.GetDisplay() != "withheld" &&
+			c.said(len(e.message.GetToolCalls())) {
+			d.prose(c.markup(text, d.body()))
 		}
-		// A call through tool search shows as a call of the tool it runs
+		// A call through tool search is drawn like a direct call to the underlying tool
 		for k, call := range e.message.GetToolCalls() {
 			d.call(e, i, k, tools.Shown(call))
 		}
@@ -980,16 +1017,20 @@ func (d *drawer) call(e *entry, i, k int, call *sessionsv1.ToolCall) {
 		answer = t.entries[at].message
 	}
 	tool := c.tools[call.GetName()]
-	summary, whole := arguments(call.GetArguments(), tool.GetSubject())
-	// A tool that names a view shared by tools of its kind, such as the tools of an MCP server, is shown by that one
+	shown := cmp.Or(call.GetShown(), call.GetArguments())
+	summary, whole := arguments(shown, tool.GetSubject())
+	// A tool that sets a view shared with similar tools, such as the tools on an MCP server, is shown with that shared view
 	view, viewed := c.view(cmp.Or(tool.GetView(), call.GetName()))
-	made := toolsapp.Call{Arguments: call.GetArguments(), Result: answer.GetText(), Failed: answer.GetFailed(), Ended: !t.busy || e.reply < t.last(),
+	made := toolsapp.Call{Arguments: shown, Result: answer.GetText(), Failed: answer.GetFailed(), Ended: !t.busy || e.reply < t.last(),
 		Display: answer.GetShown(), Settings: c.desk.shown}
 	if viewed && view.Line != nil {
 		summary = cmp.Or(view.Line(made), summary)
 	}
+	// The summary comes from the model's arguments, the name from the model and the title from a tool, which can be an MCP server, so
+	// each is made safe to draw before it is styled
+	summary = safe(summary)
 	// The call's glyph and title are its text at space.Lead. The mark column has the fold's mark when the call folds
-	name := render.Heading(cmp.Or(tool.GetTitle(), call.GetName()), look)
+	name := render.Heading(safe(cmp.Or(tool.GetTitle(), call.GetName())), look)
 	head := render.ToolGlyph(tool.GetIcon(), look) + " " + name
 	if answer.GetFailed() {
 		head = render.Bad(look.Glyphs.Fail, look) + " " + name
@@ -1058,7 +1099,8 @@ func (c *chat) markup(text string, w int) []string {
 	return lines
 }
 
-// Line of a call still running: how far it got and what it does now, as far as its tool tells
+// running returns the line for a running call: its progress and its current step, when its tool reports them. The step can come from an
+// MCP server, so it is made safe to draw.
 func running(p *agentv1.Progress) string {
 	if p == nil {
 		return "Running..."
@@ -1070,13 +1112,13 @@ func running(p *agentv1.Progress) string {
 	case p.GetProgress() > 0:
 		line += fmt.Sprintf(" %g", p.GetProgress())
 	}
-	if message := strings.TrimSpace(p.GetMessage()); message != "" {
+	if message := safeLine(p.GetMessage()); message != "" {
 		line += " · " + message
 	}
 	return line
 }
 
-// How the window shows the calls of the tool, false when they are shown as their text
+// view returns the view that the window uses for the tool calls, or false when they show as their text
 func (c *chat) view(tool string) (toolsapp.View, bool) {
 	if c.desk.views == nil {
 		return toolsapp.View{}, false
@@ -1091,8 +1133,8 @@ func (c *chat) open(id string, otherwise bool) bool {
 	return otherwise
 }
 
-// What the user reads of a tool's result: what the tool said they are shown in its place, unless that is data for a view rather than
-// words, otherwise the error of a failure as a sentence, otherwise its text
+// outcome returns the text that the user reads for a tool result: the shown text that the tool set in place of the result unless it is
+// view data rather than words, otherwise the failure error as a sentence, otherwise the result text
 func outcome(message *sessionsv1.Message) string {
 	if shown := strings.TrimSpace(message.GetShown()); shown != "" && !strings.HasPrefix(shown, "{") && !strings.HasPrefix(shown, "[") &&
 		!strings.HasPrefix(shown, "data:") {
@@ -1106,8 +1148,8 @@ func outcome(message *sessionsv1.Message) string {
 	return message.GetText()
 }
 
-// Error a failed result names, as a sentence, empty when its text names none. Kept by the text, as a result is drawn again each time
-// its part is
+// failureOf returns the error from a failed result as a sentence, or an empty string when the result text has no error. It caches the
+// sentence by text, because a result is drawn again each time its part is drawn
 func failureOf(text string) string {
 	key := readKey{sum: maphash.String(readSeed, text), size: len(text)}
 	if said, ok := failuresRead.get(key); ok {
@@ -1124,8 +1166,8 @@ func failureOf(text string) string {
 	return said
 }
 
-// What a text was read for: a sum of it and its length, which stand for the text so that keeping what was read of a long one does not
-// keep the text, and for the arguments of a call the argument that names their subject
+// readKey identifies a read text by a hash and its length, so a cached reading for a long text does not keep the text. For call arguments
+// it also has the subject argument name
 type readKey struct {
 	sum     uint64
 	size    int
@@ -1134,10 +1176,10 @@ type readKey struct {
 
 var readSeed = maphash.MakeSeed()
 
-// Most readings kept of each kind before they are all let go of
+// readingsKept is the maximum number of cached readings for each kind. A full cache is cleared before the next reading goes in
 const readingsKept = 4096
 
-// What was read of texts, by what each was read for, never more than readingsKept of them
+// readings caches what was read from texts, keyed by readKey, with at most readingsKept entries
 type readings[T any] struct {
 	mu   sync.Mutex
 	kept map[readKey]T
@@ -1159,7 +1201,7 @@ func (r *readings[T]) put(key readKey, read T) {
 	r.kept[key] = read
 }
 
-// The line that sums up the arguments of a call, and whether there is more to them than the line
+// argumentSum has the line that sums up the call arguments, and whether the arguments have more than that line
 type argumentSum struct {
 	first string
 	more  bool
@@ -1173,9 +1215,9 @@ var (
 	argumentsRead readings[argumentSum]
 )
 
-// Line that sums up the arguments of a call, the subject argument when the tool names one and otherwise the first text argument, and the
-// arguments in full when there is more to them than that line, laid out at a width only when they are shown. nil when the line is all of
-// them
+// arguments returns the line that sums up the call arguments: the subject argument when the tool sets a subject, and otherwise the first
+// text argument. It also returns a function that lays out the full arguments at a width when they are shown, or nil when the arguments have
+// nothing more than that line
 func arguments(raw, subject string) (string, func(width int, look theme.Theme) []string) {
 	whole := func(width int, look theme.Theme) []string { return toolsapp.Arguments(raw, width, look) }
 	// A call is drawn again each time its part is, and its arguments are read once

@@ -18,7 +18,7 @@ func Register(cfg *config.Config) {
 			{Key: APIKey, Title: "API key", About: "Your Browserbase API key.", Help: "Get a key at browserbase.com. Set Project as well.", Default: "",
 				Env: []string{APIKeyEnv}, Secret: true},
 			{Key: ProjectID, Title: "Project", About: "Browserbase project ID for browser sessions.",
-				Help: "Find the ID in the project settings on browserbase.com.", Default: "", Env: []string{ProjectIDEnv}},
+				Help: "Find the ID in the project settings on browserbase.com.", Default: "", Env: []string{ProjectIDEnv}, Private: true},
 			{Key: Proxies, Title: "Proxies", About: "Route browser traffic through residential proxies.",
 				Help: "Skipped automatically if your plan does not support proxies.", Default: true, Env: []string{"BROWSERBASE_PROXIES"}},
 			{Key: KeepAlive, Title: "Keepalive", About: "Keep a browser session open between steps.",

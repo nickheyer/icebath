@@ -301,7 +301,7 @@ func (r *renderer) apply(n string, v any, c *call) (any, error) {
 			}
 		}
 		for _, r := range text(v) {
-			if strings.ContainsRune("-({[<", r) || pySpace(r) {
+			if strings.ContainsRune("-({[<", r) || strs.Space(r) {
 				flush()
 				b.WriteRune(r)
 				continue
@@ -327,7 +327,7 @@ func (r *renderer) apply(n string, v any, c *call) (any, error) {
 		if chars := c.arg(0, "chars", nil); chars != nil {
 			return strings.Trim(text(v), text(chars)), nil
 		}
-		return strings.TrimFunc(text(v), pySpace), nil
+		return strings.TrimFunc(text(v), strs.Space), nil
 	case "truncate":
 		s := text(v)
 		length := int(intOf(c.arg(0, "length", int64(255))))

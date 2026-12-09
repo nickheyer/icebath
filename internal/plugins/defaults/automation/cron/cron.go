@@ -3,7 +3,6 @@ package cron
 import (
 	"github.com/nickheyer/icebath/v2/internal/plugins"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/api"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/app"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/doctor"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/migrate"
@@ -26,7 +25,6 @@ func Register(registries *plugins.Registries) {
 	slash.Register(registries.Slash, registries.Config, scheduler, registries.Sessions)
 	tools.Register(registries.Tools, scheduler)
 	api.Register(registries.API, scheduler)
-	app.Register(registries.App, registries.Views)
 	doctor.Register(registries.Doctor, scheduler, registries.Runner.Host(), registries.Provider, registries.Models)
 	status.Register(registries.Status, scheduler)
 	registerBackup(registries.Backup)

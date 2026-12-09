@@ -241,11 +241,11 @@ func (c *Client) address(path string) string {
 	return c.creds.Graph + "/" + strings.TrimPrefix(path, "/")
 }
 
-// Whether an address is one of Graph, which the app's token is sent to. A download address Graph hands out carries its own permission
+// Whether an address is one of Graph, which the app's token is sent to: an address on the origin of Graph's address, its scheme, host
+// and effective port, so a next page or a download address on plain http or on another port never gets the token. A download address
+// Graph hands out on another host carries its own permission
 func (c *Client) ours(address string) bool {
-	graph, err := url.Parse(c.creds.Graph)
-	target, err2 := url.Parse(address)
-	return err == nil && err2 == nil && strings.EqualFold(graph.Host, target.Host)
+	return httpx.SameBaseOrigin(c.creds.Graph, address)
 }
 
 // Makes one request with the app's token, trying again after a token refused once, a rate limit or a failure of Graph that passes, as

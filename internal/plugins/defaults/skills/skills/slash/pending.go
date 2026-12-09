@@ -10,19 +10,18 @@ import (
 	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
 	"github.com/nickheyer/icebath/v2/internal/slash"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 )
 
-// What /skills takes in a chat app
+// waitingUsage lists the /skills arguments in a chat app
 const waitingUsage = "[pending|approve <id|all>|reject <id|all>|diff <id>|approval on|off]"
 
-// What /skills says when asked what it takes
+// waitingGuide is the /skills help text for a chat app
 const waitingGuide = "/skills lists the changes to skills that wait for your approval: where nobody could approve a change as it was made, " +
 	"such as in a scheduled job or a review, it waits rather than being lost or made unasked.\n" +
 	"/skills approve <id> applies a change (and earlier changes to the same skill), /skills reject <id> drops it, all for every change, " +
 	"/skills diff <id> shows what one would change, and /skills approval on or off asks before the agent changes skills, or not."
 
-// /skills in a chat app: the writes of skills held for approval, and their answers
+// waiting answers /skills in a chat app: it lists the skill writes held for approval and records the answers to them
 func (c *commands) waiting(ctx context.Context, call *slash.Call) (string, error) {
 	return slash.Answered(c.answer(ctx, call))
 }
@@ -74,15 +73,15 @@ func (c *commands) answer(ctx context.Context, call *slash.Call) (string, error)
 	return "", slash.Wrong("skills", waitingUsage, fmt.Sprintf("/skills has no %s. ", strs.Typed(verb))+waitingGuide)
 }
 
-// Whether writes of skills ask first, as a line
+// state returns a line that says whether skill writes ask for approval first
 func state(scope *skills.Scope) string {
-	if scope.Config.GetBool(skillsconfig.WriteApproval) {
+	if skillsconfig.Approval(scope.Config) {
 		return "Changes to skills ask for your approval first (skills.write_approval is on)."
 	}
 	return "Changes to skills are made without asking (skills.write_approval is off). Writes held before stay until you answer them."
 }
 
-// The writes held, oldest first, each with who asked, where, when and why it waits
+// listed lists the held writes, oldest first, each with its origin, its source, its age and the reason it waits
 func listed(ctx context.Context, scope *skills.Scope) (string, error) {
 	writes, err := scope.Waiting(ctx, true)
 	if err != nil {
@@ -98,14 +97,14 @@ func listed(ctx context.Context, scope *skills.Scope) (string, error) {
 		if w.Source != "" {
 			where = " in " + w.Source
 		}
-		lines = append(lines, fmt.Sprintf("- `%s` %s (%s%s, %s). %s", w.ID, w.Summary, origin(w.Origin), where, render.Relative(w.Created()),
+		lines = append(lines, fmt.Sprintf("- `%s` %s (%s%s, %s). %s", w.ID, w.Summary, origin(w.Origin), where, strs.Relative(w.Created()),
 			w.Reason))
 	}
 	return strings.Join(append(lines, "", "/skills diff <id> shows what one would change, /skills approve <id> makes it, /skills reject <id> "+
 		"drops it."), "\n"), nil
 }
 
-// Who asked for a held write, as a user reads it
+// origin returns who asked for a held write, in words for the user
 func origin(name string) string {
 	switch name {
 	case "background_review":
@@ -116,7 +115,7 @@ func origin(name string) string {
 	return "the agent"
 }
 
-// Approves the write of the id, or every write held in the order they were made
+// approved applies the held write with the id, or every held write in the order the writes were made
 func approved(ctx context.Context, scope *skills.Scope, id string) (string, error) {
 	if !strings.EqualFold(id, "all") {
 		return scope.Allow(ctx, id)
@@ -147,7 +146,7 @@ func approved(ctx context.Context, scope *skills.Scope, id string) (string, erro
 	return "- " + strings.Join(said, "\n- "), nil
 }
 
-// Refuses the write of the id, or every write held
+// refused refuses the held write with the id, or every held write
 func refused(ctx context.Context, scope *skills.Scope, id string) (string, error) {
 	if !strings.EqualFold(id, "all") {
 		if err := scope.Refuse(ctx, id); err != nil {
@@ -168,7 +167,7 @@ func refused(ctx context.Context, scope *skills.Scope, id string) (string, error
 	return "Refused " + strs.Count(n, "change") + " to skills. Nothing was written.", nil
 }
 
-// What the write of the id would change
+// diffed returns the diff for the held write with the id
 func diffed(ctx context.Context, scope *skills.Scope, id string) (string, error) {
 	writes, err := scope.Waiting(ctx, true)
 	if err != nil {
@@ -182,7 +181,7 @@ func diffed(ctx context.Context, scope *skills.Scope, id string) (string, error)
 	return "", skills.ErrNotWaiting
 }
 
-// Turns the asking before writes of skills on or off, or says how it stands
+// approval turns approval for skill writes on or off, or reports its state
 func approval(scope *skills.Scope, given slash.Given) (string, error) {
 	if len(given.Words) == 0 {
 		return state(scope) + "\nSet it with /skills approval on or off.", nil

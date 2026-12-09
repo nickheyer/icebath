@@ -14,7 +14,7 @@ func Register(cfg *config.Config) {
 		Order:  40,
 		Settings: []config.Setting{
 			{Key: URL, Title: "Address", About: "Camofox server URL.",
-				Help: "Setting a URL enables the Camofox tools.", Default: "", Empty: true, Env: []string{URLEnv}},
+				Help: "Setting a URL enables the Camofox tools.", Default: "", Empty: true, Env: []string{URLEnv}, Private: true},
 			{Key: APIKey, Title: "API key", About: "Your Camofox API key.",
 				Help: "Use the server's CAMOFOX_API_KEY. Required for cookie imports.", Default: "", Env: []string{APIKeyEnv},
 				Secret: true},

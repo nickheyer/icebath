@@ -1,6 +1,7 @@
 package hooks
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	hooksconfig "github.com/nickheyer/icebath/v2/internal/hooks/config"
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -19,22 +21,29 @@ type caps struct{ depth, text, items int }
 // tried lists the bounds tried in turn when a view runs past the hooks.payload_max_chars limit the user set.
 var tried = []caps{{depth: 8, text: 8000, items: 200}, {depth: 8, text: 1000, items: 50}}
 
-// sensitive lists the keys with credential values, which are never passed to a hook.
+// sensitive lists the keys with credential values, which are never passed to a hook, whatever their values look like.
 var sensitive = strs.Set("api_key", "authorization", "proxy_authorization", "cookie", "set_cookie")
 
-// Sanitize returns a request or response for hooks: plain JSON data with credentials masked. The view is complete unless it runs past the
-// hooks.payload_max_chars limit the user set. Then tighter bounds are tried in turn, and past those the view is a preview. The data marks
-// each cut: a text ends with the count of cut characters, a list or object gets a _truncated_items count, and a preview has _truncated set.
+// Sanitize returns a request or response for hooks: plain JSON data with credentials masked. Every text, every key and every number that
+// holds a credential is masked as redact.Structured masks it, the shape of the data kept, before anything is cut, so a token under any key
+// is masked whole and never cut into a part no pattern knows. The values of the keys sensitive lists are masked too, whatever they look
+// like. Numbers keep every digit they had. The view is complete unless it runs past the hooks.payload_max_chars limit the user set. Then
+// tighter bounds are tried in turn, and past those the view is a preview. The data marks each cut: a text ends with the count of cut
+// characters, a list or object gets a _truncated_items count, and a preview has _truncated set. A value with no JSON form is handed over
+// as its text, masked the same and cut to the limit.
 func Sanitize(cfg *config.Config, value any) any {
 	limit := cfg.GetInt(hooksconfig.PayloadMaxChars)
 	data, err := json.Marshal(value)
 	if err != nil {
-		return limited(fmt.Sprint(value), limit)
+		return limited(lone(cfg, fmt.Sprint(value)), limit)
 	}
+	read := json.NewDecoder(bytes.NewReader(data))
+	read.UseNumber()
 	var plain any
-	if json.Unmarshal(data, &plain) != nil {
-		return limited(string(data), limit)
+	if read.Decode(&plain) != nil {
+		return limited(lone(cfg, string(data)), limit)
 	}
+	plain = redact.Structured(cfg.Profile(), plain)
 	masked := bounded(plain, 0, caps{})
 	if limit <= 0 {
 		return masked
@@ -54,6 +63,15 @@ func Sanitize(cfg *config.Config, value any) any {
 		}
 	}
 	return map[string]any{"_truncated": true, "original_type": kindOf(plain), "preview": strs.Head(encoded, limit)}
+}
+
+// lone returns the text masked as redact.Structured masks a text that is the whole payload, or the content-free mark it gives when it
+// cannot vouch for the text.
+func lone(cfg *config.Config, text string) string {
+	if masked, ok := redact.Structured(cfg.Profile(), text).(string); ok {
+		return masked
+	}
+	return redact.Unverified
 }
 
 // limited returns the text whole when no limit is set, otherwise at most limit characters of it.
@@ -112,15 +130,20 @@ func secret(key string) bool {
 	return sensitive[lowered] || strings.HasSuffix(lowered, "_api_key")
 }
 
-// Kind of a JSON value as its preview names it
+// Kind of a JSON value as its preview names it: a number written without a fraction or an exponent is an int
 func kindOf(value any) string {
-	switch value.(type) {
+	switch value := value.(type) {
 	case map[string]any:
 		return "dict"
 	case []any:
 		return "list"
 	case string:
 		return "str"
+	case json.Number:
+		if strings.ContainsAny(value.String(), ".eE") {
+			return "float"
+		}
+		return "int"
 	case float64:
 		return "float"
 	case bool:

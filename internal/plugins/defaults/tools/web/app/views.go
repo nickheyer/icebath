@@ -17,10 +17,10 @@ import (
 // openRows is the number of rows a result shows open before it folds.
 const openRows = 12
 
-// Views of the web tools
+// results shows the web tools in the window
 type results struct{}
 
-// web_search shows what it found as titles, addresses and snippets, web_extract the pages it read as their text
+// Views shows the web_search hits as titles, addresses and snippets, and the web_extract pages as their text
 func (results) Views() []toolsapp.View {
 	return []toolsapp.View{
 		{Tool: webtools.Search, Result: searched},
@@ -28,7 +28,7 @@ func (results) Views() []toolsapp.View {
 	}
 }
 
-// Text of a web page on one line, escape sequences it carries dropped
+// plain returns web page text on one line and drops the escape sequences in it
 func plain(text string) string { return strs.Line(ansi.Strip(text)) }
 
 // searched returns a numbered list of the search hits at the width: each hit's title, address and snippet, set under its number.
@@ -77,7 +77,7 @@ func searched(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	return shown
 }
 
-// The first address asked for, and how many more there are
+// extractLine returns the first requested address and a count for the other requested pages
 func extractLine(call toolsapp.Call) string {
 	var args struct {
 		URLs []any `json:"urls"`
@@ -107,7 +107,7 @@ func extractLine(call toolsapp.Call) string {
 	return urls[0] + " and " + strs.Count(len(urls)-1, "more page")
 }
 
-// One page as the call read it
+// read is one page that the call read
 type read struct {
 	URL     string `json:"url"`
 	Title   string `json:"title"`
@@ -115,7 +115,7 @@ type read struct {
 	Error   string `json:"error"`
 }
 
-// The pages read as their text under their titles, a page that could not be read as why
+// extracted shows the text for each page read under the page title, and the reason for each page that could not be read
 func extracted(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	var r struct {
 		Results []read `json:"results"`
@@ -146,7 +146,7 @@ func extracted(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	failed := 0
 	shown := &toolsapp.Shown{}
 	for _, got := range r.Results {
-		// Each page is a block a gap apart from the one before, with its text nested under its name
+		// Each page is a block, a gap below the previous page block, with its text nested under its name
 		if len(shown.Rows) > 0 {
 			shown.Rows = append(shown.Rows, make([]string, space.Gap)...)
 		}

@@ -27,10 +27,12 @@ func Lines(cfg *config.Config, path string, stamped bool) *logx.LineWriter {
 }
 
 // What one program writes, into a log file several programs write: each whole line masked as every log line is and, when stamped, led by
-// the time it came, so the lines of the programs never mix. Flush writes what is left. Close closes the file too
+// the time it came, so the lines of the programs never mix. Each line is a record of its own and stays one line: every control character
+// in it, and every character a log reader takes as a line break, is a space, so what a program prints can never start a record of its
+// own past the one its line is. Flush writes what is left. Close closes the file too
 func Masking(file *logx.File, stamped bool) *logx.LineWriter {
 	return logx.Lines(file, func(line string) string {
-		line = redact.Logged(line)
+		line = redact.LogLine(redact.Logged(line))
 		if stamped {
 			line = time.Now().Format(Stamp) + " " + line
 		}
@@ -45,7 +47,10 @@ func Capture(cfg *config.Config, path string) (*os.File, error) {
 	return logx.Capture(path, cfg.GetInt(logsconfig.Backups))
 }
 
-// Writes a whole report to a file of its own, masked as every log is, such as the output of a failed step
+// Writes a whole report to a file of its own, masked as every log is, such as the output of a failed step. The report is one record that
+// keeps its lines: every control character in it but the line break is a space, and no line after the first can start a record, as every
+// time in such a line is broken and one that starts as JSON gets a space before it, so a reader of the log reads the report whole whatever
+// it quotes
 func Note(path, text string) error {
 	return logx.Note(path, []byte(redact.Logged(text)))
 }

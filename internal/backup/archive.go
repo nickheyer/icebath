@@ -279,9 +279,13 @@ func (b *Backup) add(ctx context.Context, zw *zip.Writer, x member, staging stri
 			return Entry{}, strs.Sentence(err.Error()), nil
 		}
 		defer sqlitex.Remove(staged)
-		if err := sqlitex.Verify(ctx, staged, checkLimit); err != nil {
-			log.Warn().Str("database", x.path).Err(err).Msg("A database in the backup is damaged and was copied unchanged")
-			progress("The database "+x.name+" is damaged and was copied unchanged: "+strs.Sentence(err.Error()), -1, -1)
+		switch verdict := sqlitex.Check(ctx, staged, true, true, checkLimit); verdict.Valid {
+		case sqlitex.Bad:
+			log.Warn().Str("database", x.path).Str("reason", verdict.Message).Msg("A database in the backup is damaged and was copied unchanged")
+			progress("The database "+x.name+" is damaged and was copied unchanged: "+strs.Sentence(verdict.Message), -1, -1)
+		case sqlitex.Unknown:
+			log.Warn().Str("database", x.path).Str("reason", verdict.Message).Msg("A database in the backup could not be checked and was copied unchanged")
+			progress("The database "+x.name+" could not be checked at the moment and was copied unchanged: "+strs.Sentence(verdict.Message), -1, -1)
 		}
 		from = staged
 	}

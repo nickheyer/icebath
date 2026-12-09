@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -159,9 +160,10 @@ func (t *tracked) note(step runner.Step, limit int) {
 		for _, call := range step.Message.GetToolCalls() {
 			// A call through tool search is told as a call of the tool it runs
 			call = tools.Shown(call)
-			started := map[string]any{"tool": call.GetName(), "tool_call_id": call.GetId(), "arguments": call.GetArguments()}
+			arguments := cmp.Or(call.GetShown(), call.GetArguments())
+			started := map[string]any{"tool": call.GetName(), "tool_call_id": call.GetId(), "arguments": arguments}
 			if t.turn != nil {
-				started["title"], started["label"], started["emoji"] = t.turn.api.shown(call.GetName(), call.GetArguments())
+				started["title"], started["label"], started["emoji"] = t.turn.api.shown(call.GetName(), arguments)
 			}
 			t.event("tool.started", started)
 		}
@@ -417,15 +419,17 @@ func (a *API) startRun(w http.ResponseWriter, r *http.Request, cfg *config.Confi
 	if err != nil {
 		return err
 	}
-	var session, conversation string
+	var session string
 	switch previous, given := strings.TrimSpace(body.Previous), strings.TrimSpace(body.Session); {
-	case explicit:
-		// What was said before is what the request says it was, so the run starts a session that begins with it
-		if session, err = a.open(ctx, cfg, store, scope, sessions.DeriveTitle(asked.first, ""), asked.history); err != nil {
+	case explicit && scope != "":
+		// What was said before is what the request says it was, so the run starts a session that begins with it, which the conversation
+		// of the key goes on in from here
+		if session, err = a.retold(ctx, cfg, store, "key:"+scope, scope, sessions.DeriveTitle(asked.first, ""), asked.history); err != nil {
 			return err
 		}
-		if scope != "" {
-			conversation = "key:" + scope
+	case explicit:
+		if session, err = a.open(ctx, cfg, store, scope, sessions.DeriveTitle(asked.first, ""), asked.history, false); err != nil {
+			return err
 		}
 	case given != "":
 		found, err := a.resolve(ctx, cfg, store, given)
@@ -444,12 +448,11 @@ func (a *API) startRun(w http.ResponseWriter, r *http.Request, cfg *config.Confi
 		}
 		session = found.GetId()
 	case scope != "":
-		conversation = "key:" + scope
-		if session, err = a.conversing(ctx, cfg, conversation, scope, asked.first, nil, false); err != nil {
+		if session, err = a.conversing(ctx, cfg, store, "key:"+scope, scope, asked.first, nil, false); err != nil {
 			return err
 		}
 	default:
-		if session, err = a.open(ctx, cfg, store, scope, sessions.DeriveTitle(asked.first, ""), asked.history); err != nil {
+		if session, err = a.open(ctx, cfg, store, scope, sessions.DeriveTitle(asked.first, ""), asked.history, false); err != nil {
 			return err
 		}
 	}
@@ -480,7 +483,6 @@ func (a *API) startRun(w http.ResponseWriter, r *http.Request, cfg *config.Confi
 			}
 		}
 		reply := t.run.Reply
-		a.moved(cfg, conversation, reply.Session)
 		used := t.used(context.Background())
 		run.end(reply, a.inlined(cfg, reply.Text), &used)
 	}()

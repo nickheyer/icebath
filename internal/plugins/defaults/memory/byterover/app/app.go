@@ -1,5 +1,5 @@
-// How a window shows the tools of ByteRover: what a search found folded under how long it is, a save as saved, and the status brv gives
-// under its first line
+// How a window shows the ByteRover tools: a search answer under its line count, folded when long, a save as a short confirmation, and the
+// brv status with its first line as the head
 package app
 
 import (
@@ -29,7 +29,8 @@ func (views) Views() []toolsapp.View {
 	}
 }
 
-// The answer of a search, folded when it is long, cut short when the model was handed only its start
+// found shows a search answer under its line count, open when it fits in answerOpen lines and folded otherwise. The head marks an answer
+// cut to the model's context budget as cut short, and a search that found nothing shows a dim note.
 func found(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	var r struct {
 		Result string `json:"result"`
@@ -56,7 +57,7 @@ func saved(_ toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	return &toolsapp.Shown{Head: render.Good("Saved to the knowledge tree", look)}
 }
 
-// What brv says of the tree: its first line the head, the rest under it
+// status shows the status that brv reports, with its first line as the head and the rest below it. An empty status shows a dim note.
 func status(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	var r struct {
 		Status string `json:"status"`

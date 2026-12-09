@@ -1,5 +1,5 @@
-// How the window shows session_search: what it looked for or read beside its title, the sessions a search found with the words that matched,
-// the recent sessions, and the messages of a session read, with no id of a session or a message shown
+// How the window shows session_search: the search words or the session read beside its title, the sessions a search found with the
+// matching words, the recent sessions, and the messages a read returned, never showing a session id or a message id
 package app
 
 import (
@@ -17,10 +17,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// Rows of a list of sessions that show without being unfolded
+// Row limit for a session list to show unfolded. Longer lists start folded
 const listOpen = 10
 
-// Words of the roles of messages, as a read lists them
+// Labels for message roles in a read transcript
 var roles = map[string]string{"user": "You", "assistant": "Agent", "tool": "Tool", "system": "System"}
 
 func Register(registry *toolsapp.Registry) {
@@ -39,13 +39,13 @@ type arguments struct {
 	Around  any    `json:"around_message_id"`
 }
 
-// What a read or a scroll tells of its session
+// Session details that a read or a scroll returns
 type meta struct {
 	When  string  `json:"when"`
 	Title *string `json:"title"`
 }
 
-// One message of a session as a read shows it
+// One session message in a read result
 type message struct {
 	Role    string            `json:"role"`
 	Content string            `json:"content"`
@@ -53,7 +53,7 @@ type message struct {
 	Anchor  bool              `json:"anchor"`
 }
 
-// What each shape of the tool answers, as far as the window shows it
+// The parts of each tool answer shape that the window shows
 type answer struct {
 	Mode     string          `json:"mode"`
 	Results  json.RawMessage `json:"results"`
@@ -78,7 +78,7 @@ func line(call toolsapp.Call) string {
 		return "recent sessions"
 	}
 	text := "a session"
-	// The title alone is read of the result, the messages read skipped rather than copied
+	// Only the title is decoded from the result. The messages are skipped rather than copied
 	var r struct {
 		Meta meta `json:"session_meta"`
 	}
@@ -107,16 +107,16 @@ func result(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	return nil
 }
 
-// When a session started as the window says a time, in the user's own zone whatever the zone of the profile the tool told it in, the words
-// the tool gave it in when they read as no time
+// Formats when a session started the way the window shows times, in the user's own time zone regardless of the profile zone the tool
+// used. Text that does not parse as a time is returned unchanged
 func started(when string) string {
 	if at, err := time.Parse(sessionsearchtools.Layout, when); err == nil {
-		return render.When(at)
+		return strs.When(at)
 	}
 	return when
 }
 
-// titled returns a session's name as a user reads it: its title, otherwise its first words.
+// Returns the name a user sees for a session: its title, otherwise its first words
 func titled(title *string, preview string) string {
 	if title != nil && strs.Line(*title) != "" {
 		return strs.Line(*title)
@@ -166,14 +166,15 @@ func browsed(r answer, look theme.Theme) *toolsapp.Shown {
 	for _, session := range recent {
 		about := []string{strs.Count(session.Messages, "message")}
 		if session.Active > 0 {
-			about = append([]string{render.When(time.Unix(int64(session.Active), 0))}, about...)
+			about = append([]string{strs.When(time.Unix(int64(session.Active), 0))}, about...)
 		}
 		shown.Rows = append(shown.Rows, titled(session.Title, session.Preview)+render.Dim(" · "+strings.Join(about, " · "), look))
 	}
 	return shown
 }
 
-// The messages of a session read, one line each under who wrote it, the one read around marked, folded under how many there are
+// The messages a read returned, one line each under its writer. The anchor message is marked, and everything folds under a heading with
+// the message count
 func transcript(r answer, width int, look theme.Theme) *toolsapp.Shown {
 	head := strs.Count(cmp.Or(r.Count, len(r.Messages)), "message")
 	if r.Mode == "scroll" {
@@ -186,7 +187,7 @@ func transcript(r answer, width int, look theme.Theme) *toolsapp.Shown {
 	if r.Warning != "" {
 		shown.Rows = append(shown.Rows, toolsapp.Notes(look, "From an earlier part of the same conversation")...)
 	}
-	// A long session read shows its first messages and its last, the ones between them counted
+	// A long session read shows its first and last messages with a count of the messages left out between them
 	gap := -1
 	if r.Cut && r.Count > len(r.Messages) {
 		gap = sessionsearchtools.ReadHead

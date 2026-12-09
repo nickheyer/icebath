@@ -18,8 +18,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/onepassword/v1/onepasswordv1connect"
 	secretsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/secrets/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/secrets/v1/secretsv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/rpcerr"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
 type commands struct{}
@@ -43,7 +43,7 @@ type onepassword struct {
 	service onepasswordv1connect.OnePasswordServiceClient
 	// The service every store shares, which fills variables, fetches now and turns stores on and off
 	stores secretsv1connect.SecretServiceClient
-	// The settings, which say a setting written as a reference as it is written
+	// The settings service, which gives the text of a setting written as a reference
 	settings configv1connect.ConfigServiceClient
 }
 
@@ -107,7 +107,7 @@ func (o onepassword) setup() *cobra.Command {
 	command.Flags().StringVar(&account, "account", "", "1Password account, by shorthand or sign-in address, as op --account takes it")
 	command.Flags().StringVar(&tokenEnv, "token-env", "", "Variable holding a service account token, instead of "+onepasswordconfig.DefaultTokenEnv)
 	command.Flags().StringVar(&token, "token", "", "Service account token to keep in the keys file, instead of typing it")
-	command.Flags().StringVar(&binaryPath, "binary-path", "", "Path of the op program, instead of looking for it on PATH")
+	command.Flags().StringVar(&binaryPath, "binary-path", "", "Path to the op program, instead of looking for it on PATH")
 	return command
 }
 
@@ -127,7 +127,7 @@ func (o onepassword) status() *cobra.Command {
 				binary = state.GetBinary() + ", " + state.GetVersion()
 			}
 			reuse := strs.Span(time.Duration(state.GetCacheTtl()) * time.Second)
-			// A setting written as a reference is shown as it is written, the state saying what it reads as
+			// For settings written as references, the rows show the reference text. Every other row shows the value from the state
 			written := secretscli.References(cmd.Context(), o.settings, "", onepasswordconfig.Enabled,
 				onepasswordconfig.Override, onepasswordconfig.CacheTTL)
 			c.Pairs("1Password", [][2]string{
@@ -234,7 +234,7 @@ func (o onepassword) set() *cobra.Command {
 			c := cli.NewConsole(cmd)
 			bound, err := o.stores.Bind(cmd.Context(), &secretsv1.BindRequest{Name: onepasswordconfig.Name, Variable: args[0], Reference: args[1]})
 			if err != nil {
-				return c.Fail("✗ " + strs.Sentence(tui.Reason(err)))
+				return c.Fail("✗ " + strs.Sentence(rpcerr.Reason(cmd.Context(), err)))
 			}
 			c.Say(c.Tick() + " " + bound.GetNote())
 			return nil
@@ -243,20 +243,20 @@ func (o onepassword) set() *cobra.Command {
 
 func (o onepassword) remove() *cobra.Command {
 	return &cobra.Command{Use: "remove <env_var>", Short: "Stop setting a variable from 1Password",
-		Long: "Removes the op:// reference of the environment variable, so icebath no longer sets the variable from 1Password.",
+		Long: "Removes the op:// reference for the environment variable, so icebath no longer sets the variable from 1Password.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := cli.NewConsole(cmd)
 			removed, err := o.stores.Unbind(cmd.Context(), &secretsv1.UnbindRequest{Name: onepasswordconfig.Name, Variable: args[0]})
 			if err != nil {
-				return c.Fail("✗ " + strs.Sentence(tui.Reason(err)))
+				return c.Fail("✗ " + strs.Sentence(rpcerr.Reason(cmd.Context(), err)))
 			}
 			c.Say(c.Tick() + " " + removed.GetNote())
 			return nil
 		}}
 }
 
-// What a sync did or would do with one variable
+// Painted words for what a sync did or would do with one variable
 func action(c *cli.Console, kind string) string {
 	switch kind {
 	case "exported":
@@ -279,13 +279,13 @@ func (o onepassword) sync() *cobra.Command {
 	apply := false
 	command := &cobra.Command{Use: "sync", Short: "Read the references now and show what would change",
 		Long: "Reads every op:// reference now and shows what each one would do. Nothing changes unless you pass --apply, which sets the " +
-			"values in the running icebath of this profile.",
+			"values in this profile's running icebath.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli.NewConsole(cmd)
 			synced, err := o.stores.Preview(cmd.Context(), &secretsv1.PreviewRequest{Name: onepasswordconfig.Name, Apply: apply})
 			if err != nil {
-				return c.Fail("✗ " + strs.Sentence(tui.Reason(err)))
+				return c.Fail("✗ " + strs.Sentence(rpcerr.Reason(cmd.Context(), err)))
 			}
 			if len(synced.GetOutcomes()) == 0 && len(synced.GetWarnings()) == 0 {
 				c.Say("No 1Password variables yet.", cli.Yellow)
@@ -305,13 +305,13 @@ func (o onepassword) sync() *cobra.Command {
 			}
 			if apply {
 				c.Blank()
-				c.Success("Set " + strs.Count(set, "secret") + " in the running icebath of this profile.")
+				c.Success("Set " + strs.Count(set, "secret") + " in this profile's running icebath.")
 				return nil
 			}
-			c.Say("\n  Nothing changed, and icebath reads these references by itself each time it starts. To set them now in the running " +
-				"icebath of this profile, add " + c.Paint("--apply", cli.Cyan) + ".")
+			c.Say("\n  Nothing changed, and icebath reads these references on its own each time it starts. To set them now in this " +
+				"profile's running icebath, add " + c.Paint("--apply", cli.Cyan) + ".")
 			return nil
 		}}
-	command.Flags().BoolVar(&apply, "apply", false, "Set the values in the running icebath of this profile")
+	command.Flags().BoolVar(&apply, "apply", false, "Set the values in this profile's running icebath")
 	return command
 }

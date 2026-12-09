@@ -1,15 +1,16 @@
 package skills
 
 import (
+	"bytes"
 	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-	"unicode"
 
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/pyast"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -24,24 +25,6 @@ type deepFinding struct {
 // Folders of Python the deep scan leaves out
 var deepSkipped = map[string]bool{"__pycache__": true, ".venv": true, "venv": true, "node_modules": true}
 
-// Kinds of Python token the deep scan reads
-const (
-	tokName = iota
-	tokNumber
-	tokString
-	// A formatted string, whose expressions are scanned on their own
-	tokFormatted
-	tokOp
-	// End of a logical line
-	tokEnd
-)
-
-type pyToken struct {
-	kind int
-	text string
-	line int
-}
-
 // Python keywords, which are never the name a call or a subscript follows
 var pyKeywords = map[string]bool{
 	"False": true, "None": true, "True": true, "and": true, "as": true, "assert": true, "async": true, "await": true, "break": true, "class": true,
@@ -50,304 +33,7 @@ var pyKeywords = map[string]bool{
 	"raise": true, "return": true, "try": true, "while": true, "with": true, "yield": true,
 }
 
-// Operators of more than one character, longest first
-var pyOperators = []string{"**=", "//=", ">>=", "<<=", "...", "->", ":=", "==", "!=", "<=", ">=", "**", "//", "<<", ">>", "+=", "-=", "*=", "/=",
-	"%=", "&=", "|=", "^=", "@="}
-
-// Tokens of Python source and, apart, the tokens of each expression its formatted strings hold. The line of the first given
-type pyLexer struct {
-	src    []rune
-	at     int
-	line   int
-	depth  int
-	tokens []pyToken
-	// Expressions of formatted strings, each scanned as its own source
-	nested [][]pyToken
-}
-
-func lexPython(source string, line int) ([]pyToken, [][]pyToken) {
-	l := &pyLexer{src: []rune(source), line: line}
-	l.run()
-	return l.tokens, l.nested
-}
-
-func (l *pyLexer) peek(offset int) rune {
-	if l.at+offset < len(l.src) {
-		return l.src[l.at+offset]
-	}
-	return 0
-}
-
-func (l *pyLexer) emit(kind int, text string, line int) {
-	l.tokens = append(l.tokens, pyToken{kind, text, line})
-}
-
-func (l *pyLexer) run() {
-	for l.at < len(l.src) {
-		c := l.src[l.at]
-		switch {
-		case c == '\n':
-			if l.depth == 0 {
-				l.emit(tokEnd, "", l.line)
-			}
-			l.line++
-			l.at++
-		case c == '\\' && l.peek(1) == '\n':
-			l.line++
-			l.at += 2
-		case c == '#':
-			for l.at < len(l.src) && l.src[l.at] != '\n' {
-				l.at++
-			}
-		case unicode.IsSpace(c):
-			l.at++
-		case l.stringStart():
-		case unicode.IsLetter(c) || c == '_':
-			start := l.at
-			for l.at < len(l.src) && (unicode.IsLetter(l.src[l.at]) || unicode.IsDigit(l.src[l.at]) || l.src[l.at] == '_') {
-				l.at++
-			}
-			l.emit(tokName, string(l.src[start:l.at]), l.line)
-		case unicode.IsDigit(c) || c == '.' && unicode.IsDigit(l.peek(1)):
-			start := l.at
-			for l.at < len(l.src) {
-				r := l.src[l.at]
-				if unicode.IsDigit(r) || unicode.IsLetter(r) || r == '_' || r == '.' ||
-					(r == '+' || r == '-') && (l.src[l.at-1] == 'e' || l.src[l.at-1] == 'E') && !strings.ContainsAny(string(l.src[start:l.at]), "xX") {
-					l.at++
-					continue
-				}
-				break
-			}
-			l.emit(tokNumber, string(l.src[start:l.at]), l.line)
-		default:
-			l.operator()
-		}
-	}
-	l.emit(tokEnd, "", l.line)
-}
-
-func (l *pyLexer) operator() {
-	for _, op := range pyOperators {
-		if strings.HasPrefix(string(l.src[l.at:min(len(l.src), l.at+len(op))]), op) {
-			l.emit(tokOp, op, l.line)
-			l.at += len(op)
-			return
-		}
-	}
-	c := l.src[l.at]
-	switch c {
-	case '(', '[', '{':
-		l.depth++
-	case ')', ']', '}':
-		l.depth = max(0, l.depth-1)
-	}
-	l.emit(tokOp, string(c), l.line)
-	l.at++
-}
-
-// Reads a string literal starting here with its prefix, false when none starts here
-func (l *pyLexer) stringStart() bool {
-	prefix := 0
-	for prefix < 3 && l.at+prefix < len(l.src) && strings.ContainsRune("rRbBuUfF", l.src[l.at+prefix]) {
-		prefix++
-	}
-	if l.at+prefix >= len(l.src) || l.src[l.at+prefix] != '"' && l.src[l.at+prefix] != '\'' {
-		return false
-	}
-	letters := strings.ToLower(string(l.src[l.at : l.at+prefix]))
-	if prefix > 0 && strings.Trim(letters, "rbuf") != "" {
-		return false
-	}
-	raw, formatted := strings.Contains(letters, "r"), strings.Contains(letters, "f")
-	line := l.line
-	l.at += prefix
-	quote := l.src[l.at]
-	triple := l.peek(1) == quote && l.peek(2) == quote
-	width := 1
-	if triple {
-		width = 3
-	}
-	l.at += width
-	start := l.at
-	for l.at < len(l.src) {
-		c := l.src[l.at]
-		if c == '\\' && !raw && l.at+1 < len(l.src) {
-			if l.src[l.at+1] == '\n' {
-				l.line++
-			}
-			l.at += 2
-			continue
-		}
-		if c == '\n' {
-			if !triple {
-				break
-			}
-			l.line++
-		}
-		if c == quote && (!triple || l.peek(1) == quote && l.peek(2) == quote) {
-			break
-		}
-		l.at++
-	}
-	body := string(l.src[start:min(l.at, len(l.src))])
-	if l.at < len(l.src) && l.src[l.at] != '\n' {
-		l.at += width
-	}
-	if formatted {
-		l.emit(tokFormatted, body, line)
-		l.fields(body, line)
-		return true
-	}
-	l.emit(tokString, body, line)
-	return true
-}
-
-// Expressions of the replacement fields of a formatted string's body, lexed apart
-func (l *pyLexer) fields(body string, line int) {
-	runes := []rune(body)
-	for i := 0; i < len(runes); i++ {
-		switch {
-		case runes[i] == '\n':
-			line++
-		case runes[i] == '{' && i+1 < len(runes) && runes[i+1] == '{':
-			i++
-		case runes[i] == '{':
-			depth, start, startLine := 0, i+1, line
-			end := len(runes)
-			var quote rune
-			for j := i + 1; j < len(runes); j++ {
-				r := runes[j]
-				switch {
-				case quote != 0:
-					if r == quote {
-						quote = 0
-					}
-				case r == '\'' || r == '"':
-					quote = r
-				case r == '(' || r == '[' || r == '{':
-					depth++
-				case r == ')' || r == ']':
-					depth--
-				case r == '}' && depth > 0:
-					depth--
-				case depth == 0 && (r == '}' || r == ':' || r == '!' && j+1 < len(runes) && runes[j+1] != '='):
-					end = j
-				}
-				if r == '\n' {
-					line++
-				}
-				if end != len(runes) {
-					break
-				}
-			}
-			tokens, nested := lexPython(string(runes[start:end]), startLine)
-			l.nested = append(append(l.nested, tokens), nested...)
-			i = end
-		}
-	}
-}
-
-// Index of the bracket closing each opening one, and opening each closing one
-func brackets(tokens []pyToken) map[int]int {
-	match := map[int]int{}
-	var stack []int
-	for i, t := range tokens {
-		if t.kind != tokOp {
-			continue
-		}
-		switch t.text {
-		case "(", "[", "{":
-			stack = append(stack, i)
-		case ")", "]", "}":
-			if len(stack) > 0 {
-				open := stack[len(stack)-1]
-				stack = stack[:len(stack)-1]
-				match[open], match[i] = i, open
-			}
-		}
-	}
-	return match
-}
-
-func isOp(t pyToken, text string) bool { return t.kind == tokOp && t.text == text }
-
-// Line where the expression holding the token at the index starts, walking back over its attributes, calls and subscripts
-func exprStart(tokens []pyToken, match map[int]int, j int) int {
-	for j > 0 {
-		t := tokens[j]
-		if t.kind == tokOp && (t.text == ")" || t.text == "]" || t.text == "}") {
-			open, ok := match[j]
-			if !ok {
-				break
-			}
-			j = open
-			prev := tokens[max(0, j-1)]
-			trailer := j > 0 && (tokens[j].text == "(" || tokens[j].text == "[") &&
-				(prev.kind == tokName && !pyKeywords[prev.text] || prev.kind == tokString || prev.kind == tokFormatted ||
-					prev.kind == tokOp && (prev.text == ")" || prev.text == "]"))
-			if !trailer {
-				break
-			}
-			j--
-			continue
-		}
-		if isOp(tokens[j-1], ".") && j >= 2 {
-			j -= 2
-			continue
-		}
-		break
-	}
-	return tokens[j].line
-}
-
-// Whether the tokens of an argument or a subscript make one constant: strings, a number, None, True, False or ..., in parentheses or not
-func constant(tokens []pyToken) bool {
-	for len(tokens) >= 2 && isOp(tokens[0], "(") && isOp(tokens[len(tokens)-1], ")") {
-		if m := brackets(tokens); m[0] != len(tokens)-1 {
-			break
-		}
-		tokens = tokens[1 : len(tokens)-1]
-	}
-	if len(tokens) == 0 {
-		return false
-	}
-	if !slices.ContainsFunc(tokens, func(t pyToken) bool { return t.kind != tokString }) {
-		return true
-	}
-	if len(tokens) != 1 {
-		return false
-	}
-	t := tokens[0]
-	return t.kind == tokNumber || t.kind == tokName && (t.text == "None" || t.text == "True" || t.text == "False") || isOp(t, "...")
-}
-
-// Positional arguments of the call whose parentheses are at open and close, each as its tokens
-func positional(tokens []pyToken, match map[int]int, open, close int) [][]pyToken {
-	var args [][]pyToken
-	start := open + 1
-	flush := func(end int) {
-		arg := tokens[start:end]
-		keyword := len(arg) >= 2 && arg[0].kind == tokName && isOp(arg[1], "=")
-		if len(arg) > 0 && !keyword && !isOp(arg[0], "**") {
-			args = append(args, arg)
-		}
-	}
-	for i := open + 1; i < close; i++ {
-		if other, ok := match[i]; ok && other > i {
-			i = other
-			continue
-		}
-		if isOp(tokens[i], ",") {
-			flush(i)
-			start = i + 1
-		}
-	}
-	flush(close)
-	return args
-}
-
-// Calls of builtins that load code or reach attributes by name, whose argument at the index is checked
+// Calls of builtins that load code or reach attributes by name, whose positional argument at the index is checked
 var dynamicCalls = map[string]struct {
 	arg             int
 	id, description string
@@ -360,97 +46,396 @@ func importlib(name string) bool {
 	return name == "importlib" || strings.HasPrefix(name, "importlib.")
 }
 
-// Dotted name starting at the index and the index after it
-func dotted(tokens []pyToken, i int) (string, int) {
-	var parts []string
-	for i < len(tokens) && tokens[i].kind == tokName {
-		parts = append(parts, tokens[i].text)
-		if i+1 < len(tokens) && isOp(tokens[i+1], ".") {
-			i += 2
+// The tokens of a file the deep scan reads: no comments, line joins or indentation, every token of an f-string's or t-string's
+// fields among them, with the bracket or string each one opens and closes matched
+type deepCode struct {
+	tokens []pyast.Token
+	// Whether each token sits in the pattern of a case clause, where a name before parentheses is a class pattern, not a call
+	pattern []bool
+	// Index of the token closing each bracket or string the index opens, and opening each one the index closes
+	match map[int]int
+}
+
+func newDeepCode(tokens []pyast.Token) deepCode {
+	patterns := casePatterns(tokens)
+	c := deepCode{match: map[int]int{}}
+	for i, t := range tokens {
+		switch t.Kind {
+		case pyast.Comment, pyast.NL, pyast.Indent, pyast.Dedent:
 			continue
 		}
-		i++
-		break
+		c.tokens = append(c.tokens, t)
+		c.pattern = append(c.pattern, patterns[i])
+	}
+	var brackets, quotes []int
+	pair := func(stack *[]int, i int) {
+		if n := len(*stack); n > 0 {
+			open := (*stack)[n-1]
+			*stack = (*stack)[:n-1]
+			c.match[open], c.match[i] = i, open
+		}
+	}
+	for i, t := range c.tokens {
+		switch {
+		case c.op(i, "("), c.op(i, "["), c.op(i, "{"):
+			brackets = append(brackets, i)
+		case c.op(i, ")"), c.op(i, "]"), c.op(i, "}"):
+			pair(&brackets, i)
+		case t.Kind == pyast.FStringStart, t.Kind == pyast.TStringStart:
+			quotes = append(quotes, i)
+		case t.Kind == pyast.FStringEnd, t.Kind == pyast.TStringEnd:
+			pair(&quotes, i)
+		}
+	}
+	return c
+}
+
+// Which tokens sit in the pattern of a case clause: after case, up to its guard or its colon, on a logical line that opens a
+// statement of the body of a match statement. A match statement is a logical line starting with match and ending with a colon
+func casePatterns(tokens []pyast.Token) []bool {
+	in := make([]bool, len(tokens))
+	// Open blocks, true for the body of a match statement
+	var blocks []bool
+	header, start := false, true
+	for i, t := range tokens {
+		switch t.Kind {
+		case pyast.Indent:
+			blocks = append(blocks, header)
+			header = false
+			continue
+		case pyast.Dedent:
+			if len(blocks) > 0 {
+				blocks = blocks[:len(blocks)-1]
+			}
+			continue
+		case pyast.NL, pyast.Comment, pyast.EndMarker:
+			continue
+		case pyast.Newline:
+			start = true
+			continue
+		}
+		if !start {
+			continue
+		}
+		start = false
+		end := i
+		for end < len(tokens) && tokens[end].Kind != pyast.Newline && tokens[end].Kind != pyast.EndMarker {
+			end++
+		}
+		last := end - 1
+		for last > i && (tokens[last].Kind == pyast.NL || tokens[last].Kind == pyast.Comment) {
+			last--
+		}
+		header = t.Kind == pyast.Name && t.Text == "match" && last > i && tokens[last].Kind == pyast.Op && tokens[last].Text == ":"
+		if t.Kind != pyast.Name || t.Text != "case" || len(blocks) == 0 || !blocks[len(blocks)-1] {
+			continue
+		}
+		depth := 0
+	pattern:
+		for k := i + 1; k < end; k++ {
+			switch tk := tokens[k]; {
+			case depth == 0 && (tk.Kind == pyast.Op && tk.Text == ":" || tk.Kind == pyast.Name && tk.Text == "if"):
+				break pattern
+			case tk.Kind == pyast.Op && (tk.Text == "(" || tk.Text == "[" || tk.Text == "{"):
+				depth++
+			case tk.Kind == pyast.Op && (tk.Text == ")" || tk.Text == "]" || tk.Text == "}"):
+				depth--
+			}
+			in[k] = true
+		}
+	}
+	return in
+}
+
+func (c deepCode) op(i int, text string) bool {
+	return i >= 0 && i < len(c.tokens) && c.tokens[i].Kind == pyast.Op && c.tokens[i].Text == text
+}
+
+func (c deepCode) name(i int, text string) bool {
+	return i >= 0 && i < len(c.tokens) && c.tokens[i].Kind == pyast.Name && c.tokens[i].Text == text
+}
+
+// Whether the token at the index ends a primary expression, so a ( or [ after it calls or subscripts what it ends
+func (c deepCode) primaryEnd(i int) bool {
+	if i < 0 || i >= len(c.tokens) {
+		return false
+	}
+	switch t := c.tokens[i]; t.Kind {
+	case pyast.Name:
+		return !pyKeywords[t.Text] || t.Text == "None" || t.Text == "True" || t.Text == "False"
+	case pyast.String, pyast.Number, pyast.FStringEnd, pyast.TStringEnd:
+		return true
+	case pyast.Op:
+		return t.Text == ")" || t.Text == "]" || t.Text == "}" || t.Text == "..."
+	}
+	return false
+}
+
+// Whether the token at the index is the name a def or a class statement defines, whose parentheses hold parameters or bases
+func (c deepCode) defined(i int) bool {
+	return i >= 0 && c.tokens[i].Kind == pyast.Name && (c.name(i-1, "def") || c.name(i-1, "class"))
+}
+
+// Whether the bracket at the index calls or subscripts the expression before it
+func (c deepCode) trailer(i int) bool {
+	return c.primaryEnd(i-1) && !c.defined(i-1) && !c.pattern[i]
+}
+
+// Whether the token at the index ends a string literal, which a string right after it joins
+func (c deepCode) stringEnd(i int) bool {
+	if i < 0 {
+		return false
+	}
+	switch c.tokens[i].Kind {
+	case pyast.String, pyast.FStringEnd, pyast.TStringEnd:
+		return true
+	}
+	return false
+}
+
+// Index of the first token of the primary expression whose last token is at the index, walking back over its attributes, calls,
+// subscripts and joined strings: where Python's syntax tree starts the expression
+func (c deepCode) primaryStart(j int) int {
+	for {
+		t := c.tokens[j]
+		switch {
+		case c.op(j, ")"), c.op(j, "]"), c.op(j, "}"):
+			open, ok := c.match[j]
+			if !ok {
+				return j
+			}
+			if !c.op(open, "{") && c.trailer(open) {
+				j = open - 1
+				continue
+			}
+			return open
+		case t.Kind == pyast.FStringEnd, t.Kind == pyast.TStringEnd, t.Kind == pyast.String:
+			if open, ok := c.match[j]; ok && t.Kind != pyast.String {
+				j = open
+			}
+			if c.stringEnd(j - 1) {
+				j--
+				continue
+			}
+			return j
+		case t.Kind == pyast.Name && j >= 2 && c.op(j-1, "."):
+			j -= 2
+			continue
+		}
+		return j
+	}
+}
+
+// Whether the tokens from one index up to another make one primary expression: names, attributes, calls, subscripts, literals and
+// groups, with no operator or keyword between them
+func (c deepCode) single(from, to int) bool {
+	if from >= to {
+		return false
+	}
+	for i := from; i < to; i++ {
+		t := c.tokens[i]
+		switch {
+		case t.Kind == pyast.Name:
+			if pyKeywords[t.Text] && t.Text != "None" && t.Text != "True" && t.Text != "False" {
+				return false
+			}
+		case t.Kind == pyast.String, t.Kind == pyast.Number, c.op(i, "."), c.op(i, "..."):
+		case t.Kind == pyast.FStringStart, t.Kind == pyast.TStringStart, c.op(i, "("), c.op(i, "["), c.op(i, "{"):
+			end, ok := c.match[i]
+			if !ok || end <= i || end >= to {
+				return false
+			}
+			i = end
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// What the call or subscript whose bracket opens at the index applies to, as Python's syntax tree holds it: an attribute's name,
+// or a bare name, both empty for any other expression. Parentheses around it are only grouping
+func (c deepCode) target(k int) (attr, name string) {
+	j := k - 1
+	for {
+		switch t := c.tokens[j]; {
+		case t.Kind == pyast.Name && !pyKeywords[t.Text]:
+			if c.op(j-1, ".") {
+				return t.Text, ""
+			}
+			return "", t.Text
+		case c.op(j, ")"):
+			open, ok := c.match[j]
+			if !ok || c.trailer(open) || !c.single(open+1, j) {
+				return "", ""
+			}
+			j--
+			continue
+		}
+		return "", ""
+	}
+}
+
+// Whether the tokens of an argument or a subscript make one constant: strings, a number, None, True, False or ..., in parentheses
+// or not
+func (c deepCode) constant(from, to int) bool {
+	for to-from >= 2 && c.op(from, "(") && c.op(to-1, ")") && c.match[from] == to-1 {
+		from, to = from+1, to-1
+	}
+	if from >= to {
+		return false
+	}
+	joined := true
+	for i := from; i < to; i++ {
+		if c.tokens[i].Kind != pyast.String {
+			joined = false
+			break
+		}
+	}
+	if joined {
+		return true
+	}
+	if to-from != 1 {
+		return false
+	}
+	t := c.tokens[from]
+	return t.Kind == pyast.Number || t.Kind == pyast.Name && (t.Text == "None" || t.Text == "True" || t.Text == "False") || c.op(from, "...")
+}
+
+// Positional arguments of the call whose parentheses are at open and close, each as the indexes it spans
+func (c deepCode) positional(open, close int) [][2]int {
+	var args [][2]int
+	start := open + 1
+	flush := func(end int) {
+		keyword := end-start >= 2 && c.tokens[start].Kind == pyast.Name && c.op(start+1, "=")
+		if end > start && !keyword && !c.op(start, "**") {
+			args = append(args, [2]int{start, end})
+		}
+	}
+	for i := open + 1; i < close; i++ {
+		t := c.tokens[i]
+		if other, ok := c.match[i]; ok && other > i && (c.op(i, "(") || c.op(i, "[") || c.op(i, "{") || t.Kind == pyast.FStringStart ||
+			t.Kind == pyast.TStringStart) {
+			i = other
+			continue
+		}
+		if c.op(i, ",") {
+			flush(i)
+			start = i + 1
+		}
+	}
+	flush(close)
+	return args
+}
+
+// Dotted name of an import starting at the index, and the index after it
+func (c deepCode) dotted(i int) (string, int) {
+	var parts []string
+	for i < len(c.tokens) && c.tokens[i].Kind == pyast.Name && !pyKeywords[c.tokens[i].Text] {
+		parts = append(parts, c.tokens[i].Text)
+		if !c.op(i+1, ".") {
+			i++
+			break
+		}
+		i += 2
 	}
 	return strings.Join(parts, "."), i
 }
 
-// Findings of one token stream of a file
-func deepTokens(tokens []pyToken, rel string) []deepFinding {
-	match := brackets(tokens)
-	var out []deepFinding
-	add := func(line int, id, description string) {
-		out = append(out, deepFinding{rel, line, id, description})
+// Index of the token ending the simple statement the index sits in: the end of its logical line or a semicolon outside brackets
+func (c deepCode) statementEnd(i int) int {
+	for i < len(c.tokens) && c.tokens[i].Kind != pyast.Newline && c.tokens[i].Kind != pyast.EndMarker && !c.op(i, ";") {
+		if end, ok := c.match[i]; ok && end > i {
+			i = end
+		}
+		i++
 	}
-	for i := 0; i < len(tokens); i++ {
-		t := tokens[i]
+	return i
+}
+
+// Findings of the tokens of one file, as Python's syntax tree gives them: importlib imported, import_module called, __import__ or
+// getattr called with a computed name, and __dict__ subscripted with a computed key, each at the line its statement or expression
+// starts
+func deepTokens(tokens []pyast.Token, rel string) []deepFinding {
+	c := newDeepCode(tokens)
+	var out []deepFinding
+	add := func(i int, id, description string) {
+		out = append(out, deepFinding{rel, c.tokens[i].Row, id, description})
+	}
+	for i := 0; i < len(c.tokens); i++ {
 		switch {
-		case t.kind == tokName && t.text == "from":
+		case c.name(i, "from"):
 			j := i + 1
-			for j < len(tokens) && isOp(tokens[j], ".") || j < len(tokens) && isOp(tokens[j], "...") {
+			for c.op(j, ".") || c.op(j, "...") {
 				j++
 			}
-			module, next := dotted(tokens, j)
-			if next < len(tokens) && tokens[next].kind == tokName && tokens[next].text == "import" {
-				if importlib(module) {
-					add(t.line, "importlib_import", "from "+module+" import ..., which enables dynamic module loading")
-				}
-				for i = next + 1; i < len(tokens) && tokens[i].kind != tokEnd && !isOp(tokens[i], ";"); i++ {
-				}
+			module, next := c.dotted(j)
+			if !c.name(next, "import") {
+				continue
 			}
-		case t.kind == tokName && t.text == "import":
-			for j := i + 1; j < len(tokens) && tokens[j].kind != tokEnd && !isOp(tokens[j], ";"); {
-				name, next := dotted(tokens, j)
+			if importlib(module) {
+				add(i, "importlib_import", "from "+module+" import ..., which enables dynamic module loading")
+			}
+			i = c.statementEnd(next)
+		case c.name(i, "import"):
+			end := c.statementEnd(i)
+			for j := i + 1; j < end; {
+				name, next := c.dotted(j)
 				if name != "" && importlib(name) {
-					add(t.line, "importlib_import", "import "+name+", which enables dynamic module loading")
+					add(i, "importlib_import", "import "+name+", which enables dynamic module loading")
 				}
-				if next < len(tokens) && tokens[next].kind == tokName && tokens[next].text == "as" {
+				if c.name(next, "as") {
 					next += 2
 				}
-				if next < len(tokens) && isOp(tokens[next], ",") {
+				if c.op(next, ",") {
 					next++
 				}
-				if next == j {
-					next++
-				}
-				j, i = next, next-1
+				j = max(next, j+1)
 			}
-		case t.kind == tokName && i+1 < len(tokens) && isOp(tokens[i+1], "("):
-			attribute := i > 0 && isOp(tokens[i-1], ".")
-			close, ok := match[i+1]
+			i = end
+		case c.op(i, "(") && c.trailer(i):
+			close, ok := c.match[i]
 			if !ok {
 				continue
 			}
-			if attribute && t.text == "import_module" {
-				add(exprStart(tokens, match, i), "dynamic_import", "importlib.import_module(), which loads arbitrary modules at runtime")
-			}
-			if call, known := dynamicCalls[t.text]; known && !attribute {
-				if args := positional(tokens, match, i+1, close); len(args) > call.arg && !constant(args[call.arg]) {
-					add(t.line, call.id, call.description)
+			attr, name := c.target(i)
+			if attr == "import_module" {
+				add(c.primaryStart(i-1), "dynamic_import", "importlib.import_module(), which loads arbitrary modules at runtime")
+			} else if call, known := dynamicCalls[name]; known {
+				if args := c.positional(i, close); len(args) > call.arg && !c.constant(args[call.arg][0], args[call.arg][1]) {
+					add(c.primaryStart(i-1), call.id, call.description)
 				}
 			}
-		case t.kind == tokName && t.text == "__dict__" && i > 0 && isOp(tokens[i-1], ".") && i+1 < len(tokens) && isOp(tokens[i+1], "["):
-			if close, ok := match[i+1]; ok && !constant(tokens[i+2:close]) {
-				add(exprStart(tokens, match, i), "dict_access", "__dict__[<computed>], a dynamic attribute access")
+		case c.op(i, "[") && c.trailer(i):
+			close, ok := c.match[i]
+			if !ok {
+				continue
+			}
+			if attr, _ := c.target(i); attr == "__dict__" && !c.constant(i+1, close) {
+				add(c.primaryStart(i-1), "dict_access", "__dict__[<computed>], a dynamic attribute access")
 			}
 		}
 	}
 	return out
 }
 
-// Findings of one Python file, read as UTF-8 with what is not replaced
+// Findings of one Python file, read as UTF-8 with what is not replaced and with its line ends made LF, as Python reads text.
+// None for a file Python cannot parse
 func deepFile(path, rel string) []deepFinding {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil
 	}
-	text := strings.TrimPrefix(strings.ToValidUTF8(string(data), "\uFFFD"), "\uFEFF")
-	tokens, nested := lexPython(text, 1)
-	out := deepTokens(tokens, rel)
-	for _, expression := range nested {
-		out = append(out, deepTokens(expression, rel)...)
+	text, _ := decodeUTF8(bytes.TrimPrefix(data, utf8BOM))
+	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
+	tokens, err := pyast.Tokenize(text)
+	if err != nil {
+		return nil
 	}
-	return out
+	if _, err := pyast.Parse(text); err != nil {
+		return nil
+	}
+	return deepTokens(tokens, rel)
 }
 
 // Findings of a Python file, or of every Python file in a folder outside the folders left out

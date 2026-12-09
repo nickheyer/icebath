@@ -1,6 +1,6 @@
-// Package mosaic draws pictures in terminal cells. A picture is laid on a canvas that holds a few samples of it for every cell, and each
-// cell then takes the block glyph and the two colors that come closest to the samples under it, so an edge that crosses a cell is drawn
-// inside the cell rather than smeared over it
+// Package mosaic draws pictures in terminal cells. A picture is laid on a canvas that has several samples for every cell, and each cell
+// then takes the block glyph and the two colors that come closest to the samples under it, so an edge that crosses a cell is drawn inside
+// the cell rather than smeared over it.
 package mosaic
 
 import (
@@ -10,19 +10,19 @@ import (
 	"math/bits"
 )
 
-// Samples across and down one cell, one for each eighth of a cell the block glyphs fill
+// Sub is the number of samples across and down one cell, one for each eighth of a cell that the block glyphs fill.
 const Sub = 8
 
 const (
-	// Cover under which a sample holds nothing of a picture
+	// faint is the cover below which a sample has no part of a picture
 	faint = 1.0 / 255
-	// How far the samples of a cell may be from one color, squared and summed, for the cell to be drawn in that color alone
+	// even limits how far the cell samples may be from one color, squared and summed. A cell within that limit is drawn in one color only
 	even = 1e-4
-	// Least by which a glyph must come closer than the one before it to take its place
+	// closer is the minimum margin by which a glyph must beat the best glyph so far to replace it
 	closer = 1e-9
 )
 
-// Linear light of every value a file keeps a color in
+// linear maps each stored 8-bit color channel value to linear light.
 var linear = func() (lut [256]float32) {
 	for i := range lut {
 		if v := float64(i) / 255; v <= 0.04045 {
@@ -34,8 +34,8 @@ var linear = func() (lut [256]float32) {
 	return lut
 }()
 
-// Steps the curve from linear light back to what a screen is sent is kept in, fine enough that reading between two of them is exact to
-// the eye
+// curveSteps is the number of steps in the table that converts linear light back to the values a screen receives. The steps are fine
+// enough that interpolating between two of them looks exact to the eye.
 const curveSteps = 4096
 
 var curve = func() (lut [curveSteps + 1]float32) {
@@ -49,7 +49,7 @@ var curve = func() (lut [curveSteps + 1]float32) {
 	return lut
 }()
 
-// What a screen is sent for linear light, both from 0 to 1
+// screened converts linear light to the value a screen receives, both from 0 to 1.
 func screened(v float32) float32 {
 	switch {
 	case v <= 0:
@@ -62,29 +62,30 @@ func screened(v float32) float32 {
 	return curve[i] + (curve[i+1]-curve[i])*(at-float32(i))
 }
 
-// A canvas of cells, Sub by Sub samples to each
+// Canvas is a grid of cells with Sub by Sub samples in each cell.
 type Canvas struct {
 	cols, rows int
-	// Every sample row by row: red, green and blue in linear light times how much of the sample the pictures cover, then that cover
+	// pix has every sample row by row: red, green and blue in linear light times how much of the sample the pictures cover, then that cover
 	pix []float32
 }
 
-// Canvas of cols by rows cells with nothing on it
+// New returns an empty canvas that is cols cells across and rows cells down.
 func New(cols, rows int) *Canvas {
 	cols, rows = max(cols, 0), max(rows, 0)
 	return &Canvas{cols: cols, rows: rows, pix: make([]float32, 4*cols*Sub*rows*Sub)}
 }
 
-// Cells across and down the canvas
+// Size returns how many cells the canvas has across and down.
 func (c *Canvas) Size() (cols, rows int) { return c.cols, c.rows }
 
-// Share of a run of pixels one sample is averaged from: the first of them and the weight of each from there on
+// span is the run of pixels that one sample averages: the index for the first pixel, and the weight for each pixel in the run starting
+// there.
 type span struct {
 	from    int
 	weights []float32
 }
 
-// Shares of n pixels for t samples that divide them evenly, each sample the average of what lies under it
+// spans divides n pixels evenly among t samples and returns the run for each sample, so that each sample averages the pixels under it.
 func spans(n, t int) []span {
 	out := make([]span, t)
 	scale := float64(n) / float64(t)
@@ -100,9 +101,9 @@ func spans(n, t int) []span {
 	return out
 }
 
-// Draws the part of a picture inside src over what the canvas holds, scaled to w samples across and h down with its top left at the
-// sample x, y. Every sample is the average of the pixels under it, in linear light, so a picture many times the size of its place on the
-// canvas keeps its tones. What falls outside the canvas is left out
+// Draw lays the part of img inside src over the canvas contents, scaled to w samples across and h down with its top left at the sample
+// x, y. Every sample averages the pixels under it in linear light, so a picture many times larger than its place on the canvas keeps its
+// tones. Draw skips every part that falls outside the canvas.
 func (c *Canvas) Draw(img *image.NRGBA, src image.Rectangle, x, y, w, h int) {
 	src = src.Intersect(img.Bounds())
 	if src.Empty() || w <= 0 || h <= 0 {
@@ -127,7 +128,7 @@ func (c *Canvas) Draw(img *image.NRGBA, src image.Rectangle, x, y, w, h int) {
 	}
 }
 
-// One row of the part of a picture inside src averaged across into samples
+// squeeze averages one pixel row from the part of img inside src across into samples and writes the samples to line.
 func squeeze(line []float32, img *image.NRGBA, src image.Rectangle, row int, across []span) {
 	base := img.PixOffset(src.Min.X, src.Min.Y+row)
 	for tx, part := range across {
@@ -146,7 +147,7 @@ func squeeze(line []float32, img *image.NRGBA, src image.Rectangle, row int, acr
 	}
 }
 
-// Lays a row of samples over the canvas from the sample x, y on
+// lay lays a row of samples over the canvas, starting at the sample x, y.
 func (c *Canvas) lay(line []float32, x, y int) {
 	width := c.cols * Sub
 	if y < 0 || y >= c.rows*Sub {
@@ -166,17 +167,19 @@ func (c *Canvas) lay(line []float32, x, y int) {
 	}
 }
 
-// A cell of a mosaic: its glyph, the color of the glyph and the color behind it. A color without alpha is none: a cell with none behind its
-// glyph shows there whatever it is drawn on, and a cell with neither holds nothing of the picture
+// Cell is one mosaic cell: its glyph, the glyph color and the color behind the glyph. A color with zero alpha is transparent. Where the
+// color behind the glyph is transparent, the cell shows the surface under it, and a cell with both colors transparent has no part of the
+// picture.
 type Cell struct {
 	Glyph  string
 	Fg, Bg color.RGBA
 }
 
-// Reports whether the cell holds nothing of the picture
+// Clear reports whether the cell has no part of the picture.
 func (c Cell) Clear() bool { return c.Fg.A == 0 && c.Bg.A == 0 }
 
-// A block glyph with the samples of a cell it fills, a bit for each from the top left across and then down, and how many they are
+// block is a block glyph, the cell samples that it fills with one bit per sample from the top left across and then down, and the number
+// of filled samples.
 type block struct {
 	glyph string
 	fills uint64
@@ -221,8 +224,9 @@ var blocks = func() []block {
 	return out
 }()
 
-// The canvas as rows of cells over a surface of the color: what the pictures leave uncovered shows the surface, a cell they left wholly
-// uncovered is clear, and every other cell takes the glyph and the two colors closest to its samples as a screen shows them
+// Cells returns the canvas as rows of cells over a surface in the given color. Every part that the pictures leave uncovered shows the
+// surface, a cell that the pictures left fully uncovered is clear, and every other cell takes the glyph and the two colors closest to its
+// samples in screen color space.
 func (c *Canvas) Cells(surface color.Color) [][]Cell {
 	r, g, b, _ := surface.RGBA()
 	behind := [3]float32{linear[r>>8], linear[g>>8], linear[b>>8]}
@@ -252,7 +256,7 @@ func (c *Canvas) Cells(surface color.Color) [][]Cell {
 	return out
 }
 
-// The glyph and the two colors that come closest to the samples of a cell, one color alone for samples that are all but the same
+// fit returns the glyph and the two colors that come closest to the cell samples, or a single color when the samples are nearly the same.
 func fit(samples *[Sub * Sub][3]float32) Cell {
 	const n = Sub * Sub
 	var total [3]float64
@@ -289,7 +293,7 @@ func fit(samples *[Sub * Sub][3]float32) Cell {
 
 func dot(a, b [3]float64) float64 { return a[0]*b[0] + a[1]*b[1] + a[2]*b[2] }
 
-// Color of three shares from 0 to 1 as a screen is sent it
+// tone converts three channel shares from 0 to 1 into the color a screen receives.
 func tone(v [3]float64) color.RGBA {
 	part := func(v float64) uint8 { return uint8(min(max(v, 0), 1)*255 + 0.5) }
 	return color.RGBA{R: part(v[0]), G: part(v[1]), B: part(v[2]), A: 0xff}

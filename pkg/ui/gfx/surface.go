@@ -32,7 +32,7 @@ const (
 	minBudgetH    = 32
 )
 
-// Count of distinct row and column marks the kitty placeholder table holds
+// diacritics is the number of distinct row and column diacritics that kitty.Diacritic can encode
 var diacritics = func() int {
 	n := 1
 	for kitty.Diacritic(n) != kitty.Diacritic(0) {
@@ -41,7 +41,7 @@ var diacritics = func() int {
 	return n
 }()
 
-// Numbers for a status line
+// Stats contains surface numbers for a status line
 type Stats struct {
 	Latency  time.Duration
 	Divisor  float64
@@ -51,20 +51,22 @@ type Stats struct {
 	Failed   int
 }
 
-// States an image id of a kitty surface moves through
+// empty, flying and ready are the states for each kitty surface image id. An id is flying while its transmission waits for an
+// answer, and ready once the image has landed or the wait has timed out.
 const (
 	empty = iota
 	flying
 	ready
 )
 
-// Transmission into an image id waiting for its answer, naming its shared memory object when it used one
+// sending is a transmission to an image id that waits for its answer. shm is the shared memory object name when the transmission
+// used shared memory.
 type sending struct {
 	at  time.Time
 	shm string
 }
 
-// One of the two image ids a kitty surface alternates between
+// slot tracks one of the two image ids on a kitty surface. The surface alternates frames between the two ids.
 type slot struct {
 	state      int
 	promoted   bool
@@ -75,13 +77,13 @@ type slot struct {
 	cols, rows int
 }
 
-// Box of cells the last sixel or iTerm2 image covered
+// box is the cell area that the last sixel or iTerm2 image covered
 type box struct {
 	x, y, cols, rows int
 	set              bool
 }
 
-// Image shown over a box of cells, frame after frame, by one protocol
+// Surface shows an image over a box of cells, frame after frame, through one protocol
 type Surface struct {
 	t     *Terminal
 	proto Protocol
@@ -104,7 +106,8 @@ type Surface struct {
 	lastEmit              time.Time
 	lastSeq, floor        uint64
 	timeouts, fails, fast int
-	// Whether the divisor was lowered since it last rose, and how often a rise followed a lowering, each doubling the fast run a lowering takes
+	// lowered reports whether the divisor went down since it last rose. bounces counts each rise that followed a drop, and each bounce
+	// doubles the run of fast answers that the next drop needs.
 	lowered bool
 	bounces int
 	stats   Stats
@@ -114,10 +117,10 @@ type Surface struct {
 	gridMSB uint32
 }
 
-// Reports whether the protocol is one of the kitty graphics ways
+// isKitty reports whether p is one of the two kitty graphics protocols
 func isKitty(p Protocol) bool { return p == KittyCells || p == KittyPlaced }
 
-// Frames per second each protocol takes at most
+// maxRate returns the frame rate limit, in frames per second, for protocol p
 func maxRate(p Protocol) int {
 	switch p {
 	case KittyCells, KittyPlaced:
@@ -130,7 +133,7 @@ func maxRate(p Protocol) int {
 	return 1
 }
 
-// Most pixels one frame of the protocol carries
+// pixelCap returns the pixel limit for one frame in protocol p. Kitty gets a higher limit when it sends frames through shared memory.
 func pixelCap(p Protocol, shared bool) float64 {
 	switch {
 	case isKitty(p) && shared:
@@ -143,7 +146,7 @@ func pixelCap(p Protocol, shared bool) float64 {
 	return 0
 }
 
-// Surface drawing through the given protocol, which must be one the terminal returned from Protocol or Guess
+// NewSurface returns a surface that draws with protocol p. The protocol must come from Protocol or Guess on this terminal.
 func (t *Terminal) NewSurface(p Protocol) *Surface {
 	s := &Surface{t: t, proto: p, ids: t.allocIDs(), rate: maxRate(p), divisor: 1, inflight: -1, pending: map[uint64]string{}}
 	if isKitty(p) {
@@ -156,10 +159,10 @@ func (t *Terminal) NewSurface(p Protocol) *Surface {
 	return s
 }
 
-// Way the surface draws its images
+// Protocol returns the protocol for the surface images
 func (s *Surface) Protocol() Protocol { return s.proto }
 
-// Frames per second the surface is asked to keep up with, clamped to what the protocol takes
+// SetRate sets the target frame rate for the surface in frames per second, clamped between 1 and the protocol limit
 func (s *Surface) SetRate(fps int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -168,14 +171,15 @@ func (s *Surface) SetRate(fps int) {
 
 func (s *Surface) interval() time.Duration { return time.Second / time.Duration(s.rate) }
 
-// Leaves shared memory for direct transmission once the terminal stopped taking it, starting the divisor over
+// syncLocked switches the surface from shared memory to direct transmission when the terminal stops accepting shared memory, and
+// resets the divisor and its adaptation state.
 func (s *Surface) syncLocked(shared bool) {
 	if s.shared && !shared {
 		s.shared, s.divisor, s.fast, s.lowered, s.bounces = false, directDivisor, 0, false, 0
 	}
 }
 
-// Whether a new frame may be emitted now
+// Ready reports whether the surface can emit a new frame at the given time
 func (s *Surface) Ready(now time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -189,7 +193,8 @@ func (s *Surface) Ready(now time.Time) bool {
 	return false
 }
 
-// Takes an unanswered frame as landed past the timeout, counting it, or past the interval once the terminal is silent
+// settleLocked treats the unanswered kitty frame as landed after the answer timeout and counts a timeout. After silentAfter timeouts in
+// a row, the terminal counts as silent, and the frame lands after one frame interval.
 func (s *Surface) settleLocked(now time.Time) {
 	if !isKitty(s.proto) || s.inflight < 0 {
 		return
@@ -215,7 +220,7 @@ func (s *Surface) promoteLocked() {
 	s.inflight = -1
 }
 
-// Pixels across and down the next frame should be rendered at for a box of cols by rows cells
+// Budget returns the pixel width and height for rendering the next frame in a box of cols by rows cells
 func (s *Surface) Budget(cols, rows int) (w, h int) {
 	cw, ch := s.t.Cell()
 	shared := s.t.shared()
@@ -226,7 +231,8 @@ func (s *Surface) Budget(cols, rows int) (w, h int) {
 	return budget(float64(cols*cw), float64(rows*ch), d, limit)
 }
 
-// Native size divided by the divisor, floored at the minimum, capped by pixels and the native size, aspect kept
+// budget scales the native size nw by nh down by divisor and keeps the aspect ratio. The scale stays at or above the minimum budget
+// size, then the pixel limit and the native size cap it. It returns zero sizes when the native size or the limit is zero.
 func budget(nw, nh, divisor, limit float64) (w, h int) {
 	if nw <= 0 || nh <= 0 || limit <= 0 {
 		return 0, 0
@@ -236,7 +242,8 @@ func budget(nw, nh, divisor, limit float64) (w, h int) {
 	return max(int(nw*f), 1), max(int(nh*f), 1)
 }
 
-// Escape text that shows a packet with the top left cell of its box at screen cell x, y
+// Emit returns the escape text that shows packet p with the top left box cell at screen cell x, y. It returns an empty string when
+// there is nothing to draw, for example for a stale packet or a packet from another surface.
 func (s *Surface) Emit(p *Packet, x, y int, now time.Time) string {
 	if p == nil || p.s != s || s.proto == None {
 		return ""
@@ -269,10 +276,10 @@ func (s *Surface) Emit(p *Packet, x, y int, now time.Time) string {
 	return out
 }
 
-// Reports whether a packet is older than one already emitted or was packed before the last release
+// staleLocked reports whether packet seq is older than an emitted packet or was packed before the last release
 func (s *Surface) staleLocked(seq uint64) bool { return seq < s.lastSeq || seq <= s.floor }
 
-// Removes the shared memory object of a packet that will never be shown
+// dropLocked removes the shared memory object for packet seq. The surface never shows that packet.
 func (s *Surface) dropLocked(seq uint64) {
 	if name, ok := s.pending[seq]; ok {
 		shmRemove(name)
@@ -280,7 +287,7 @@ func (s *Surface) dropLocked(seq uint64) {
 	}
 }
 
-// Removes the shared memory objects of every packet older than the one emitted
+// pruneLocked removes the shared memory objects for every packet older than packet seq
 func (s *Surface) pruneLocked(seq uint64) {
 	for k, name := range s.pending {
 		if k < seq {
@@ -290,7 +297,7 @@ func (s *Surface) pruneLocked(seq uint64) {
 	}
 }
 
-// Image id the next transmission goes to, never the one the cells or the screen show
+// reuseLocked returns the slot for the next transmission. It never picks the slot with the image that the cells or the screen show.
 func (s *Surface) reuseLocked() int {
 	if c := s.latestLocked(); c >= 0 {
 		return 1 - c
@@ -301,7 +308,7 @@ func (s *Surface) reuseLocked() int {
 	return 0
 }
 
-// Slot holding the newest image the terminal has, minus one when none has landed
+// latestLocked returns the slot with the newest image on the terminal, or -1 when no image has landed
 func (s *Surface) latestLocked() int {
 	best := -1
 	for i := range s.slots {
@@ -312,9 +319,10 @@ func (s *Surface) latestLocked() int {
 	return best
 }
 
-// Writes the kitty transmission into the free image id, deleting what that id held, placed under the text when placed. A packet packed into
-// shared memory the terminal stopped taking since shows nothing: reading its pixels back and packing them again would hold up the caller,
-// which may be drawing, so the packet goes and the next one packed goes direct
+// emitKittyLocked writes the kitty transmission to the free image id and deletes the old image on that id. With KittyPlaced, the
+// placement sits under the text. A packet that was packed into shared memory after the terminal stopped accepting shared memory shows
+// nothing. Reading its pixels back and packing them again would block the caller, which may be drawing, so the surface drops that packet
+// and the next packet goes direct.
 func (s *Surface) emitKittyLocked(p *Packet, x, y int, now time.Time) string {
 	if p.shm != "" && !s.shared {
 		shmRemove(p.shm)
@@ -361,7 +369,7 @@ func (s *Surface) emitKittyLocked(p *Packet, x, y int, now time.Time) string {
 	return b.String()
 }
 
-// Control keys of a transmission, every one asking for an answer with q=0
+// keys returns the control keys for a transmission to image id. Every transmission asks for an answer with q=0.
 func (s *Surface) keys(id uint32, p *Packet, shared, more bool) string {
 	k := make([]byte, 0, 112)
 	k = append(k, "a=T,i="...)
@@ -392,12 +400,14 @@ func (s *Surface) keys(id uint32, p *Packet, shared, more bool) string {
 	return string(k)
 }
 
-// Kitty command deleting an image and all its placements, answered by nothing
+// deleteImage returns the kitty command that deletes image id and all its placements. The q=2 key silences every answer from the
+// terminal.
 func deleteImage(id uint32) string {
 	return "\x1b_Ga=d,d=I,i=" + strconv.FormatUint(uint64(id), 10) + ",q=2\x1b\\"
 }
 
-// Writes each tile at its cell under cursor save and restore, sixel keeping the cursor beside the image
+// emitCursorLocked writes each tile at its cell between a cursor save and a cursor restore, and records the box for Release. For
+// sixel, mode 8452 keeps the cursor beside the image.
 func (s *Surface) emitCursorLocked(p *Packet, x, y int) string {
 	n := 64
 	for _, tl := range p.tiles {
@@ -421,12 +431,14 @@ func (s *Surface) emitCursorLocked(p *Packet, x, y int) string {
 	return b.String()
 }
 
-// Outcome of a kitty answer to one of the images of a surface
+// answered reports what a kitty answer for a surface image changed: whether the cells need a repaint, whether the terminal refused
+// shared memory, and whether the protocol counts as broken.
 type answered struct {
 	repaint, refused, broken bool
 }
 
-// Takes the answer to the oldest outstanding transmission into the image id
+// answer applies the terminal answer for the oldest outstanding transmission to image id. ok reports whether the terminal accepted
+// the image.
 func (s *Surface) answer(id uint32, ok bool, now time.Time) (r answered) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -486,7 +498,8 @@ func (s *Surface) answer(id uint32, ok bool, now time.Time) (r answered) {
 	return r
 }
 
-// Raises the divisor on a slow answer and lowers it after a run of fast ones, the run doubling every time a rise undid a lowering
+// adaptLocked raises the divisor on a slow answer and lowers it after a run of fast answers. The run doubles each time a rise undoes
+// a drop.
 func (s *Surface) adaptLocked(lat time.Duration) {
 	target := s.interval()
 	switch {
@@ -510,7 +523,8 @@ func (s *Surface) adaptLocked(lat time.Duration) {
 	}
 }
 
-// Fills the cells of the box as the image needs them under it
+// Paint fills the box with the cells that the image needs under it. With KittyCells, those are U+10EEEE image cells with the image id
+// in the foreground color. Other protocols get blank cells.
 func (s *Surface) Paint(buf *uv.Buffer, x, y, cols, rows int, bg color.Color) {
 	switch s.proto {
 	case KittyPlaced:
@@ -542,7 +556,8 @@ func (s *Surface) Paint(buf *uv.Buffer, x, y, cols, rows int, bg color.Color) {
 	}
 }
 
-// Placeholder text of every cell of a grid, kept until the grid or the high byte of the id changes
+// gridLocked returns the image cell text for each cell in a cols by rows grid: U+10EEEE with row and column diacritics. It caches the
+// grid until the size or the high id byte in msb changes.
 func (s *Surface) gridLocked(cols, rows int, msb uint32) [][]string {
 	if len(s.grid) == rows && (rows == 0 || len(s.grid[0]) == cols) && s.gridMSB == msb {
 		return s.grid
@@ -567,7 +582,7 @@ func (s *Surface) gridLocked(cols, rows int, msb uint32) [][]string {
 	return g
 }
 
-// Writes one cell over every cell of a box
+// fill writes c to every cell in a box of cols by rows cells at x, y
 func fill(buf *uv.Buffer, x, y, cols, rows int, c uv.Cell) {
 	for r := range rows {
 		for k := range cols {
@@ -576,12 +591,14 @@ func fill(buf *uv.Buffer, x, y, cols, rows int, c uv.Cell) {
 	}
 }
 
-// Reports whether a cell is a kitty placeholder, which keeps its colors as they name the image
-func Placeholder(c *uv.Cell) bool {
+// ImageCell reports whether c is a kitty image cell that starts with U+10EEEE. Such a cell must keep its colors because the
+// foreground color identifies the image.
+func ImageCell(c *uv.Cell) bool {
 	return c != nil && strings.HasPrefix(c.Content, string(kitty.Placeholder))
 }
 
-// Escape text that removes every image of the surface from the terminal, and forgets the inflight state
+// Release returns the escape text that removes every surface image from the terminal. It also forgets the inflight state and
+// removes the surface shared memory objects.
 func (s *Surface) Release() string {
 	s.mu.Lock()
 	var out string
@@ -614,7 +631,7 @@ func (s *Surface) Release() string {
 	return out
 }
 
-// Numbers for a status line
+// Stats returns the surface numbers for a status line
 func (s *Surface) Stats() Stats {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -623,5 +640,5 @@ func (s *Surface) Stats() Stats {
 	return st
 }
 
-// Removes every shared memory object this process left behind
+// Sweep removes every shared memory object that this process left behind
 func Sweep() { shmSweep(fmt.Sprintf("icebath-%d-", os.Getpid())) }

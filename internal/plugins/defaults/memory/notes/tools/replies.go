@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/memory"
+	"github.com/nickheyer/icebath/v2/internal/prompt"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -71,8 +72,7 @@ func explain(store *memory.Store, target string, result memory.Result) Reply {
 	case memory.Invalid:
 		message = op + invalid(result)
 	case memory.Flagged:
-		message = op + "the text matches " + result.Detail + ", a pattern of text that could steer the agent. The notes go into every prompt, " +
-			"so it was not saved."
+		message = op + prompt.Refusal([]string{result.Detail}) + " The notes go into every prompt."
 	case memory.Full:
 		over := result.Used - result.Limit
 		message = fmt.Sprintf("That would put %s at %s out of %s characters. In one call, remove or shorten stale entries of current_entries to free "+
@@ -116,24 +116,7 @@ func told(result memory.Result) string {
 		return "“" + strs.Line(text) + "”"
 	}
 	if !result.OK() {
-		var why string
-		switch result.Problem {
-		case memory.Unreadable:
-			why = "the file could not be read."
-		case memory.Flagged:
-			why = "the text looks like it could steer the agent."
-		case memory.Full:
-			why = "it would hold " + strs.Thousands(result.Used) + " of " + strs.Thousands(result.Limit) + " characters, so the agent makes room first."
-		case memory.Emptying:
-			why = "it would empty the file."
-		case memory.Stale:
-			why = "the entry it changes was changed since."
-		case memory.Invalid:
-			why = "the change was incomplete."
-		default:
-			why = "the entry it changes was not found as written."
-		}
-		return "Not saved because " + why
+		return result.Shown()
 	}
 	if result.Duplicate {
 		return "Already there."

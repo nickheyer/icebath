@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"strings"
 
@@ -13,8 +14,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 )
 
-// What the window leaves running of the background processes of its profile as it quits, which the summary as the app quits tells of; it
-// brings no screens
+// leftover lists the background processes that the window leaves running in its profile when it quits, for the summary that the app prints
+// on quit. It has no screens
 type leftover struct {
 	processes terminalv1connect.ProcessServiceClient
 }
@@ -38,7 +39,7 @@ func (l *leftover) Parting(ctx context.Context, own bool) []string {
 	var running []string
 	for _, p := range response.GetProcesses() {
 		if p.GetStatus() != "exited" {
-			running = append(running, strs.Line(p.GetCommand()))
+			running = append(running, cmp.Or(plain(p.GetCommand()), "Background process"))
 		}
 	}
 	if len(running) == 0 {

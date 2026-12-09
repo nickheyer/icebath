@@ -23,33 +23,35 @@ import (
 )
 
 const (
-	// Prompts the stash of a session keeps, the oldest let go of past them, as alpha kept
+	// MaxStashed is the maximum number of prompts that a session stash keeps, matching alpha. A push past the limit drops the oldest prompt
 	MaxStashed = 20
-	// Bytes of the text of the chips the stash keeps over its prompts as it is read, the newest prompts first, older chips going back to
-	// their labels alone
+	// stashChipBytes caps the chip text, in bytes, that readStash keeps across the prompts in a stash file. Newer prompts claim the budget
+	// first, and a chip past the cap is dropped, so only its label remains in the prompt text
 	stashChipBytes = 4 << 20
-	// How long the stash of a session no window bound since is kept on disk
+	// stashKept is how long a session stash file stays on disk after a window last bound the session
 	stashKept = 90 * 24 * time.Hour
 )
 
-// A prompt put aside: its text, where its cursor stood, the chips its labels stand for, the images attached to it and when it was put aside
+// Stashed is a stashed prompt: its text, its cursor position, the chips that its labels represent, the attached images and the time it
+// was stashed
 type Stashed struct {
 	Text   string        `json:"text"`
 	Cursor int           `json:"cursor"`
 	Chips  []Chip        `json:"chips,omitempty"`
 	Files  []StashedFile `json:"files,omitempty"`
-	// When it was put aside, in milliseconds since 1970
+	// At is the stash time in Unix milliseconds
 	At int64 `json:"at"`
 }
 
-// An image attached to a prompt put aside: its file and type, and its bytes while they are at hand, read from the file again once not
+// StashedFile is an image attached to a stashed prompt: its file path and media type, and its bytes while they are in memory. Without the
+// bytes, the image is read from its file again
 type StashedFile struct {
 	Path  string `json:"path"`
 	Media string `json:"media"`
 	data  []byte
 }
 
-// Whether the prompt holds nothing worth putting aside: no text but white space, and no image
+// blank reports whether the prompt has nothing worth stashing: no text other than white space, and no image
 func (s Stashed) blank() bool {
 	return strings.TrimSpace(s.Text) == "" && len(s.Files) == 0
 }
@@ -63,29 +65,30 @@ type Stash struct {
 	rev     int
 }
 
-// What one press of the stash key did
+// StashStep reports what a single press on the stash key did
 type StashStep int
 
 const (
-	// Nothing was typed and nothing was put aside
+	// Nothing was typed and nothing was stashed
 	StashNothing StashStep = iota
-	// The prompt was put aside
+	// The prompt was stashed
 	StashKept
-	// The one prompt put aside came back
+	// The only stashed prompt came back
 	StashBack
-	// The panel opened over the prompts put aside
+	// The panel opened over the stashed prompts
 	StashBrowse
 	// The open panel closed
 	StashClosed
 )
 
-// Prompts put aside
+// Len returns the number of stashed prompts
 func (s *Stash) Len() int { return len(s.entries) }
 
-// Prompts put aside, the newest first
+// Items returns a copy of the stashed prompts, newest first
 func (s *Stash) Items() []Stashed { return slices.Clone(s.entries) }
 
-// Puts a prompt aside on top, false for one with neither text nor images. The oldest past MaxStashed is let go of, and the panel closes
+// Push stashes entry on top and closes the panel, or returns false when entry has neither text nor images. A push past MaxStashed drops
+// the oldest prompt
 func (s *Stash) Push(entry Stashed) bool {
 	if entry.blank() {
 		return false
@@ -100,7 +103,8 @@ func (s *Stash) Push(entry Stashed) bool {
 	return true
 }
 
-// Takes the prompt at the place, 0 the newest, false for none there. The panel closes once nothing is left
+// Pop removes and returns the prompt at index i, where 0 is the newest, or returns false when no prompt has that index. The panel closes
+// when the stash becomes empty
 func (s *Stash) Pop(i int) (Stashed, bool) {
 	if i < 0 || i >= len(s.entries) {
 		return Stashed{}, false
@@ -114,13 +118,14 @@ func (s *Stash) Pop(i int) (Stashed, bool) {
 	return entry, true
 }
 
-// Lets go of every prompt put aside, the panel closed
+// Clear drops every stashed prompt and closes the panel
 func (s *Stash) Clear() {
 	s.entries, s.rev = nil, s.rev+1
 	s.Close()
 }
 
-// Puts prompts read from where the stash is kept under those put aside here, the newest first, as many as the stash keeps
+// under appends prompts read from the stash file below the prompts stashed in memory, newest first and up to MaxStashed prompts, and skips
+// blank prompts
 func (s *Stash) under(older []Stashed) {
 	for _, entry := range older {
 		if len(s.entries) >= MaxStashed {
@@ -132,7 +137,7 @@ func (s *Stash) under(older []Stashed) {
 	}
 }
 
-// Place among the prompts, kept among them
+// clamp limits at to a valid prompt index, or returns 0 when the stash is empty
 func (s *Stash) clamp(at int) int {
 	if len(s.entries) == 0 {
 		return 0
@@ -140,7 +145,7 @@ func (s *Stash) clamp(at int) int {
 	return max(0, min(at, len(s.entries)-1))
 }
 
-// Opens the panel on the newest prompt, false while nothing is put aside
+// Open opens the panel on the newest prompt, or returns false while the stash is empty
 func (s *Stash) Open() bool {
 	if len(s.entries) == 0 {
 		return false
@@ -149,24 +154,24 @@ func (s *Stash) Open() bool {
 	return true
 }
 
-// Whether the panel shows the prompts put aside
+// Opened reports whether the panel shows the stashed prompts
 func (s *Stash) Opened() bool { return s.open && len(s.entries) > 0 }
 
-// Closes the panel, its highlight back on the newest
+// Close closes the panel and moves its highlight back to the newest prompt
 func (s *Stash) Close() {
 	s.open, s.at = false, 0
 }
 
-// Moves the highlight of the panel by delta, kept among the prompts, and answers where it is
+// Move moves the panel highlight by delta within the prompts and returns the new highlight index
 func (s *Stash) Move(delta int) int {
 	s.at = s.clamp(s.at + delta)
 	return s.at
 }
 
-// Place of the prompt the panel highlights, 0 the newest
+// Highlighted returns the highlighted prompt index, where 0 is the newest
 func (s *Stash) Highlighted() int { return s.at }
 
-// Lets go of the prompt the panel highlights, the panel closing once nothing is left. false while nothing is put aside
+// Delete drops the highlighted prompt and closes the panel when the stash becomes empty. It returns false while the stash is empty
 func (s *Stash) Delete() bool {
 	if len(s.entries) == 0 {
 		return false
@@ -181,7 +186,7 @@ func (s *Stash) Delete() bool {
 	return true
 }
 
-// Takes the prompt the panel highlights and closes the panel. false while nothing is put aside
+// Take removes and returns the highlighted prompt and closes the panel. It returns false while the stash is empty
 func (s *Stash) Take() (Stashed, bool) {
 	if len(s.entries) == 0 {
 		return Stashed{}, false
@@ -191,9 +196,9 @@ func (s *Stash) Take() (Stashed, bool) {
 	return entry, ok
 }
 
-// What one press of the stash key does with the prompt as it stands, alpha's table: an open panel closes. A prompt with text or images is
-// put aside. An empty one brings back the only prompt put aside, handed back, or opens the panel over several. Nothing while nothing was
-// typed or put aside
+// Step applies one stash key press to the current draft, following the alpha table. An open panel closes. A draft with text or images goes
+// into the stash. An empty draft brings back the only stashed prompt, which Step returns, or opens the panel over several stashed prompts.
+// Step does nothing while nothing was typed and the stash is empty
 func (s *Stash) Step(draft Stashed) (StashStep, Stashed) {
 	if s.open {
 		s.Close()
@@ -214,7 +219,7 @@ func (s *Stash) Step(draft Stashed) (StashStep, Stashed) {
 	return StashBrowse, Stashed{}
 }
 
-// How long ago a prompt was put aside, in alpha's words said in the window's language, days past two of them
+// stashedAgo returns how long ago a prompt was stashed, worded like alpha in the window language. An age of two days or more shows in days
 func stashedAgo(at int64, now time.Time) string {
 	seconds := int(now.Sub(time.UnixMilli(at)) / time.Second)
 	number := lang.Window().Number
@@ -235,7 +240,8 @@ func stashedAgo(at int64, now time.Time) string {
 	return lang.N(days, "%s day ago", "%s days ago", number(days))
 }
 
-// File the prompts a session put aside are kept in under dir, the session's id with no separator of a path in it
+// StashPath returns the stash file for session under dir. The file name is the session ID with each slash, backslash and colon replaced by
+// an underscore
 func StashPath(dir, session string) string {
 	name := strings.Map(func(r rune) rune {
 		if r == '/' || r == '\\' || r == ':' {
@@ -246,8 +252,9 @@ func StashPath(dir, session string) string {
 	return filepath.Join(dir, name+".json")
 }
 
-// Prompts kept in the file, the newest first: none for a file that is not there, each with neither text nor images left out, as many as
-// the stash keeps, and the text of chips past what the stash keeps of it left to their labels alone
+// readStash returns the prompts in the stash file at path, newest first, or nil when the file does not exist. It skips each prompt with
+// neither text nor images, keeps up to MaxStashed prompts, drops the chips past the stashChipBytes budget so that only their labels remain,
+// and raises a negative cursor to 0
 func readStash(path string) ([]Stashed, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -279,7 +286,8 @@ func readStash(path string) ([]Stashed, error) {
 	return kept, nil
 }
 
-// What the file of a stash holds, nil for a stash with nothing in it, which takes the file away
+// stashData returns the stash file contents for entries. It returns nil when entries is empty or cannot be encoded, and nil content deletes
+// the file
 func stashData(entries []Stashed) []byte {
 	if len(entries) == 0 {
 		return nil
@@ -291,7 +299,8 @@ func stashData(entries []Stashed) []byte {
 	return data
 }
 
-// The prompt as it stands, as it is put aside: its text, the cursor, the chips its labels stand for and the images attached to it
+// draftStashed returns the current prompt as a stash entry: its text, the cursor, the chips that its labels represent and the attached
+// images
 func (c *Composer) draftStashed() Stashed {
 	text := c.ta.Value()
 	entry := Stashed{Text: text, Cursor: c.snap().cursor, Chips: c.pastesIn(text), At: time.Now().UnixMilli()}
@@ -302,7 +311,7 @@ func (c *Composer) draftStashed() Stashed {
 }
 
 // StashIn binds the stash to the session's file under dir, or keeps it only in memory when either is empty. Prompts stashed while no file
-// was bound move to the session. The session's own prompts are read off the UI loop and added under them, and the stashes of sessions
+// was bound move to the session. The session's own prompts are read off the UI loop and added under them, and the stash files for sessions
 // without a window binding in three months are deleted. A ghost session keeps its stash in memory
 func (c *Composer) StashIn(dir, session string) tea.Cmd {
 	path := ""
@@ -316,7 +325,7 @@ func (c *Composer) StashIn(dir, session string) tea.Cmd {
 	c.stashPath = path
 	c.stashRead++
 	if !moving {
-		// The prompts of the session left are kept in its file already
+		// The old session's prompts are already saved in its stash file
 		c.stash.Clear()
 	}
 	if path == "" {
@@ -328,7 +337,7 @@ func (c *Composer) StashIn(dir, session string) tea.Cmd {
 		var err error
 		if !ghost {
 			older, err = readStash(path)
-			// The file of the session read is touched by its write right after, so the sweep lets it be
+			// The write right after this read saves the loaded prompts again, so the sweep may remove an old stash file for this session
 			fsx.Sweep(dir, stashKept)
 		}
 		return ComposerMsg{composer: c, apply: func() tea.Cmd {
@@ -344,7 +353,7 @@ func (c *Composer) StashIn(dir, session string) tea.Cmd {
 	}
 }
 
-// Writes the stash to the file of the bound session off the UI loop, nothing for one kept in memory
+// keepStash writes the stash to the bound session file off the UI loop. It does nothing when the stash lives only in memory
 func (c *Composer) keepStash() tea.Cmd {
 	if c.stashPath == "" || c.ghost() {
 		return nil
@@ -352,13 +361,13 @@ func (c *Composer) keepStash() tea.Cmd {
 	return c.drafts.keep(c.stashPath, stashData(c.stash.entries))
 }
 
-// Whether the panel of the prompts put aside is open, its keys going ahead of those of the prompt
+// Stashing reports whether the stash panel is open. While the panel is open, its keys take priority over the prompt keys
 func (c *Composer) Stashing() bool { return c.stash.Opened() }
 
-// Prompts put aside, the newest first
+// PutAside returns the stashed prompts, newest first
 func (c *Composer) PutAside() []Stashed { return c.stash.Items() }
 
-// The key of an action as a notice names it, otherwise the command given
+// keyOr returns the key display text for action id, which notices show, or command when the action has no key
 func (c *Composer) keyOr(id, command string) string {
 	if key := c.keys.Display(id); key != "" {
 		return key
@@ -366,7 +375,7 @@ func (c *Composer) keyOr(id, command string) string {
 	return command
 }
 
-// Empties the prompt as a whole, undo not reaching back past it
+// emptied clears the whole prompt and drops the undo and redo trails, so undo cannot bring the text back
 func (c *Composer) emptied() {
 	c.revision++
 	c.forget()
@@ -375,7 +384,8 @@ func (c *Composer) emptied() {
 	c.comp, c.quiet = nil, ""
 }
 
-// One press of the stash key: the prompt is put aside, the one prompt put aside comes back, or the panel opens over several or closes
+// pressStash handles one press on the stash key. It stashes the prompt, brings back the only stashed prompt, opens the panel over several
+// stashed prompts, or closes the panel
 func (c *Composer) pressStash() tea.Cmd {
 	if c.search != nil {
 		return nil
@@ -391,7 +401,7 @@ func (c *Composer) pressStash() tea.Cmd {
 	return nil
 }
 
-// Empties the prompt that went into the stash, its images with it, and says how it comes back
+// putAside empties the prompt that went into the stash, along with its images, and shows the key that restores the prompt
 func (c *Composer) putAside() tea.Cmd {
 	c.attachments = nil
 	c.emptied()
@@ -399,7 +409,7 @@ func (c *Composer) putAside() tea.Cmd {
 	return tea.Batch(c.persist(), c.keepStash(), wm.Notify(said, wm.Info))
 }
 
-// Puts the prompt aside as the stash key does with something typed. A notice when nothing is typed
+// StashPrompt stashes the typed prompt like the stash key, or shows a notice when nothing is typed
 func (c *Composer) StashPrompt() tea.Cmd {
 	if c.search != nil {
 		return nil
@@ -410,7 +420,7 @@ func (c *Composer) StashPrompt() tea.Cmd {
 	return c.putAside()
 }
 
-// Brings back the prompt put aside at the place, 0 the newest, a notice when there is none there
+// Unstash brings back the stashed prompt at index i, where 0 is the newest, or shows a notice when no prompt has that index
 func (c *Composer) Unstash(i int) tea.Cmd {
 	entry, ok := c.stash.Pop(i)
 	if !ok {
@@ -419,7 +429,7 @@ func (c *Composer) Unstash(i int) tea.Cmd {
 	return c.bringBack(entry)
 }
 
-// Lets go of the prompt put aside at the place, 0 the newest, a notice when there is none there
+// DropStashed deletes the stashed prompt at index i, where 0 is the newest, or shows a notice when no prompt has that index
 func (c *Composer) DropStashed(i int) tea.Cmd {
 	entry, ok := c.stash.Pop(i)
 	if !ok {
@@ -429,7 +439,7 @@ func (c *Composer) DropStashed(i int) tea.Cmd {
 	return tea.Batch(c.keepStash(), wm.Notify(said, wm.Info))
 }
 
-// Lets go of every prompt put aside
+// ClearStash deletes every stashed prompt and shows how many it deleted
 func (c *Composer) ClearStash() tea.Cmd {
 	n := c.stash.Len()
 	if n == 0 {
@@ -440,7 +450,7 @@ func (c *Composer) ClearStash() tea.Cmd {
 	return tea.Batch(c.keepStash(), wm.Notify(said, wm.Info))
 }
 
-// Opens the panel of the prompts put aside, a notice when nothing is put aside
+// BrowseStash opens the stash panel, or shows a notice when the stash is empty
 func (c *Composer) BrowseStash() tea.Cmd {
 	if !c.stash.Open() {
 		return wm.Notify(lang.T("No saved drafts. %s saves the current message.", c.keyOr("composer.stash", "/stash")), wm.Info)
@@ -449,7 +459,7 @@ func (c *Composer) BrowseStash() tea.Cmd {
 	return nil
 }
 
-// What is said of a place among the prompts put aside that holds none
+// missing returns the notice shown when no stashed prompt has index i
 func (c *Composer) missing(i int) tea.Cmd {
 	if n := c.stash.Len(); n > 0 {
 		number := lang.Window().Number
@@ -459,7 +469,7 @@ func (c *Composer) missing(i int) tea.Cmd {
 	return wm.Notify(lang.T("No saved drafts."), wm.Info)
 }
 
-// Takes a key of the open panel: the highlight moves, the highlighted prompt comes back or goes, the panel closes
+// stashKey handles a key in the open panel. It moves the highlight, restores or deletes the highlighted prompt, or closes the panel
 func (c *Composer) stashKey(id string) tea.Cmd {
 	switch id {
 	case "stash.up":
@@ -480,9 +490,9 @@ func (c *Composer) stashKey(id string) tea.Cmd {
 	return nil
 }
 
-// Puts a prompt that was put aside in place of the prompt as one replacement undo does not reach back past, the cursor where it stood; a
-// prompt typed meanwhile is put aside in its turn, so nothing is lost. Its chips come back with it, and its images, read from their files
-// again where their bytes are no longer at hand
+// bringBack replaces the prompt with a stashed prompt in one change that undo cannot reach back past, and puts the cursor back where it
+// was. A prompt typed meanwhile goes into the stash in turn, so nothing is lost. The stashed chips and images come back too. An image with
+// no bytes in memory is read from its file again
 func (c *Composer) bringBack(entry Stashed) tea.Cmd {
 	var cmds []tea.Cmd
 	if c.stash.Push(c.draftStashed()) {
@@ -505,7 +515,7 @@ func (c *Composer) bringBack(entry Stashed) tea.Cmd {
 	return tea.Batch(append(cmds, c.persist(), c.keepStash())...)
 }
 
-// Whether the prompt put aside last comes back once a line is sent, as the setting of the kit says
+// returning reports whether the last stashed prompt comes back after a line is sent, which the StashReturn kit setting controls
 func (c *Composer) returning() bool {
 	if c.Settings == nil {
 		return false
@@ -679,7 +689,7 @@ func (c *Composer) stashDrawn(w, h int, now time.Time) ([]string, []int, panelBa
 	return out, shows, bar
 }
 
-// What a key of the panel of the prompts put aside does, said with the key in the window's language
+// stashStep returns the legend text for the stash panel action id, with key, in the window language
 func stashStep(id, key string) string {
 	switch id {
 	case "stash.up":

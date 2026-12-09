@@ -15,12 +15,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 )
 
-// Shape of a handle a member is addressed by, as the ids of the rooms are shaped, and the most characters it takes
+// handleShape matches a member handle. Handles follow the same shape as room ids.
 var handleShape = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]*$`)
 
+// handleChars caps the length of a member handle in characters, the same cap that room ids have
 const handleChars = 128
 
-// Choices of the step that seats the members which end it rather than seat one more, and the starts of those that seat one
+// The seating step uses these choice IDs. createNow and nameMembers end the step instead of seating another member, and seatPrefix and
+// peerPrefix start the ID for a choice that seats one member.
 const (
 	createNow   = "create"
 	nameMembers = "name"
@@ -28,39 +30,41 @@ const (
 	peerPrefix  = "peer:"
 )
 
-// A room being made in steps over the hub: its name, then its members one at a time from the profiles it may seat and the peers of the
-// profile in front, then, when asked for, the handle and name of each
+// founding builds a room in steps over the hub. It asks for the room name, then for one member at a time from the seatable profiles and
+// the peers set up in the current profile, then, when the user picks Name members, for the handle and name for each member.
 type founding struct {
 	d     *desk
 	hub   *cards.Hub
 	caps  *roomsv1.CapabilitiesResponse
 	peers []*roomsv1.Peer
 	flow  *tui.Flow
-	// Id the room is made under, the same for every try of this job, so a try after one whose answer was lost gives the room it made
+	// Room ID that every try in this job sends, so a retry after a lost answer returns the room that the first try created
 	id string
 	// Name given at the first step
 	called string
 }
 
-// A member chosen for a room being made: a profile of this computer, or a profile of a peer, the peer's own for none
+// pick is a member chosen for a new room: a local profile, or a profile on a peer. For a peer member, the there field is the profile on
+// that peer, and an empty there field seats the peer server's own profile.
 type pick struct {
 	profile string
 	peer    string
 	there   string
 }
 
-// What a user reads for a member chosen: the profile, or the profile there of the peer
+// String returns the label a user reads for the member, made safe to draw on one line. It is the profile for a local member, the peer for
+// the peer server's own profile, and "profile of peer" otherwise.
 func (p pick) String() string {
 	switch {
 	case p.peer == "":
-		return p.profile
+		return plain(p.profile)
 	case p.there == "":
-		return p.peer
+		return plain(p.peer)
 	}
-	return p.there + " of " + p.peer
+	return plain(p.there) + " of " + plain(p.peer)
 }
 
-// Handle a member chosen is addressed by until changed: the profile of this computer, otherwise the profile there, otherwise the peer
+// handle returns the member's default handle: the local profile, otherwise the profile on the peer, otherwise the peer
 func (p pick) handle() string {
 	return cmp.Or(p.profile, p.there, p.peer)
 }
@@ -73,7 +77,7 @@ func (p pick) member(handle, name string) *roomsv1.Member {
 	return &roomsv1.Member{Peer: p.peer, PeerProfile: p.there, Handle: handle, Name: name}
 }
 
-// What the members chosen read as, joined
+// picked joins the labels for the chosen members into a list such as "a, b and c"
 func picked(chosen []pick) string {
 	names := make([]string, len(chosen))
 	for i, each := range chosen {
@@ -82,8 +86,8 @@ func picked(chosen []pick) string {
 	return strs.And(names)
 }
 
-// Makes a room in steps over the hub, reading first the profiles a room may seat, how many it seats and the peers whose profiles it may
-// seat too. The room opens in a window of its own once made, the dialog closing
+// create makes a room in steps over the hub. It first reads the profiles a room may seat, the member limits and the peers, since a room
+// may also seat profiles on peers. The new room opens in its own window and the dialog closes.
 func (d *desk) create(hub *cards.Hub) tea.Cmd {
 	hub.Busy("Reading the profiles a room may seat...")
 	type ready struct {
@@ -120,14 +124,15 @@ func (n *founding) name() tea.Cmd {
 	})
 }
 
-// Asks for one more member among the profiles not seated yet and the profiles of the peers, until the room seats as many as it may. Once it
-// seats as few as it may, the room can be made from here, or the members named first
+// seat asks for one more member from the unseated profiles and the peers until the room reaches its member limit. Once the room has the
+// minimum number of members, the user can create it from this step or choose member handles and names first.
 func (n *founding) seat(chosen []pick) tea.Cmd {
 	least, most := int(n.caps.GetLeastMembers()), int(n.caps.GetMostMembers())
+	name := plain(n.called)
 	var choices []tui.Choice
 	if len(chosen) >= least {
 		choices = append(choices,
-			tui.Choice{ID: createNow, Title: "Create " + n.called, Group: "Done", Verb: "Create",
+			tui.Choice{ID: createNow, Title: "Create " + name, Group: "Done", Verb: "Create",
 				Detail: "Seats " + picked(chosen) + ", each addressed by the name of its profile"},
 			tui.Choice{ID: nameMembers, Title: "Name members", Group: "Done", Verb: "Next",
 				Detail: "Choose each member's handle and display name"})
@@ -135,20 +140,20 @@ func (n *founding) seat(chosen []pick) tea.Cmd {
 	if len(chosen) < most {
 		for _, profile := range n.caps.GetProfiles() {
 			if !slices.ContainsFunc(chosen, func(p pick) bool { return p.peer == "" && p.profile == profile }) {
-				choices = append(choices, tui.Choice{ID: seatPrefix + profile, Title: profile, Detail: "Seat the profile in the room",
+				choices = append(choices, tui.Choice{ID: seatPrefix + profile, Title: plain(profile), Detail: "Seat the profile in the room",
 					Group: "Profiles", Verb: "Seat"})
 			}
 		}
 		for _, peer := range n.peers {
-			detail := "Seat a profile from the icebath at " + peer.GetUrl()
+			detail := "Seat a profile from the icebath at " + plain(peer.GetUrl())
 			if !peer.GetKeyed() {
-				detail = "Has no key, so it can't seat a profile. Add a key with /peers set " + peer.GetName() + " --key."
+				detail = "Has no key, so it can't seat a profile. Add a key with /peers set " + plain(peer.GetName()) + " --key."
 			}
-			choices = append(choices, tui.Choice{ID: peerPrefix + peer.GetName(), Title: peer.GetName(), Detail: detail, Group: "Peers",
-				Verb: "Seat"})
+			choices = append(choices, tui.Choice{ID: peerPrefix + peer.GetName(), Title: plain(peer.GetName()), Detail: detail,
+				Group: "Peers", Verb: "Seat"})
 		}
 	}
-	intro := "Seat the first member of " + n.called + ". A room seats " + strconv.Itoa(least) + " to " + strconv.Itoa(most) + " members."
+	intro := "Seat the first member of " + name + ". A room seats " + strconv.Itoa(least) + " to " + strconv.Itoa(most) + " members."
 	switch {
 	case len(chosen) >= most:
 		intro = "Seated " + picked(chosen) + ", as many as a room seats."
@@ -179,16 +184,17 @@ func (n *founding) seat(chosen []pick) tea.Cmd {
 // there asks which peer profile the room seats. An empty answer seats the peer server's own profile
 func (n *founding) there(chosen []pick, peer string) tea.Cmd {
 	at := slices.IndexFunc(n.peers, func(p *roomsv1.Peer) bool { return p.GetName() == peer })
+	shown := plain(peer)
 	if at >= 0 && !n.peers[at].GetKeyed() {
-		return n.hub.Fail("The peer " + peer + " has no key, so it can't seat a profile. Add a key with /peers set " + peer + " --key.")
+		return n.hub.Fail("The peer " + shown + " has no key, so it can't seat a profile. Add a key with /peers set " + shown + " --key.")
 	}
 	own := ""
 	if at >= 0 {
-		own = n.peers[at].GetProfile()
+		own = plain(n.peers[at].GetProfile())
 	}
 	field := cards.Field{ID: "profile", Label: "Profile there", Value: own,
-		Help: "Profile on " + peer + " that answers in the room. Leave empty for the peer server's own profile."}
-	return n.flow.Ask("Profile on "+peer+" to seat", []cards.Field{field}, "Seat", func(values map[string]string) tea.Cmd {
+		Help: "Profile on " + shown + " that answers in the room. Leave empty for the peer server's own profile."}
+	return n.flow.Ask("Profile on "+shown+" to seat", []cards.Field{field}, "Seat", func(values map[string]string) tea.Cmd {
 		chose := pick{peer: peer, there: strings.TrimSpace(values["profile"])}
 		if slices.Contains(chosen, chose) {
 			return n.hub.Fail(chose.String() + " is seated already.")
@@ -197,15 +203,15 @@ func (n *founding) there(chosen []pick, peer string) tea.Cmd {
 	})
 }
 
-// Asks the handle each member is addressed by, its profile's name until changed, and the name a user reads for it, then makes the room
+// handles asks for the handle and display name of each member, then makes the room. Both fields start with the member's default handle.
 func (n *founding) handles(chosen []pick) tea.Cmd {
 	var fields []cards.Field
 	for i, each := range chosen {
 		at := strconv.Itoa(i)
 		fields = append(fields,
-			cards.Field{ID: "handle" + at, Label: each.String() + " handle", Value: each.handle(), Required: true, Check: handled,
+			cards.Field{ID: "handle" + at, Label: each.String() + " handle", Value: plain(each.handle()), Required: true, Check: handled,
 				Help: "Name used after @. Letters and digits, plus . _ : - after the first character"},
-			cards.Field{ID: "name" + at, Label: "Name of " + each.String(), Value: each.handle(), Help: "Sources"})
+			cards.Field{ID: "name" + at, Label: "Name of " + each.String(), Value: plain(each.handle()), Help: "Sources"})
 	}
 	return n.flow.Ask("How each member is addressed and what you read for it", fields, "Create", func(values map[string]string) tea.Cmd {
 		members := make([]*roomsv1.Member, len(chosen))
@@ -223,7 +229,8 @@ func (n *founding) handles(chosen []pick) tea.Cmd {
 	})
 }
 
-// What a check of a handle as typed says of it: nothing for one a member may be addressed by
+// handled checks a typed handle and returns what is wrong with it. It returns an empty string for a valid handle and for a blank field,
+// which the required check reports.
 func handled(value string) string {
 	handle := strings.TrimSpace(value)
 	switch {
@@ -237,8 +244,8 @@ func handled(value string) string {
 	return ""
 }
 
-// Makes the room seating the members, those of peers at their icebaths first, then opens it in a window of its own and closes the dialog,
-// saying it was made
+// found makes the room with the members and seats peer members on their own icebaths first. It then opens the room in its own window,
+// closes the dialog and reports that the room was made.
 func (n *founding) found(members []*roomsv1.Member) tea.Cmd {
 	request := &roomsv1.CreateRequest{Id: n.id, Name: n.called, Members: members}
 	busy := "Making the room..."
@@ -251,7 +258,7 @@ func (n *founding) found(members []*roomsv1.Member) tea.Cmd {
 	}, func(made *roomsv1.CreateResponse) tea.Cmd {
 		kept := made.GetRoom()
 		name := cmp.Or(kept.GetName(), n.called)
-		// Said along the bottom first, so the dialog says it again as a toast as it closes
+		// The hub shows the message along the bottom first, and the dialog repeats it in a toast when it closes
 		done := n.hub.Done("Created " + name + ".")
 		return tea.Batch(done, n.hub.Leave(), n.d.openRoom(cmp.Or(kept.GetId(), n.id), name))
 	})

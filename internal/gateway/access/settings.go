@@ -7,8 +7,23 @@ import (
 )
 
 // Settings every chat app's section lists for who may talk to it, keyed under the section, shaped by what the app has. Each is set by an
-// environment variable too when the shape names the start of the app's variables, such as TELEGRAM_ALLOWED_USERS
+// environment variable too when the shape names the start of the app's variables, such as TELEGRAM_ALLOWED_USERS, and every such
+// variable is icebath's alone, so no command the agent runs gets it
 func Settings(section string, shape Shape) []config.Setting {
+	settings := shaped(section, shape)
+	// Only icebath talks to the app, and each variable is named from the start the shape gives, so no list of names could hold them: each
+	// setting says so itself
+	for i := range settings {
+		if len(settings[i].Env) > 0 {
+			settings[i].Private = true
+		}
+	}
+	return settings
+}
+
+// Settings of who may talk to the app, in the order its section lists them, each with the variable that sets it when the shape names
+// the start of the app's variables
+func shaped(section string, shape Shape) []config.Setting {
 	key := func(name string) string { return accessconfig.Of(section, name) }
 	env := func(name string) []string {
 		if shape.Env == "" {

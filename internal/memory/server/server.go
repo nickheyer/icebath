@@ -13,6 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/memory"
 	memoryconfig "github.com/nickheyer/icebath/v2/internal/memory/config"
+	"github.com/nickheyer/icebath/v2/internal/prompt"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	memoryv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/memory/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/memory/v1/memoryv1connect"
@@ -53,7 +54,7 @@ func said(result memory.Result) string {
 	case memory.Invalid:
 		return "Type the text of the entry first."
 	case memory.Flagged:
-		return "That text looks like it could steer the agent (" + result.Detail + "), so it was not saved."
+		return prompt.Refusal([]string{result.Detail}) + " The notes go into every prompt, so it was not saved."
 	case memory.Full:
 		return "That would put the file at " + strs.Thousands(result.Used) + " of " + strs.Thousands(result.Limit) +
 			" characters. Remove or shorten an entry first."
@@ -88,7 +89,7 @@ func (s *service) State(ctx context.Context, request *memoryv1.StateRequest) (*m
 		return nil, err
 	}
 	store := memory.StoreOf(cfg)
-	response := &memoryv1.StateResponse{Service: cfg.GetString(memoryconfig.Service), Approval: cfg.GetBool(memoryconfig.WriteApproval)}
+	response := &memoryv1.StateResponse{Service: cfg.GetString(memoryconfig.Service), Approval: memoryconfig.Approval(cfg)}
 	for _, name := range memory.Targets() {
 		entries, used := store.Held(name)
 		written := make([]*timestamppb.Timestamp, len(entries))

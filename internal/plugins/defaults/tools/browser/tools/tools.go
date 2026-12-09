@@ -90,6 +90,7 @@ func (r *registrant) Tools() []tools.Def {
 			Group:     "Browser",
 			Icon:      tools.IconFetch,
 			Subject:   "code",
+			Shown:     shownExec,
 			Schema:    r.execSchema(nil),
 			Dynamic:   r.execSchema,
 			Handler:   r.execute,
@@ -101,6 +102,8 @@ func (r *registrant) Tools() []tools.Def {
 			Search:  tools.Listed,
 			// The model's Python on this computer is running commands by another name: a session without the terminal never regains it here
 			Runs: tools.RunsCode,
+			// What a script prints of the pages it drives is long text, so a cut keeps its start
+			Preview: tools.Preview{Long: true},
 		},
 		{
 			Name:      CDP,
@@ -110,6 +113,7 @@ func (r *registrant) Tools() []tools.Def {
 			Group:     "Browser",
 			Icon:      tools.IconFetch,
 			Subject:   "method",
+			Shown:     shownCDP,
 			Schema:    r.cdpSchema(nil),
 			Dynamic:   r.cdpSchema,
 			Handler:   r.cdp,

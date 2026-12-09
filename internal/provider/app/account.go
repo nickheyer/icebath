@@ -21,13 +21,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Row of an account's page: an act by name, or a field of the account's kind as Settings draws it
+// act is a row on the account page: a named action, or a setting for the account kind, which the page draws the way Settings does
 type act struct {
 	name    string
 	setting *configv1.Setting
 }
 
-// Acts of an account's page
+// Action names for the account page rows
 const (
 	actSignIn  = "sign in"
 	actKey     = "key"
@@ -42,7 +42,7 @@ const (
 	actFieldOf = "field"
 )
 
-// Whether something holds the account back that forgetting its limit clears
+// limited reports whether the account is held back by a state that clearing its limit resets
 func limited(account *providerv1.Account) bool {
 	switch account.GetStatus() {
 	case "limited", "dead", "needs_sign_in":
@@ -51,13 +51,14 @@ func limited(account *providerv1.Account) bool {
 	return account.GetResets() != nil
 }
 
-// Whether the account signs in rather than keeps a key: a sign-in of the provider or another program's
+// signsIn reports whether the account signs in rather than keeping a key, through a sign-in from the provider or from another program
 func signsIn(entry *providerv1.Provider, account *providerv1.Account) bool {
 	return account.GetAuth() == "oauth" || account.GetProgram() != "" || account.GetAuth() == "" && entry.GetSignsIn() && account.GetKeyEnv() == ""
 }
 
-// Rows of an account's page, each only when it applies: signing in or changing its key, renewing its sign-in, forgetting its limit, taking
-// turns and its place among two accounts or more, keeping its key, the fields of its kind given, then renaming and removing it
+// acts returns the rows for the account page, each only when it applies: signing in or changing the key, renewing the sign-in, clearing the
+// limit, rotation and moving up or down when the provider has two or more accounts, storing the key, a row for each setting in fields, then
+// renaming and removing the account
 func (p *providers) acts(entry *providerv1.Provider, account *providerv1.Account, fields []*configv1.Setting) []act {
 	var rows []act
 	if signsIn(entry, account) {
@@ -91,8 +92,8 @@ func (p *providers) acts(entry *providerv1.Provider, account *providerv1.Account
 	return append(rows, act{name: actRename}, act{name: actRemove})
 }
 
-// What the rows of an account's page were made of: the provider and the account as read, the look, the names of providers kept and the
-// day that words of the clock follow. The fields of its kind are kept beside it
+// accountKey records the inputs that built the rows on an account page: the read provider and account, the theme, the count of provider
+// name listings kept so far and the current day for relative clock words. The page keeps the account kind settings beside the key
 type accountKey struct {
 	entry   *providerv1.Provider
 	account *providerv1.Account
@@ -101,13 +102,13 @@ type accountKey struct {
 	day     int
 }
 
-// Day it is now, which words of the clock such as when a sign-in ends follow
+// today returns the current day as a number for relative clock words, such as the time a sign-in ends
 func today() int {
 	now := time.Now()
 	return now.Year()*1000 + now.YearDay()
 }
 
-// Opens the page of an account over the provider's: its state as a sentence, then its rows
+// accountPage opens the account page over the provider page: the account state as a sentence, then its rows
 func (p *providers) accountPage(of, name string) tea.Cmd {
 	t := p.kit.Env.Theme
 	current := func() (*providerv1.Provider, *providerv1.Account) {
@@ -124,7 +125,7 @@ func (p *providers) accountPage(of, name string) tea.Cmd {
 		return nil
 	}
 	var rows []act
-	// Rows as last made and what they were made of, handed back as the very rows while none of it changed
+	// The cells from the last build and the inputs that built them. Rows returns the same cells while those inputs stay unchanged
 	var cells [][]string
 	var made accountKey
 	var madeOf []*configv1.Setting
@@ -425,7 +426,7 @@ func (p *providers) renameAccount(entry *providerv1.Provider, account *providerv
 	})
 }
 
-// Puts the account in hand on its provider's page, which lists the accounts first in the order they are tried
+// inHand selects the given account on its provider page, which lists the accounts first in the order they are tried
 func (p *providers) inHand(of, account string) tea.Cmd {
 	entry := p.find(of)
 	at := slices.IndexFunc(entry.GetAccounts(), func(have *providerv1.Account) bool { return have.GetName() == account })

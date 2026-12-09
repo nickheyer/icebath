@@ -12,6 +12,7 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/ui/anim"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
@@ -414,7 +415,7 @@ func (m *Model) noteRow(r trayRow, f trayFit, lit bool) *strip[noteKey] {
 	base := lipgloss.NewStyle().Background(bg)
 	key := noteKey{look: m.look, lead: f.lead, width: f.itemW}
 	if r.line < 0 {
-		key.label = render.Relative(n.at)
+		key.label = strs.Relative(n.at)
 		return d.time[at].of(m, key, func() string {
 			return base.Render(strings.Repeat(" ", 1+f.lead)) + base.Foreground(t.Over(bg, t.TextDim)).Render(key.label) +
 				base.Render(strings.Repeat(" ", max(f.itemW-1-f.lead-ansi.StringWidth(key.label), 0)))
@@ -499,8 +500,8 @@ type edgeButton struct {
 	x0, x1           int
 }
 
-// trayTyped reports whether a number typed while the tray is open goes into the text of the window under it, so the tray's buttons take
-// no number then.
+// trayTyped reports whether a number typed while the tray is open goes into the text of the window under it, so the tray's buttons
+// ignore numbers then.
 func (m *Model) trayTyped() bool {
 	under := m.overlay
 	if under == nil {

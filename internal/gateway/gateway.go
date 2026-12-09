@@ -1,6 +1,6 @@
-// Package gateway is the host of the chat apps a profile answers people on, such as Telegram or Slack: the apps plugins register, the
-// connection each profile keeps to every app it set up, what comes of the messages people write there, and how replies and the results of
-// runs go back to their chats
+// Package gateway hosts the chat apps a profile answers people on, for example Telegram or Slack: the apps plugins register, the
+// connection each profile keeps to every app it set up, what happens to the messages people write there, and how replies and run results
+// go back to their chats
 package gateway
 
 import (
@@ -29,17 +29,18 @@ import (
 
 // A chat app icebath answers people on
 type Platform struct {
-	// Name the sessions of its chats record as their source and its settings sit under, such as telegram, and what a user calls the app
+	// The app name, which its chat sessions record as their source and its settings use as their key, for example telegram, and the title
+	// a user knows the app by
 	Name, Title string
-	// What it is, a phrase for a person
+	// A short phrase that describes the app to a person
 	About string
-	// Most one message there holds as Measure counts it, the characters of its text when nil. No limit when zero
+	// Message size limit, counted by Measure, or in characters when Measure is nil. No limit when zero
 	Limit   int
 	Measure func(text string) int
-	// The same as the settings of a profile have it, for an app whose limit is a setting. Limit for every profile when nil
+	// The limit from the profile settings, for an app with a limit setting. When nil, Limit applies to every profile
 	LimitOf func(cfg *config.Config) int
-	// Writes the Markdown of a reply the way the app shows it, such as its own markup or plain text. As it is when nil, but for a line
-	// of small type, which becomes a plain line (markup.Native)
+	// Writes reply Markdown the way the app shows text, for example its own markup or plain text. When nil the Markdown stays unchanged,
+	// except that a small type line becomes a plain line (markup.Native)
 	Render func(markdown string) string
 	// People can press choices under its messages, so a prompt offers its answers as buttons rather than as commands to write
 	Buttons bool
@@ -49,53 +50,54 @@ type Platform struct {
 	// LongestLabel is the most characters a button or a list choice shows there. A question with a longer choice numbers every choice in
 	// the text, so no choice is cut. It is zero when the app has no label limit.
 	LongestLabel int
-	// People can pick one of a list of choices that opens under a message, such as a select menu, which Outgoing.List fills
+	// People can pick from a list of choices that opens under a message, for example a select menu, which Outgoing.List fills
 	Lists bool
-	// The same three as the settings of a profile have them, for an app that draws choices for some profiles alone, such as one whose
-	// server must reach this icebath to tell of a press; Buttons, MostButtons and Lists for every profile when nil
+	// Buttons, MostButtons and Lists from the profile settings, for an app that offers choices only for some profiles, for example an app
+	// with a server that must reach this icebath to report a press. When nil the three fields apply to every profile
 	ChoicesOf func(cfg *config.Config) (buttons bool, most int, lists bool)
-	// Most images one message there carries, which the app shows together, such as an album: the images of a reply go so many to a
-	// message, each other file in a message of its own. Every file goes alone when zero or one
+	// Most images one message carries, which the app shows together, for example as an album. The images in a reply go in groups of this
+	// size, and every other file goes in a separate message. Every file goes alone when zero or one
 	MostFiles int
-	// In a chat of one person, the user's sessions are the chat's whatever thread of it, or none, they were written in, as topics of a
-	// Telegram chat are: /resume in any thread lists and takes up any of them no other chat talks to. Each thread keeps its own when false
+	// In a direct chat, every user session belongs to the whole chat and not to the thread where it was written. Topics in a Telegram chat
+	// work this way: /resume in any thread lists these sessions and takes up any session that no other chat uses. When false, each thread
+	// keeps separate sessions
 	SharedThreads bool
-	// Nobody hears a recording there, as the app carries text alone or its chats are with programs: no reply is read aloud into a file
-	// for it, whatever the profile or the chat asks
+	// The app has no audience for recordings, because it only carries text or its chats are with programs. No reply is read aloud into a
+	// file for it, even when the profile or the chat asks for that
 	Soundless bool
-	// How the name of a file the app plays as a voice message ends, such as ogg for Opus in Ogg, m4a or amr: a voice message of another
-	// kind is made into one of this kind before it is sent, where the profile's speech can make it. Empty for an app that plays sound of
-	// any kind as a voice message, or that has no voice messages
+	// File extension the app plays as a voice message, for example ogg for Opus in Ogg, m4a or amr. A voice message in another format is
+	// converted to this format before it is sent, when the profile speech can convert it. Empty when the app plays any sound format as a
+	// voice message, or has no voice messages
 	VoiceFormat string
-	// The longest voice message the app plays, none when zero: a longer recording is left the kind it is, which the app shows as it
-	// shows other sound
+	// Longest voice message the app plays, no limit when zero. A longer recording keeps its format, and the app shows it like any other
+	// sound file
 	VoiceLongest time.Duration
-	// What the agent is told of writing there: how the app shows text and what becomes of the files a reply names
+	// Writing advice for the agent: how the app shows text and what happens to the files a reply names
 	Hint string
-	// The same as the settings of a profile have it, for an app whose hint depends on them. Hint for every profile when nil
+	// The advice from the profile settings, for an app with advice that depends on them. When nil, Hint applies to every profile
 	HintOf func(cfg *config.Config) string
-	// The chat an address names, for an app whose chats have a colon in their ids, where an address can't be cut at its first colon to
-	// tell the chat from the thread. nil for an app whose address is cut there
+	// Reads the chat from an address, for an app with chat IDs that contain a colon, where cutting the address at its first colon can't
+	// separate the chat from the thread. Nil when the address is cut at its first colon
 	Address func(address string) Chat
-	// What of access the app has, which decides the settings of who may write there
+	// The access shape, which decides the settings for who may write there
 	Access access.Shape
-	// Whether the settings of the profile hold what the app needs to connect, such as its bot's token
+	// Whether the profile settings have everything the app needs to connect, for example its bot token
 	Ready func(cfg *config.Config) bool
-	// Connects the profile's account on the app. The messages that arrive are handed to the link until the connection is closed, and a
-	// connection that falls and does not come back on its own says so to the link
+	// Connects the profile account on the app. Arriving messages go to the link until the connection is closed, and a connection that
+	// drops and does not recover on its own reports that to the link
 	Connect func(ctx context.Context, link *Link) (Connection, error)
-	// The app's own sign-in at its provider as the settings of the profile hold it, which another feature of the same organisation
-	// shares rather than keeping a second one, such as the app registration of Teams that Microsoft Graph takes. nil for an app with none
+	// The app sign-in at its provider from the profile settings, which another feature from the same organisation shares instead of
+	// keeping a second sign-in, for example the Teams app registration that Microsoft Graph uses. Nil when the app has no sign-in
 	SignIn func(cfg *config.Config) (SignIn, bool)
 }
 
-// An app's sign-in at its provider: the provider, such as microsoft, the organisation it is registered in, its client id and secret, and
-// the address it signs in at
+// An app sign-in at its provider: the provider, for example microsoft, the organisation where the app is registered, its client ID and
+// secret, and the sign-in address
 type SignIn struct {
 	Provider, Tenant, Client, Secret, Login string
 }
 
-// The sign-in at the provider of the first app of the profile that has one set, and that app's title. false for none
+// The provider sign-in from the first profile app that has a sign-in set, and the title of that app. False when no app has one
 func (g *Gateway) SignIn(cfg *config.Config, provider string) (SignIn, string, bool) {
 	for _, platform := range g.Platforms(cfg) {
 		if platform.SignIn == nil {
@@ -108,7 +110,7 @@ func (g *Gateway) SignIn(cfg *config.Config, provider string) (SignIn, string, b
 	return SignIn{}, "", false
 }
 
-// What the agent is told of writing on the app, as the settings of the profile have it
+// Writing advice the agent gets for the app, from the profile settings
 func (p Platform) Told(cfg *config.Config) string {
 	if p.HintOf != nil {
 		return p.HintOf(cfg)
@@ -121,7 +123,7 @@ func (p Platform) Platforms(*config.Config) []Platform {
 	return []Platform{p}
 }
 
-// Most one message of the app holds for the profile of the settings, no limit when zero
+// The app message size limit for the given profile settings, no limit when zero
 func (p Platform) limit(cfg *config.Config) int {
 	if p.LimitOf != nil {
 		return p.LimitOf(cfg)
@@ -129,8 +131,8 @@ func (p Platform) limit(cfg *config.Config) int {
 	return p.Limit
 }
 
-// Whether people can press choices under its messages, the most one message carries and whether they can pick from lists, as the profile
-// of the settings has them
+// Whether people can press choices under its messages, the most buttons one message carries, and whether they can pick from lists, for
+// the given profile settings
 func (p Platform) choices(cfg *config.Config) (buttons bool, most int, lists bool) {
 	if p.ChoicesOf != nil {
 		return p.ChoicesOf(cfg)
@@ -138,8 +140,9 @@ func (p Platform) choices(cfg *config.Config) (buttons bool, most int, lists boo
 	return p.Buttons, p.MostButtons, p.Lists
 }
 
-// The files of a reply in the messages they go in: the images together, as many to a message as the app carries, in the place of the
-// first of them, and each other file, a voice message, a sticker or an animation among them, in a message of its own, in its place
+// Groups reply files into messages. Images go together, up to the app limit per message, at the position of the
+// first image in the group. Every other file, including voice messages, stickers and animations, goes in a separate message at its own
+// position
 func (p Platform) bundles(files []File) [][]File {
 	var out [][]File
 	open := -1
@@ -157,7 +160,7 @@ func (p Platform) bundles(files []File) [][]File {
 	return out
 }
 
-// Characters of the text as the app counts them toward its limit
+// Text length counted the way the app counts it toward its limit
 func (p Platform) measure(text string) int {
 	if p.Measure != nil {
 		return p.Measure(text)
@@ -165,7 +168,7 @@ func (p Platform) measure(text string) int {
 	return len([]rune(text))
 }
 
-// The Markdown as the app shows it
+// The Markdown converted to how the app shows text
 func (p Platform) render(markdown string) string {
 	if p.Render != nil {
 		return p.Render(markdown)
@@ -175,118 +178,120 @@ func (p Platform) render(markdown string) string {
 }
 
 type Registrant interface {
-	// Chat apps the registrant connects for the profile of the settings, such as those the extensions it installed bring besides the ones
-	// every profile has
+	// Chat apps the registrant connects for the profile in the settings, for example apps from extensions the profile installed, in
+	// addition to the apps every profile has
 	Platforms(cfg *config.Config) []Platform
 }
 
-// What answers the people who write in chats, the agent, as the host sees it. The registrant that runs sessions says so by having this
-// too, and brings no chat apps of its own
+// The agent that answers people who write in chats, from the host point of view. The registrant that runs sessions implements this
+// interface too, and does not register any chat apps itself
 type Agent interface {
-	// Sends what a user wrote into the session: a command of the server runs, anything else waits its turn as the next message read
+	// Sends what a user wrote into the session: a server command runs, and anything else waits as the next message to read
 	Send(ctx context.Context, session string, said Said) error
-	// Tells what the session does from now on, in order, on a channel closed once the context ends, the agent lets go of the session or
-	// the listener falls too far behind. A session the agent does not hold is taken up when hold says so, and is otherwise not followed,
-	// as it then does nothing to tell of: nil
+	// Streams what the session does from now on, in order, on a channel that closes when the context ends, the agent releases the session,
+	// or the listener falls too far behind. When hold is true the agent first takes up a session it does not hold yet. Otherwise such a
+	// session is not followed, because it does nothing to report, and the channel is nil
 	Follow(ctx context.Context, session string, hold bool) (<-chan Event, error)
 	// Stops the reply running in the session
 	Stop(ctx context.Context, session string) error
-	// Answers the approval prompt of the id with one of the choices it takes, deny among them
+	// Answers the approval prompt with the given ID using one of the choices it accepts, which include deny
 	Approve(ctx context.Context, session, id, choice string) error
-	// Answers one question of the set the agent asked: the choices picked or the text typed, none for a question skipped
+	// Answers one question in the set the agent asked with the picked choices or the typed text. A skipped question has no values
 	Answer(ctx context.Context, session, set, question string, values []string) error
-	// Ends the session a chat leaves for the next, for the reason given: its reply stops, its hooks hear of the end, and what they have to
-	// say is told in the next
+	// Ends the session a chat leaves for the next session, with the given reason: its reply stops, its hooks learn that it ended, and
+	// their output goes to the next session
 	Leave(ctx context.Context, left, next, reason string) error
-	// Has the session follow what the rules of its chat say from now on, each part replacing what the rules said before
+	// Makes the session follow the current chat rules from now on. Each part replaces what the rules said before
 	Tune(ctx context.Context, session string, tuning Tuning) error
-	// Takes back the message a user sent the session under the id their chat app knows it by: one the agent has yet to read is never
-	// read, and what the session keeps of one it read is replaced by a line saying it was taken back. Reworded names lines the session
-	// was shown of the message as part of other messages, each with what takes its place there
+	// Retracts the message a user sent the session, by the ID their chat app uses for it. If the agent has not read the message yet, it
+	// never reads it. If the agent read it, the session record becomes a line saying the message was taken back. Reworded maps each line
+	// the session saw from this message inside other messages to its replacement text
 	Retract(ctx context.Context, session, id string, reworded map[string]string) error
 	// Takes the session up in this process, refused with *sessions.Elsewhere while another icebath runs it
 	Hold(ctx context.Context, session string) error
-	// Lets go of the session this process runs once the command running in it has told its note, so another icebath may take it up
+	// Releases the session this process runs after the command running in it has delivered its note, so another icebath may take it up
 	Release(ctx context.Context, session string) error
-	// Lets go of the session this process runs now, so it is usable wherever a user opens it. Nothing for a session not run here
+	// Releases the session this process runs right away, so it is usable wherever a user opens it. It has no effect on a session that
+	// runs elsewhere
 	Drop(ctx context.Context, session string) error
 }
 
-// What turns speech into text and text into speech for the chats, as the host sees it. The registrant that has speech says so by having
-// this too: the words of what people say, and replies read aloud
+// Speech for the chats from the host point of view: it turns speech into text and text into speech. The registrant that has speech
+// implements this interface too, for transcribing what people say and reading replies aloud
 type Speech interface {
-	// The words of the recording in the file, none when nothing was said in it. Live says it was heard in a room rather than sent, where
-	// what a recognizer makes of silence reads as nothing said
+	// Transcribes the recording in the file, returning no text when nothing was said. Live means it was heard in a room rather than sent,
+	// where the recognizer output for silence counts as nothing said
 	Transcribe(ctx context.Context, cfg *config.Config, path string, live bool) (string, error)
-	// How long the recording in the file lasts, false when that can't be told
+	// How long the recording in the file lasts, false when the length is unknown
 	Length(ctx context.Context, cfg *config.Config, path string) (time.Duration, bool)
-	// Whether the voice of the profile can read aloud now
+	// Whether the profile voice can read aloud now
 	Speaks(cfg *config.Config) bool
-	// The text read aloud into files of the kind the app takes, voice messages where it has them
+	// Reads the text aloud into files in the format the app accepts, as voice messages where the app has them
 	Speak(ctx context.Context, cfg *config.Config, platform, text string) ([]File, error)
 	// Reads a reply aloud while it is written, into what a connection plays
 	Read(ctx context.Context, cfg *config.Config, platform string, into Talk) Reading
-	// The recording in the file as a file of the kind an app plays as a voice message, the kind named by how such a file ends: the file
-	// itself when it holds that already, otherwise one made of it, which is the caller's to delete. False where none can be made
+	// The recording converted to the voice message format an app plays, named by its file extension: the file itself when it already has
+	// that format, otherwise a converted copy that the caller deletes. False when no copy can be made
 	Voiced(ctx context.Context, cfg *config.Config, path, format string) (string, bool)
 }
 
-// What the rules of a chat ask of the session the chat talks to
+// Chat rules for the session the chat talks to
 type Tuning struct {
-	// What the agent is told there on top of what every session is told, empty for nothing more
+	// Extra instructions for the agent in that chat, on top of the instructions for every session. Empty adds nothing
 	Instructions string
-	// Skills the session loads, none for those of any session
+	// Skills for the session to load. When nil the session loads the default skills
 	Skills []string
-	// The provider and the model that answer there, either empty for the one new sessions use. A model the user picks in the chat
-	// afterwards holds until the rules name another
+	// The provider and the model that answer there. When either is empty, the chat uses the model new sessions use. A model the user
+	// picks in the chat afterwards stays until the rules set a different model
 	Provider, Model string
 	// Writable lists the folders the session changes without asking, besides its own folder.
 	Writable []string
 }
 
-// What a user wrote, as the agent is sent it
+// A user message in the form the agent receives
 type Said struct {
 	Text string
-	// Id the chat app knows the message by, which the agent finds it by once the user takes it back there
+	// Message ID in the chat app, which the agent uses to find the message when the user retracts it there
 	ID string
-	// Chat app it was written in, by its name, which takes the session up as its own when another surface had it, such as the terminal app
-	// a person went on in after the session was handed here
+	// Name of the chat app where it was written. The app takes the session over when another client had it, for example the terminal
+	// app where a user continued before the session moved here
 	Platform string
-	// Files of this computer the message carried, which the agent reads with its tools. Images among them are shown to the model
+	// Local files the message carried, which the agent reads with its tools. The model also sees the images among them
 	Files []File
-	// Commands the chat answers itself, which the answer to a mistyped command names among the nearest and what lists the commands, such
-	// as /help, lists with the server's
+	// Commands that the chat answers itself. The reply to a mistyped command suggests the closest matches among them, and command lists
+	// such as /help show them next to the server commands
 	Known []Command
-	// The commands the user may run in the chat, by name without the slash, where the profile limits theirs: what lists the commands,
-	// such as /help, lists these alone. Nil where they may run every one
+	// The commands the user may run in the chat, by name without the slash, when the profile limits them. Command lists such as /help
+	// show only these. Nil when the user may run every command
 	Commands []string
-	// A message that arrives within this long of the reply beginning waits for the reply to end where the session's settings would have
-	// it stop the reply: the second of two messages sent in a row is no reason to drop what the first began
+	// A message that arrives within this long after the reply begins waits for the reply to end, even when the session settings would
+	// make it stop the reply: the second of two messages sent in a row is no reason to drop what the first began
 	Grace time.Duration
 	// The user said it aloud, in a voice message or in a room, and said it over a reply that was being read aloud to them
 	Spoken, Cut bool
-	// It can wait: a session at work takes it up once that work ended, whatever its settings do with a message that arrives meanwhile,
-	// and one that says what a message already waiting says adds nothing to it
+	// It can wait: a busy session takes it up after the current work ends, no matter what the session settings do with messages that
+	// arrive meanwhile. A waiting message that repeats an already waiting message adds nothing
 	Waits bool
-	// It is a note the agent is told with its next reply, which starts none itself, such as a reaction a person put on a reply
-	Note bool
+	// Who wrote the message in the chat app and what kind of chat it is (dm, group, channel), which approval authority records for the turn
+	From     Person
+	ChatType string
 }
 
-// One thing a session does that its chat hears of. Each event holds one of these, but for what comes with another: the tool calls and
-// the thinking of a message the agent wrote, whether a notice is a warning, the tip that comes with what became of a message, and how
-// far the reply got
+// Something a session does, reported to its chat. Each event reports one such thing, and some details travel with another one: the tool
+// calls and thinking behind an agent message, whether a notice is a warning, the tip that comes with a message outcome, and the
+// reply progress
 type Event struct {
-	// A message the agent wrote, as it was stored: its id in the session's transcript, its text, and whether the reply goes on after it,
-	// the agent having called tools with it
+	// A message the agent wrote, in its stored form: its ID in the session transcript, its text, and whether the reply continues after
+	// it because the agent called tools with it
 	Message int64
 	Text    string
 	Interim bool
-	// Text the reply being written grew by, and whether what was written of it so far was dropped first
+	// New text added to the reply, and whether the reply text written so far was dropped first
 	Delta   string
 	Restart bool
-	// Something the user is told beside the reply, such as what a command did or why a reply failed. Cut says it tells of a reply that
-	// was stopped before its end, so what is still being read aloud of it stops too, and Failed that it tells why the reply failed, so
-	// the message it answers is marked as failed where the app marks messages
+	// A notice for the user next to the reply, for example what a command did or why a reply failed. Cut means it reports a reply that
+	// stopped before its end, so any part still being read aloud stops too. Failed means it explains why the reply failed, so the app
+	// marks the answered message as failed where it marks messages
 	Notice string
 	Cut    bool
 	Failed bool
@@ -295,92 +300,92 @@ type Event struct {
 	Short bool
 	// The agent started on a reply, or ended one
 	Busy, Idle bool
-	// What the agent does besides writing, such as the tool it runs, as a line a user reads
+	// Agent activity besides writing, for example the tool it runs, as a line a user reads
 	Activity string
-	// Session the chat goes on in from now on, a compression having continued it there
+	// The session where the chat continues from now on, after a compression moved it there
 	Continued string
 	// Approval prompts waiting for the user, oldest first, when they changed: none once nothing waits
 	Approvals []Approval
 	Prompted  bool
-	// Questions the agent waits on the user for, nil once none wait, when they changed
+	// Open questions for the user, nil once none wait, when they changed
 	Questions *Questions
 	Asked     bool
-	// Tool calls that started or ended: those a message of the agent makes, which start with it, or the one whose result came back. The
-	// session's transcript read out as it is followed tells those of earlier replies too
+	// Tool calls that started or ended: the calls an agent message makes, which start with that message, or the call with a result that
+	// came back. When the session transcript is read out while following it, it also reports calls from earlier replies
 	Calls []Call
-	// What the model thought before the message, or before the tool calls of an event with no message, which comes with them
+	// Model reasoning before the message, or before the tool calls when the event has no message. It comes with them
 	Reasoning string
-	// How the session stands, when that changed
+	// Session status, when it changed
 	Standing *Standing
-	// What became of a message the user sent while the agent worked on a reply: TakenQueued, TakenSteered or TakenStopping. And what
-	// the agent tells a person the first time, such as how its own command changes what becomes of such a message, empty for nothing
+	// The outcome for a message the user sent while the agent worked on a reply: TakenQueued, TakenSteered or TakenStopping. Tip is
+	// advice the agent gives a user the first time, for example which command changes that outcome. Empty when there is no tip
 	Taken string
 	Tip   string
-	// How far the reply under way got: the model calls it made and the most it may make, zero for no limit. And the model its last call
-	// asked for with the one the provider said served it, empty where it named none. They come with the messages and tool calls of the
-	// reply and with what became of a message sent meanwhile
+	// Reply progress so far: the model calls the reply made and the call limit, which is zero when unlimited. Model is the model its last
+	// call requested and Served the model the provider reports as serving it, empty when unknown. They come
+	// with the reply messages and tool calls and with the outcome for a message sent meanwhile
 	Step, Steps   int
 	Model, Served string
-	// The notice is a warning of the agent's, such as a fallback model in use or why a reply failed, which an app's settings may keep out
-	// of its chats
+	// The notice is an agent warning, for example a fallback model in use or why a reply failed, which the app settings may keep out of
+	// its chats
 	Warning bool
-	// The line that closes the reply that ended, with the end of a reply: what its tool calls did, how long it took, its tokens and its cost;
-	// empty for none. A chat is told it where the app's settings ask
+	// Summary line for a reply that ended, sent with the end of the reply: what its tool calls did, how long it took, its tokens and its
+	// cost. Empty when there is no summary. A chat gets it when the app settings ask for it
 	Summary string
 }
 
-// What became of a message sent while the agent worked on a reply
+// The outcome for a message sent while the agent worked on a reply
 const (
 	// It waits for the reply to end
 	TakenQueued = "queued"
-	// The agent reads it at the next step of the reply
+	// The agent reads it at the next reply step
 	TakenSteered = "steered"
 	// It stops the reply, and is answered next
 	TakenStopping = "stopping"
 )
 
-// How a session stands, as its chat hears of it
+// Session status for its chat
 type Standing struct {
-	// The model that answers, as the session names it
+	// The answering model, by the model name that the session uses
 	Model string
-	// Tokens of the session's context and the most its model takes, zero when not known
+	// Tokens in the session context and the model context window, zero when unknown
 	Used, Window int64
 }
 
-// A tool call of a reply as a chat hears of it: once as it starts and once more as it ends
+// A reply tool call reported to a chat twice: once when it starts and once when it ends
 type Call struct {
-	// Id of the call, the same at its start and at its end
+	// Call ID, the same at the start and at the end
 	ID string
-	// Name of the tool, by which the tools the host knows give the title a user reads
+	// Tool name. The host looks it up among its tools to get the title a user reads
 	Tool string
-	// What the model called the tool with, as JSON, told at the start
+	// The JSON arguments the model passed to the tool, reported at the start
 	Arguments string
 	// The call ended, and it failed
 	Ended, Failed bool
 }
 
-// A registrant that answers the buttons it has the chats of the profiles show, such as a plugin that posts a choice through Connection:
-// the press of a button whose data is none of the host's own reaches the registrant whose start of data it begins with, from someone the
-// profile lets in there, and the chat's session never hears of it
+// A registrant that answers presses on its own buttons in profile chats, for example a plugin that posts a choice through Connection.
+// When a button carries data the host does not handle, the press goes to the registrant with a matching data prefix, from someone the
+// profile admits in that chat, and the chat session never learns about it
 type Actions interface {
-	// What the data of each button the registrant answers starts with, such as "inbox:"
+	// Data prefix for each button the registrant answers, for example "inbox:"
 	Actions() []string
-	// Answers the press of one of its buttons, at once, with what the one who pressed is told alone where the app waits for an answer to
-	// a press, empty for nothing. An error is told to them the same way
+	// Answers a press on one of its buttons right away. The returned text goes only to the user who pressed, where the app waits for an
+	// answer to a press, and empty text sends nothing. An error reaches that user the same way
 	Act(ctx context.Context, action Action) (string, error)
 }
 
-// The press of a button of a registrant, with where it came from and what it is answered through
+// A press on a registrant button, with its origin and the connection that answers it
 type Action struct {
-	// Profile that answers the chat the press came from, and the app
+	// The profile answering the chat where the press happened, and the app
 	Profile, App string
 	Chat         Chat
 	// Who pressed
 	From Person
-	// What the button carries, the message it sits under and what the app needs to answer the press
+	// The button data, the message under which the button sits, and the details the app needs to answer the press
 	Press Press
-	// Connection the press came through, whose abilities answer it in the chat: Send posts there, an Editor changes the message the
-	// button sits under, such as to say what was picked, a Deleter takes that message away
+	// The connection that delivered the press. Its abilities answer the press in the chat: Send posts there, an Editor changes the
+	// message under the button, for example to show what was picked, and a Deleter removes that message
 	Connection Connection
 }
 
@@ -389,7 +394,7 @@ type Approval struct {
 	ID string
 	// What would run or change, and what it was flagged as
 	Command, Reason string
-	// Heading of a prompt that is no approval of a command, empty for the usual one
+	// Heading for a prompt that is not a command approval. Empty means the usual heading
 	Title string
 	// Answers it takes, each with the words shown for it, deny last
 	Choices []Choice
@@ -397,16 +402,16 @@ type Approval struct {
 	Deadline time.Time
 }
 
-// One answer of an approval prompt
+// One choice in an approval prompt
 type Choice struct {
 	Value, Label string
 }
 
-// Questions the agent asks the user at once
+// A set of questions for the user, asked together
 type Questions struct {
 	ID        string
 	Questions []Question
-	// Who asks, as a user reads it, such as the extension Foo. Empty for the agent
+	// Who asks, in words a user reads, for example the extension Foo. Empty for the agent
 	From string
 }
 
@@ -416,14 +421,14 @@ type Question struct {
 	Choices  []string
 	Multi    bool
 	Secret   bool
-	// Only one of its choices answers it, as with what a command asks: anything else the user writes is a message like any other, and
-	// the question waits no more
+	// Only one of its choices answers it, like the questions a command asks. When the user writes anything else, that is a regular
+	// message and the question stops waiting
 	Closed bool
 }
 
 type Registry struct {
 	registrants []Registrant
-	// Host the registry is nested in, nil for the host's own
+	// The gateway that nests this registry, or nil when this is the host registry itself
 	host *Gateway
 }
 
@@ -431,12 +436,12 @@ func (r *Registry) Register(registrant Registrant) {
 	r.registrants = append(r.registrants, registrant)
 }
 
-// Host the registry is nested in, through which plugins reach the connections of the profiles
+// The gateway that nests this registry. Plugins reach the profile connections through it
 func (r *Registry) Host() *Gateway {
 	return r.host
 }
 
-// Every registrant, those of nested registries in their place
+// Every registrant, with the registrants from nested registries in their place
 func (r *Registry) all() []Registrant {
 	var out []Registrant
 	for _, registrant := range r.registrants {
@@ -449,7 +454,7 @@ func (r *Registry) all() []Registrant {
 	return out
 }
 
-// Chat apps of the profile of the settings in the order they were registered, the first of a name winning
+// Chat apps for the profile in the settings, in registration order. When two apps share a name, the first wins
 func (r *Registry) Platforms(cfg *config.Config) []Platform {
 	var out []Platform
 	for _, registrant := range r.all() {
@@ -462,8 +467,8 @@ func (r *Registry) Platforms(cfg *config.Config) []Platform {
 	return out
 }
 
-// The chat apps of the profile of the settings as choices, each by the name its sessions record as their source, read as the choices
-// are asked for
+// The chat apps for the profile in the settings as choices, each valued by the source name that its sessions record. The list is read
+// each time the choices are requested
 func (r *Registry) Options(cfg *config.Config) func() []config.Option {
 	return func() []config.Option {
 		var out []config.Option
@@ -474,7 +479,7 @@ func (r *Registry) Options(cfg *config.Config) func() []config.Option {
 	}
 }
 
-// Chat app of the profile of the settings by its name in any case, false when the profile has none of it
+// The chat app with the given name for the profile in the settings, matched in any case. False when the profile has no such app
 func (r *Registry) Platform(cfg *config.Config, name string) (Platform, bool) {
 	for _, platform := range r.Platforms(cfg) {
 		if strings.EqualFold(platform.Name, strings.TrimSpace(name)) {
@@ -495,8 +500,8 @@ func capability[T any](r *Registry) (T, bool) {
 	return zero, false
 }
 
-// The registrant that answers the button whose data this is, the first whose start of data it begins with, looked for in nested
-// registries too. false for none
+// The registrant that answers a button with this data: the first registrant with a matching data prefix, nested registries included.
+// False when no registrant matches
 func (r *Registry) actor(data string) (Actions, bool) {
 	for _, registrant := range r.all() {
 		actions, ok := registrant.(Actions)
@@ -524,74 +529,77 @@ var (
 	ErrOffline = errors.New("The chat app is not connected now.")
 )
 
-// The chat apps of every profile this icebath runs: one connection per profile and app, kept while the profile's schedules are this
-// icebath's to run, the session each chat talks to, and what goes back to the chats
+// The chat apps for every profile this icebath runs: one connection per profile and app, kept while this icebath runs the profile
+// schedules, the session each chat talks to, and everything that goes back to the chats
 type Gateway struct {
 	Registry
 	config   *config.Config
 	runner   *runner.Runner
 	sessions *sessions.Registry
 	access   *access.Access
-	// Tools whose guards keep files such as credential stores from being read to be sent to a chat
+	// Tools with guards that stop files such as credential stores from being read and sent to a chat
 	guard *tools.Registry
-	// Where the commands of each profile run, which says how a sandbox sees the files kept for it. nil where every path is as it is
+	// Where each profile runs commands, which decides how a sandbox sees the files kept for it. Nil when every path stays unchanged
 	terminal *terminal.Terminal
-	// The runs of sessions, as a tool that sends messages asks of them. nil where nothing runs sessions (directory.go)
+	// Session runs, which a messaging tool queries. Nil when nothing runs sessions (directory.go)
 	runs runs
-	// Hooks that hear what the apps tell beside messages, such as reactions, and the commands of the server, which an app with a menu
-	// of commands lists (events.go)
+	// Hooks that hear app events besides messages, for example reactions, and the server commands that an app with a command menu
+	// lists (events.go)
 	hooks    *hooks.Hooks
 	commands *slash.Registry
-	// The language a chat speaks for the settings of its session and what is told of the user. nil until the languages host hands it
-	// over (language.go)
+	// The language a chat speaks, used for its session settings and for what the user is shown. Nil until the languages host provides
+	// it (language.go)
 	speak func(cfg *config.Config, told ...string) *lang.Language
 
 	mu sync.Mutex
-	// Connections by profile and app, each kept until its profile is let go, its app turned off or its settings change, and how often each
-	// connected and fell in this process
+	// Connections by profile and app, each kept until the profile is released, the app is turned off or its settings change, and the
+	// counts of connects and drops for each in this process
 	links   map[linkKey]*Link
 	tallies map[linkKey]tally
-	// Chats by profile, app and key, each with the session it talks to and what of that session it was sent
+	// Chats by profile, app and key, each with the session it talks to and the session updates it already got
 	routes map[string]*route
-	// Sessions followed now, by id
+	// Moves of sessions to another profile this process heard of, so a chat that read its session while one ran reads it again (moved.go)
+	moves int
+	// Sessions followed now, by ID
 	follows map[string]*follow
-	// What was said in the chats of several people, by chat, and the connections whose kept chats were read (context.go)
+	// Recent messages in group chats, by chat, and the connections with kept chats that were already read (context.go)
 	places   map[string]*place
 	listened map[linkKey]bool
-	// How the chats of each connection have their replies read aloud, by chat, and what people said lately in rooms (voice.go)
+	// Reading replies aloud: the setting for each chat, by connection, and what people said lately in rooms (voice.go)
 	voiced  map[linkKey]map[string]string
 	uttered map[string][]utterance
-	// Voice messages people left in chats without calling the bot, by chat and person, until they call it by name alone (voice.go)
+	// Voice messages people left in chats without calling the bot, by chat and person, until they call it by name with nothing else
+	// (voice.go)
 	parked map[string][]parkedVoice
-	// One call at a time is written to the logs of tool calls of the profiles, each kept open by its path once written to (trail.go)
+	// Serializes writes to the profile tool call logs, and the open log files by path after the first write (trail.go)
 	logging sync.Mutex
 	trails  map[string]*logx.File
-	// What the bytes of files said of sending them to a chat, by the path and settled version of the file, and what guards that (files.go)
+	// Verdicts on file bytes for sending to a chat, by path and settled file version, and the lock that guards them (files.go)
 	looked  map[string]string
 	looking sync.Mutex
-	// Copies of files of this computer being sent on, by path, with how many sends of this process hold each, and what guards that
+	// Copies of local files in transit, by path, with the number of sends in this process using each copy. Copying guards both
 	// (files.go)
 	copiesHeld map[string]int
 	copying    sync.Mutex
-	// The service of the chat apps runs, without which no connection is made. Read and set holding mu
+	// The chat app service runs. Without it no connection is made. Read and set while holding mu
 	up     bool
 	ctx    context.Context
 	cancel context.CancelFunc
-	// Work started for chats that Close waits for
+	// Background work for chats. Close waits until it finishes
 	group sync.WaitGroup
-	// What holds the messages of the chats while icebath is paused, and the chats told of each stop (paused.go)
+	// Chat messages held while icebath is paused, and the chats notified about each pause (paused.go)
 	paused paused
 }
 
-// A profile's connection to an app is named by both
+// A profile connection to an app, keyed by both
 type linkKey struct {
 	profile, platform string
 }
 
-// Makes the host of the chat apps on the runner host that says which profiles this icebath runs, the session stores chats are kept in,
-// the tools whose guards say which files may be read, the engine that decides who may write, whose settings every app shares are listed
-// on the page of the apps, the terminal that says how a sandbox sees the files kept for it, the hooks that hear what the apps tell beside
-// messages, and the commands of the server, which apps with menus of commands list
+// Builds the chat app host. The runner host decides which profiles this icebath runs. Sessions decides where chats are stored. Guard
+// supplies tools with guards that decide which files may be read. The access engine decides who may write, and the chat apps page lists
+// the settings every app shares. The terminal decides how a sandbox sees the files kept for it. Events supplies hooks that hear app events
+// besides messages. Commands supplies the server commands that apps with command menus list
 func New(cfg *config.Config, host *runner.Runner, stores *sessions.Registry, guard *tools.Registry, engine *access.Access,
 	sandboxes *terminal.Terminal, events *hooks.Hooks, commands *slash.Registry) *Gateway {
 	g := &Gateway{config: cfg, runner: host, sessions: stores, guard: guard, access: engine, terminal: sandboxes, hooks: events,
@@ -620,12 +628,12 @@ func (g *Gateway) agent() (Agent, bool) {
 	return capability[Agent](&g.Registry)
 }
 
-// What turns speech into text and text into speech for the chats, false when nothing registered does
+// The registered speech engine that turns speech into text and text into speech for the chats, false when none is registered
 func (g *Gateway) speech() (Speech, bool) {
 	return capability[Speech](&g.Registry)
 }
 
-// Settings of the profile, the one in use for none
+// Settings for the named profile, or for the profile in use when the name is empty
 func (g *Gateway) settings(profile string) *config.Config {
 	if profile == "" {
 		return g.config
@@ -633,50 +641,43 @@ func (g *Gateway) settings(profile string) *config.Config {
 	return g.config.In(profile)
 }
 
-// The session store of the settings
+// The session store for the profile in the settings
 func (g *Gateway) store(cfg *config.Config) (sessions.Store, error) {
 	return g.sessions.Of(cfg)
 }
 
-// Wanted reports whether the profile has the app turned on and ready to connect.
-// Apps with credentials configured auto-connect unless explicitly disabled; unconfigured or opt-in (zero-config) apps stay off until enabled.
+// Whether the profile in the settings has the app turned on and has everything it needs to connect. An app that needs settings is on by
+// default, so it connects as soon as they are filled in, and an app declared Off waits until the user turns it on
 func Wanted(cfg *config.Config, platform Platform) bool {
-	if platform.Ready != nil && !platform.Ready(cfg) {
-		return false
-	}
-	if cfg.GetBool(gatewayconfig.Enabled(platform.Name)) {
-		return true
-	}
-	if gatewayconfig.OptIn(platform.Name) {
-		return false
-	}
-	return platform.Ready != nil && !cfg.Configured(gatewayconfig.Enabled(platform.Name))
+	return cfg.GetBool(gatewayconfig.Enabled(platform.Name)) && (platform.Ready == nil || platform.Ready(cfg))
 }
 
-// Whether the profile of the settings has the app turned on and set up to connect
-func (g *Gateway) wanted(cfg *config.Config, platform Platform) bool {
-	return Wanted(cfg, platform)
+// Whether the user turned the app on in the profile settings, through its setting, its variable or an administrator pin. An app that is
+// only on by default and lacks settings is simply not set up, and no report counts it as waiting for the user
+func Chosen(cfg *config.Config, platform Platform) bool {
+	key := gatewayconfig.Enabled(platform.Name)
+	return cfg.GetBool(key) && cfg.Configured(key)
 }
 
-// Calls each for every chat app of the profile of the settings, with what a user calls the app and whether the profile has it turned
-// on with all it needs to connect
+// Calls each for every chat app in the profile settings, with the app title and whether the profile has the app turned on with
+// everything it needs to connect
 func (g *Gateway) Apps(cfg *config.Config, each func(title string, set bool)) {
 	for _, platform := range g.Platforms(cfg) {
-		each(platform.Title, g.wanted(cfg, platform))
+		each(platform.Title, Wanted(cfg, platform))
 	}
 }
 
-// Chat apps of the profile of the settings as the engine that decides who may write names them: what of access each has, and whether
-// the profile has it turned on with all it needs to connect
+// Chat apps in the profile settings in the form the access engine uses: each app with its access shape, and whether the profile has the
+// app turned on with everything it needs to connect
 func (g *Gateway) Access(cfg *config.Config) []access.App {
 	var apps []access.App
 	for _, platform := range g.Platforms(cfg) {
-		apps = append(apps, access.App{Name: platform.Name, Title: platform.Title, Shape: platform.Access, On: g.wanted(cfg, platform)})
+		apps = append(apps, access.App{Name: platform.Name, Title: platform.Title, Shape: platform.Access, On: Wanted(cfg, platform)})
 	}
 	return apps
 }
 
-// The apps are sources of sessions, by the names their sessions record
+// The apps as session sources, by the source names their sessions record
 func (g *Gateway) Sources() []runner.Source {
 	var out []runner.Source
 	for _, platform := range g.Platforms(g.config) {
@@ -685,7 +686,7 @@ func (g *Gateway) Sources() []runner.Source {
 	return out
 }
 
-// Starts the work done in the background for chats, which Close waits for
+// Starts background work for chats. Close waits until it finishes
 func (g *Gateway) background(work func()) {
 	g.group.Add(1)
 	go func() {
@@ -694,7 +695,7 @@ func (g *Gateway) background(work func()) {
 	}()
 }
 
-// Ends every connection and what follows the sessions of their chats, waiting a while for what they have under way
+// Ends every connection and every session follower for their chats, waiting a while for their unfinished work
 func (g *Gateway) Close() error {
 	g.cancel()
 	g.mu.Lock()

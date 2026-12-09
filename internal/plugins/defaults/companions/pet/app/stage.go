@@ -17,6 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/gfx"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wheel"
@@ -109,7 +110,7 @@ func (s *stage) Init() tea.Cmd {
 			}
 			s.title, s.err = cmp.Or(title, s.name), err
 			if err != nil {
-				return s.kit.WM.Toast(tui.Reason(err), wm.Warn, wm.DefaultToastTTL)
+				return s.kit.WM.Toast(lang.Reason(err), wm.Warn, wm.DefaultToastTTL)
 			}
 			s.revision, s.sheet, s.bounds, s.looks, s.states, s.key = revision, sheet, bounds, looks, states, key
 			s.gen++

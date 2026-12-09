@@ -378,9 +378,16 @@ func maskText(text string, mask func(text string) string) string {
 		if err != nil {
 			continue
 		}
-		body, err := jsonx.Encode(maskJSON(decoded, mask))
+		masked := maskJSON(decoded, mask)
+		body, err := jsonx.Encode(masked)
 		if err != nil {
 			continue
+		}
+		// A block the redaction would still change, such as a credential number under a credential key, is masked again leaf by leaf
+		if redact.Text("", string(body), redact.Mode{Force: true}) != string(body) {
+			if body, err = jsonx.Encode(redact.Structured("", masked)); err != nil {
+				continue
+			}
 		}
 		b.WriteString(mask(text[pos:block.start]))
 		b.WriteString(text[block.start:block.bodyStart])
@@ -392,7 +399,8 @@ func maskText(text string, mask func(text string) string) string {
 	return b.String()
 }
 
-// Decoded JSON of a tool block masked, each text of an object masked knowing the name of its field
+// Decoded JSON of a tool block masked: each key masked as any text a model wrote, and each text of an object masked knowing the name of
+// its field as masked, so a value under a key that is a token is judged under the key the block keeps
 func maskJSON(value any, mask func(text string) string) any {
 	field := func(key string, item any) any {
 		if s, ok := item.(string); ok {
@@ -407,13 +415,15 @@ func maskJSON(value any, mask func(text string) string) any {
 		}
 		out := jsonx.NewObject()
 		for _, key := range v.Keys() {
-			out.Set(key, field(key, v.Value(key)))
+			safe := mask(key)
+			out.Set(safe, field(safe, v.Value(key)))
 		}
 		return out
 	case map[string]any:
 		out := make(map[string]any, len(v))
 		for key, item := range v {
-			out[key] = field(key, item)
+			safe := mask(key)
+			out[safe] = field(safe, item)
 		}
 		return out
 	case []any:

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/nickheyer/icebath/v2/internal/client"
+	"github.com/nickheyer/icebath/v2/internal/git"
 	launching "github.com/nickheyer/icebath/v2/internal/launch"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
@@ -151,9 +153,15 @@ func continued(ctx context.Context, conn *connect.Client, service sessionsv1conn
 			return response.GetSession(), nil
 		}
 	}
-	// The folder the launch works in, which the process's own folder never stands in for
-	for _, directory := range []string{launching.Folder(ctx), ""} {
-		listed, err := service.List(ctx, &sessionsv1.ListRequest{Filter: &sessionsv1.Filter{Limit: 1, Directory: directory,
+	// The workspace of the launch is the git checkout the folder it works in lies in, else that folder, so a launch anywhere in a repository
+	// continues the last session of that repository, and with none there the last session anywhere (upstream _resolve_last_session)
+	folder := launching.Folder(ctx)
+	workspace := folder
+	if folder != "" {
+		workspace = cmp.Or(git.Root(ctx, folder, nil), folder)
+	}
+	for _, key := range []string{workspace, ""} {
+		listed, err := service.List(ctx, &sessionsv1.ListRequest{Filter: &sessionsv1.Filter{Limit: 1, WorkspaceKey: key,
 			ExcludeSources: []string{"cron", "subagent", "kanban"}}})
 		if err != nil {
 			return nil, err

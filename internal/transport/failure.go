@@ -22,7 +22,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Longest error body read from a refused request
+// ErrorBodyLimit caps how many bytes icebath reads from a refused request's error body
 const ErrorBodyLimit = 1 << 20
 
 // Phases of a request a timeout can stop it in
@@ -48,7 +48,7 @@ func (e *TimeoutError) Unwrap() error { return e.Err }
 
 func (e *TimeoutError) Timeout() bool { return true }
 
-// Error a provider put inside its stream, or as the reply's text, with the body it gave
+// StreamError is an error that a provider put inside its stream or sent as the reply text, together with the body it gave
 type StreamError struct {
 	Status int
 	Body   map[string]any
@@ -71,27 +71,28 @@ func (e *StreamError) Error() string {
 	return text
 }
 
-// Codes of the errors a stream frame that wasn't JSON, or carried nothing, stands for
+// CodeNotJSON and CodeEmptyFrame are the error codes for a stream frame that wasn't JSON and for an empty stream frame
 const (
 	CodeNotJSON    = "provider_stream_non_json_data"
 	CodeEmptyFrame = "provider_stream_empty_frame"
 )
 
-// Error of a stream frame the decoder refused, or one that carried nothing
+// FrameError returns the error for a stream frame that the decoder refused or that was empty. The frame's text is masked whatever the
+// profile says, the values every profile keeps as secrets too, as the error is shown and logged
 func FrameError(raw string, header http.Header) *StreamError {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return &StreamError{Body: ErrorBody(map[string]any{"code": CodeEmptyFrame,
 			"message": "The provider's reply held an empty piece with nothing in it."}, 0), Header: header}
 	}
-	safe := redact.Text(strings.ToValidUTF8(raw, "�"), false, redact.Ends)
+	safe := redact.Text("", strings.ToValidUTF8(raw, "�"), redact.Mode{Force: true})
 	return &StreamError{Body: ErrorBody(map[string]any{"code": CodeNotJSON, "message": safe}, 0), Text: safe, Header: header}
 }
 
 // Finish reasons a relay ends with when the reply's text is an error
 var errorFinishes = []string{"error", "error_finish"}
 
-// Error a relay sent as the reply's text, nil when the reply is no error
+// TextError returns the error that a relay sent as the reply text, or nil when the reply is not an error
 func TextError(text, finish string, header http.Header) *StreamError {
 	if text == "" || !containsFold(errorFinishes, finish) {
 		return nil
@@ -209,7 +210,7 @@ func scalar(v any) string {
 	return first(v)
 }
 
-// JSON object of text that holds one
+// object parses text as a JSON object after trimming spaces and a byte order mark. It returns nil when the text is not a JSON object
 func object(text string) map[string]any {
 	text = strings.TrimSpace(strings.TrimPrefix(text, "\xef\xbb\xbf"))
 	if !strings.HasPrefix(text, "{") {
@@ -222,18 +223,18 @@ func object(text string) map[string]any {
 	return out
 }
 
-// What a failed request is classified with: the provider and model it went to, whether the kind's own address served it, and the hints of
-// the kind for a refusal there
+// Refused describes a failed request for the classifier: the provider and model that received it, whether the kind's own address served it,
+// and the kind's hints for a refusal there
 type Refused struct {
 	Route provider.Route
 	Model string
 	// Kind of the provider, for its hints and its address
 	Spec provider.Spec
-	// Handed each failure as it is classified, before the wire acts on it, such as the session's plugin hooks that classify failures; nil
-	// for none
+	// Classify receives each failure after classification and before the wire acts on it, for example the session's plugin hooks that
+	// classify failures. It is nil when nothing receives failures
 	Classify func(failure *provider.APIError)
-	// Sent is the body of the request as it went out, nil when the wire keeps none. A refusal of a field the body did not carry was put in
-	// by the provider's own server
+	// Sent is the request body that went out, or nil when the wire does not keep it. When the provider refuses a field that the body did not
+	// carry, the provider's own server added that field
 	Sent map[string]any
 }
 
@@ -255,7 +256,7 @@ func (r Refused) HTTP(status int, body []byte, header http.Header) *provider.API
 	return failure
 }
 
-// Error of a provider error inside a stream
+// Stream returns the error for a provider error inside a stream
 func (r Refused) Stream(err *StreamError) *provider.APIError {
 	encoded, _ := json.Marshal(err.Body)
 	failure := r.classify(err.Status, string(encoded), err.Header, err, err.Error())
@@ -268,8 +269,8 @@ func (r Refused) Stream(err *StreamError) *provider.APIError {
 	return failure
 }
 
-// Error of a request that failed on its way, before or while the answer came. The context's own error when it was cancelled, and a refusal
-// of a registrant on the wire as its words say, never sent again
+// Transport returns the error for a request that failed in transit, before or while the answer came. It returns the context error when the
+// context was cancelled. A refusal from a registrant on the wire keeps the registrant's message, and the request is never sent again
 func (r Refused) Transport(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -281,7 +282,7 @@ func (r Refused) Transport(ctx context.Context, err error) error {
 	return r.classify(0, "", nil, err, err.Error())
 }
 
-// Error of a reply that came back empty, with the message given
+// Empty returns the error for a reply that came back empty, with the given message
 func (r Refused) Empty(message string, err error) *provider.APIError {
 	failure := &provider.APIError{Provider: r.Route.Provider, Model: r.Model, Kind: provider.ErrEmptyResponse, Message: message, Err: err, Own: true}
 	if r.Classify != nil {
@@ -326,11 +327,11 @@ func (r Refused) classify(status int, body string, header http.Header, err error
 	return failure
 }
 
-// Host of the route's address as a user reads it: as the settings it was read from write it, every ${NAME} kept
+// shownHost returns the host from the route address for the user, spelled the way the settings write it, with every ${NAME} unchanged
 func shownHost(route provider.Route) string {
 	shown := route.Shown()
 	if shown == route.BaseURL {
-		return provider.BaseHost(route.BaseURL)
+		return httpx.BaseHost(route.BaseURL)
 	}
 	if _, rest, found := strings.Cut(shown, "://"); found {
 		shown = rest
@@ -341,27 +342,27 @@ func shownHost(route provider.Route) string {
 	return shown
 }
 
-// Whether the route's address is the kind's own, so a sign in refused there isn't one sent to another server
+// owns reports whether the route address belongs to the provider kind. A sign in refused at such an address did not go to another server
 func (r Refused) owns() bool {
-	host := provider.BaseHost(r.Route.BaseURL)
-	if host == "" || r.Spec.Name == "" || host == provider.BaseHost(r.Spec.BaseURL) {
+	host := httpx.BaseHost(r.Route.BaseURL)
+	if host == "" || r.Spec.Name == "" || host == httpx.BaseHost(r.Spec.BaseURL) {
 		return true
 	}
 	for _, domain := range r.Spec.Hostnames {
-		if provider.BaseHostMatches(r.Route.BaseURL, domain) {
+		if httpx.BaseHostMatches(r.Route.BaseURL, domain) {
 			return true
 		}
 	}
 	return r.Spec.BaseURL == ""
 }
 
-// Wait a refusal's headers ask for, every vendor's read the one way: the wait it asks for, otherwise the refill of the windows of rate
-// limits it states
+// RetryAfter returns the wait that a refusal's headers request. It reads every vendor's headers the same way: the requested wait, otherwise
+// the time until the stated rate limit windows refill
 func RetryAfter(header http.Header) time.Duration {
 	return provider.RetryWait(header, time.Now())
 }
 
-// Wait a retry_after field of a body asks for, in seconds as a number or as text, or as a date
+// retryAfterValue returns the wait in a body's retry_after field: seconds as a number or as text, or a date
 func retryAfterValue(v any) (time.Duration, bool) {
 	switch n := v.(type) {
 	case float64:
@@ -379,7 +380,7 @@ func errorObject(body map[string]any) map[string]any {
 	return map[string]any{}
 }
 
-// Status a body names in its error object or code, 0 for none
+// bodyStatus returns the HTTP error status that a body gives in its error object or code, or 0 when the body has no such status
 func bodyStatus(body map[string]any) int {
 	inner := errorObject(body)
 	for _, candidate := range []any{inner["status_code"], inner["status"], inner["http_status"], inner["code"], body["code"]} {
@@ -445,7 +446,7 @@ func messageOf(raw string, body map[string]any, text string) string {
 	return strings.Join(parts, " ")
 }
 
-// Code a body gives its error, such as rate_limit_exceeded
+// errorCode returns the code that a body gives its error, for example rate_limit_exceeded
 func errorCode(body map[string]any) string {
 	if len(body) == 0 {
 		return ""
@@ -494,7 +495,7 @@ func codeOf(payload map[string]any, keys []string, nested bool) string {
 	return ""
 }
 
-// Whether a watch cut the request, whose error says why in its own words
+// watched reports whether a watch cut the request. A watch error explains the cause in its own words
 func watched(err error) bool {
 	_, stalled := errors.AsType[*StallError](err)
 	_, quiet := errors.AsType[*QuietError](err)
@@ -551,7 +552,8 @@ func Phase(err error) string {
 	return phase
 }
 
-// Failure on its way marked with the phase it timed out in, the error as it is when it is no timeout
+// Timed marks a failure in transit with the phase where it timed out. It returns err unchanged when err is not a timeout or already has a
+// phase
 func Timed(err error, phase string) error {
 	if err == nil {
 		return nil
@@ -575,7 +577,7 @@ func Timed(err error, phase string) error {
 	return &TimeoutError{Phase: phase, Err: err}
 }
 
-// One request's refusal as the classifier reads it
+// classing is the data that the classifier reads from one request's refusal
 type classing struct {
 	status   int
 	body     map[string]any
@@ -591,7 +593,7 @@ func (c *classing) has(patterns []string) bool {
 	return containsAny(c.message, patterns...)
 }
 
-// containsAny reports whether the text holds any of the phrases.
+// containsAny reports whether the text contains any of the phrases.
 func containsAny(text string, phrases ...string) bool {
 	for _, phrase := range phrases {
 		if strings.Contains(text, phrase) {
@@ -632,7 +634,7 @@ func (c *classing) special() (provider.ErrorKind, bool) {
 		return provider.ErrInvalidRequest, true
 	case status == 429 && strings.Contains(msg, "extra usage") && strings.Contains(msg, "long context"):
 		return provider.ErrContextOverflow, true
-	case status == 400 && strings.Contains(msg, "long context beta") && strings.Contains(msg, "not yet available"):
+	case status == 400 && strings.Contains(msg, "long context beta") && strings.Contains(msg, "yet available"):
 		return provider.ErrInvalidRequest, true
 	case status == 400 && c.grammar() && !strings.Contains(msg, noUserQuery):
 		return provider.ErrInvalidRequest, true
@@ -651,7 +653,7 @@ func (c *classing) grammar() bool {
 		strings.Contains(msg, "invalid json schema") && strings.Contains(msg, "regex lookaround") && strings.Contains(msg, "not supported")
 }
 
-// The ChatGPT Codex backend refusing a replay whose content it masked
+// codexMaskedReplay reports whether the openai provider refused a replayed item with content that the provider masked
 func (c *classing) codexMaskedReplay() bool {
 	if c.provider != "openai" || c.status != 0 && c.status != 400 {
 		return false
@@ -774,7 +776,7 @@ func (c *classing) bad() provider.ErrorKind {
 	return provider.ErrInvalidRequest
 }
 
-// A refusal of a replayed encrypted reasoning item
+// encrypted reports whether the refusal is about a replayed encrypted reasoning item
 func (c *classing) encrypted() bool {
 	msg := c.message
 	return c.code == "invalid_encrypted_content" || strings.Contains(msg, "invalid_encrypted_content") ||
@@ -785,8 +787,8 @@ func (c *classing) encrypted() bool {
 		strings.Contains(msg, "conflicting authenticated continuation identities")
 }
 
-// A parameter the provider's own server put in the request and then refused, which no change of the request fixes: a refused
-// prompt_cache_retention the request as sent did not carry
+// injected reports whether the provider's own server added a parameter to the request and then refused it, which no change to the request
+// fixes: a refused prompt_cache_retention that the sent request did not carry
 func (c *classing) injected() bool {
 	if !strings.Contains(c.message, "prompt_cache_retention") || !c.has([]string{"not supported", "unsupported", "unknown", "unrecognized"}) {
 		return false
@@ -924,7 +926,7 @@ func (c *classing) byTransport() (provider.ErrorKind, bool) {
 	return "", false
 }
 
-// A failure of the connection itself rather than an answer of the provider
+// unreached reports whether err is a connection failure rather than an answer from the provider
 func unreached(err error) bool {
 	if err == nil {
 		return false

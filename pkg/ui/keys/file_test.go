@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// Two actions of one context that refuse no key, each with keys of its own, for cases that move keys between them
+// pair returns two actions in the same context that have keys and no Refuse rule, for tests that move keys between them
 func pair(t *testing.T, m *Map) (Action, Action) {
 	for i, a := range m.Actions() {
 		for _, b := range m.Actions()[i+1:] {
@@ -16,7 +16,7 @@ func pair(t *testing.T, m *Map) (Action, Action) {
 			}
 		}
 	}
-	t.Fatal("no two actions of one context have keys")
+	t.Fatal("no two actions in one context have keys")
 	return Action{}, Action{}
 }
 

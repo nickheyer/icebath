@@ -10,7 +10,6 @@ import (
 	"maps"
 	"math"
 	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,14 +20,18 @@ import (
 	"github.com/rs/zerolog/log"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/nickheyer/icebath/v2/internal/approvals"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	delegationconfig "github.com/nickheyer/icebath/v2/internal/delegation/config"
 	"github.com/nickheyer/icebath/v2/internal/git"
 	"github.com/nickheyer/icebath/v2/internal/running"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
+	"github.com/nickheyer/icebath/v2/internal/sessions/workers"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
+	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -37,26 +40,21 @@ const (
 	// unit quotes: the quote is headed "last lines", a cut one starts with "...", and the message gives the transcript's path for the rest
 	tailLines = 20
 	tailChars = 2000
-	// maxDeliveries is the number of times a result starts a reply on its own, and maxReplayAge is the age since its unit ended up to which
-	// it does. Past either limit the result is late: it still reaches its session, where it waits in the queue for the user (deliverOwed)
-	maxDeliveries = 8
-	maxReplayAge  = 48 * time.Hour
 	// A background unit inside a tool gets at least stallInTool before it is stopped. Then it has stallGrace to end, checked every
 	// stallCheck.
 	stallInTool = 1200 * time.Second
 	stallGrace  = 120 * time.Second
 	stallCheck  = 30 * time.Second
-	// Longest a change of the ledger waits for another process's change to end
-	ledgerWait = 30 * time.Second
 )
 
-// Refusal of background work for a session that is closing
+// closingRefusal is the refusal text for background work in a session that is closing.
 const closingRefusal = "This session was closed (exit, /clear or /new): no new background work."
 
-// Refusal of background work while as many units run as the settings allow
+// errPoolFull refuses background work while the number of running units has reached the limit in the settings.
 var errPoolFull = errors.New("the background pool is full")
 
-// Why a call that asked for the background ran in it instead
+// syncNoAsync, syncAtCapacity and syncRefused explain why a call that asked for the background ran in the turn instead. The other texts
+// describe a background call to the model: what runs, how its results arrive, and how to watch and steer the subagents.
 const (
 	syncNoAsync = "background=true is not available in this session. It cannot receive a subagent's result after its turn ends (a one-shot " +
 		"run, a /bg background task, a scheduled job, a Kanban worker, or a request with no session to come back to). %s ran SYNCHRONOUSLY and " +
@@ -77,9 +75,11 @@ const (
 		"Read or `tail -f` these paths at any time to watch a child work while it runs."
 )
 
-// Background delegations of this process, each unit of a call running apart and told to its session as a message once it ends, and the
-// ledger they are kept in so a restart knows of those it cut short. A unit that nothing more comes of and that owes its session nothing
-// moves from the ledger to its session's records in the store (archive), which keep it for as long as the session exists
+// delegations tracks the background delegations that this process runs. A call runs as one or more units, each unit runs apart, and its
+// session receives the unit's result as a message once the unit ends. The delegation ledger of the session store keeps every unit, so
+// after a restart icebath finds the units that an exit cut short, and every process that shares the settings folder claims and settles
+// their results through it. A unit that has ended, can produce nothing more and owes its session nothing moves from the ledger to the
+// session records in the store (archive), and the store keeps it while the session exists.
 type delegations struct {
 	a     *Agent
 	mu    sync.Mutex
@@ -87,28 +87,28 @@ type delegations struct {
 	// The stall watch runs while units do, and an archive pass runs, with another asked for after it
 	watching             bool
 	archiving, rearchive bool
-	// Sessions this process runs that wait for a unit another live process runs, by run, with the conversation of each, and whether the
-	// watch of the ledger runs, which it does while any session waits and at no other time
+	// waiting lists the sessions that this process runs and that wait for a unit in another live process, by run, with each session's
+	// conversation. following reports whether the ledger watch runs, which happens only while a session waits
 	waiting   map[*run]string
 	following bool
-	// Results claimed for a session this process let go of before it read them, to give back to the ledger
+	// Results that this process claimed for a session that it released before the session read them. returning gives them back to the
+	// ledger
 	returned []string
-	// The ledger as last read for reading alone, with the size and time its file had then
-	ledger struct {
-		mu      sync.Mutex
-		held    bool
-		version string
-		settled bool
-		records []*record
-	}
+	// streams holds, for each run whose turn runs as a worker execution, the stream of that execution while it lives. A unit that the
+	// turn dispatches writes its row through that stream until the execution ends, and through the ledger's owner verbs after
+	streams map[*run]workers.Producer
 }
 
-// A unit is one background unit: the subagents that a call, or one group in a call, started, which report together.
+// unit is the set of subagents that one call, or one group in a call, started in the background. They report together.
 type unit struct {
 	id     string
 	b      *batch
 	r      *record
 	cancel context.CancelFunc
+	// profile is the profile whose ledger has the unit's row, which a rename of the profile moves, under the delegations' lock. stream is
+	// the stream of the execution that dispatched the unit, nil when the ledger's owner verbs wrote the dispatch
+	profile string
+	stream  workers.Producer
 	// seen is the progress its subagents last showed, and idle is how long this process ran since that progress changed, never counting a
 	// pause. Once they were stopped for going quiet, quiet is how long they had been quiet then, and stopped is how long this process ran
 	// since. Only the stall watch reads and writes these
@@ -117,132 +117,356 @@ type unit struct {
 	stalling bool
 	stopped  time.Duration
 	quiet    time.Duration
-	// Ends the unit once, its subagents returning or the stall watch giving up on them
+	// ended ends the unit once: either its subagents return or the stall watch gives up on them
 	ended sync.Once
 }
 
+// newDelegations returns an empty background delegation set for the agent.
 func newDelegations(a *Agent) *delegations {
-	return &delegations{a: a, units: map[string]*unit{}, waiting: map[*run]string{}}
+	return &delegations{a: a, units: map[string]*unit{}, waiting: map[*run]string{}, streams: map[*run]workers.Producer{}}
 }
 
-// A unit as the ledger keeps it
+// record is one background unit as the agent reads it from its ledger row: the columns of the row, its task, the facts in its record
+// and the results, message and title in its result. Its JSON form is what the session records in the store keep once the unit moved
+// there (archive).
 type record struct {
 	ID      string `json:"delegation_id"`
 	Session string `json:"parent_session_id"`
-	// Conversation of that session, whose session taken up hears of the unit's end however often it was compressed since
-	Conversation string            `json:"conversation_id,omitempty"`
-	Profile      string            `json:"profile"`
-	Goals        []string          `json:"goals"`
-	Indexes      []int             `json:"task_indexes"`
-	Context      string            `json:"context,omitempty"`
-	Role         string            `json:"role"`
-	Model        string            `json:"model,omitempty"`
-	Group        *string           `json:"group,omitempty"`
-	Transcripts  map[string]string `json:"task_transcripts,omitempty"`
-	Cwd          string            `json:"owner_cwd,omitempty"`
-	// Who started it when another than the agent did, such as the extension foo, and the id of the subagent of each of its tasks
-	By        string   `json:"started_by,omitempty"`
-	Subagents []string `json:"subagent_ids,omitempty"`
-	// running, completed, error, unknown
+	Profile string `json:"profile"`
+	// Goals, Indexes, Context, Role and Model are the task of the unit
+	Goals   []string `json:"goals"`
+	Indexes []int    `json:"task_indexes"`
+	Context string   `json:"context,omitempty"`
+	Role    string   `json:"role"`
+	Model   string   `json:"model,omitempty"`
+	facts
+	// running while the unit runs, then completed, error or unknown
 	State      string    `json:"state"`
 	Dispatched time.Time `json:"dispatched_at"`
 	Completed  time.Time `json:"completed_at,omitzero"`
-	// Key of the process that runs the unit, whose record's lock says whether it still runs
+	// Owner is the process key of the process that runs the unit. The lock on the running record of that process shows whether it still
+	// runs
 	Owner   string   `json:"owner"`
 	Results []*entry `json:"results,omitempty"`
-	// What the session is told of its end, secrets masked, whether it was told, and the times it was offered
-	Message   string `json:"message,omitempty"`
-	Title     string `json:"title,omitempty"`
+	// Message and Title are the text that the session receives when the unit ends, with secrets masked
+	Message string `json:"message,omitempty"`
+	Title   string `json:"title,omitempty"`
+	// Read says that the session's transcript has the result, or that the result was only for the unit's starter: the ledger delivered
+	// it. Delivered says that, or that a process holds the result in a session's queue, and Claimer is the key of that process. Attempts
+	// counts the claims of the result
+	Read      bool   `json:"read,omitempty"`
 	Delivered bool   `json:"delivered,omitempty"`
+	Claimer   string `json:"claimed_by,omitempty"`
 	Attempts  int    `json:"delivery_attempts,omitempty"`
-	// Claimer is the claiming process's key: the process that put the result in the session's queue (Delivered). Read says that the
-	// session's transcript has the result, or that the result was only for the unit's starter. A result that is claimed and not read is
-	// in the claiming process's queue, and it is offered again when that process is gone
-	Claimer string `json:"claimed_by,omitempty"`
-	Read    bool   `json:"read,omitempty"`
+	// delivery and claim are the delivery state and the claim token of the row, key, window and origin its session key, window session
+	// and origin session, execution the worker execution that dispatched it, and updated the time a revision of the row compares
+	delivery                              authority.DeliveryState
+	claim, key, window, origin, execution string
+	updated                               time.Time
+}
+
+// facts are what icebath keeps about a unit beyond the delivery protocol, stored as the record of its ledger row.
+type facts struct {
+	// Conversation is the parent session's conversation, so the unit's end reaches whichever session continues that conversation after any
+	// number of compressions
+	Conversation string            `json:"conversation_id,omitempty"`
+	Group        *string           `json:"group,omitempty"`
+	Transcripts  map[string]string `json:"task_transcripts,omitempty"`
+	Cwd          string            `json:"owner_cwd,omitempty"`
+	// By is the starter when the agent did not start the unit, for example the extension foo. Subagents lists the subagent id for each task
+	By        string   `json:"started_by,omitempty"`
+	Subagents []string `json:"subagent_ids,omitempty"`
+	// Placed is the key of the process that put a result whose delivery the ledger dropped into a session's queue, where it waits for the
+	// user as a late result
+	Placed string `json:"placed_by,omitempty"`
 	// Announced says that the user was shown the result's title, and Explained that they were shown the notice about a late result waiting
 	// in the queue. The session stores both notices, so each is given one time
 	Announced bool `json:"announced,omitempty"`
 	Explained bool `json:"explained,omitempty"`
-	// What its subagents cost, how much of it the session that dispatched it was charged, and whether nothing more comes of the unit: its
-	// goroutine counted its cost, or its process is gone
+	// Cost is the total cost of the subagents, and Charged is the amount charged to the dispatching session so far. Settled reports whether
+	// the unit can produce nothing more: its goroutine counted its cost, or its process is gone
 	Cost    float64 `json:"cost_usd,omitempty"`
 	Charged float64 `json:"cost_charged_usd,omitempty"`
 	Settled bool    `json:"settled,omitempty"`
 }
 
-// What one look at the ledger took on for a session this process runs: the result to tell it and the cost to add to its usage
-type claimed struct {
-	id, message, title string
-	cost               float64
-	// late says that the result waits in the queue for the user. announce says that the user is shown its title now, and explain that the
-	// notice about sending a late result is shown now
-	late, announce, explain bool
-}
-
-// untitled is the queue's line for a background result when its record has no title.
-const untitled = "A background subagent ended."
-
-// File of the ledger, one for every profile of the config folder
-func (g *delegations) path() string {
-	return filepath.Join(g.a.config.Dir(), "delegations.json")
-}
-
-// Changes the ledger under its lock, every process sharing the config folder seeing one change at a time. Whether the change was written.
-// Nothing slow is done under the lock, so it waits only on another change
-func (g *delegations) change(edit func(records []*record) []*record) bool {
-	path := g.path()
-	release, err := fsx.Lock(context.Background(), path+".lock", ledgerWait)
-	if err != nil {
-		log.Warn().Err(err).Msg("The background delegation ledger could not be locked")
-		return false
+// recordOf returns the unit of a ledger row. The task, the result and the record of the row are read into the unit through their JSON
+// form, and the columns are set after, so a stored key never stands in for a column.
+func recordOf(row authority.Delegation) *record {
+	r := &record{}
+	parts := []any{row.Task, row.Result}
+	if row.Record != nil {
+		parts = append(parts, row.Record)
 	}
-	defer release()
-	var records []*record
-	if data, err := os.ReadFile(path); err == nil {
-		if err := json.Unmarshal(data, &records); err != nil {
-			log.Warn().Err(err).Msg("The background delegation ledger could not be read, so it starts over")
-			records = nil
+	for _, part := range parts {
+		if part == nil {
+			continue
+		}
+		data, err := json.Marshal(part)
+		if err == nil {
+			err = json.Unmarshal(data, r)
+		}
+		if err != nil {
+			log.Debug().Str("delegation", row.ID).Err(err).Msg("Part of a background delegation's ledger row could not be read")
 		}
 	}
-	records = edit(records)
-	data, err := json.Marshal(records)
-	if err == nil {
-		err = fsx.Write(path, data, 0o600)
+	r.ID, r.Session, r.Profile, r.State, r.Owner = row.ID, row.Parent, row.Profile, string(row.State), row.Owner
+	r.Dispatched, r.Completed, r.Attempts = row.Dispatched, row.Completed, row.Attempts
+	r.delivery, r.claim, r.key, r.window, r.origin = row.Delivery, row.Claim, row.SessionKey, row.UISession, row.OriginSession
+	r.execution, r.updated = row.Execution, row.Updated
+	r.Read = row.Delivery == authority.DeliveryDelivered
+	r.Claimer = r.Placed
+	if key, ok := authority.HolderProcess(row.Claim); ok {
+		r.Claimer = key
 	}
-	if err != nil {
-		log.Warn().Err(err).Msg("The background delegation ledger could not be written")
-		return false
-	}
-	return true
+	r.Delivered = r.Read || r.Claimer != "" || row.Claim != ""
+	return r
 }
 
-// The ledger's records for reading alone, decoded again only once a look at its file finds another version than the read kept, or while
-// the file had changed too lately then for its version to tell a later write (fsx.Settled): two writes within one tick of the file's
-// times can leave the same size and time, a new file taking the number of the one it replaced
-func (g *delegations) read() []*record {
-	path := g.path()
-	version, settled := fsx.Settled(path)
-	if version == "" {
-		return nil
+// task returns the task of the unit in the keys of authority.DelegationTaskKeys, the task of its ledger row.
+func (r *record) task() map[string]any {
+	return map[string]any{"goals": slices.Clone(r.Goals), "task_indexes": slices.Clone(r.Indexes), "context": r.Context, "role": r.Role,
+		"model": r.Model, "is_batch": len(r.Goals) > 1}
+}
+
+// event returns the completion event of the unit in the keys of authority.DelegationEventKeys: the route of its row, its task, its
+// status and times, and the results of its tasks.
+func (r *record) event(results []*entry, total float64) map[string]any {
+	event := map[string]any{"type": workers.CompletionEventType, "delegation_id": r.ID, "status": r.State, "session_key": r.key,
+		"parent_session_id": r.Session, "origin_ui_session_id": r.window, "origin_session_id": r.origin, "goals": r.Goals,
+		"task_indexes": r.Indexes, "context": r.Context, "role": r.Role, "model": r.Model, "is_batch": len(r.Goals) > 1,
+		"dispatched_at": unixSeconds(r.Dispatched), "completed_at": unixSeconds(r.Completed), "total_duration_seconds": total,
+		"results": results}
+	if r.Group != nil {
+		event["group"] = *r.Group
 	}
-	g.ledger.mu.Lock()
-	if g.ledger.held && g.ledger.settled && g.ledger.version == version {
-		records := g.ledger.records
-		g.ledger.mu.Unlock()
-		return records
+	return event
+}
+
+// result returns the result document of the ended unit: its status, the results of its tasks, and the message and title its session
+// receives.
+func (r *record) result(results []*entry) map[string]any {
+	return map[string]any{"status": r.State, "results": results, "message": r.Message, "title": r.Title}
+}
+
+// unixSeconds returns the time in seconds since the Unix epoch, the form the ledger's payloads carry, and zero for the zero time.
+func unixSeconds(t time.Time) float64 {
+	if t.IsZero() {
+		return 0
 	}
-	g.ledger.mu.Unlock()
-	data, err := os.ReadFile(path)
+	return float64(t.UnixNano()) / float64(time.Second)
+}
+
+// jsonObject returns the JSON object that v encodes to, its numbers keeping the text they were written with.
+func jsonObject(v any) (*jsonx.Object, error) {
+	data, err := json.Marshal(v)
 	if err != nil {
+		return nil, err
+	}
+	decoded, err := jsonx.Decode(data)
+	if err != nil {
+		return nil, err
+	}
+	object, ok := decoded.(*jsonx.Object)
+	if !ok {
+		return nil, errors.New("the value is not a JSON object")
+	}
+	return object, nil
+}
+
+// jsonMap returns the keys and values of the JSON object that v encodes to, the form the payloads of the receipt stream take.
+func jsonMap(v any) (map[string]any, error) {
+	object, err := jsonObject(v)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]any, object.Len())
+	for _, key := range object.Keys() {
+		out[key] = object.Value(key)
+	}
+	return out, nil
+}
+
+// ledger returns the delegation ledger of the session store, and false while the store can't be opened.
+func (g *delegations) ledger() (authority.Coordination, bool) {
+	store, err := g.a.store()
+	if err != nil {
+		return nil, false
+	}
+	return store.Coordination(), true
+}
+
+// background returns the context of the ledger's reads and writes. The agent's close does not end it, so what a closing process settles
+// still lands, and the store bounds each wait by authority.LedgerPatience.
+func (g *delegations) background() context.Context {
+	return context.WithoutCancel(g.a.ctx)
+}
+
+// rows returns the units in the profile's ledger, by dispatch time. A failed read is logged and returns none.
+func (g *delegations) rows(c authority.Coordination, profile string) []*record {
+	rows, err := c.Delegations(g.background(), profile)
+	if err != nil {
+		log.Warn().Str("profile", profile).Err(err).Msg("The background delegation ledger could not be read")
 		return nil
 	}
-	var records []*record
-	json.Unmarshal(data, &records)
-	g.ledger.mu.Lock()
-	g.ledger.held, g.ledger.version, g.ledger.settled, g.ledger.records = true, version, settled, records
-	g.ledger.mu.Unlock()
-	return records
+	out := make([]*record, len(rows))
+	for i, row := range rows {
+		out[i] = recordOf(row)
+	}
+	return out
+}
+
+// read returns the units in the ledger of every profile, for read-only use. A failed read is logged and returns what was read.
+func (g *delegations) read() []*record {
+	c, ok := g.ledger()
+	if !ok {
+		return nil
+	}
+	profiles, err := c.DelegationProfiles(g.background())
+	if err != nil {
+		log.Warn().Err(err).Msg("The profiles of the background delegation ledger could not be read")
+		return nil
+	}
+	var out []*record
+	for _, profile := range profiles {
+		out = append(out, g.rows(c, profile)...)
+	}
+	return out
+}
+
+// profileOf returns the profile whose ledger has the unit with the id: the unit's own while this process runs it, and otherwise the
+// profile whose ledger has a row with the id. It returns an empty profile when no ledger has the id, and an error when the ledger could
+// not be read.
+func (g *delegations) profileOf(c authority.Coordination, id string) (string, error) {
+	g.mu.Lock()
+	u := g.units[id]
+	profile := ""
+	if u != nil {
+		profile = u.profile
+	}
+	g.mu.Unlock()
+	if profile != "" {
+		return profile, nil
+	}
+	ctx := g.background()
+	profiles, err := c.DelegationProfiles(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, each := range profiles {
+		row, err := c.Delegation(ctx, each, id)
+		if err != nil {
+			return "", err
+		}
+		if row != nil {
+			return each, nil
+		}
+	}
+	return "", nil
+}
+
+// update applies edit to the facts of the unit with the id and writes them while the row did not change since it was read, reading it
+// again when it did, and reports whether the change was written. Only the facts are written: the columns, the task and the result of
+// the row move through the ledger's own verbs.
+func (g *delegations) update(id string, edit func(r *record)) bool {
+	c, ok := g.ledger()
+	if !ok {
+		return false
+	}
+	profile, err := g.profileOf(c, id)
+	if err != nil {
+		log.Warn().Str("delegation", id).Err(err).Msg("The background delegation ledger could not be read")
+		return false
+	}
+	if profile == "" {
+		return false
+	}
+	written, err := g.reviseIn(c, profile, id, func(r *record) bool {
+		edit(r)
+		return true
+	})
+	return written && err == nil
+}
+
+// reviseIn applies edit to the facts of the unit with the id in the profile's ledger and writes them while the row has the updated time
+// of the read that edit saw, reading the row again until a write lands. edit reports whether it changed anything to write, and the
+// facts are not written when it did not. It reports whether a write landed, false for a row that is gone, and returns the failure of a
+// read or write, which it logs. Every ledger write moves the updated time, so the loop ends.
+func (g *delegations) reviseIn(c authority.Coordination, profile, id string, edit func(r *record) bool) (bool, error) {
+	ctx := g.background()
+	for {
+		row, err := c.Delegation(ctx, profile, id)
+		if err != nil {
+			log.Warn().Str("delegation", id).Err(err).Msg("A background delegation could not be read from the ledger")
+			return false, err
+		}
+		if row == nil {
+			return false, nil
+		}
+		r := recordOf(*row)
+		if !edit(r) {
+			return false, nil
+		}
+		object, err := jsonObject(r.facts)
+		if err == nil {
+			var written bool
+			if written, err = c.ReviseDelegation(ctx, profile, id, object, row.Updated); err == nil && written {
+				return true, nil
+			}
+		}
+		if err != nil {
+			log.Warn().Str("delegation", id).Err(err).Msg("A background delegation could not be written to the ledger")
+			return false, err
+		}
+	}
+}
+
+// executing hands over the stream of the worker execution that runs the run's turn once the stream opened, and nil once that execution
+// ended. While it is set, a unit that the turn dispatches writes its dispatch, its finished subagents and its end through that stream.
+func (g *delegations) executing(r *run, stream workers.Producer) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if stream == nil {
+		delete(g.streams, r)
+		return
+	}
+	g.streams[r] = stream
+}
+
+// writer returns where the row of the unit with the id is written: the stream that dispatched the unit while the execution of that
+// stream still runs the parent's turn, nil once it ended or when the ledger's owner verbs wrote the dispatch, and the profile whose
+// ledger has the row.
+func (g *delegations) writer(c authority.Coordination, id string) (workers.Producer, string) {
+	g.mu.Lock()
+	u := g.units[id]
+	var stream workers.Producer
+	profile := ""
+	if u != nil {
+		profile = u.profile
+		if u.stream != nil && g.streams[u.b.parent] == u.stream {
+			stream = u.stream
+		}
+	}
+	g.mu.Unlock()
+	if profile == "" {
+		var err error
+		if profile, err = g.profileOf(c, id); err != nil {
+			log.Warn().Str("delegation", id).Err(err).Msg("The background delegation ledger could not be read")
+		}
+	}
+	return stream, profile
+}
+
+// rename lists the units of the profile old that this process runs under the profile renamed, whose ledger the rename moved their rows
+// to.
+func (g *delegations) rename(old, renamed string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, u := range g.units {
+		if u.profile == old {
+			u.profile = renamed
+		}
+	}
 }
 
 // archived reports whether the record is finished and owes nothing, so it belongs in its session's records in the store (archive): its
@@ -250,30 +474,6 @@ func (g *delegations) read() []*record {
 // its cost was charged.
 func (g *delegations) archived(r *record) bool {
 	return r.State != "running" && (r.Settled || !g.ownerAlive(r)) && (r.Read || r.Message == "") && r.Cost <= r.Charged
-}
-
-// orphaned reports whether a process claimed the record's result for a session's queue and ended before the session got the result.
-func (g *delegations) orphaned(r *record) bool {
-	return r.Delivered && !r.Read && r.Claimer != "" && r.Claimer != g.a.processKey() && !running.Live(g.a.config.Dir(), r.Claimer)
-}
-
-// unread reports whether the record has a result that its session does not have and that no live process has in a session's queue.
-func (g *delegations) unread(r *record) bool {
-	return r.State != "running" && r.Message != "" && !r.Read && (!r.Delivered || g.orphaned(r))
-}
-
-// late reports whether the record's result no longer starts a reply on its own, because it was offered maxDeliveries times or its unit
-// ended more than maxReplayAge ago.
-func late(r *record) bool {
-	return r.Attempts >= maxDeliveries || time.Since(r.Completed) > maxReplayAge
-}
-
-// told records that the session has the background delegation's result: its transcript stores it, or the user removed it from the queue.
-// The result is not offered again after that, and its record can move to its session's records in the store (archive).
-func (g *delegations) told(id string) {
-	if g.update(id, func(r *record) { r.Delivered, r.Read = true, true }) {
-		g.tidy()
-	}
 }
 
 // failedTask reports whether the status is a failure, so the task is in its session's list of failed background tasks.
@@ -314,16 +514,17 @@ func (g *delegations) tidy() {
 	}
 }
 
-// archive moves every record that nothing more comes of (archived) from the ledger to the store, under the session that started its unit,
-// so the ledger holds only the work that runs or owes its session something. The records stay listed and reachable from their session for
-// as long as it exists (failed, Subagent), read only when someone asks, and go when it is deleted. A record whose session was deleted
-// goes with it. The store is written outside the ledger's lock, and a record leaves the ledger only when it did not change since.
+// archive moves every record that can produce nothing more (archived) from the ledger to the store, under the session that started its
+// unit, so the ledger keeps only the work that runs or owes its session something. The records stay listed and reachable from their
+// session for as long as it exists (failed, Subagent), read only when someone asks, and go when it is deleted. A record with a deleted
+// session goes too. A record leaves the ledger only while its row did not change since it was read, so a row that moved is kept again on
+// the next pass with what it then says.
 func (g *delegations) archive() {
 	store, err := g.a.store()
 	if err != nil {
 		return
 	}
-	moved := map[string]string{}
+	c := store.Coordination()
 	for _, r := range g.read() {
 		if !g.archived(r) {
 			continue
@@ -337,20 +538,13 @@ func (g *delegations) archive() {
 			Record: data})
 		switch {
 		case err == nil, errors.Is(err, sessions.ErrNotFound):
-			moved[r.ID] = string(data)
+			if _, err := c.ForgetDelegation(g.background(), r.Profile, r.ID, r.updated); err != nil {
+				log.Debug().Str("delegation", r.ID).Err(err).Msg("A finished background delegation could not leave the ledger")
+			}
 		default:
 			log.Debug().Str("delegation", r.ID).Err(err).Msg("A finished background delegation could not be kept with its session")
 		}
 	}
-	if len(moved) == 0 {
-		return
-	}
-	g.change(func(records []*record) []*record {
-		return slices.DeleteFunc(records, func(r *record) bool {
-			data, err := json.Marshal(r)
-			return err == nil && moved[r.ID] == string(data)
-		})
-	})
 }
 
 // kept returns the archived records in the store for the given sessions' conversations. With by set, it returns only that starter's
@@ -375,25 +569,14 @@ func (g *delegations) kept(ctx context.Context, ids []string, by string, failed 
 	return out
 }
 
-func (g *delegations) update(id string, edit func(r *record)) bool {
-	return g.change(func(records []*record) []*record {
-		for _, r := range records {
-			if r.ID == id {
-				edit(r)
-			}
-		}
-		return records
-	})
-}
-
-// Live background units at once, a batch's units counting each
+// live counts the background units that run now, with every unit in a batch counted separately.
 func (g *delegations) live() int {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return len(g.units)
 }
 
-// Background units of the session's delegations running now
+// liveFor counts the background units that run now for the session's delegations.
 func (g *delegations) liveFor(session string) int {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -406,18 +589,39 @@ func (g *delegations) liveFor(session string) int {
 	return n
 }
 
-// Records one finished subagent of a background unit, so a crash loses only those that did not finish
+// recordChild writes one finished subagent result to the partial result of the background unit's row, in place of an earlier result of
+// its task, so a crash loses only the subagents that did not finish. It goes through the stream that dispatched the unit while that
+// execution still runs the parent's turn, and through the ledger's owner verbs otherwise or when the stream did not take the write.
 func (g *delegations) recordChild(b *batch, e *entry, honour bool) {
 	if honour || b.unit == "" {
 		return
 	}
-	g.update(b.unit, func(r *record) {
-		r.Results = slices.DeleteFunc(r.Results, func(old *entry) bool { return old.TaskIndex == e.TaskIndex })
-		r.Results = append(r.Results, forcedCopy(b.cfg, e))
-	})
+	c, ok := g.ledger()
+	if !ok {
+		return
+	}
+	finished, err := jsonObject(forcedCopy(b.cfg, e))
+	if err != nil {
+		log.Warn().Str("delegation", b.unit).Err(err).Msg("A finished subagent of a background delegation could not be recorded")
+		return
+	}
+	stream, profile := g.writer(c, b.unit)
+	ctx := g.background()
+	if stream != nil {
+		sent, err := jsonMap(finished)
+		if err == nil {
+			if err = workers.RecordDelegationChild(ctx, stream, workers.ChildEntry{ID: b.unit, Entry: sent}); err == nil {
+				return
+			}
+		}
+		log.Debug().Str("delegation", b.unit).Err(err).Msg("The stream of the turn did not take a finished subagent, so the ledger records it")
+	}
+	if err := c.RecordUnitChild(ctx, cmp.Or(profile, b.cfg.Profile()), b.unit, finished); err != nil {
+		log.Warn().Str("delegation", b.unit).Err(err).Msg("A finished subagent of a background delegation could not be recorded")
+	}
 }
 
-// Copy of an entry with its summary as disk keeps it, secrets always masked
+// forcedCopy returns a copy of the entry with the summary in its stored form and secrets always masked.
 func forcedCopy(cfg *config.Config, e *entry) *entry {
 	copied := *e
 	if copied.forced != "" {
@@ -429,8 +633,8 @@ func forcedCopy(cfg *config.Config, e *entry) *entry {
 	return &copied
 }
 
-// Tells the session at once of one failed subagent of a unit whose siblings still run, while this process runs it. The unit's end tells
-// it in any case
+// taskFailed sends the session an early notice when one subagent fails while its sibling subagents in the unit still run and this process
+// runs the session. The unit's end reports the failure in any case.
 func (g *delegations) taskFailed(b *batch, e *entry) {
 	if !g.a.holds(b.parent) {
 		return
@@ -454,7 +658,8 @@ func (g *delegations) taskFailed(b *batch, e *entry) {
 	}
 }
 
-// Units of a background call: one per group and one per ungrouped task when each reports on its own, otherwise the call as one
+// split divides a background call into units: one per group and one per ungrouped task when each unit reports on its own, and otherwise
+// one unit for the whole call.
 func split(b *batch) []*batch {
 	if !b.cfg.GetBool(delegationconfig.IndependentCompletions) {
 		return []*batch{b}
@@ -493,8 +698,9 @@ func split(b *batch) []*batch {
 	return units
 }
 
-// Whether a session can hear of a unit after its turn ends: something can reach it later, and it is no one-shot run or scheduled job. A
-// unit whose result goes to whoever started it alone needs none of that
+// laterResults reports whether a session can learn about a unit after its turn ends: something can reach the session later, and the
+// session is not on a surface whose sessions the ledger refuses to dispatch from, a one-shot run or a scheduled job
+// (workers.UndeliveredSurfaces). A quiet unit, with a result only for its starter, needs none of that.
 func (a *Agent) laterResults(b *batch) bool {
 	if b.quiet {
 		return true
@@ -508,11 +714,11 @@ func (a *Agent) laterResults(b *batch) bool {
 		return false
 	}
 	session, err := store.Get(a.ctx, b.parent.sessionID())
-	return err == nil && !tools.Scheduled(surfaceOf(session))
+	return err == nil && workers.Dispatches(surfaceOf(session))
 }
 
-// Runs a background call: each unit handed to a goroutine of its own and the session told of each as it ends. The call runs in the turn
-// when the session can't hear of it later or nothing more may run in the background
+// dispatch runs a background call. Each unit runs on its own goroutine, and the session learns about each unit when that unit ends. The
+// call runs in the turn instead when the session cannot learn about the call later or the background refuses more work.
 func (a *Agent) dispatch(ctx context.Context, b *batch) string {
 	if !a.laterResults(b) {
 		log.Info().Msg("delegate_task: async delivery unsupported on this session runtime, running the batch synchronously instead.")
@@ -547,14 +753,15 @@ func (a *Agent) dispatch(ctx context.Context, b *batch) string {
 	return tools.JSON(dispatchedPayload(b, dispatched, inline))
 }
 
-// Runs the call in the turn, saying why it did not go to the background
+// inline runs the call in the turn and notes why it did not go to the background.
 func (a *Agent) inline(ctx context.Context, b *batch, note string) string {
 	result := a.execute(ctx, b, true)
 	result.Note = note
 	return tools.JSON(result)
 }
 
-// What the model is told of a background call it dispatched: what runs, as which units, and how to follow and steer it
+// dispatchedPayload returns the tool result for a background call that the model dispatched: what runs, in which units, and how to follow
+// and steer the call.
 func dispatchedPayload(b *batch, units []*batch, inline []*entry) map[string]any {
 	goals := make([]string, len(b.tasks))
 	for i, t := range b.tasks {
@@ -615,17 +822,19 @@ func dispatchedPayload(b *batch, units []*batch, inline []*entry) map[string]any
 	return payload
 }
 
-// Starts a unit in the background unless the pool is full or its session is closing, its record kept in the ledger
+// start writes the unit's row to the ledger and starts the unit in the background, unless the pool is full or the session is closing.
 func (g *delegations) start(b *batch) error {
 	a := b.a
-	r := &record{ID: b.unit, Session: b.parent.sessionID(), Profile: b.cfg.Profile(), Context: b.context, Role: b.role, By: b.by, State: "running",
-		Dispatched: time.Now(), Owner: a.processKey(), Transcripts: map[string]string{}, Cwd: a.workspace(b.parent, b.cfg, b.call.Env.Cwd)}
+	r := &record{ID: b.unit, Session: b.parent.sessionID(), Profile: b.cfg.Profile(), Context: b.context, Role: b.role,
+		State: string(authority.DelegationRunning), Dispatched: time.Now(), Owner: a.processKey(),
+		facts: facts{By: b.by, Transcripts: map[string]string{}, Cwd: a.workspace(b.parent, b.cfg, b.call.Env.Cwd)}}
+	r.origin = r.Session
 	if b.grouped {
 		r.Group = &b.group
 	}
 	if store, err := a.store(); err == nil {
 		if session, err := store.Get(a.ctx, r.Session); err == nil {
-			r.Conversation = session.GetConversationId()
+			r.Conversation, r.key = session.GetConversationId(), session.GetPeer().GetSessionKey()
 		}
 	}
 	for _, c := range b.children {
@@ -640,22 +849,21 @@ func (g *delegations) start(b *batch) error {
 			r.Transcripts[strconv.Itoa(c.index)] = c.transcript.path
 		}
 	}
-	// The record is in the ledger before the unit can be seen, so whatever ends the unit finds it there. A unit refused takes it out again,
-	// and one whose record could not be written runs in the turn, as its session could never be told of it
-	if !g.change(func(records []*record) []*record { return append(records, r) }) {
-		return errors.New("the background delegation ledger could not be written")
+	// The row is in the ledger before the unit can be seen, so whatever ends the unit finds the row there. A refused unit takes its row out
+	// again. A unit whose row could not be written runs in the turn because its session could never learn about the unit
+	stream, err := g.dispatchRow(b.parent, r)
+	if err != nil {
+		return err
 	}
 	refused := func(err error) error {
-		g.change(func(records []*record) []*record {
-			return slices.DeleteFunc(records, func(kept *record) bool { return kept.ID == r.ID })
-		})
+		g.withdraw(r, stream)
 		return err
 	}
 	limit := maxChildren(b.cfg)
 	ctx, cancel := context.WithCancel(a.ctx)
-	u := &unit{id: b.unit, b: b, r: r, cancel: cancel}
-	// A session closed while its turn dispatched takes no new background work. The test and the start are made under the agent's lock, which
-	// letting go of a run takes too (closeIdle, close), so the run is never let go of between them for want of work
+	u := &unit{id: b.unit, b: b, r: r, cancel: cancel, profile: r.Profile, stream: stream}
+	// A session closed while its turn dispatched cannot start new background work. The test and the start run under the agent's lock.
+	// Releasing a run (closeIdle, close) takes the same lock, so the run is never released between them for lack of work
 	a.mu.Lock()
 	if a.ctx.Err() != nil || !a.runsHere(b.parent) {
 		a.mu.Unlock()
@@ -675,19 +883,32 @@ func (g *delegations) start(b *batch) error {
 	g.mu.Unlock()
 	a.working.Add(1)
 	a.mu.Unlock()
+	var leases []*approvals.Lease
+	for _, c := range b.children {
+		if c != nil {
+			c.lease = a.approvals.Acquire(b.parent.sessionID())
+			leases = append(leases, c.lease)
+		}
+	}
 	go func() {
+		defer func() {
+			for _, l := range leases {
+				l.Release()
+			}
+		}()
 		defer a.working.Done()
 		defer cancel()
 		result := a.execute(ctx, b, false)
-		// The unit counts among the session's live work until its end is told, so the session is not let go of in between
+		// The unit counts among the session's live work until the session learns about its end, so the session is not released in between
 		u.ended.Do(func() {
 			g.finish(b, r, result)
 			g.mu.Lock()
 			delete(g.units, b.unit)
 			g.mu.Unlock()
 		})
-		// A unit the stall watch ended first counts its cost only now: a session this process runs is charged it at once, one another process
-		// runs as that process sees the ledger change, one nobody runs as it is taken up
+		// When the stall watch ended the unit first, the unit counts its cost only now. This process charges a session it runs at once,
+		// another process charges its session when it sees the ledger change, and a session without a running process is charged when a
+		// process takes it up
 		if a.holds(b.parent) {
 			g.pending(b.parent)
 		}
@@ -696,6 +917,71 @@ func (g *delegations) start(b *batch) error {
 	g.watch()
 	g.tidy()
 	return nil
+}
+
+// dispatchRow writes the running unit to the ledger. While an execution runs the parent's turn, the dispatch goes through its stream and
+// the unit's facts follow through the ledger's owner verbs; otherwise, or when the stream did not take the dispatch, the owner verbs
+// write the whole row. It returns the stream that took the dispatch, nil for the owner verbs, and an error when no row was written. The
+// prune that bounds the profile's finished history follows every dispatch.
+func (g *delegations) dispatchRow(parent *run, r *record) (workers.Producer, error) {
+	c, ok := g.ledger()
+	if !ok {
+		return nil, errors.New("the session store could not be opened")
+	}
+	ctx := g.background()
+	defer func() {
+		if err := c.PruneDelegations(ctx, r.Profile); err != nil {
+			log.Debug().Str("profile", r.Profile).Err(err).Msg("The finished background delegations could not be pruned")
+		}
+	}()
+	written := errors.New("the background delegation ledger could not be written")
+	g.mu.Lock()
+	stream := g.streams[parent]
+	g.mu.Unlock()
+	if stream != nil {
+		err := workers.DispatchDelegation(ctx, stream, workers.Dispatch{ID: r.ID, Task: r.task(), Dispatched: unixSeconds(r.Dispatched), Key: r.key,
+			Parent: r.Session, OriginUI: r.window, Origin: r.origin})
+		if err == nil {
+			added, err := g.reviseIn(c, r.Profile, r.ID, func(kept *record) bool {
+				kept.facts = r.facts
+				return true
+			})
+			if err == nil && added {
+				return stream, nil
+			}
+			g.withdraw(r, stream)
+			return nil, written
+		}
+		log.Debug().Str("delegation", r.ID).Err(err).Msg("The stream of the turn did not take a background dispatch, so the ledger records it")
+	}
+	stored, err := jsonObject(r.facts)
+	if err == nil {
+		err = c.DispatchDelegation(ctx, r.Profile, authority.DelegationDispatch{ID: r.ID, SessionKey: r.key, UISession: r.window, Parent: r.Session,
+			OriginSession: r.origin, Dispatched: r.Dispatched, Owner: r.Owner, Task: r.task(), Record: stored})
+	}
+	if err != nil {
+		log.Warn().Str("delegation", r.ID).Err(err).Msg("A background delegation could not be written to the ledger")
+		return nil, written
+	}
+	return nil, nil
+}
+
+// withdraw takes the row of a unit that never started out of the ledger: through the stream that dispatched it while that still takes
+// the write, and through the ledger's owner verbs otherwise.
+func (g *delegations) withdraw(r *record, stream workers.Producer) {
+	ctx := g.background()
+	if stream != nil {
+		err := workers.WithdrawDelegation(ctx, stream, r.ID)
+		if err == nil {
+			return
+		}
+		log.Debug().Str("delegation", r.ID).Err(err).Msg("The stream of the turn did not take back a background dispatch, so the ledger deletes it")
+	}
+	if c, ok := g.ledger(); ok {
+		if err := c.DeleteDelegation(ctx, r.Profile, r.ID); err != nil {
+			log.Warn().Str("delegation", r.ID).Err(err).Msg("A background delegation that never started could not leave the ledger")
+		}
+	}
 }
 
 // watch starts the stall watch unless it runs. The watch ends once no unit is left or icebath closes, and counts only the time this process
@@ -780,7 +1066,8 @@ func (g *delegations) sweep(ran time.Duration) bool {
 	return true
 }
 
-// Ends a unit whose subagents did not return within the grace after they were stopped for going quiet, each reported stalled
+// stalled ends a unit when its subagents did not return within the grace after they were stopped for going quiet, and reports each
+// subagent as stalled.
 func (g *delegations) stalled(u *unit) {
 	u.ended.Do(func() {
 		u.cancel()
@@ -802,7 +1089,7 @@ func (g *delegations) stalled(u *unit) {
 	})
 }
 
-// What the session is told of a task its subagent stopped responding to: which, after how long quiet, and what to do
+// stalledText returns the message about a task with a subagent that stopped responding: which task, how long it was quiet, and what to do.
 func stalledText(goal string, quiet time.Duration) string {
 	label := "The background task"
 	if goal = strs.Line(goal); goal != "" {
@@ -815,34 +1102,74 @@ func stalledText(goal string, quiet time.Duration) string {
 	return label + " stopped responding" + silence + " and was cancelled. Nothing else was affected. Ask me to run it again if you still need it."
 }
 
-// Writes the end of a unit to the ledger and tells its session, the message kept to tell it again after a restart when this one fails
+// finish writes the unit's end to the ledger and tells its session. The ledger keeps the message, so the session can receive it after a
+// restart when this delivery fails.
 func (g *delegations) finish(b *batch, r *record, result *combined) {
-	state := "error"
+	state := authority.DelegationError
 	if len(result.Results) == 0 || slices.ContainsFunc(result.Results, func(e *entry) bool { return done(e.Status) }) {
-		state = "completed"
+		state = authority.DelegationCompleted
 	}
-	r.State, r.Completed = state, time.Now()
+	r.State, r.Completed = string(state), time.Now()
 	message := g.a.batchMessage(b.cfg, r, result.Results, result.TotalDuration)
 	title := displayTitle(r, result.Results)
 	forced := make([]*entry, len(result.Results))
 	for i, e := range result.Results {
 		forced[i] = forcedCopy(b.cfg, e)
 	}
-	stored := g.a.batchMessage(b.cfg, &record{ID: r.ID, Goals: r.Goals, Indexes: r.Indexes, Context: r.Context, Role: r.Role, Model: r.Model, Group: r.Group,
-		Dispatched: r.Dispatched, Completed: r.Completed}, forced, result.TotalDuration)
-	g.update(r.ID, func(kept *record) {
-		kept.State, kept.Completed, kept.Results, kept.Message, kept.Title = state, r.Completed, forced, childText(b.cfg, stored, true), title
-		// A unit's starter reads a quiet unit's result from its record (Subagent), and the session does not get it
-		kept.Delivered, kept.Read = b.quiet, b.quiet
-	})
-	// The session hears of the end through the run this process holds for it, told the result as it stands here. One this process let go
-	// of hears of it from whichever process takes it up next
+	stored := g.a.batchMessage(b.cfg, &record{ID: r.ID, Goals: r.Goals, Indexes: r.Indexes, Context: r.Context, Role: r.Role, Model: r.Model,
+		facts: facts{Group: r.Group}, Dispatched: r.Dispatched, Completed: r.Completed}, forced, result.TotalDuration)
+	ended := *r
+	ended.Message, ended.Title = childText(b.cfg, stored, true), title
+	// A unit's starter reads a quiet unit's result from its row (Subagent), and the session does not get it, so its delivery is recorded
+	// as done and never offered
+	delivery := authority.DeliveryPending
+	if b.quiet {
+		delivery = authority.DeliveryDelivered
+	}
+	g.complete(&ended, forced, result.TotalDuration, delivery)
+	// A session that this process runs learns about the end through its run and receives the result built here. A session that this
+	// process released learns about the end from the process that takes the session up next
 	if g.a.holds(b.parent) {
 		g.owed(b.parent, r.ID, message)
 	}
 }
 
-// Message a finished unit re-enters its session with: what was dispatched and when, then each subagent's result in task order
+// complete writes the end of the unit to its ledger row in one write: its state and completion time, the completion event, and the
+// result with the message and title its session receives. It goes through the stream that dispatched the unit while that execution still
+// runs the parent's turn, and through the ledger's owner verbs otherwise or when the stream did not take the write.
+func (g *delegations) complete(r *record, results []*entry, total float64, delivery authority.DeliveryState) {
+	c, ok := g.ledger()
+	if !ok {
+		log.Warn().Str("delegation", r.ID).Msg("The end of a background delegation could not reach the ledger because the session store is closed")
+		return
+	}
+	event, err := jsonMap(r.event(results, total))
+	var result map[string]any
+	if err == nil {
+		result, err = jsonMap(r.result(results))
+	}
+	if err != nil {
+		log.Warn().Str("delegation", r.ID).Err(err).Msg("The end of a background delegation could not be written to the ledger")
+		return
+	}
+	stream, profile := g.writer(c, r.ID)
+	ctx := g.background()
+	if stream != nil {
+		err := workers.CompleteDelegation(ctx, stream, workers.Completion{Event: event, Result: result, Delivery: delivery})
+		if err == nil {
+			return
+		}
+		log.Debug().Str("delegation", r.ID).Err(err).Msg("The stream of the turn did not take the end of a background delegation, so the ledger records it")
+	}
+	err = c.CompleteDelegation(ctx, cmp.Or(profile, r.Profile), authority.DelegationCompletion{ID: r.ID, State: authority.DelegationState(r.State),
+		Completed: r.Completed, Event: event, Result: result, Delivery: delivery})
+	if err != nil {
+		log.Warn().Str("delegation", r.ID).Err(err).Msg("The end of a background delegation could not be written to the ledger")
+	}
+}
+
+// batchMessage builds the message that brings a finished unit back into its session: what was dispatched and when, then each subagent's
+// result in task order.
 func (a *Agent) batchMessage(cfg *config.Config, r *record, results []*entry, total float64) string {
 	count := len(results)
 	if count == 0 {
@@ -914,7 +1241,8 @@ func (a *Agent) batchMessage(cfg *config.Config, r *record, results []*entry, to
 	return strings.Join(lines, "\n")
 }
 
-// Lines every delegation message starts with: its title and intro, when it was dispatched, the context given, its role and model
+// preamble returns the opening lines of every delegation message: its title and intro, when it was dispatched, the context given, and its
+// role and model.
 func preamble(r *record, title, intro string) []string {
 	lines := []string{title, intro, ""}
 	completed := r.Completed
@@ -932,7 +1260,7 @@ func preamble(r *record, title, intro string) []string {
 	return append(lines, line)
 }
 
-// Short title the windows show for a finished unit
+// displayTitle returns the short title that windows show for a finished unit.
 func displayTitle(r *record, results []*entry) string {
 	labels := map[string]string{"failed": "failed", "error": "failed", "cancelled": "was cancelled", "interrupted": "was interrupted",
 		"timeout": "ran out of time", "stalled": "stalled", "unknown": "ended in an unknown state", "rejected": "failed"}
@@ -980,7 +1308,8 @@ func displayTitle(r *record, results []*entry) string {
 	return fmt.Sprintf("%s working on “%s” %s.", strs.Count(len(results), "background subagent"), title, verdict)
 }
 
-// Stops the background units of the session, as it closes, /stop ends them or icebath exits. How many were stopped
+// stop stops the session's background units when the session closes, /stop ends them or icebath exits, and returns how many it stopped.
+// An empty session id stops every unit.
 func (g *delegations) stop(session string) int {
 	g.mu.Lock()
 	var stopped []*unit
@@ -1004,8 +1333,12 @@ func (g *delegations) failed(ctx context.Context, cfg *config.Config, session st
 	var out []*agentv1.FailedDelegation
 	seen := map[string]bool{}
 	var records []*record
-	for _, r := range g.read() {
-		if r.Profile != cfg.Profile() || r.State == "running" {
+	var rows []*record
+	if c, ok := g.ledger(); ok {
+		rows = g.rows(c, cfg.Profile())
+	}
+	for _, r := range rows {
+		if r.State == string(authority.DelegationRunning) {
 			continue
 		}
 		if r.Session != session && !slices.Contains(lineage(), r.Session) {
@@ -1039,44 +1372,61 @@ func (g *delegations) failed(ctx context.Context, cfg *config.Config, session st
 	return out
 }
 
-// Whether the process that runs the unit of the record still runs: this one, or one whose record's lock is held
+// ownerAlive reports whether the process that runs the record's unit still runs: this process, or a process with a held lock on its
+// running record. The owner is a process key, or a holder whose process key LeaseHolder put first.
 func (g *delegations) ownerAlive(r *record) bool {
-	if r.Owner == "" {
+	owner := r.Owner
+	if key, ok := authority.HolderProcess(owner); ok {
+		owner = key
+	}
+	if owner == "" {
 		return false
 	}
-	return r.Owner == g.a.processKey() || running.Live(g.a.config.Dir(), r.Owner)
+	return owner == g.a.processKey() || running.Live(g.a.config.Dir(), owner)
 }
 
 // recover runs when the server starts. A unit that was still running when its process ended is marked outcome unknown, with its
-// recorded results. Every session that is owed a cost, or a result that starts a reply on its own, is taken up so it gets them: the
-// conversation's newest session, unless another live process runs that session and gives them itself. A late result waits for the user
-// to open its session (claim). A deleted session's records are settled, and every record that owes nothing moves to the store (archive).
+// recorded results (abandon), and a result older than the replay limit stops starting a reply on its own. Every session that is owed a
+// cost, or a result that starts a reply on its own, is taken up so it gets them: the conversation's newest session, unless another live
+// process runs that session and gives them itself. A late result waits for the user to open its session (claim). A deleted session's
+// records are settled, and every record that owes nothing moves to the store (archive).
 func (g *delegations) recover(ctx context.Context) {
 	defer g.tidy()
+	c, ok := g.ledger()
+	if !ok {
+		return
+	}
+	profiles, err := c.DelegationProfiles(g.background())
+	if err != nil {
+		log.Warn().Err(err).Msg("The profiles of the background delegation ledger could not be read")
+		return
+	}
+	var records []*record
+	for _, profile := range profiles {
+		g.abandon(c, profile, func(*record) bool { return true })
+		// The ledger drops the delivery of a pending result past authority.DelegationReplayMaxAge, so the result waits in its session's
+		// queue as a late one instead of starting a reply nobody waits on
+		if _, err := c.TakeReplayable(g.background(), profile); err != nil {
+			log.Debug().Str("profile", profile).Err(err).Msg("The background results to offer again could not be read")
+		}
+		records = append(records, g.rows(c, profile)...)
+	}
 	// owed lists the sessions to take up. waiting lists the sessions with only a late result, which are looked up so that a deleted
 	// session's records are settled
 	var owed, waiting []string
-	ends := g.endings(func(*record) bool { return true })
-	g.change(func(records []*record) []*record {
-		owed, waiting = nil, nil
-		for _, r := range records {
-			if r.State == "running" {
-				if g.ownerAlive(r) {
-					continue
-				}
-				g.abandoned(r, ends)
-			}
-			switch unread := g.unread(r); {
-			case unread && !late(r) || r.Cost > r.Charged:
-				if !slices.Contains(owed, r.Session) {
-					owed = append(owed, r.Session)
-				}
-			case unread && !slices.Contains(waiting, r.Session):
-				waiting = append(waiting, r.Session)
-			}
+	for _, r := range records {
+		if r.State == string(authority.DelegationRunning) {
+			continue
 		}
-		return records
-	})
+		switch unread := g.unread(r); {
+		case unread && !late(r) || r.Cost > r.Charged:
+			if !slices.Contains(owed, r.Session) {
+				owed = append(owed, r.Session)
+			}
+		case unread && !slices.Contains(waiting, r.Session):
+			waiting = append(waiting, r.Session)
+		}
+	}
 	store, err := g.a.store()
 	if err != nil {
 		return
@@ -1090,14 +1440,7 @@ func (g *delegations) recover(ctx context.Context) {
 		session, err := store.Get(ctx, tip)
 		if errors.Is(err, sessions.ErrNotFound) {
 			log.Warn().Str("session", id).Msg("A background delegation's session was deleted, so its result was dropped")
-			g.change(func(records []*record) []*record {
-				for _, r := range records {
-					if r.Session == id && r.State != "running" {
-						r.Delivered, r.Read, r.Charged = true, true, r.Cost
-					}
-				}
-				return records
-			})
+			g.forsake(c, records, id)
 			continue
 		}
 		if err != nil || slices.Contains(waiting, id) {
@@ -1115,269 +1458,81 @@ func (g *delegations) recover(ctx context.Context) {
 	}
 }
 
-// Tells the session of the run, which this process runs, the results of its background subagents nobody told it yet and charges it what
-// they cost: those of every session of its conversation, whichever process ran them, and those a process that is gone left running, which
-// end here as outcome unknown. Each is claimed in the ledger before it is told, so it is told once whichever process looks
-func (g *delegations) pending(target *run) {
-	g.owed(target, "", "")
-}
-
-// Tells the session of the run what it is owed, as pending does, the result of the unit of the id given told as the message given when it
-// is among them
-func (g *delegations) owed(target *run, unit, message string) {
-	id := target.sessionID()
-	if !slices.ContainsFunc(g.read(), func(r *record) bool { return r.Session == id || r.Conversation != "" }) {
-		g.wait(target, "", false)
-		return
-	}
-	conversation := ""
-	if store, err := g.a.store(); err == nil {
-		if session, err := store.Get(g.a.ctx, id); err == nil {
-			conversation = session.GetConversationId()
-		}
-	}
-	g.owedIn(target, conversation, unit, message)
-}
-
-// Tells the session of the run, of the conversation given, what the records of its conversation owe it, claimed first, then has it wait
-// for the units of it another live process runs, or no longer
-func (g *delegations) owedIn(target *run, conversation, unit, message string) {
-	id := target.sessionID()
-	of := func(r *record) bool { return r.Session == id || conversation != "" && r.Conversation == conversation }
-	records := g.read()
-	if slices.ContainsFunc(records, func(r *record) bool { return of(r) && g.owes(r) }) {
-		for _, c := range g.claim(id, conversation) {
-			if c.id == unit && c.message != "" {
-				c.message = message
-			}
-			g.settle(target, c)
-		}
-		g.tidy()
-		records = g.read()
-	}
-	g.wait(target, conversation, slices.ContainsFunc(records, func(r *record) bool { return of(r) && g.awaited(r) }))
-}
-
-// owes reports whether the record owes its session anything: a result that the session does not have (unread), a cost, or an end
-// because its process is gone.
-func (g *delegations) owes(r *record) bool {
-	if r.State == "running" {
-		return !g.ownerAlive(r)
-	}
-	return g.unread(r) || r.Cost > r.Charged
-}
-
-// Whether a session waits on the record for more: its unit runs in another live process, which has yet to write its end or its cost. The
-// cost is written before the end, so a record that still runs is waited on whatever its cost says. This process's own units tell their
-// sessions themselves as they end
-func (g *delegations) awaited(r *record) bool {
-	return (r.State == "running" || !r.Settled) && r.Owner != g.a.processKey() && g.ownerAlive(r)
-}
-
-// Has the session of the run wait for units another live process runs, of the conversation given, or no longer. The watch of the ledger
-// runs while any session waits, started with the first and ended with the last
-func (g *delegations) wait(target *run, conversation string, waits bool) {
-	g.mu.Lock()
-	if !waits {
-		delete(g.waiting, target)
-		g.mu.Unlock()
-		return
-	}
-	g.waiting[target] = conversation
-	start := !g.following
-	g.following = true
-	g.mu.Unlock()
-	if start {
-		g.follow()
-	}
-}
-
-// claim records in the ledger, under its lock, that this process settles the debts to the session from its own records and its
-// conversation's records. A unit ends as outcome unknown when its process is gone. A result that the session does not have is claimed
-// for this process, which puts it in the session's queue, and a cost that was not charged is marked charged. A result that was offered
-// too often or is too old is claimed as late, so it waits in the queue for the user and is never dropped. Each claim says which notices
-// the user has not been given yet.
-func (g *delegations) claim(id, conversation string) []claimed {
-	var out []claimed
-	of := func(r *record) bool { return r.Session == id || conversation != "" && r.Conversation == conversation }
-	ends := g.endings(of)
-	self := g.a.processKey()
-	written := g.change(func(records []*record) []*record {
-		out = nil
-		for _, r := range records {
-			if !of(r) {
-				continue
-			}
-			if r.State == "running" {
-				if g.ownerAlive(r) {
-					continue
-				}
-				g.abandoned(r, ends)
-			}
-			c := claimed{id: r.ID}
-			if g.unread(r) {
-				c.message, c.title, c.late = r.Message, cmp.Or(r.Title, untitled), late(r)
-				c.announce, c.explain = !r.Announced, c.late && !r.Explained
-				r.Delivered, r.Claimer, r.Announced = true, self, true
-				if c.late {
-					r.Explained = true
-				} else {
-					r.Attempts++
-				}
-			}
-			// What the unit cost beyond what was charged, taken whole, so every part of the cost is charged once however its parts and the
-			// claims interleave
-			if due := r.Cost - r.Charged; due > 0 {
-				r.Charged, c.cost = r.Cost, due
-			}
-			if c.message != "" || c.cost > 0 {
-				out = append(out, c)
-			}
-		}
-		return records
-	})
-	// What the ledger did not keep as claimed is not taken on, so no other look tells it again
-	if !written {
-		return nil
-	}
-	return out
-}
-
-// Charges the session of the run and tells it what the claim took on, giving back to the ledger what did not reach it
-func (g *delegations) settle(target *run, c claimed) {
-	if c.cost > 0 {
-		if err := g.a.countSubagents(g.a.ctx, target.sessionID(), c.cost); err != nil {
-			log.Warn().Str("delegation", c.id).Err(err).Msg("The cost of a background delegation could not be added to its session")
-			g.update(c.id, func(kept *record) { kept.Charged = max(kept.Charged-c.cost, 0) })
-		}
-	}
-	if c.message == "" {
-		return
-	}
-	if err := g.a.deliverOwed(target, c); err != nil {
-		log.Warn().Str("delegation", c.id).Err(err).Msg("A background delegation's result could not reach its session")
-		// The claim is undone with the notices it counted as given, so the next claim gives them
-		g.update(c.id, func(kept *record) {
-			kept.Delivered = false
-			kept.Announced = kept.Announced && !c.announce
-			kept.Explained = kept.Explained && !c.explain
-		})
-	}
-}
-
-// giveBack returns the results of the delegations with these ids to the ledger. This process released their session before reading those
-// results, so the process that runs the session next reports them, in the background or when icebath shuts down. It takes only its own
-// lock.
-func (g *delegations) giveBack(ids []string) {
-	if len(ids) == 0 {
-		return
-	}
-	g.mu.Lock()
-	g.returned = append(g.returned, ids...)
-	g.mu.Unlock()
-	g.a.aside(g.returning)
-}
-
-// Gives back to the ledger what giveBack holds
-func (g *delegations) returning() {
-	g.mu.Lock()
-	ids := g.returned
-	g.returned = nil
-	g.mu.Unlock()
-	if len(ids) == 0 {
-		return
-	}
-	if !g.change(func(records []*record) []*record {
-		for _, r := range records {
-			if slices.Contains(ids, r.ID) {
-				r.Delivered = false
-			}
-		}
-		return records
-	}) {
-		g.mu.Lock()
-		g.returned = append(g.returned, ids...)
-		g.mu.Unlock()
-	}
-}
-
-// How often the ledger is looked at while a session this process runs waits for a unit another process runs
-const ledgerPoll = 2 * time.Second
-
-// Watches the ledger while sessions this process runs wait for units another live process runs: every look reads the ledger again only
-// when its file changed, tells each waiting session what came, and ends that session's wait once its units are settled, their process is
-// gone (which ends them here as outcome unknown) or this process let the session go. It ends with the last wait, or with the agent. Started
-// by wait alone, with following set
-func (g *delegations) follow() {
-	a := g.a
-	started := a.aside(func() {
-		ticker := time.NewTicker(ledgerPoll)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-a.ctx.Done():
-				g.mu.Lock()
-				g.following = false
-				g.mu.Unlock()
-				return
-			case <-ticker.C:
-			}
-			g.mu.Lock()
-			waiting := maps.Clone(g.waiting)
-			if len(waiting) == 0 {
-				g.following = false
-				g.mu.Unlock()
-				return
-			}
-			g.mu.Unlock()
-			for r, conversation := range waiting {
-				if !a.holds(r) {
-					g.wait(r, "", false)
-					continue
-				}
-				g.owedIn(r, conversation, "", "")
-			}
-		}
-	})
-	if !started {
-		g.mu.Lock()
-		g.following = false
-		g.mu.Unlock()
-	}
-}
-
-// What a unit whose process is gone ends with: its results, and the message and title its session is told
+// ending is how a unit ends after its process is gone: its results, and the message and title that its session receives.
 type ending struct {
 	results        []*entry
 	message, title string
 }
 
-// Endings of the running units of the records the test takes whose process is gone, by id: read before the ledger is locked, as the
-// transcripts and the checkout they quote are slow to read
-func (g *delegations) endings(of func(r *record) bool) map[string]ending {
-	out := map[string]ending{}
-	for _, r := range g.read() {
-		if r.State == "running" && of(r) && !g.ownerAlive(r) {
-			out[r.ID] = endingOf(r, true)
+// forsake settles the finished units of a deleted session among the records: their results can reach no one, so each is marked
+// delivered and its cost charged.
+func (g *delegations) forsake(c authority.Coordination, records []*record, session string) {
+	for _, r := range records {
+		if r.Session != session || r.State == string(authority.DelegationRunning) {
+			continue
 		}
+		if _, err := c.MarkDelivered(g.background(), r.Profile, r.ID); err != nil {
+			log.Warn().Str("delegation", r.ID).Err(err).Msg("The result of a deleted session's background delegation could not be settled")
+		}
+		g.reviseIn(c, r.Profile, r.ID, func(kept *record) bool {
+			if kept.Charged >= kept.Cost {
+				return false
+			}
+			kept.Charged = kept.Cost
+			return true
+		})
 	}
-	return out
 }
 
-// Marks a unit whose owner died as outcome unknown with the ending worked out for it, under the ledger's lock. One whose process ended
-// since the endings were read ends without the transcripts and the checkout quoted
-func (g *delegations) abandoned(r *record, ends map[string]ending) {
-	end, ok := ends[r.ID]
-	if !ok {
-		end = endingOf(r, false)
+// abandon settles, through the ledger's recovery verb, every running unit in the profile's ledger that the test accepts and whose process
+// is gone, also on the watch's tick (follow): the unit ends as outcome unknown with the results its finished subagents recorded, the last
+// lines of each transcript and the state of its checkout, and its result is pending for its session. The recovery writes a row only while
+// it is still the row read here, so a unit that another process settled first, or whose owner wrote since, stays as it is. The slow reads
+// of the transcripts and the checkout run before the write. It returns how many units it settled.
+func (g *delegations) abandon(c authority.Coordination, profile string, of func(r *record) bool) int {
+	ctx := g.background()
+	rows, err := c.InflightDelegations(ctx, profile)
+	if err != nil {
+		log.Warn().Str("profile", profile).Err(err).Msg("The running background delegations could not be read")
+		return 0
 	}
-	// Nothing more comes of a unit whose process is gone
-	r.State, r.Completed, r.Results, r.Settled = "unknown", time.Now(), end.results, true
-	r.Message, r.Title = end.message, end.title
+	var recoveries []authority.DelegationRecovery
+	for _, row := range rows {
+		r := recordOf(row)
+		if !of(r) || g.ownerAlive(r) {
+			continue
+		}
+		end := endingOf(r, true)
+		ended := *r
+		ended.State, ended.Completed, ended.Message, ended.Title = string(authority.DelegationUnknown), time.Now(), end.message, end.title
+		described := ended.event(end.results, 0)
+		described["last_known_status"], described["task_transcripts"] = r.State, r.Transcripts
+		event, err := jsonMap(described)
+		var result map[string]any
+		if err == nil {
+			result, err = jsonMap(ended.result(end.results))
+		}
+		if err != nil {
+			log.Warn().Str("delegation", r.ID).Err(err).Msg("The ending of a background delegation whose process is gone could not be built")
+			continue
+		}
+		recoveries = append(recoveries, authority.DelegationRecovery{ID: r.ID, ExpectedState: row.State, ExpectedUpdated: row.Updated,
+			Completed: ended.Completed, Event: event, Result: result, Delivery: authority.DeliveryPending})
+	}
+	if len(recoveries) == 0 {
+		return 0
+	}
+	settled, err := c.RecoverDelegations(ctx, profile, recoveries, nil, nil)
+	if err != nil {
+		log.Warn().Str("profile", profile).Err(err).Msg("The background delegations of a process that is gone could not be settled")
+		return 0
+	}
+	return settled
 }
 
-// Ending of a unit whose owner died, read from its record without changing it: its recorded children kept and the rest unknown, with, when
-// slow reads are allowed, the last lines of each transcript and the state of the checkout it worked in
+// endingOf works out the ending for a unit with a dead owner from its record, without changing the record. It keeps the recorded children
+// and marks the rest unknown. When slow reads are allowed, the ending also quotes the last lines of each transcript and the state of the
+// unit's checkout.
 func endingOf(kept *record, slow bool) ending {
 	copied := *kept
 	r := &copied
@@ -1431,7 +1586,7 @@ func endingOf(kept *record, slow bool) ending {
 	return ending{results: results, message: strings.Join(lines, "\n"), title: displayTitle(r, results)}
 }
 
-// Last lines of a transcript, bounded in characters, empty when it can't be read
+// transcriptTail returns the last lines of a transcript, bounded in characters, or an empty string when the transcript cannot be read.
 func transcriptTail(path string) string {
 	f, err := os.Open(path)
 	if err != nil {
@@ -1455,7 +1610,8 @@ func transcriptTail(path string) string {
 	return tail
 }
 
-// Branch, head and count of uncommitted files of the checkout the unit's owner worked in, empty outside one
+// gitHint returns the branch, head and uncommitted file count for the checkout where the unit's owner worked, or an empty string outside
+// a checkout.
 func gitHint(cwd string) string {
 	if !fsx.IsDir(cwd) {
 		return ""

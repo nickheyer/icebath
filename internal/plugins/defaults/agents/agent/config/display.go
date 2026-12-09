@@ -2,13 +2,13 @@ package config
 
 import (
 	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/pkg/ui/toggle"
+	"github.com/nickheyer/icebath/v2/pkg/display"
 )
 
-// Facts the status line of a session says, by the names Status facts takes (alpha's display.status_bar.fields, with the tree's own): the
-// profile, the project, the model, the account, the effort, the speed, approvals skipped, the context as a share and in tokens or either
-// alone, the cost, the time of the session, the summaries, the share read from the cache, the latency and the writing speed of the model,
-// the mixture, the background tasks, the subagents, the messages put aside, the voice and the battery
+// Values for the Status fields setting, one for each fact that a session's status line can show. They cover alpha's
+// display.status_bar.fields and a few more: the profile, the project, the model, the account, the effort, the speed, skipped approvals, the context used as a share, in tokens or both,
+// the cost, the session time, the summaries, the share read from the cache, the model's latency and writing speed, the mixture, the
+// background tasks, the subagents, the saved drafts, the voice and the battery
 const (
 	FieldProfile       = "profile"
 	FieldProject       = "cwd"
@@ -34,7 +34,7 @@ const (
 	FieldBattery       = "battery"
 )
 
-// Facts of a session in the order they show, most important first, then what the session is doing
+// Status line facts in the order they show, most important first, then what the session is doing
 func Fields() []config.Option {
 	return []config.Option{
 		{Value: FieldProfile, Title: "Profile", About: "Session profile"},
@@ -76,8 +76,8 @@ func FieldNames() []string {
 	return out
 }
 
-// Section of how the sessions of the terminal app show their messages and status lines, the same for every profile
-func display() config.Section {
+// Section for how terminal app sessions show their messages and status lines, the same for every profile
+func shown() config.Section {
 	return config.Section{
 		Key:    DisplayKey,
 		Global: true,
@@ -87,43 +87,43 @@ func display() config.Section {
 		Order:  27,
 		Settings: []config.Setting{
 			{Key: Timestamps, Title: "Timestamps", About: "Show the time beside each message.", Default: false, Slash: "timestamps"},
-			{Key: Density, Title: "Density", About: "Spacing between messages and content blocks.", Default: toggle.DensityComfortable,
+			{Key: Density, Title: "Density", About: "Spacing between messages and content blocks.", Default: display.DensityComfortable,
 				Slash: "density", Options: config.Options(
-					config.Option{Value: toggle.DensityComfortable, Title: "Comfortable", About: "Blank rows between and within content blocks"},
-					config.Option{Value: toggle.DensityCompact, Title: "Compact", About: "Blank rows between content blocks only"},
-					config.Option{Value: toggle.DensityDense, Title: "Dense", About: "No blank rows"},
+					config.Option{Value: display.DensityComfortable, Title: "Comfortable", About: "Blank rows between and within content blocks"},
+					config.Option{Value: display.DensityCompact, Title: "Compact", About: "Blank rows between content blocks only"},
+					config.Option{Value: display.DensityDense, Title: "Dense", About: "No blank rows"},
 				)},
 			{Key: Detail, Title: "Detail level", About: "How much of the agent's tool work and reasoning you see.",
 				Help:    "Controls tool lines, reasoning and expansion. Override for one session in This session.",
-				Default: toggle.DetailNormal, Slash: "detail", Options: config.Options(
-					config.Option{Value: toggle.DetailMinimal, Title: "Minimal", About: "Replies only"},
-					config.Option{Value: toggle.DetailNormal, Title: "Normal", About: "Collapsed tool calls"},
-					config.Option{Value: toggle.DetailDetailed, Title: "Detailed", About: "Expanded tool calls and reasoning"},
-					config.Option{Value: toggle.DetailEverything, Title: "Everything", About: "Full inputs and outputs for every tool call"},
-					config.Option{Value: toggle.DetailCustom, Title: "Custom", About: "Customize tool and reasoning display"},
+				Default: display.DetailNormal, Slash: "detail", Options: config.Options(
+					config.Option{Value: display.DetailMinimal, Title: "Minimal", About: "Replies only"},
+					config.Option{Value: display.DetailNormal, Title: "Normal", About: "Collapsed tool calls"},
+					config.Option{Value: display.DetailDetailed, Title: "Detailed", About: "Expanded tool calls and reasoning"},
+					config.Option{Value: display.DetailEverything, Title: "Everything", About: "Full inputs and outputs for every tool call"},
+					config.Option{Value: display.DetailCustom, Title: "Custom", About: "Customize tool and reasoning display"},
 				)},
 			{Key: ToolProgress, Title: "Tool lines", About: "Tool calls to show during a reply.",
-				Default: toggle.ProgressAll, Slash: "verbose", Advanced: true, Options: config.Options(
-					config.Option{Value: toggle.ProgressOff, Title: "Off", About: "No tool lines"},
-					config.Option{Value: toggle.ProgressNew, Title: "New", About: "A line only when the tool changes"},
-					config.Option{Value: toggle.ProgressAll, Title: "All", About: "A line for every call"},
-					config.Option{Value: toggle.ProgressVerbose, Title: "Verbose", About: "Expand every call's inputs and outputs"},
+				Default: display.ProgressAll, Slash: "verbose", Advanced: true, Options: config.Options(
+					config.Option{Value: display.ProgressOff, Title: "Off", About: "No tool lines"},
+					config.Option{Value: display.ProgressNew, Title: "New", About: "A line only when the tool changes"},
+					config.Option{Value: display.ProgressAll, Title: "All", About: "A line for every call"},
+					config.Option{Value: display.ProgressVerbose, Title: "Verbose", About: "Expand every call's inputs and outputs"},
 				)},
 			{Key: StatusBar, Title: "Status line", About: "Where to show the session's model, context usage and cost.",
-				Default: toggle.StatusBottom, Slash: "statusbar", Options: config.Options(
-					config.Option{Value: toggle.StatusTop, Title: "Bar", About: "Top bar, with the rest in the focused window when the bar is full"},
-					config.Option{Value: toggle.StatusBottom, Title: "Window", About: "Window border, or above the prompt when the border is full"},
-					config.Option{Value: toggle.StatusOff, Title: "Off", About: "Only in the facts panel. Activity stays visible"},
+				Default: display.StatusBottom, Slash: "statusbar", Options: config.Options(
+					config.Option{Value: display.StatusTop, Title: "Bar", About: "Top bar, with the rest in the focused window when the bar is full"},
+					config.Option{Value: display.StatusBottom, Title: "Window", About: "Window border, or above the prompt when the border is full"},
+					config.Option{Value: display.StatusOff, Title: "Off", About: "Only in the facts panel. Activity stays visible"},
 				)},
 			{Key: StatusFields, Title: "Status fields", About: "Fields included in the status line.", Default: DefaultFields(), Slash: "statusbar",
 				Advanced: true, Options: Fields},
 			{Key: Battery, Title: "Battery", About: "Include battery charge in the status line.", Default: false,
 				Slash: "battery"},
 			{Key: Folds, Title: "Default expansion", About: "Default display for tool calls, subagents and activity.",
-				Help: "Individual settings below override this value.", Default: toggle.FoldDetail, Advanced: true, Options: foldings},
+				Help: "Individual settings below override this value.", Default: display.FoldDetail, Advanced: true, Options: foldings},
 			{Key: Sections, Title: "Expansion overrides", About: "Override the display for individual content types.", Default: map[string]any{},
 				Empty: true, Advanced: true, Entry: &config.Entry{Noun: "part", Name: "Part", Names: parts, Fields: []config.Setting{
-					{Title: "Fold", About: "Start hidden, collapsed or expanded.", Default: toggle.FoldFolded, Need: true,
+					{Title: "Fold", About: "Start hidden, collapsed or expanded.", Default: display.FoldFolded, Need: true,
 						Options: func() []config.Option { return foldings()[1:] }},
 				}}},
 			{Key: ReasoningFull, Title: "Full reasoning", About: "Show full reasoning instead of a preview.",
@@ -137,10 +137,10 @@ func display() config.Section {
 // How a part starts: by the detail level, or hidden, folded or open
 func foldings() []config.Option {
 	return []config.Option{
-		{Value: toggle.FoldDetail, Title: "Detail level", About: "Use the detail level setting"},
-		{Value: toggle.FoldHidden, Title: "Hidden", About: "Not shown"},
-		{Value: toggle.FoldFolded, Title: "Collapsed", About: "Click to expand"},
-		{Value: toggle.FoldOpen, Title: "Expanded", About: "Shown in full"},
+		{Value: display.FoldDetail, Title: "Detail level", About: "Use the detail level setting"},
+		{Value: display.FoldHidden, Title: "Hidden", About: "Not shown"},
+		{Value: display.FoldFolded, Title: "Collapsed", About: "Click to expand"},
+		{Value: display.FoldOpen, Title: "Expanded", About: "Shown in full"},
 	}
 }
 

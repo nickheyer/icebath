@@ -1,0 +1,16 @@
+# Ukrainian words of the agent server: refused messages, the answers of /continue and the notice of a filtered message
+"A reply in this session was cut off when icebath stopped, so the session waits for you. Send /continue to pick the reply up where it stopped, or /discard to drop it.": "Відповідь у цьому чаті обірвалася, коли icebath зупинився, тому чат чекає на вас. Надішліть /continue, щоб продовжити відповідь з того місця, де вона обірвалася, або /discard, щоб відкинути її."
+"%s Send it again once the session catches up.": "%s Надішліть його знову, коли чат розбереться з чергою."
+"This session already has %d message waiting for its turn, so this one was not queued. ⟨plural⟩ This session already has %d messages waiting for their turns, so this one was not queued.":
+  one: "У черзі цього чату вже стоїть %d повідомлення, тому це повідомлення до неї не потрапило."
+  few: "У черзі цього чату вже стоять %d повідомлення, тому це повідомлення до неї не потрапило."
+  many: "У черзі цього чату вже стоять %d повідомлень, тому це повідомлення до неї не потрапило."
+  other: "У черзі цього чату вже стоять %d повідомлення, тому це повідомлення до неї не потрапило."
+"The session is busy with another turn or a summary, so this message did not run. Send it again once that finishes.": "Чат зайнятий іншою відповіддю або підсумком, тому це повідомлення не оброблено. Надішліть його знову, коли це завершиться."
+"Couldn't resume the interrupted reply: %w": "Не вдалося продовжити перервану відповідь: %w"
+"The interrupted reply is already resuming.": "Перервана відповідь уже продовжується."
+"This session has no interrupted reply to resume.": "У цьому чаті немає перерваної відповіді, яку можна продовжити."
+"Resuming the interrupted reply.": "Перервана відповідь продовжується."
+"The room refused this message: %s.": "Кімната відхилила це повідомлення: %s."
+"The room could not check that its member may still answer, so the message did not run. %s": "Кімната не змогла перевірити, чи її учасник ще може відповідати, тому повідомлення не оброблено. %s"
+"notice:content_refused:text": "Фільтр безпеки провайдера відхилив це повідомлення, тому модель його більше не бачить. Спробуйте інший запит."

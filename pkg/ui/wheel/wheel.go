@@ -1,6 +1,6 @@
-// Package wheel works out how far a step of the mouse wheel scrolls a view: the rows of one step the settings give, smooth 1:1 tracking
-// on native terminals (so macOS trackpad bursts that already carry OS momentum are not amplified), a decaying step pace on xterm.js
-// terminals, and one row a frame while a modifier is held.
+// Package wheel computes how far each mouse wheel step scrolls a view: the rows per step from the settings, smooth 1:1 tracking on native
+// terminals (so macOS trackpad bursts that already carry OS momentum are not amplified), a decaying step pace on xterm.js terminals, and
+// one row per frame while a modifier is held.
 package wheel
 
 import (
@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// Pacing of the wheel, in milliseconds and rows
+// The wheel pacing constants measure times in milliseconds and distances in rows.
 const (
 	accelStep      = 0.3
 	decayHalfLife  = 150
@@ -21,14 +21,14 @@ const (
 	fineStickiness = 80
 )
 
-// Rows of one step before any speeding up, as Scroll speed says, kept as the bits of a float
+// speed stores the rows per step before any acceleration, from the Scroll speed setting, as float64 bits.
 var speed atomic.Uint64
 
 func init() {
 	speed.Store(math.Float64bits(1))
 }
 
-// Sets the rows of one step of every wheel from its next step on, one for a number not above zero
+// SetSpeed sets the rows per step for every wheel, starting with the next step. A value at or below zero, or NaN, sets one row.
 func SetSpeed(rows float64) {
 	if rows <= 0 || math.IsNaN(rows) {
 		rows = 1
@@ -36,50 +36,53 @@ func SetSpeed(rows float64) {
 	speed.Store(math.Float64bits(rows))
 }
 
-// Rows of one step before any speeding up
+// Speed returns the rows per step before any acceleration.
 func Speed() float64 {
 	return math.Float64frombits(speed.Load())
 }
 
-// How the steps of the wheel over one view have come so far
+// Wheel tracks the wheel steps over one view so far.
 type Wheel struct {
 	at   float64
 	mult float64
 	dir  int
-	// The terminal is built on xterm.js, and the part of a row carried to its next step
+	// xterm reports whether the terminal is built on xterm.js, and frac is the row fraction that carries to the next step
 	xterm bool
 	frac  float64
-	// Rows of one step this wheel was last set to, the speed of the settings as it was
+	// base is the rows per step that this wheel last read from the settings
 	base float64
-	// The wheel turned with a modifier held, one row a frame, and when it last moved
+	// fine reports whether the wheel turns with a modifier held and moves one row per frame. fineAt is the last fine step time, and
+	// fineDir and fineMoved record the direction and time for the last row moved
 	fine              bool
 	fineDir           int
 	fineAt, fineMoved float64
 }
 
-// The terminal the process runs in said it is built on xterm.js, answering the query of its version
+// xtermTold reports whether the terminal that runs the process reported an xterm.js build in its answer to the version query.
 var xtermTold atomic.Bool
 
-// Takes that the terminal is built on xterm.js, as its answer to the query of its version says, for every wheel from its next step on
+// Xterm records that the terminal reported an xterm.js build in its answer to the version query. Every wheel uses xterm.js pacing
+// starting with its next step.
 func Xterm() {
 	xtermTold.Store(true)
 }
 
-// A wheel at rest for the terminal the process runs in: one built on xterm.js where TERM_PROGRAM names Visual Studio Code, or the terminal
-// said so of itself
+// New returns an idle wheel for the terminal that runs the process. The wheel uses xterm.js pacing when TERM_PROGRAM is vscode, which
+// marks the Visual Studio Code terminal, or when the terminal reported an xterm.js build.
 func New() *Wheel {
 	w := &Wheel{xterm: os.Getenv("TERM_PROGRAM") == "vscode" || xtermTold.Load()}
 	w.rest()
 	return w
 }
 
-// Back to the rows of one step, as the settings give them now
+// rest resets the wheel to the current rows per step from the settings and drops the carried row fraction.
 func (w *Wheel) rest() {
 	w.base = Speed()
 	w.mult, w.frac = w.base, 0
 }
 
-// Rows a step scrolls in its direction, down for a positive dir, now. With a modifier held one row a frame.
+// Step returns how many rows a step at time now scrolls, signed like dir: a positive dir scrolls down and a negative dir scrolls up.
+// While a modifier is held, the wheel scrolls one row per frame.
 func (w *Wheel) Step(dir int, modifier bool, now time.Time) int {
 	at := float64(now.UnixMicro()) / 1000
 	if !w.xterm && xtermTold.Load() {
@@ -98,7 +101,7 @@ func (w *Wheel) Step(dir int, modifier bool, now time.Time) int {
 	return w.nativeStep(dir, at) * sign(dir)
 }
 
-// One row a frame while a modifier is held or was a moment ago. false once it is not
+// fineStep scrolls one row per frame while a modifier is held or was held a moment ago. It returns false when fine mode ends.
 func (w *Wheel) fineStep(dir int, modifier bool, at float64) (int, bool) {
 	if !modifier && at-w.fineAt >= fineStickiness {
 		w.fine = false
@@ -112,8 +115,8 @@ func (w *Wheel) fineStep(dir int, modifier bool, at float64) (int, bool) {
 	return 1, true
 }
 
-// Step on a native terminal: smooth 1:1 tracking with w.base so macOS trackpad bursts (which already carry OS momentum and acceleration)
-// are never multiplied into sudden jumps.
+// nativeStep scrolls a step on a native terminal with smooth 1:1 tracking at w.base, so macOS trackpad bursts (which already carry OS
+// momentum and acceleration) are never multiplied into sudden jumps.
 func (w *Wheel) nativeStep(dir int, at float64) int {
 	gap := at - w.at
 	if dir != w.dir || gap > decayIdle {
@@ -123,7 +126,8 @@ func (w *Wheel) nativeStep(dir int, at float64) int {
 	return w.whole(w.base)
 }
 
-// Whole rows of a step of the rows given, the part of a row left carried to the next step, so a speed under one row a step still scrolls
+// whole adds the carried row fraction to rows, returns the whole rows, and carries the leftover fraction to the next step, so a speed
+// under one row per step still scrolls.
 func (w *Wheel) whole(rows float64) int {
 	total := rows + w.frac
 	n := math.Floor(total)
@@ -131,7 +135,8 @@ func (w *Wheel) whole(rows float64) int {
 	return int(n)
 }
 
-// Step on a terminal built on xterm.js: a speed that decays with the gap between steps, the part of a row carried to the next
+// xtermStep scrolls a step on an xterm.js terminal at a speed that decays with the gap between steps, and carries the row fraction to the
+// next step.
 func (w *Wheel) xtermStep(dir int, at float64) int {
 	gap, same := at-w.at, dir == w.dir
 	w.at, w.dir = at, dir
@@ -147,7 +152,7 @@ func (w *Wheel) xtermStep(dir int, at float64) int {
 	return w.whole(w.mult)
 }
 
-// One for down, minus one for up
+// sign returns -1 for a negative dir, which scrolls up, and 1 for any other dir, which scrolls down.
 func sign(dir int) int {
 	if dir < 0 {
 		return -1

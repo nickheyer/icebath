@@ -11,12 +11,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// Rows of a result's content that show without being unfolded
+// contentOpen is the row limit for result content that shows unfolded. Longer content starts folded unless it has a picture
 const contentOpen = 12
 
-// What a result shows of its content when icebath does not know the tool's shape, such as the result of an MCP server's tool or an
-// extension's: by the content types of MCP, a text as its lines, or as an outline when it is JSON, each image drawn where it comes, audio
-// and resources as what they are and where they are, and the structured content as an outline, all under a head counting what came back
+// Content lays out a tool result when icebath does not know the tool shape, for example a result from an MCP server tool or an extension
+// tool. It follows the MCP content types: a JSON text shows as an outline and any other text as lines, each image shows at its place in the
+// rows, audio and resources show their kind, format, size and location, and the structured content shows as an outline. A head above the
+// rows counts what came back
 func Content(result *mcp.CallToolResult, width int, look theme.Theme) *Shown {
 	c := &contents{width: width, look: look, shown: &Shown{}, tally: map[string]int{}}
 	for _, block := range result.Content {
@@ -54,15 +55,16 @@ func Content(result *mcp.CallToolResult, width int, look theme.Theme) *Shown {
 	return shown
 }
 
-// What a result's content shows as its blocks are read
+// contents collects the rows, pictures and head counts for result content while Content reads its blocks
 type contents struct {
 	width int
 	look  theme.Theme
 	shown *Shown
-	// How many of each kind of thing its blocks hold, by the noun the head counts them with, and the nouns in the order first met
+	// tally counts the things in the blocks by the noun that the head uses for them, and nouns lists those nouns in the order they first
+	// appear
 	tally map[string]int
 	nouns []string
-	// Text of an error result, and the rows of the other things it holds
+	// said is the text in an error result, and others has the rows for the other things in it
 	said   string
 	others []string
 }
@@ -71,14 +73,14 @@ func (c *contents) add(rows ...string) {
 	c.shown.Rows = append(c.shown.Rows, rows...)
 }
 
-// Draws a picture where the rows stand now, none for no picture
+// picture adds a picture at the current row position. A nil picture adds nothing
 func (c *contents) picture(picture *Picture) {
 	if picture != nil {
 		c.shown.Pictures = append(c.shown.Pictures, picture)
 	}
 }
 
-// Counts n of the noun in the head
+// tallied adds n to the head count for noun
 func (c *contents) tallied(noun string, n int) {
 	if n <= 0 {
 		return
@@ -143,7 +145,8 @@ func (c *contents) block(block *mcp.ContentBlock) {
 	}
 }
 
-// Rows of a text, an outline when it is JSON, counted in the head when it is a block of its own
+// text adds the rows for a text, or an outline when the text is JSON. A text from its own content block also counts in the head and in
+// the error text
 func (c *contents) text(text string, counted bool) {
 	if strings.TrimSpace(text) == "" {
 		return
@@ -177,7 +180,7 @@ func media(kind, mime string, size *int64, where string) string {
 		parts = append(parts, strings.ToUpper(format))
 	}
 	if size != nil && *size > 0 {
-		parts = append(parts, render.Bytes(*size))
+		parts = append(parts, strs.Bytes(*size))
 	}
 	if where != "" {
 		parts = append(parts, where)

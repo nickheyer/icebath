@@ -226,9 +226,12 @@ func (s *Shell) paths(cwd string) scriptPaths {
 // Paths of a command of the session, whose own snapshot it sources and leaves its exports in
 func (s *Shell) pathsOf(cwd, session string) scriptPaths {
 	own := s.snapshotOf(session)
-	return scriptPaths{cwd: s.quoteCwd(cwd), snapshot: s.quotePath(own), base: s.quotePath(s.snapshot), template: s.quotePath(own + ".tmp.XXXXXXXXXX"),
+	return scriptPaths{cwd: s.quoteCwd(cwd), snapshot: s.quotePath(own), base: s.quotePath(s.snapshot), template: s.quotePath(own + snapTemplate),
 		marker: s.cwdMarker}
 }
+
+// Suffix of the snapshot's temp file, whose trailing run of X mktemp fills with random characters
+var snapTemplate = ".tmp." + strings.Repeat("X", 10)
 
 // Snapshot of the exports of the session inside the environment: the environment's own for the session it was made for and for none, and
 // one of its own for every other session whose commands run in it, such as a subagent's in its parent's sandbox, so one session's exports
@@ -404,7 +407,7 @@ func (s *Shell) wrap(command, cwd, session string, vars map[string]string) strin
 	s.mu.Unlock()
 	p := s.pathsOf(cwd, session)
 	escaped := strings.ReplaceAll(command, "'", `'\''`)
-	capture := !strings.Contains(command, "<<") && !strings.HasSuffix(command, "\\")
+	capture := capturesPipeline(command)
 	forwarded := s.scoped()
 	save, restore := keepForwarded(forwarded)
 	parts := save
@@ -436,6 +439,24 @@ func (s *Shell) wrap(command, cwd, session string, vars map[string]string) strin
 	return strings.Join(append(parts, cwdPrintf(p.marker), "exit $__icebath_ec"), "\n")
 }
 
+// Whether the wrapper captures the command's pipeline statuses and prints them on a marker line: not for a heredoc or a command ending in
+// a line continuation, which the capture's own lines would change
+func capturesPipeline(command string) bool {
+	return !strings.Contains(command, "<<") && !strings.HasSuffix(command, "\\")
+}
+
+// Value of the marker's line and the output without it: the line a kept window cut out of the raw stream, whose value masking could have
+// changed, else the one split from the output
+func controlLine(result *Result, marker string) (string, string, bool) {
+	if value, ok := result.controls[marker]; ok {
+		if value == nil {
+			return "", result.Output, true
+		}
+		return *value, result.Output, true
+	}
+	return cutMarker(result.Output, marker)
+}
+
 // Payload of the last complete marker pair and the output without its line
 func cutMarker(output, marker string) (string, string, bool) {
 	last := strings.LastIndex(output, marker)
@@ -462,7 +483,7 @@ func cutMarker(output, marker string) (string, string, bool) {
 
 // Reads the pipeline and cwd markers out of the output, moving to the folder the command ended in
 func (s *Shell) observe(result *Result) {
-	if statuses, cleaned, ok := cutMarker(result.Output, s.pipeMarker); ok {
+	if statuses, cleaned, ok := controlLine(result, s.pipeMarker); ok {
 		result.Output = cleaned
 		var codes []int
 		valid := true
@@ -478,7 +499,7 @@ func (s *Shell) observe(result *Result) {
 			result.Pipeline = codes
 		}
 	}
-	cwd, cleaned, ok := cutMarker(result.Output, s.cwdMarker)
+	cwd, cleaned, ok := controlLine(result, s.cwdMarker)
 	if !ok {
 		return
 	}
@@ -509,7 +530,7 @@ type wait struct {
 	timeout time.Duration
 	output  *collector
 	yield   func() bool
-	handoff func(Proc, string) *Result
+	handoff func(Proc, string, string) *Result
 }
 
 // Waits for the process while reading its output, stopping it on an interrupt or a timeout, handing it off when the user asks; the
@@ -528,7 +549,7 @@ func (s *Shell) await(ctx context.Context, p Proc, w wait) *Result {
 	}
 	output := w.output
 	if output == nil {
-		output = newCollector(0, "")
+		output = newCollector(0, "", "", nil, nil)
 	}
 	var stop *atomic.Bool
 	if w.handoff != nil {
@@ -547,7 +568,7 @@ func (s *Shell) await(ctx context.Context, p Proc, w wait) *Result {
 			if h, ok := p.(*HostProc); ok {
 				stdinErr = h.joinStdin(5 * time.Second)
 			}
-			rendered := output.render("")
+			rendered := output.render("", true)
 			result := output.result(rendered, code)
 			if stdinErr != "" {
 				result.StdinError = stdinErr
@@ -558,14 +579,14 @@ func (s *Shell) await(ctx context.Context, p Proc, w wait) *Result {
 		if ctx.Err() != nil {
 			s.runner.Kill(p)
 			d.join(2 * time.Second)
-			result := output.result(output.render("\n[Command interrupted]"), 130)
+			result := output.result(output.render("\n[Command interrupted]", true), 130)
 			result.Interrupted = true
 			return result
 		}
 		if w.handoff != nil && w.yield != nil && w.yield() {
 			stop.Store(true)
 			d.join(time.Second)
-			if handed := handoff(w.handoff, p, output.render("")); handed != nil {
+			if handed := handoff(w.handoff, p, output.render("", false), output.held()); handed != nil {
 				output.closeSpill()
 				return handed
 			}
@@ -575,7 +596,7 @@ func (s *Shell) await(ctx context.Context, p Proc, w wait) *Result {
 		if time.Now().After(deadline) {
 			s.runner.Kill(p)
 			d.join(2 * time.Second)
-			rendered := output.render(fmt.Sprintf("\n[Command timed out after %ds]", int(w.timeout.Seconds())))
+			rendered := output.render(fmt.Sprintf("\n[Command timed out after %ds]", int(w.timeout.Seconds())), true)
 			if output.count() == 0 {
 				rendered = strings.TrimLeft(rendered, " \t\n\r")
 			}
@@ -589,14 +610,14 @@ func (s *Shell) await(ctx context.Context, p Proc, w wait) *Result {
 }
 
 // Runs a handoff, a panic logged and the wait kept up
-func handoff(h func(Proc, string) *Result, p Proc, soFar string) (handed *Result) {
+func handoff(h func(Proc, string, string) *Result, p Proc, soFar, held string) (handed *Result) {
 	defer func() {
 		if r := recover(); r != nil {
 			log.Warn().Str("panic", fmt.Sprint(r)).Msg("yield-to-background handoff failed, so the wait continues")
 			handed = nil
 		}
 	}()
-	return h(p, soFar)
+	return h(p, soFar, held)
 }
 
 // Runs a command through the snapshot wrapper with the backstop deadline, following the folder it ends in
@@ -619,6 +640,11 @@ func (s *Shell) Execute(ctx context.Context, command string, opts Exec) (*Result
 		command, stdin = embedStdin(command, *stdin), nil
 	}
 	script := s.wrap(command, cwd, opts.Session, opts.Env)
+	// The closing lines the wrapper prints, which a kept window holds back raw to cut out at the end
+	markers := []string{s.cwdMarker}
+	if capturesPipeline(command) {
+		markers = []string{s.pipeMarker, s.cwdMarker}
+	}
 	s.mu.Lock()
 	login := !s.ready && !s.nonlogin
 	s.mu.Unlock()
@@ -636,7 +662,7 @@ func (s *Shell) Execute(ctx context.Context, command string, opts Exec) (*Result
 			return nil, err
 		}
 		defer s.terminal.forget(p)
-		collected := newCollector(opts.Limit, opts.Spill)
+		collected := newCollector(opts.Limit, opts.Spill, opts.Profile, markers, sudoWatch)
 		mu.Lock()
 		spawned, output = p, collected
 		mu.Unlock()
@@ -670,7 +696,7 @@ func (s *Shell) Execute(ctx context.Context, command string, opts Exec) (*Result
 		}
 		suffix := fmt.Sprintf("\n[Command timed out after %ds]", int(timeout.Seconds()))
 		if collected != nil {
-			result = collected.result(strings.TrimLeft(collected.render(suffix), "\n"), 124)
+			result = collected.result(strings.TrimLeft(collected.render(suffix, true), "\n"), 124)
 		} else {
 			result = &Result{Output: strings.TrimLeft(suffix, " \t\n\r"), Code: 124}
 		}

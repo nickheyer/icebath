@@ -3,6 +3,8 @@ package tools
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -105,8 +107,14 @@ func approval(ctx context.Context, def Def, call *Call, ask hooks.Ask) string {
 	if call.Env.Gate == nil {
 		return nobody
 	}
-	err := call.Env.Gate(ctx, Gate{Key: "plugin_rule:" + cmp.Or(ask.Rule, name), Description: description, Target: def.Label() + " tool, held for your approval by a plugin",
-		Subject: subject, Advice: "Find an alternative approach.", Unanswered: nobody})
+	rule := ask.Rule
+	if rule == "" {
+		sum := sha256.Sum256([]byte(description))
+		rule = name + ":" + hex.EncodeToString(sum[:])[:12]
+	}
+	err := call.Env.Gate(ctx, Gate{Key: "plugin_rule:" + rule, Rule: ask.Rule, Description: description,
+		Target: def.Label() + " tool, held for your approval by a plugin", Subject: subject, Advice: "Find an alternative approach.",
+		Unanswered: nobody})
 	if err == nil {
 		return ""
 	}

@@ -8,7 +8,7 @@ import (
 )
 
 // Longest wait every platform can express: a DWORD of milliseconds on Windows, a year elsewhere
-var maxWait = func() time.Duration {
+var MaxWait = func() time.Duration {
 	if runtime.GOOS == "windows" {
 		return (0xFFFFFFFF - 1000) / 1000 * time.Second
 	}
@@ -43,7 +43,7 @@ func Register(cfg *config.Config, transports func(values *config.Config) []confi
 			{Key: DestructiveConfirm, Title: "Confirm", About: "Confirm destructive commands.",
 				Help: "ICEBATH_TUI_NO_CONFIRM=true disables confirmation regardless of this setting.", Default: true},
 			{Key: Timeout, Title: "Timeout", About: "How long icebath waits for your answer before it denies the command.",
-				Default: 5 * time.Minute, Min: config.Bound(0), Max: config.Bound(maxWait)},
+				Default: 5 * time.Minute, Min: config.Bound(0), Max: config.Bound(MaxWait)},
 			{Key: SmartPolicy, Title: "Policy", About: "Custom rules for the approval model.",
 				Help: "Added to the model's instructions.", Default: "", Advanced: true},
 			{Key: DenialBreaker, Title: "Denials", About: "Stop the agent after the approval model denies this many requests in a row.", Default: 3,
@@ -73,6 +73,11 @@ func Register(cfg *config.Config, transports func(values *config.Config) []confi
 				)},
 			{Key: TransportLasting, Title: "Persistent approvals", About: "Allow session-wide or permanent approvals through the channel.",
 				Help: "When disabled, the channel offers only Allow once and Deny.", Default: false,
+				Advanced: true},
+			{Key: Approvers, Title: "Approvers", About: "People who may answer approval prompts in chats.",
+				Help: "User IDs, one per line. Anyone the chat lets in may answer when none are listed.", Default: []string{}, Advanced: true,
+				Split: config.SplitLines, Entry: &config.Entry{Noun: "user ID"}},
+			{Key: ApproversOnly, Title: "Approvers only", About: "Only approvers may answer, not the person who asked.", Default: false,
 				Advanced: true},
 		},
 	}})

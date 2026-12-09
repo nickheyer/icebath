@@ -16,18 +16,20 @@ import (
 	roomsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/rooms/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/rooms/v1/roomsv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen of the rooms
+// ID for the rooms screen
 const Screen = "rooms"
 
-// Keymap contexts: the rows of the list of rooms and of the page of a room, and the window of an open room
+// Keymap contexts: the rows in the room list and on a room page, and the window for an open room
 const (
 	roomsContext = "rooms"
 	roomContext  = "rooms.room"
@@ -39,10 +41,10 @@ const (
 	roomEvery = time.Second
 )
 
-// Events one read of the log of a room asks for: the newest as its window opens, and as many before them each time the user reads back
+// Events asked for in one read from a room log: the newest when its window opens, and as many older ones each time the user reads back
 const logPage = 100
 
-// Standings of a reply and of what waits on the user, as the service names them
+// Reply and pending-item states, spelled the way the service sends them
 const (
 	queued        = "queued"
 	running       = "running"
@@ -55,7 +57,7 @@ const (
 	stalled       = "stalled"
 )
 
-// Answers an approval of a member takes, as the service names them
+// Answers to a member's approval request, spelled the way the service takes them
 const (
 	once = "once"
 	deny = "deny"
@@ -108,7 +110,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Actions: roomsKeys,
 		Where:   map[string]string{roomsContext: "rooms", roomContext: "an open room"},
 		Open:    func(kit *tui.Kit, argument string) tea.Cmd { return d.at(kit).lobby(argument) },
-		// The window of a room of the windows the last run kept, made again on the room, which reads its name as it starts
+		// Rebuilds a room window the last run kept, from its key. The room reads its name as it starts
 		Reopen: func(kit *tui.Kit, key string, _ json.RawMessage) wm.Card {
 			id, ok := strings.CutPrefix(key, roomKey(""))
 			if !ok || id == "" {
@@ -121,18 +123,18 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// What the screens of the rooms share: the service, the kit they were opened on, the windows of the rooms open now, the limits the
-// service last told and the markdown the messages are drawn with
+// State shared by the rooms screens: the service, the kit from the first open, the open room windows, the limits the service last
+// reported and the markdown renderer for messages
 type desk struct {
 	kit     *tui.Kit
 	service roomsv1connect.RoomsServiceClient
 	rooms   []*room
-	// What the rooms of this computer keep at most and the profiles a new room may seat, nil before the first read
+	// Room limits on this computer and the profiles allowed in a new room, nil before the first read
 	caps *roomsv1.CapabilitiesResponse
 	md   *render.Markdown
 }
 
-// The desk on the kit it was first opened on, which the bar asks for what the windows of the rooms show on it
+// Returns the desk, tying it on first use to the kit and registering its report of room windows with the bar
 func (d *desk) at(kit *tui.Kit) *desk {
 	if d.kit == nil {
 		d.kit = kit
@@ -141,8 +143,8 @@ func (d *desk) at(kit *tui.Kit) *desk {
 	return d
 }
 
-// Reads what the rooms of this computer keep at most and the profiles a new room may seat, which every card draws with once it came. A
-// read that fails changes nothing: what needs the limits whole, such as a new room, reads them itself and says why it could not
+// Reads the room limits on this computer and the profiles allowed in a new room, which every card uses once they arrive. A failed read
+// changes nothing: a new room, which needs the full limits, reads them itself and says why it could not
 func (d *desk) limits() tea.Cmd {
 	ctx := d.kit.Env.Ctx
 	return tui.Async(func() func() tea.Cmd {
@@ -157,7 +159,7 @@ func (d *desk) limits() tea.Cmd {
 	})
 }
 
-// What a check of a name as typed says of it: nothing for one the rooms take, otherwise how long a name may be
+// Checks a typed room name: empty when its length is allowed, otherwise a sentence stating the length limit
 func (d *desk) named(value string) string {
 	if most := int(d.caps.GetNameChars()); most > 0 && utf8.RuneCountInString(strings.TrimSpace(value)) > most {
 		return "A name takes " + strs.Count(most, "character") + " at most."
@@ -165,10 +167,10 @@ func (d *desk) named(value string) string {
 	return ""
 }
 
-// Key of the window of a room
+// Window key for a room
 func roomKey(id string) string { return "rooms:" + id }
 
-// Opens the window of the room, or brings the one open already to the front
+// Opens the room window, or brings it to the front when it is open already
 func (d *desk) openRoom(id, name string) tea.Cmd {
 	if open, space := d.kit.WM.Find(roomKey(id)); open != nil {
 		// A window grouped as a tab in the space shown is opened again where it is, which shows its tab
@@ -182,9 +184,9 @@ func (d *desk) openRoom(id, name string) tea.Cmd {
 	return d.kit.WM.OpenHere(r)
 }
 
-// What the windows of the rooms show on the bar, asked for again only once a room's part of it changed: the signal of each room that
-// waits on the user, stalled, holds a reply the user has not read or works, and the first room outside the window in hand that waits
-// on the user named in the field of the bar, which goes to it
+// Reports the room windows to the bar, which asks again only after a room changed its part: a signal for each room that waits on the
+// user, stalled, has a reply the user has not read or works, and a bar notice naming the first room outside the focused window that
+// waits on the user, with an action that goes to that room
 func (d *desk) report(status *wm.Status) {
 	focused := d.kit.Focused()
 	var first *room
@@ -208,7 +210,7 @@ func (d *desk) report(status *wm.Status) {
 	}
 }
 
-// Session of the window in front as the screen opens, which words of /rooms are run for. Empty when no window is open
+// Session in the front window when the screen opens, used as the target for /rooms commands. Empty when no window is open
 func front(kit *tui.Kit) string {
 	if sessions := kit.Sessions(); len(sessions) > 0 {
 		return sessions[0]
@@ -216,9 +218,9 @@ func front(kit *tui.Kit) string {
 	return ""
 }
 
-// Calls the service off the UI loop and says what came of it: along the bottom of the hub, with what goes on meanwhile, or as a toast
-// for no hub. What follows the change, such as reading the room again, runs after it whether it went through or not, so what shows is
-// what holds
+// Calls the service off the UI loop, showing the busy text along the bottom of the hub meanwhile, and reports the outcome there, or as
+// a toast when there is no hub. The follow-up step, like reading the room again, runs after the call whether it succeeded or failed, so
+// the screen shows the current state
 func act[R any](d *desk, hub *cards.Hub, busy string, call func(ctx context.Context) (R, error), said func(got R) string,
 	then func() tea.Cmd) tea.Cmd {
 	if hub != nil {
@@ -231,7 +233,7 @@ func act[R any](d *desk, hub *cards.Hub, busy string, call func(ctx context.Cont
 			var note tea.Cmd
 			switch {
 			case err != nil:
-				note = say(hub, tui.Reason(err), wm.Error)
+				note = say(hub, lang.Reason(err), wm.Error)
 			default:
 				note = say(hub, said(got), wm.Success)
 			}
@@ -243,7 +245,7 @@ func act[R any](d *desk, hub *cards.Hub, busy string, call func(ctx context.Cont
 	})
 }
 
-// Says the text along the bottom of the hub in the weight of the level, or as a toast for no hub
+// Says the text along the bottom of the hub in the weight of the level, or as a toast when there is no hub
 func say(hub *cards.Hub, text string, level wm.Level) tea.Cmd {
 	if hub == nil {
 		return wm.Notify(text, level)
@@ -257,7 +259,7 @@ func say(hub *cards.Hub, text string, level wm.Level) tea.Cmd {
 	return hub.Say(text, cards.NoteInfo)
 }
 
-// What a change that stopped replies says, with how many it stopped when it stopped any
+// Appends the stopped reply count to a change message when the change stopped any replies
 func stoppedWith(said string, stopped int32) string {
 	if stopped > 0 {
 		return said + " " + strs.Count(int(stopped), "reply") + " stopped."
@@ -265,7 +267,7 @@ func stoppedWith(said string, stopped int32) string {
 	return said
 }
 
-// Time of a stamp, zero for none
+// Converts a stamp to a time, zero when the stamp is nil
 func timeOf(stamp *timestamppb.Timestamp) time.Time {
 	if stamp == nil {
 		return time.Time{}
@@ -273,7 +275,7 @@ func timeOf(stamp *timestamppb.Timestamp) time.Time {
 	return stamp.AsTime()
 }
 
-// How long ago a time was, short: minutes, hours or days. Empty for none
+// How long ago a stamp was, short: minutes, hours or days. Empty when the stamp is missing
 func ago(stamp *timestamppb.Timestamp) string {
 	at := timeOf(stamp)
 	if at.IsZero() {
@@ -289,20 +291,34 @@ func ago(stamp *timestamppb.Timestamp) string {
 	}
 }
 
-// What a user reads for a member: its name, otherwise its handle, otherwise its id
+// drawable returns text from the room store, a member, a peer or the rooms service that is safe to draw with its line breaks kept.
+// term.SanitizeDisplay removes the escape sequences and control characters that could restyle the screen or hide a line behind a
+// carriage return, and term.StripToolMetadata removes the bidi controls that would turn the text around and the TAG characters a terminal
+// never shows.
+func drawable(text string) string {
+	return term.StripToolMetadata(term.SanitizeDisplay(text))
+}
+
+// plain returns such text as one line that is safe to draw, as drawable makes it, with every run of spaces and line breaks as one space.
+func plain(text string) string {
+	return strs.Line(drawable(text))
+}
+
+// Display label for a member: its name, otherwise its handle, otherwise its id, the first that is not blank once made safe to draw on one
+// line
 func label(member *roomsv1.Member) string {
 	for _, text := range []string{member.GetName(), member.GetHandle(), member.GetId()} {
-		if text = strings.TrimSpace(text); text != "" {
+		if text = plain(text); text != "" {
 			return text
 		}
 	}
 	return ""
 }
 
-// What a user reads for a member with the handle it is addressed by: its name and @handle, or @handle alone for a member with no name
-// of its own
+// Display label for a member with its @handle: the label and a dim @handle, @handle alone when the label is the handle, or the label
+// alone when the member has no handle
 func called(member *roomsv1.Member, t theme.Theme) string {
-	handle, name := member.GetHandle(), label(member)
+	handle, name := plain(member.GetHandle()), label(member)
 	switch {
 	case handle == "":
 		return name
@@ -312,8 +328,8 @@ func called(member *roomsv1.Member, t theme.Theme) string {
 	return name + render.Dim(" @"+handle, t)
 }
 
-// How the work of a room stands at a glance, in its words: disbanded, otherwise working, blocked, how many things wait on the user and
-// stalled, those that hold. None for a room at rest
+// Short status words for a room: disbanded, otherwise whichever of working, blocked, the waiting count and stalled apply. Nil when the
+// room is idle
 func glance(found *roomsv1.Room) []string {
 	if found.GetDisbanded() != nil {
 		return []string{"disbanded"}
@@ -335,7 +351,7 @@ func glance(found *roomsv1.Room) []string {
 	return parts
 }
 
-// A word of glance in the colour of what it says: cool for work going on, warm for what holds the room up or waits on the user, bad for a
+// Colours a glance word by its meaning: cool for work in progress, warm for anything that blocks the room or waits on the user, bad for a
 // stalled room, dim for a disbanded one
 func tint(word string, t theme.Theme) string {
 	switch word {

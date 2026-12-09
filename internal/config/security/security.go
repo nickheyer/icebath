@@ -1,6 +1,7 @@
 package security
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -10,6 +11,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/spf13/cast"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/profile"
@@ -54,8 +57,10 @@ func addresses(_ context.Context, cfg *config.Config) ([]security.Finding, error
 			if value == "" || !security.Cleartext(value) {
 				continue
 			}
+			// The title names the address as the settings write it, so a ${NAME} reference shows in place of the value its variable holds
+			address := cmp.Or(strings.TrimSpace(cast.ToString(cfg.Written(setting.Key))), value)
 			finding := security.Finding{Key: setting.Key, Severity: security.Medium,
-				Title: section.Title + " is reached unencrypted at " + security.Shown(value),
+				Title: section.Title + " is reached unencrypted at " + security.Shown(address),
 				About: setting.Title + " of " + section.Title + " is plain HTTP or WebSocket on another computer, so what icebath sends there " +
 					"and what comes back cross the network where others on it read them.",
 				Fix: "Give " + setting.Title + " of " + section.Title + " an address that starts with https or wss, or reach the service " +

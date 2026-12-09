@@ -30,6 +30,13 @@ const (
 	TokenURL  = Key + ".token_url"
 )
 
+// Variables Project reads, the first set winning: Google Chat's own, which no command gets, then Google Cloud's, which programs of the
+// user's own read too, so commands keep getting it
+const (
+	ProjectEnv      = "GOOGLE_CHAT_PROJECT_ID"
+	CloudProjectEnv = "GOOGLE_CLOUD_PROJECT"
+)
+
 // What the message that stands for the sign of writing says unless the profile set other words
 const ThinkingWords = "icebath is thinking..."
 

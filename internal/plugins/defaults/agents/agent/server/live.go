@@ -150,7 +150,7 @@ func (a *Agent) liveIn(ctx context.Context, profile, window string, own bool) ([
 // can't be reached (nil), gives the session's own start for now, and the start is read again next time.
 func (a *Agent) startOf(r *run, store sessions.Store, session *sessionsv1.Session) *timestamppb.Timestamp {
 	r.mu.Lock()
-	started := r.started
+	started := r.beganAt
 	r.mu.Unlock()
 	if started != nil || session == nil {
 		return started
@@ -166,7 +166,7 @@ func (a *Agent) startOf(r *run, store sessions.Store, session *sessionsv1.Sessio
 	}
 	if sure && started != nil {
 		r.mu.Lock()
-		r.started = started
+		r.beganAt = started
 		r.mu.Unlock()
 	}
 	return started

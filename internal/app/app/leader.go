@@ -10,13 +10,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 )
 
-// Keys after the leader the shortcuts answer: the list of every key, as alpha's help after the leader is
+// leaderKeys lists the keys after the leader that the shortcuts answer: the key that lists every shortcut, like the help key after the
+// leader in alpha
 var leaderKeys = []keys.Action{
 	keys.Leading("", "open.keys", "help", "List all shortcuts, including leader sequences", "?"),
 }
 
-// Keys of a shortcut as a user presses them: the leader's key and then the chord for a key after the leader, the chord alone for any
-// other
+// spelled returns the keys for a shortcut in the order a user presses them: the leader key and then the chord for an action after the
+// leader, or only the chord for any other action
 func spelled(bound *keys.Map, action keys.Action, chord string) string {
 	if action.Context != keys.Leader {
 		return keys.Format(chord)
@@ -24,8 +25,8 @@ func spelled(bound *keys.Map, action keys.Action, chord string) string {
 	return strings.TrimSpace(bound.Display(keys.LeaderID) + " " + keys.Format(chord))
 }
 
-// How long the keys after the leader wait, as a value of Leader wait reads as YAML: zero, which keeps them until a key, for one that does
-// not read as a length of time
+// leaderWait returns how long the keys after the leader wait, from a Leader timeout value read as YAML. It returns zero, which waits until
+// the next key, when the value does not parse as a length of time
 func leaderWait(value string) time.Duration {
 	var held any
 	yaml.Unmarshal([]byte(value), &held)

@@ -27,7 +27,8 @@ func sigaction(act, old *libcSigaction) error {
 	return nil
 }
 
-// Sends SIGTSTP to the process group at its default action, the returned call putting the runtime handler back
+// stopDefault sets the SIGTSTP action to the default and sends SIGTSTP to the process group. The returned call puts the runtime handler
+// back
 func stopDefault() (func() error, error) {
 	var dfl, saved libcSigaction
 	if err := sigaction(&dfl, &saved); err != nil {
@@ -40,7 +41,7 @@ func stopDefault() (func() error, error) {
 	return restore, nil
 }
 
-// Parent process id of a process from the kernel process table
+// parentOf returns the parent process ID for pid from the kernel process table
 func parentOf(pid int) (int, error) {
 	kp, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
 	if err != nil {

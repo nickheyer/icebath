@@ -12,29 +12,29 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/tty"
 )
 
-// How long a terminal may take to answer the color of its background before the window goes by what else tells it, alpha's second; twice
-// that over SSH, where the answer crosses the network
+// answerWait is how long the terminal has to report its background color before the window falls back to other signals.
+// answerWaitRemote doubles that wait over SSH, where the answer crosses the network.
 const (
 	answerWait       = time.Second
 	answerWaitRemote = 2 * time.Second
 )
 
-// How the window learns whether the terminal's background is light or dark: the answer of the terminal settles it, a report of its light
-// or dark look too. While neither came, a pure black answer waits on the foreground, and once the wait ran out what else tells it decides
-// until the terminal answers
+// background tracks how the window learns whether the terminal background is light or dark. A background color answer settles the
+// question, and so does a light or dark mode report from the terminal. Until either arrives, a pure black answer defers to the foreground
+// color, and after the wait runs out the fallback signals decide until the terminal answers.
 type background struct {
 	settled bool
 	black   bool
-	// Count of the questions asked, so the wait of one a later question overtook ends for nothing
+	// asked counts the questions sent to the terminal, so the timer for an earlier question does nothing once a later question was sent.
 	asked int
-	// What the window was told of this terminal's background the run before, light, dark or empty, and how what it learns is kept for the
-	// next run, nil for not at all
+	// before is the background look that the previous run recorded for this terminal: LookLight, LookDark or empty. remember saves what
+	// this run learns for the next run, and it is nil when nothing should be saved.
 	before   string
 	remember func(dark bool)
 }
 
-// Asks the terminal the color of its background, also through tmux or screen where one stands between, and waits for its answer; what
-// else tells the light or dark of it decides once the wait runs out unanswered
+// askLook asks the terminal for its background color, also through tmux or screen when either sits in between, and waits for the
+// answer. When the wait runs out without an answer, the fallback signals in unanswered decide. The wait is longer over SSH.
 func (k *Kit) askLook() tea.Cmd {
 	k.background.asked++
 	asked := k.background.asked
@@ -55,12 +55,13 @@ func (k *Kit) askLook() tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// Whether the app runs over SSH, where the desktop around it is another computer's
+// remote reports whether the app runs over SSH, where the surrounding desktop belongs to another computer.
 func remote() bool { return tty.Identify(os.Getenv).Remote }
 
-// Takes the color the terminal answered of its background or, after a pure black one, of its foreground: a background settles the light or
-// dark of it, except pure black, as a see-through profile answers, which asks the foreground to tell. A dark foreground then stands for a
-// light background. An answer that names no color is let go of
+// answered takes the background color that the terminal reported or, after a pure black background, its foreground color. A background
+// color settles whether the background is light or dark, except pure black, which a translucent terminal profile also reports, so a pure
+// black answer asks for the foreground color instead. A dark foreground then means a light background. An answer without a usable color
+// changes nothing.
 func (k *Kit) answered(c color.Color, foreground bool) tea.Cmd {
 	light, ok := theme.Lit(c)
 	switch {
@@ -79,7 +80,7 @@ func (k *Kit) answered(c color.Color, foreground bool) tea.Cmd {
 	return k.settle(!light)
 }
 
-// Takes the terminal's light or dark as settled and wears for it, keeping it for the next run
+// settle marks the background as known, saves it for the next run in a goroutine, and applies the matching style when it differs.
 func (k *Kit) settle(dark bool) tea.Cmd {
 	k.background.settled = true
 	if k.background.remember != nil {
@@ -89,21 +90,21 @@ func (k *Kit) settle(dark bool) tea.Cmd {
 	return k.heard(dark)
 }
 
-// Takes an answer of a color as the terminal sent it, whole
+// colorAnswer parses the raw color reply from the terminal and passes the color to answered.
 func (k *Kit) colorAnswer(msg tty.ColorAnswerMsg) tea.Cmd {
 	c, _ := theme.ColorAnswered(msg.Reply)
 	return k.answered(c, msg.Foreground)
 }
 
-// Takes the terminal's report of its light or dark look, which it sends as the look changes: it settles the light or dark of the
-// background, and the color of the background is asked again, as a look changing changes it
+// reported takes a light or dark mode report, which the terminal sends when its mode changes. The report settles the background, and the
+// kit asks for the background color again because a mode change also changes that color.
 func (k *Kit) reported(dark bool) tea.Cmd {
 	return tea.Batch(k.settle(dark), k.askLook())
 }
 
-// What tells the light or dark of the background where the terminal did not answer in time, off the UI loop: COLORFGBG, then the look of
-// the desktop around the app where the app runs on it, then what the run before was told of this terminal, then Terminal of macOS being
-// light as it comes. Nothing changes where none tells
+// unanswered decides whether the background is light or dark when the terminal did not answer in time, and does that work off the UI
+// loop. It tries COLORFGBG, then the desktop light or dark setting when the app runs locally, then the look that the previous run
+// recorded for this terminal, and then a light background for the macOS Terminal app. When no signal decides, the style stays unchanged.
 func (k *Kit) unanswered() tea.Cmd {
 	before := k.background.before
 	return Async(func() func() tea.Cmd {

@@ -215,24 +215,21 @@ func (a *API) chatCompletions(w http.ResponseWriter, r *http.Request, cfg *confi
 		return err
 	}
 	// A program that names its session goes on in it, or in the one its name led to before. Any other is told by how it starts
-	var session, conversation string
+	store, err := a.runner.Store(cfg)
+	if err != nil {
+		return err
+	}
+	var session string
 	switch {
 	case given != "":
-		store, err := a.runner.Store(cfg)
-		if err != nil {
-			return err
-		}
 		if found, err := store.Resolve(ctx, cfg.Profile(), given); err == nil && found.GetProfile() == cfg.Profile() {
 			session = found.GetId()
-		} else {
-			conversation = "id:" + given
-			if session, err = a.conversing(ctx, cfg, conversation, key, asked.first, nil, false); err != nil {
-				return err
-			}
+		} else if session, err = a.conversing(ctx, cfg, store, "id:"+given, key, asked.first, nil, false); err != nil {
+			return err
 		}
 	default:
-		conversation = derived(key+"\x00"+asked.system, asked.first)
-		if session, err = a.conversing(ctx, cfg, conversation, key, asked.first, asked.history, true); err != nil {
+		if session, err = a.conversing(ctx, cfg, store, derived(key+"\x00"+asked.system, asked.first), key, asked.first, asked.history,
+			true); err != nil {
 			return err
 		}
 	}
@@ -248,7 +245,7 @@ func (a *API) chatCompletions(w http.ResponseWriter, r *http.Request, cfg *confi
 		headers[keyHeader] = key
 	}
 	if Flag(body.Stream, false) {
-		return a.chatStream(w, r, cfg, ask, id, model, created, headers, conversation)
+		return a.chatStream(w, r, cfg, ask, id, model, created, headers)
 	}
 	ask.unattended, ask.whole = true, true
 	return a.once(w, r, cfg, "chat_completions", raw, func() (int, map[string]string, any, error) {
@@ -257,7 +254,6 @@ func (a *API) chatCompletions(w http.ResponseWriter, r *http.Request, cfg *confi
 			return 0, nil, nil, err
 		}
 		reply := t.wait(ctx)
-		a.moved(cfg, conversation, reply.Session)
 		reason, completed := finished(reply)
 		text := a.inlined(cfg, reply.Text)
 		if given == "" {

@@ -21,11 +21,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 )
 
-// Sessions written to whose windows closed, the newest last, each once
+// visits lists each session that the user messaged from a window that later closed, with the newest last. Each session appears once
 type visits []agentsummary.Visit
 
-// Follows the profile the terminal works on: the first, the one it started on, is kept for the summary as the app quits, and the one now
-// is shown on the bar
+// started tracks the terminal profile from value, a YAML string. The first profile stays in home for the parting summary, and here keeps
+// the current profile, which the status bar shows
 func (d *desk) started(kit *tui.Kit, value string) tea.Cmd {
 	var name string
 	if yaml.Unmarshal([]byte(value), &name) != nil {
@@ -42,7 +42,8 @@ func (d *desk) started(kit *tui.Kit, value string) tea.Cmd {
 	return nil
 }
 
-// Keeps what the summary as the app quits says of the session the window leaves, when the user wrote to it from the window
+// remembered keeps the parting summary entry for the session that a window leaves, when the user wrote to that session from the window.
+// The entry moves to the end of visited, so the newest visit comes last
 func (d *desk) remembered(c *chat) {
 	v, ok := c.visit(d.home)
 	if !ok {
@@ -52,14 +53,15 @@ func (d *desk) remembered(c *chat) {
 	d.visited = append(d.visited, v)
 }
 
-// The session the window shows as the summary as the app quits says it: its messages as the transcript holds them, item 79's tally of its
-// tool calls and model calls, how long the window has had it, and its profile where it is not the one the window started on. false unless
-// the user sent it a message from the window since it took the session up
+// visit returns the parting summary entry for the session in the window: its message counts, its tool call and model call tally from
+// turns.Tallied, how long the window has had the session open, and its profile when that profile differs from home. It returns false
+// unless the user sent the session a message from this window after the window opened
 func (c *chat) visit(home string) (agentsummary.Visit, bool) {
 	if c.id == "" || c.did.said.IsZero() || c.did.said.Before(c.tookUp) {
 		return agentsummary.Visit{}, false
 	}
-	v := agentsummary.Visit{ID: c.id, Title: c.title, Lasted: time.Since(c.tookUp)}
+	// The summary prints the stored title on the terminal after the app ends, so it goes through safeLine
+	v := agentsummary.Visit{ID: c.id, Title: safeLine(c.title), Lasted: time.Since(c.tookUp)}
 	if on := c.on(); on != home && on != "" {
 		v.Profile = on
 	}
@@ -122,7 +124,7 @@ func (d *desk) Parting(ctx context.Context, own bool) []string {
 	return lines
 }
 
-// What a session still at work is doing as the app quits
+// phaseBusy and phaseWaiting describe what an active session is doing when the app quits
 const (
 	phaseBusy    = "busy"
 	phaseWaiting = "waiting"
@@ -190,7 +192,8 @@ func (d *desk) atWork(ctx context.Context, own bool) []string {
 			lines = append(lines, nest+name+" is still replying on the server. Open it from Sessions to follow it.")
 		}
 	}
-	// Subagents at work under a session of this terminal stop with this process on its own server and keep working on another
+	// Running subagents under this terminal's sessions stop with this process on the terminal's own server and keep working on any other
+	// server
 	roots, under := d.families()
 	for _, root := range roots {
 		working := 0
@@ -215,14 +218,15 @@ func (d *desk) atWork(ctx context.Context, own bool) []string {
 	return lines
 }
 
-// How long after a reply started it is picked up again when its session is opened, as Resume replies and Resume within of the profile say;
-// zero when replies are not picked up. A setting that can't be read counts as its default
+// resumeWithin returns how long after a reply started the reply resumes when the user opens its session again, from the Resume replies and
+// Resume within settings for the profile. It returns zero when replies do not resume. A setting that cannot be read counts as its default
+// value
 func (d *desk) resumeWithin(ctx context.Context, profile string) time.Duration {
 	if value, err := app.Used(ctx, d.settings, sessionsconfig.AutoContinueEnabled, profile); err == nil &&
 		strings.TrimSpace(value) != "null" && !app.On(value) {
 		return 0
 	}
-	within := 15 * time.Minute
+	within := sessionsconfig.FreshnessDefault
 	if value, err := app.Used(ctx, d.settings, sessionsconfig.AutoContinueFreshness, profile); err == nil {
 		var held any
 		if yaml.Unmarshal([]byte(value), &held) == nil {

@@ -77,6 +77,9 @@ type Def struct {
 	Icon string
 	// Argument whose value the app shows next to the title, such as "path". The first text argument when empty
 	Subject string
+	// Arguments of a call as a person sees them, for a tool whose arguments carry what no one may see, such as the text a browser snippet
+	// types into a page: nil shows them as the model wrote them. The model and the handler always get them as written
+	Shown func(cfg *config.Config, args map[string]any) map[string]any
 	// Argument whose value is the line of the file the call names that the call starts at, such as "offset", which a code editor opens
 	// the file at. None for a tool whose calls name no line
 	Line string
@@ -129,6 +132,27 @@ type Def struct {
 	// past sessions: the words of a reply whose calls all went to such tools may stand as the answer when the next reply comes back with
 	// nothing
 	Housekeeping bool
+	// How a read of a transcript that asks for previews cuts the tool's long results: kept whole, cut as long text, or cut inside the JSON
+	// object they are. A read takes these declarations from the tools and hands them to the store, which names no tool. Nothing declared for
+	// most tools
+	Preview Preview
+}
+
+// How a read of a transcript that asks for previews treats the results of a tool. A result longer than the preview length is cut inside the
+// store to its first characters and marked cut, and the whole of it is read back one message at a time. A result of a tool that declares
+// nothing is cut the same way, except while an agent reply of its turn holds a MEDIA: reference: it stays whole then, so the view of the
+// media finds the call that made it
+type Preview struct {
+	// The results draw a card that needs the whole of them, such as a diff, a todo list or a picture made, so they are never cut. Whole
+	// wins over Long
+	Whole bool
+	// The results are long text or logs, such as a command's output or a page read, so they are cut even while a reply of their turn holds
+	// a MEDIA: reference
+	Long bool
+	// Keys of a result that is a JSON object, which a cut keeps as an object: each body key that holds text cut to the preview length, the
+	// error key, and each scalar key, such as an exit code, a count or a path, with text in it cut to 256 characters; keys a result lacks
+	// are left out. A result whose body keys hold no text is cut as text
+	Bodies, Scalars []string
 }
 
 // Heading the app lists tools under, and where the options of its tools are: declared by the plugins whose tools or settings belong to it,

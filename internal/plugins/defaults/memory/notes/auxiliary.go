@@ -31,7 +31,7 @@ func (t tasks) Tasks() []auxiliary.Task {
 	return []auxiliary.Task{{Name: memoryconfig.ReviewTask, Title: "Memory reviews", About: "The model that reviews a session for what to remember",
 		Order: 65, Session: true, Settings: []config.Setting{
 			{Key: memoryconfig.ReviewEnabled, Title: "Automatic", About: "Review the session every so often for what to remember.",
-				Help: "/refine reviews it whenever you ask, also when this is off.", Default: false},
+				Help: "/refine reviews it whenever you ask, also when this is off.", Default: true},
 			{Key: memoryconfig.ReviewExtraTools, Title: "Tools", About: "Tools a review may use besides memory, skills, file reading and search.",
 				Default: []string{}, Empty: true, Options: t.choices, Advanced: true},
 			{Key: memoryconfig.ReviewBudget, Title: "Budget", About: "The most a whole review may send to the model.",

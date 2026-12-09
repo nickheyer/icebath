@@ -13,11 +13,16 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/hatchery"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/store"
 	"github.com/nickheyer/icebath/v2/pkg/pet"
+	"github.com/nickheyer/icebath/v2/pkg/pictures"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // asks maps each forced Rendering method to its protocol names in a window's drawing report.
-var asks = map[string][]string{petconfig.DrawKitty: {"kitty", "kitty placed"}, petconfig.DrawITerm: {"iterm2"}, petconfig.DrawSixel: {"sixel"}}
+var asks = map[string][]string{
+	pictures.Kitty: {pictures.ProtocolKittyCells, pictures.ProtocolKittyPlaced},
+	pictures.ITerm: {pictures.ProtocolITerm},
+	pictures.Sixel: {pictures.ProtocolSixel},
+}
 
 type checks struct {
 	pets    *store.Store
@@ -157,7 +162,7 @@ func (c checks) drawing(_ context.Context, cfg *config.Config) ([]doctor.Finding
 		Detail: terminal + ", drawn in text blocks", Key: "unsupported",
 		Fix: "Set Rendering to Automatic in /settings, under Pet, or use a terminal that supports " + asked + ".",
 		Repair: func(context.Context) (string, error) {
-			if err := cfg.Change(petconfig.Drawing, petconfig.DrawAuto); err != nil {
+			if err := cfg.Change(petconfig.Drawing, pictures.Auto); err != nil {
 				return "", err
 			}
 			return "Set Rendering to Automatic.", nil

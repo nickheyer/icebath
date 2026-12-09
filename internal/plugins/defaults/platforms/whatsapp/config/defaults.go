@@ -4,6 +4,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/spf13/cast"
+
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/gateway/access"
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
@@ -17,7 +19,7 @@ func Register(cfg *config.Config) {
 		{Key: PhoneNumber, Title: "Number", About: "Phone number of the WhatsApp account to link.",
 			Help: "Include + and the country code. Enter the code shown by icebath under Linked devices in WhatsApp on your phone.", Default: "", Env: []string{"WHATSAPP_PHONE_NUMBER"}},
 		{Key: Mode, Title: "Account", About: "Choose which chats receive replies.", Default: ModeBot,
-			Env: []string{"WHATSAPP_MODE"}, Options: config.Options(
+			Env: []string{"WHATSAPP_MODE"}, Private: true, Options: config.Options(
 				config.Option{Value: ModeBot, Title: "Bot", About: "Respond to incoming messages"},
 				config.Option{Value: ModeSelf, Title: "Personal", About: "Only respond to your self-chat"},
 			)},
@@ -44,6 +46,9 @@ func Register(cfg *config.Config) {
 		config.Setting{Key: SendTimeout, Title: "Send timeout", About: "Maximum time to send a message.",
 			Help: "Failed messages are retried later. Large files may need a longer timeout.", Default: 2 * time.Minute,
 			Min: config.Bound(5 * time.Second), Advanced: true},
+		config.Setting{Key: WebVersion, Title: "Web version", About: "WhatsApp Web build to present when linking and connecting.",
+			Help: "Three numbers separated by dots. Leave empty to use the current build.", Default: "", Empty: true,
+			Env: []string{"WHATSAPP_WEB_VERSION"}, Advanced: true},
 	)
 	cfg.Register(config.Sections{{
 		Key:      Key,
@@ -51,6 +56,16 @@ func Register(cfg *config.Config) {
 		Title:    "WhatsApp",
 		About:    "Your linked WhatsApp account",
 		Order:    40,
-		Settings: slices.Concat(settings, access.Settings(Key, Shape)),
+		Settings: gatewayconfig.Private(slices.Concat(settings, access.Settings(Key, Shape))),
+	}})
+	// A build that is no build is refused on write, as the device could not connect with it. A value written as a reference to a variable
+	// is judged by what the variable gives, and one to a variable that is not set reads as no pin
+	cfg.Guard(WebVersion, config.Guard{Check: func(values *config.Config, _ string, value any) error {
+		text := cast.ToString(values.Expanded(value))
+		if config.Referencing(text) {
+			return nil
+		}
+		_, _, err := Version(text)
+		return err
 	}})
 }

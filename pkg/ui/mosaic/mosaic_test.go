@@ -12,7 +12,7 @@ var (
 	black = color.NRGBA{A: 0xff}
 )
 
-// Picture of that size with every pixel the color in gives it
+// picture returns a w by h picture with each pixel set to the color that in returns for its coordinates.
 func picture(w, h int, in func(x, y int) color.NRGBA) *image.NRGBA {
 	img := image.NewNRGBA(image.Rect(0, 0, w, h))
 	for y := range h {
@@ -23,7 +23,7 @@ func picture(w, h int, in func(x, y int) color.NRGBA) *image.NRGBA {
 	return img
 }
 
-// Picture of one cell, a pixel to a sample, white where in holds and black elsewhere
+// shape returns a picture of one cell, one pixel per sample, white where in returns true and black elsewhere.
 func shape(in func(x, y int) bool) *image.NRGBA {
 	return picture(Sub, Sub, func(x, y int) color.NRGBA {
 		if in(x, y) {
@@ -113,7 +113,7 @@ func TestSampleIsTheAverageOfItsPixelsInLinearLight(t *testing.T) {
 }
 
 func TestSampleOfUnevenSharesWeighsItsPixelsByWhatLiesUnderIt(t *testing.T) {
-	// Three pixels to two samples: each sample holds one pixel whole and half of the middle one
+	// Three pixels to two samples: each sample covers one full pixel and half of the middle pixel
 	canvas := New(1, 1)
 	canvas.Draw(picture(3, 1, func(x, _ int) color.NRGBA {
 		if x == 1 {
@@ -123,7 +123,7 @@ func TestSampleOfUnevenSharesWeighsItsPixelsByWhatLiesUnderIt(t *testing.T) {
 	}), image.Rect(0, 0, 3, 1), 0, 0, 2, 1)
 	for i := range 2 {
 		if got := canvas.pix[4*i]; math.Abs(float64(got)-1.0/3) > 1e-6 {
-			t.Errorf("sample %d holds %v of the light, want a third", i, got)
+			t.Errorf("the light in sample %d is %v, want a third", i, got)
 		}
 	}
 }
@@ -157,7 +157,7 @@ func TestWhatAPictureLeavesUncoveredShowsTheSurface(t *testing.T) {
 }
 
 func TestPictureIsCutToItsPartAndToTheCanvas(t *testing.T) {
-	// Only the white right half of the picture is drawn, a cell to the left of the canvas and a cell past its right edge
+	// Only the white right half of the picture is drawn, with one cell beyond the canvas on the left and one cell past its right edge
 	img := picture(16, 8, func(x, _ int) color.NRGBA {
 		if x >= 8 {
 			return white
@@ -171,7 +171,7 @@ func TestPictureIsCutToItsPartAndToTheCanvas(t *testing.T) {
 			t.Errorf("cell %d is %+v, want %+v", x, cell, want)
 		}
 	}
-	// Nothing of a picture drawn wholly outside the canvas, or into no samples, lands on it
+	// A picture drawn fully outside the canvas, or into zero samples, leaves the canvas clear
 	empty := New(1, 1)
 	empty.Draw(img, img.Bounds(), 5*Sub, 0, Sub, Sub)
 	empty.Draw(img, img.Bounds(), 0, -2*Sub, Sub, Sub)

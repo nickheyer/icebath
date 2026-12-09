@@ -98,13 +98,19 @@ func (m *manager) Unlock(ctx context.Context, master string) (string, error) {
 	}
 	token := strings.TrimSpace(out.Stdout)
 	if out.Code != 0 || token == "" {
-		detail := onepasswordsecrets.Scrub(out.Stderr)
-		if detail == "" {
-			detail = "op did not return a session token."
-		}
-		return "", fmt.Errorf("1Password did not unlock: %s", strs.Sentence(detail))
+		return "", unlockError(out.Stderr)
 	}
 	return token, nil
+}
+
+// unlockError returns the error for an unlock without a session token. It quotes the error text from op through onepasswordsecrets.Quoted,
+// so only its first onepasswordsecrets.ErrorChars characters show, and gives a fixed sentence when op wrote none.
+func unlockError(stderr string) error {
+	detail := onepasswordsecrets.Quoted(stderr)
+	if detail == "" {
+		detail = "op did not return a session token."
+	}
+	return fmt.Errorf("1Password did not unlock: %s", strs.Sentence(detail))
 }
 
 // Output of one op call, a failed session of a signed in account answered as vault.ErrLocked
@@ -121,14 +127,21 @@ func (m *manager) run(ctx context.Context, session string, args ...string) (stri
 		return "", err
 	}
 	if out.Code != 0 {
-		detail := onepasswordsecrets.Scrub(out.Stderr)
-		lowered := strings.ToLower(detail)
-		if m.service == "" && (strings.Contains(lowered, "session") || strings.Contains(lowered, "sign in") || strings.Contains(lowered, "not signed in")) {
-			return "", vault.ErrLocked
-		}
-		return "", fmt.Errorf("op stopped with an error: %s", strs.Sentence(detail))
+		return "", runError(out.Stderr, m.service != "")
 	}
 	return out.Stdout, nil
+}
+
+// runError returns the error for a failed op call. Without a service account token, a session or sign-in word anywhere in the error text
+// from op means a locked vault, vault.ErrLocked. Otherwise the error quotes the first onepasswordsecrets.ErrorChars characters of the
+// text after onepasswordsecrets.Scrub.
+func runError(stderr string, service bool) error {
+	detail := onepasswordsecrets.Scrub(stderr)
+	lowered := strings.ToLower(detail)
+	if !service && (strings.Contains(lowered, "session") || strings.Contains(lowered, "sign in") || strings.Contains(lowered, "not signed in")) {
+		return vault.ErrLocked
+	}
+	return fmt.Errorf("op stopped with an error: %s", strs.Sentence(strs.Head(detail, onepasswordsecrets.ErrorChars)))
 }
 
 // Every Login item with an address, the vault of each kept for its later reads

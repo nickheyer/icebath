@@ -128,7 +128,7 @@ func (m *Migrate) Apply(ctx context.Context, cfg *config.Config, ask Ask, digest
 			record.put(earlier)
 		}
 	}
-	imp := Import{ID: newID(record, plan.Source.Name), Source: plan.Source.Name, Title: plan.Source.Title, Place: plan.Place.Path,
+	imp := Import{ID: importID(record, plan.Source.Name), Source: plan.Source.Name, Title: plan.Source.Title, Place: plan.Place.Path,
 		At: time.Now().UTC(), With: ask.With, Without: ask.Without, Preset: ask.Preset, Values: ask.Values, Parts: ask.Parts, Keys: ask.Keys,
 		Settle: ask.Settle, State: Running, Things: map[string]Held{}}
 	result := Result{ID: imp.ID, Profile: plan.Profile}
@@ -218,8 +218,8 @@ func (m *Migrate) land(ctx context.Context, cfg *config.Config, item Item) (out 
 	return out
 }
 
-// Id of a new import of the source: the time and the source, numbered when the record has it already
-func newID(record Record, source string) string {
+// importID returns the id for a new import from the source: the UTC time and the source, with a number when the record already has that id
+func importID(record Record, source string) string {
 	base := time.Now().UTC().Format("20060102T150405") + "-" + source
 	id := base
 	for n := 2; slices.ContainsFunc(record.Imports, func(i Import) bool { return i.ID == id }); n++ {

@@ -19,13 +19,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen of the Agent area, and the jobs its argument opens over the page: the model, the reasoning effort, what enter does while the agent
-// works, the speed, the mixture, the personality, and the pages of the model shortcuts, of the prompt, of your personalities and of tool
-// loops. The page of one shortcut or one personality by the name after its prefix
+// Agent area screen ID and the jobs its argument opens over the page: the model, the reasoning effort, what enter does while the agent
+// works, the speed, the mixture, the personality, and the pages for model shortcuts, the prompt, your personalities and tool loops. The
+// shortcut and personality prefixes followed by a name open the page for that one shortcut or personality
 const (
 	agentScreen      = "agent"
 	jobModel         = "model"
@@ -42,7 +43,7 @@ const (
 	jobOnePersona    = "personality:"
 )
 
-// Headings of the Agent page: the settings of the session the menu was opened from, and what new sessions of the profile start with
+// Agent page headings: the settings for the focused window's session, and the starting settings for new sessions in the profile
 const (
 	thisChat = "This session"
 	newChats = "New sessions"
@@ -68,16 +69,16 @@ type agentPage struct {
 	kit     *tui.Kit
 	hub     *cards.Hub
 	options *configapp.Rows
-	// Profile the page shows, the one in use when empty
+	// Profile shown on the page, the one in use when empty
 	profile string
-	// Session of the window the menu was opened from, and its settings once read, nil for none, one of another profile or one this terminal
-	// may not write
+	// Session in the focused window when the menu opened, and the page's copy of its settings. The settings stay nil when there is no such
+	// session, when it belongs to another profile, or when this terminal may not write it
 	chat string
 	held *agentv1.ChatResponse
-	// What new sessions of the profile take now, read with it
+	// Starting settings for new sessions in the profile, read along with held
 	fresh *agentv1.ChatResponse
 	list  *cards.List
-	// The settings were read, or why they could not be
+	// Whether the settings were read, and the error when reading them failed
 	loaded bool
 	err    error
 	// Count that moves as what the pages show changes: the settings read or saved, what the window keeps read again, the names of the
@@ -87,8 +88,8 @@ type agentPage struct {
 	noted bool
 }
 
-// Opens the page: what the area is, This session when the menu was opened from a window whose session this terminal may write, New
-// sessions of that session's profile, then the pages inside it. The job the argument names opens over it once the page is read
+// Opens the page: what the area is, This session when the menu was opened over a window with a session this terminal may write, New
+// sessions for that session's profile, then the pages inside it. The job named by the argument opens over the page once it is read
 func (d *desk) openAgent(kit *tui.Kit, argument string) tea.Cmd {
 	name, job := pageArgument(argument)
 	from, ok := kit.Focused().(*chat)
@@ -117,7 +118,7 @@ func (d *desk) openAgent(kit *tui.Kit, argument string) tea.Cmd {
 	return tea.Batch(cmd, p.load(job))
 }
 
-// Count that moves as what the pages of the area show changes, which their rows are made again by
+// Count that moves whenever what the area's pages show changes. The pages make their rows again when it moves
 func (p *agentPage) made() uint64 { return p.moved + readsOf(p.options) }
 
 // Reads the page again at the user's asking, the note under it saying so until it is in
@@ -150,7 +151,7 @@ func (p *agentPage) load(job string) tea.Cmd {
 				p.endNote()
 				p.loaded = false
 				p.list.Refresh()
-				return p.hub.Fail(tui.Reason(err))
+				return p.hub.Fail(lang.Reason(err))
 			}
 			return p.options.Load(func() tea.Cmd {
 				p.endNote()
@@ -163,7 +164,8 @@ func (p *agentPage) load(job string) tea.Cmd {
 	})
 }
 
-// What the window the menu was opened from keeps for itself, nil for none or for a session of a profile the page does not show
+// Reads the settings the focused window keeps for its session. Nil when the page has no session, when the session belongs to a profile
+// the page does not show, or when reading fails
 func (p *agentPage) read() *agentv1.ChatResponse {
 	if p.chat == "" {
 		return nil
@@ -175,7 +177,7 @@ func (p *agentPage) read() *agentv1.ChatResponse {
 	return held
 }
 
-// What a new session of the page's profile takes now, nil when it could not be read
+// Reads the settings a new session in the page's profile starts with, nil when reading fails
 func (p *agentPage) readNew() *agentv1.ChatResponse {
 	fresh, err := p.d.agents.Chat(p.kit.Env.Ctx, &agentv1.ChatRequest{Profile: p.profile})
 	if err != nil {
@@ -184,7 +186,7 @@ func (p *agentPage) readNew() *agentv1.ChatResponse {
 	return fresh
 }
 
-// Levels a value comes from, said in a dim word after a value that is not the setting's own
+// Level words for the source of a value, shown dim after a value that comes from somewhere other than the setting itself
 const (
 	levelSession  = "session"
 	levelProfile  = "profile"
@@ -192,7 +194,7 @@ const (
 	levelModel    = "model"
 )
 
-// The value with the dim word of the level it comes from after it, the word alone for a value that is nothing
+// The value followed by the dim word for its level, the plain value when there is no level, and the bare word when the value is empty
 func tagged(kit *tui.Kit, value, level string) string {
 	if level == "" {
 		return value
@@ -204,15 +206,15 @@ func tagged(kit *tui.Kit, value, level string) string {
 	return value + " " + tag
 }
 
-// The model and its provider, nothing for no model
+// The model and its provider, or nothing when there is no model. Both come with the session, so they go through safeLine
 func modelWords(h *agentv1.ChatResponse) string {
 	if h.GetModel() == "" {
 		return ""
 	}
-	return h.GetModel() + " · " + h.GetProviderTitle()
+	return safeLine(h.GetModel()) + " · " + safeLine(h.GetProviderTitle())
 }
 
-// Effort the profile's Reasoning effort gives, tagged profile, nothing when it gives none
+// The effort set by the profile's Reasoning effort setting, tagged profile, or nothing when that setting is empty
 func (p *agentPage) profileEffort() string {
 	if effort := plain(p.options.Setting(agentconfig.ReasoningEffort).GetValue()); effort != "" {
 		return tagged(p.kit, effortTitle(effort), levelProfile)
@@ -220,10 +222,11 @@ func (p *agentPage) profileEffort() string {
 	return ""
 }
 
-// Opens the job over the page, the menu closing once it is done when the user came straight to it
+// Opens the job over the page. When the user came straight to the job, the menu closes once it is done
 func (p *agentPage) job(job string) tea.Cmd {
 	var open func() tea.Cmd
-	// A setting this page changes with a view of its own names that view, as Settings opens the page for it
+	// Settings opens this page with a setting key as the job when that setting has its own view here, so the key turns into the job for
+	// that view
 	switch job {
 	case agentconfig.Model, agentconfig.Provider:
 		p.hub.Direct()
@@ -267,7 +270,7 @@ func (p *agentPage) job(job string) tea.Cmd {
 	return open()
 }
 
-// The control of This session when the page shows it, otherwise the row of New sessions
+// Opens the control under This session when the page shows that heading, otherwise the setting's row under New sessions
 func (p *agentPage) change(key string, chat func() tea.Cmd) tea.Cmd {
 	if p.held != nil && chat != nil {
 		return chat()
@@ -278,7 +281,7 @@ func (p *agentPage) change(key string, chat func() tea.Cmd) tea.Cmd {
 	return nil
 }
 
-// Rows of the page once the settings were read
+// The page rows, empty until the settings are read
 func (p *agentPage) rows() []pageRow {
 	if !p.loaded {
 		return nil
@@ -291,10 +294,10 @@ func (p *agentPage) rows() []pageRow {
 	if setting := p.options.Setting(agentconfig.Model); setting != nil {
 		rows = append(rows, p.newRow(setting))
 	}
-	// How hard the session's model thinks in every session of the profile, a setting of the profile kept by model; unset, the effort the
-	// profile's Reasoning effort gives
+	// How hard the session's model thinks in every session in the profile, a profile setting kept per model. When it is not set, the row
+	// shows the effort from the profile's Reasoning effort
 	if h := p.held; h != nil && h.GetModel() != "" {
-		model := h.GetModel()
+		model := safeLine(h.GetModel())
 		value := effortTitle(h.GetModelEffort())
 		if value == "" {
 			value = p.profileEffort()
@@ -330,7 +333,7 @@ func (p *agentPage) rows() []pageRow {
 	return append(rows, advancedRow(cells, open, ok, "Advanced settings.")...)
 }
 
-// What a row that opens a page says is inside: how many settings, and how many of them were changed
+// Words for a row that opens a page, saying what is inside: how many settings, and how many of them were changed
 func inside(settings []*configv1.Setting) string {
 	said, changed := strs.Count(len(settings), "setting"), 0
 	for _, setting := range settings {
@@ -344,7 +347,7 @@ func inside(settings []*configv1.Setting) string {
 	return said
 }
 
-// countOf returns how many entries a table holds with the noun of one, nothing for an empty table.
+// countOf returns the number of table entries counted with the given noun, or nothing when the table is empty.
 func countOf(setting *configv1.Setting, noun string) string {
 	if n := len(groupOf(setting.GetValue())); n > 0 {
 		return strs.Count(n, noun)
@@ -377,8 +380,8 @@ func (p *agentPage) newRow(setting *configv1.Setting) pageRow {
 	return row
 }
 
-// Rows of the settings of the session: its model, its effort, what enter does while the agent works, its speed, the mixture its replies go
-// through, and the account of its provider it is on. Each shows the value the session runs on, tagged session when it was chosen for it
+// Rows for the session settings: its model, its effort, what enter does while the agent works, its speed, the mixture for its replies,
+// and the provider account it uses. Each shows the value in force for the session, tagged session when the session chose it
 func (p *agentPage) chatRows(h *agentv1.ChatResponse) []pageRow {
 	chosen := func(own bool) string {
 		if own {
@@ -386,14 +389,15 @@ func (p *agentPage) chatRows(h *agentv1.ChatResponse) []pageRow {
 		}
 		return ""
 	}
+	// The models, the account, the mixture and the provider come with the session, so they go through safeLine
 	var modelNotes []string
-	if next := h.GetModelOnce(); next != "" {
+	if next := safeLine(h.GetModelOnce()); next != "" {
 		modelNotes = append(modelNotes, "Your next reply uses "+next+".")
 	}
 	// The account shows only where the provider has more than one
 	account, accountLevel := "", ""
 	if h.GetAccounts() > 1 {
-		account, accountLevel = h.GetAccountTitle(), chosen(h.GetAccount() != "")
+		account, accountLevel = safeLine(h.GetAccountTitle()), chosen(h.GetAccount() != "")
 	}
 	return []pageRow{
 		p.chatRow("Model", tagged(p.kit, modelWords(h), chosen(h.GetOwnModel())), "The model this session uses.", "/model", modelNotes,
@@ -407,16 +411,16 @@ func (p *agentPage) chatRows(h *agentv1.ChatResponse) []pageRow {
 		p.chatRow("Speed", tagged(p.kit, provider.SpeedTitle(h.GetSpeed()), chosen(h.GetOwnSpeed())),
 			"Whether the model is asked to answer faster, at a higher price.", "/fast", speedNotes(h), h.GetOwnSpeed(), p.chooseSpeed,
 			func() (string, error) { return p.setSpeed("", true) }),
-		p.chatRow("Mixture", tagged(p.kit, h.GetMixture(), chosen(h.GetOwnMixture())),
+		p.chatRow("Mixture", tagged(p.kit, safeLine(h.GetMixture()), chosen(h.GetOwnMixture())),
 			"The agent mixture used for every reply in this session.", "/moa use", nil, h.GetOwnMixture(), p.chooseMixture,
 			func() (string, error) { return p.setMixture("", true) }),
-		p.chatRow("Account", tagged(p.kit, account, accountLevel), "This session's "+h.GetProviderTitle()+" account.", "", nil,
+		p.chatRow("Account", tagged(p.kit, account, accountLevel), "This session's "+safeLine(h.GetProviderTitle())+" account.", "", nil,
 			h.GetAccount() != "", p.chooseAccount, func() (string, error) { return p.setAccount(h.GetProvider(), "") }),
 	}
 }
 
-// One row of This session: its name and the value with its tag. In the pane what it is, where the value comes from, and the command that
-// changes it too. Enter opens its control, and reset lets go of the session's pick so it takes what new sessions take now
+// One row under This session: its name and its tagged value. The pane shows what it is, where the value comes from, and the command that
+// changes it. Enter opens its control, and reset clears the session's pick so the session takes the profile's value again
 func (p *agentPage) chatRow(name, value, about, slash string, notes []string, own bool, open func() tea.Cmd,
 	reset func() (string, error)) pageRow {
 	t := p.kit.Env.Theme
@@ -453,7 +457,7 @@ func (p *agentPage) keep(set func() (string, error)) tea.Cmd {
 		held, fresh := p.read(), p.readNew()
 		return func() tea.Cmd {
 			if err != nil {
-				return p.hub.Fail(tui.Reason(err))
+				return p.hub.Fail(lang.Reason(err))
 			}
 			if held != nil {
 				p.held = held
@@ -469,23 +473,23 @@ func (p *agentPage) keep(set func() (string, error)) tea.Cmd {
 	})
 }
 
-// Switches the session to the model of the provider as far as the reach says, this session for none, the token of the user's
-// confirmation handed on where the guards warned of it. Or with clear gives it the new-session model
+// Switches the session to the provider's model for as far as the reach says, this session when the reach is empty. The confirmation token
+// from the user goes along when the guards warned about the switch. With clear, the session takes the new-session model instead
 func (p *agentPage) setModel(name, model, confirm, reach string, clear bool) (string, error) {
 	response, err := p.d.agents.SetModel(p.kit.Env.Ctx, &agentv1.SetModelRequest{SessionId: p.chat, Provider: name, Model: model, Clear: clear,
 		Profile: p.profile, Confirm: confirm, Reach: reach})
 	return response.GetSaid(), err
 }
 
-// Reaches a pick of a model may have, as SetModelRequest names them
+// Reach values for a model pick, spelled the way SetModelRequest expects them
 const (
 	reachSession = "session"
 	reachGlobal  = "global"
 	reachOnce    = "once"
 )
 
-// How far the pick of the model reaches, asked after the model and before the pick takes effect: this session, new sessions and this one,
-// or the next reply only
+// Asks how far the model pick reaches, after the model and before the pick takes effect: this session, new sessions and this one, or
+// the next reply only
 func (p *agentPage) chooseReach(model string, done func(reach string) tea.Cmd) tea.Cmd {
 	choices := []tui.Choice{
 		{ID: reachSession, Title: "This session", Detail: "This session answers with " + model + " from now on"},
@@ -512,14 +516,15 @@ func (p *agentPage) setSpeed(speed string, clear bool) (string, error) {
 	return response.GetSaid(), err
 }
 
-// Sends the session's replies through the mixture of the name, none for no mixture, or with clear gives it the new-session mixture
+// Sends the session's replies through the named mixture, or through no mixture when the name is empty. With clear, the session takes the
+// new-session mixture instead
 func (p *agentPage) setMixture(name string, clear bool) (string, error) {
 	response, err := p.d.agents.SetMixture(p.kit.Env.Ctx, &agentv1.SetMixtureRequest{SessionId: p.chat, Mixture: name, Clear: clear, Profile: p.profile})
 	return response.GetSaid(), err
 }
 
-// Lines of the pane of the session's speed: that its model has no faster tier, so requests go at normal speed, or that automatic or first
-// reply speed is fast now. And a run or a subagent's task that set it
+// Pane lines for the session speed: that its model has no faster tier, so requests go at normal speed, or that automatic or first reply
+// speed is currently fast. Then a line when a run or a subagent's task set the speed
 func speedNotes(h *agentv1.ChatResponse) []string {
 	var notes []string
 	switch {
@@ -537,21 +542,21 @@ func speedNotes(h *agentv1.ChatResponse) []string {
 	return notes
 }
 
-// Puts the session on the account of the provider, or with none lets the provider choose again. The provider as the row read it, since this
-// runs off the app's goroutine
+// Puts the session on an account with the provider, or with an empty account lets the provider choose again. The provider comes in from
+// the row, since this runs off the app's goroutine
 func (p *agentPage) setAccount(name, account string) (string, error) {
 	response, err := p.d.agents.SetAccount(p.kit.Env.Ctx, &agentv1.SetAccountRequest{SessionId: p.chat, Provider: name, Account: account,
 		Clear: account == "", Profile: p.profile})
 	return response.GetSaid(), err
 }
 
-// The model picker for this session, the model it answers with marked. While the session holds a model of its own the empty key lets go
-// of it, and the session takes the model of new sessions again
+// Opens the model picker for this session with the session's model marked. While the session has its own model, the empty key clears it
+// and the session takes the new-session model again
 func (p *agentPage) chooseModel() tea.Cmd {
 	h := p.held
 	ask := tui.Ask{Title: "Model", Intro: []string{"The model this session uses."}, Profile: p.profile,
 		Values: map[string]string{providerconfig.AskProvider: quoted(h.GetProvider()), providerconfig.AskModel: quoted(h.GetModel()),
-			// The guards of the models host weigh a switch of the window's model by what it holds
+			// The models host guards weigh the switch away from the window's model against how many tokens the session has
 			providerconfig.AskFrom: quoted(h.GetModel()), providerconfig.AskHeld: quoted(strconv.FormatInt(h.GetHeld(), 10))}}
 	if h.GetOwnModel() {
 		ask.Empty = func() tea.Cmd { return p.keep(func() (string, error) { return p.setModel("", "", "", "", true) }) }
@@ -568,8 +573,8 @@ func (p *agentPage) chooseModel() tea.Cmd {
 	return cmd
 }
 
-// How hard the session's model thinks, picked from the efforts that model has, the effort in force marked. While the session holds an
-// effort of its own the empty key lets go of it
+// Opens the effort picker for how hard the session's model thinks, listing the efforts that model has with the effort in force marked.
+// While the session has its own effort, the empty key clears it
 func (p *agentPage) chooseEffort() tea.Cmd {
 	h := p.held
 	ask := tui.Ask{Profile: p.profile}
@@ -581,7 +586,7 @@ func (p *agentPage) chooseEffort() tea.Cmd {
 	})
 }
 
-// What enter does in the session while the agent works, picked from the choices of its setting
+// Picks what enter does in the session while the agent works, from the options its setting offers
 func (p *agentPage) chooseBusy() tea.Cmd {
 	var choices []tui.Choice
 	for _, option := range p.options.Setting(agentconfig.BusyInputMode).GetOptions() {
@@ -593,7 +598,7 @@ func (p *agentPage) chooseBusy() tea.Cmd {
 		})
 }
 
-// How fast the session's model is asked to answer, picked from the choices of its setting
+// Picks how fast the session's model is asked to answer, from the choices in provider.SpeedChoices
 func (p *agentPage) chooseSpeed() tea.Cmd {
 	var choices []tui.Choice
 	for _, option := range provider.SpeedChoices() {
@@ -605,11 +610,11 @@ func (p *agentPage) chooseSpeed() tea.Cmd {
 		})
 }
 
-// Id of the choice of no mixture, which no mixture's name can be
-const noMixture = ":off"
+// Choice ID that turns the mixture off. A mixture name is a table entry name, which can't contain a dot, so no mixture has this ID
+const noMixture = ".off"
 
-// The mixture the session's replies go through, picked from the mixtures of the profile. Off, which sends the session's replies through
-// none, is a choice while the profile has a mixture to turn off
+// Picks the mixture for the session's replies from the choices the Mixture setting offers. Off sends the session's replies through no
+// mixture, and it is a choice while the profile sets a default mixture to turn off
 func (p *agentPage) chooseMixture() tea.Cmd {
 	var choices []tui.Choice
 	if setting := p.options.Setting(agentconfig.MixtureActive); setting != nil {
@@ -638,11 +643,11 @@ func (p *agentPage) chooseMixture() tea.Cmd {
 		})
 }
 
-// The account of the session's provider, picked from its accounts. While the session is held to an account the empty key lets go of it,
-// and its provider chooses again
+// Picks the account for the session's provider from its accounts. While the session is pinned to an account, the empty key clears the pin
+// and the provider chooses again
 func (p *agentPage) chooseAccount() tea.Cmd {
 	h := p.held
-	ask := tui.Ask{Title: "Account", Intro: []string{"This session's " + h.GetProviderTitle() + " account."}, Profile: p.profile,
+	ask := tui.Ask{Title: "Account", Intro: []string{"This session's " + safeLine(h.GetProviderTitle()) + " account."}, Profile: p.profile,
 		Values: map[string]string{providerconfig.AskProvider: quoted(h.GetProvider()), providerconfig.AskAccount: quoted(h.GetAccount())}}
 	if h.GetAccount() != "" {
 		ask.Empty = func() tea.Cmd { return p.keep(func() (string, error) { return p.setAccount(h.GetProvider(), "") }) }
@@ -655,7 +660,8 @@ func (p *agentPage) chooseAccount() tea.Cmd {
 	return cmd
 }
 
-// Page of the prompt: your instructions and coding rules, your personalities, the rest of its settings, and those few people change
+// Opens the prompt page: your instructions and coding rules, your personalities, the rest of its settings, and the advanced settings few
+// people change
 func (p *agentPage) prompt() tea.Cmd {
 	info := p.options.Info(agentconfig.PromptKey)
 	if info == nil {
@@ -684,7 +690,7 @@ func (p *agentPage) prompt() tea.Cmd {
 	return p.hub.Push(list)
 }
 
-// Page of the guards of tool loops
+// Opens the tool loop guards page
 func (p *agentPage) loops() tea.Cmd {
 	info := p.options.Info(agentconfig.LoopKey)
 	if info == nil {

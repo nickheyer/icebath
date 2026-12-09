@@ -16,26 +16,27 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/tty"
 )
 
-// Why nothing was opened in an editor: none is set and none of the usual ones is on this machine
+// ErrNoEditor reports that no editor is available: EDITOR and VISUAL are unset, and none of the usual editors is on this machine.
 var ErrNoEditor = lang.Errorf("No editor found. Set EDITOR to your preferred editor.")
 
-// Opens the file in the user's editor with the terminal handed over to it, the editor found off the UI loop. done runs on the UI loop once
-// the editor is back, with ErrNoEditor when there is none and why it did not start when it could not. An editor that ends with a status of
-// its own still ran
+// EditFile opens the file in the user's editor and gives the editor the terminal. It looks up the editor off the UI loop. done runs on the
+// UI loop after the editor exits, with ErrNoEditor when no editor is found, or with the start error when the editor could not start. An
+// editor that exits with a nonzero status still counts as a successful run, so done gets nil.
 func EditFile(ctx context.Context, path string, done func(err error) tea.Cmd) tea.Cmd {
 	return Async(func() func() tea.Cmd {
 		editor := term.Editor()
 		if editor == "" {
 			return func() tea.Cmd { return done(ErrNoEditor) }
 		}
-		// The command is made here, as making it looks for the editor's program on the disk
+		// The command is built here, off the UI loop, because building it looks up the editor program on disk.
 		run := term.EditorCommand(ctx, editor, path)
 		return func() tea.Cmd { return handOver(run, done) }
 	})
 }
 
-// Opens the text in the user's editor, in a file of the name made off the UI loop in a folder of its own that only its owner can read.
-// done runs on the UI loop once the editor is back, with what the file holds then, the folder gone, or why the text could not be edited
+// EditText opens the text in the user's editor. It writes the text off the UI loop to a file with the given name in a new folder that only
+// the owner can read. done runs on the UI loop after the editor exits, with the edited file contents, or with the error that kept the text
+// from being edited. EditText removes the folder before done runs.
 func EditText(ctx context.Context, name, text string, done func(edited string, err error) tea.Cmd) tea.Cmd {
 	failed := func(err error) func() tea.Cmd {
 		return func() tea.Cmd { return done("", err) }
@@ -49,7 +50,7 @@ func EditText(ctx context.Context, name, text string, done func(edited string, e
 		if err != nil {
 			return failed(err)
 		}
-		// The command is made here, as making it looks for the editor's program on the disk
+		// The command is built here, off the UI loop, because building it looks up the editor program on disk.
 		run := term.EditorCommand(ctx, editor, path)
 		return func() tea.Cmd {
 			return handOver(run, func(ran error) tea.Cmd {
@@ -69,10 +70,11 @@ func EditText(ctx context.Context, name, text string, done func(edited string, e
 	})
 }
 
-// Opens the text in the user's editor in a terminal window beside what they work in, which stays on the screen and goes on while they
-// edit, such as the list of the actions while the keys of the keymap are edited: in a file of the name made off the UI loop in a folder of
-// its own that only its owner can read. done runs on the UI loop once the editor ended or its window was closed, with what the file holds
-// then, the folder gone, or why the text could not be edited
+// EditBeside opens the text in the user's editor in a terminal window beside the user's current window, which stays on screen and keeps
+// running while the user edits, for example the action list while the user edits the keymap keys. It writes the text off the UI loop to a
+// file with the given name in a new folder that only the owner can read. done runs on the UI loop after the editor exits or its window
+// closes, with the edited file contents, or with the error that kept the text from being edited. EditBeside removes the folder before done
+// runs.
 func (k *Kit) EditBeside(name, text string, done func(edited string, err error) tea.Cmd) tea.Cmd {
 	failed := func(err error) func() tea.Cmd {
 		return func() tea.Cmd { return done("", err) }
@@ -91,7 +93,8 @@ func (k *Kit) EditBeside(name, text string, done func(edited string, err error) 
 			return k.WM.OpenHere(k.TerminalProgram(argv, func(end cards.TerminalEnd) tea.Cmd {
 				return Async(func() func() tea.Cmd {
 					data, err := os.ReadFile(path)
-					// An editor whose window was closed while it ran may hold its file a moment longer
+					// When the user closes the window while the editor runs, the editor can keep its file open a moment longer,
+					// so the removal retries.
 					fsx.Retry(func() error { return os.RemoveAll(folder) })
 					switch {
 					case end.Err != nil:
@@ -106,8 +109,8 @@ func (k *Kit) EditBeside(name, text string, done func(edited string, err error) 
 	})
 }
 
-// Makes the file an editor is opened on: of the name, holding the text, in a folder of its own that only its owner can read. The folder and
-// the file's path, or why it could not be made, nothing left behind
+// editable creates the file for an editor to open. The file takes the last path element of name and contains text, and it sits in a new
+// folder that only the owner can read. editable returns the folder and the file path, or an error, and leaves nothing behind when it fails.
 func editable(name, text string) (folder, path string, err error) {
 	if folder, err = os.MkdirTemp("", "icebath-edit-"); err != nil {
 		return "", "", lang.Errorf("Could not create the file for editing: %w", err)
@@ -120,9 +123,10 @@ func editable(name, text string) (folder, path string, err error) {
 	return folder, path, nil
 }
 
-// Runs the command of the editor on its file with the terminal handed over to it, done told on the UI loop once it is back. The program's
-// own terminal stage hands the terminal over: it stops drawing, gives the screen and the modes back and lets the editor read and write the
-// terminal itself, then takes all of it again. The callback of the handover runs on the UI loop, so it only hands done over to it
+// handOver runs the editor command on its file and gives the editor the terminal, and done runs on the UI loop after the editor exits. The
+// tty program performs the handover: it stops drawing, releases the screen and the terminal modes, lets the editor read and write the
+// terminal directly, and then reclaims the terminal. The program calls the handover callback inside its own update, so the callback only
+// wraps done in a message for the kit to run on the UI loop. A start failure reaches done as an error, and an editor exit status does not.
 func handOver(run *exec.Cmd, done func(err error) tea.Cmd) tea.Cmd {
 	return tty.Exec(run, func(err error) tea.Msg {
 		if _, exited := errors.AsType[*exec.ExitError](err); err != nil && !exited {

@@ -19,6 +19,7 @@ import (
 	agentusage "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/usage"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/sessions/insights"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -99,14 +100,35 @@ func (a *Agent) countUsage(r *run, route provider.Route, task string, usage *pro
 	} else {
 		row.CostStatus, row.CostSource = "unknown", "none"
 	}
-	if task == "" {
+	tokens := sessions.TokenCounts{Input: usage.Input, Output: usage.Output, CacheRead: usage.CacheRead, CacheWrite: usage.CacheWrite,
+		Reasoning: usage.Reasoning}
+	ctx := context.WithoutCancel(a.ctx)
+	if task != "" {
+		// A helper's calls stay off the session's own counters, in the usage row of their task alone
+		err = store.AuxiliaryUsage(ctx, r.sessionID(), task, sessions.AuxiliaryCall{Model: route.Model, Provider: route.Provider,
+			BaseURL: route.Shown(), Tokens: tokens, Calls: calls, Estimated: row.GetEstimatedCost(), CostStatus: row.GetCostStatus(),
+			CostSource: row.GetCostSource(), Profile: r.profileName()})
+	} else {
 		r.charge(row)
+		billed := &sessions.BillingRoute{Model: route.Model, HasModel: route.Model != "", Provider: route.Provider, BaseURL: route.Shown()}
+		if row.GetCostStatus() == insights.Included {
+			billed.Mode = includedMode
+		}
+		r.mu.Lock()
+		surface := r.surface
+		r.mu.Unlock()
+		// The session's store applies the call's usage on its own writer, so the reply never waits for the database
+		err = store.QueueUsage(ctx, r.sessionID(), sessions.UsageDelta{Tokens: tokens, Calls: calls, Estimated: row.GetEstimatedCost(),
+			CostStatus: row.GetCostStatus(), CostSource: row.GetCostSource(), PricingVersion: row.GetPricingVersion(), Route: billed,
+			Source: surface, Profile: r.profileName(), Task: tag})
 	}
-	billed := sessions.Billing{Model: route.Model, Provider: route.Provider, BaseURL: route.Shown()}
-	if err := store.RecordUsage(context.WithoutCancel(a.ctx), r.sessionID(), billed, tag, row); err != nil {
+	if err != nil {
 		log.Debug().Str("session", r.sessionID()).Err(err).Msg("Token persistence failed")
 	}
 }
+
+// Billing mode of the calls a subscription covers, as the usage of a session keeps it
+const includedMode = "subscription_included"
 
 // Seconds the newest calls of the session took on average, and the tokens a second they wrote over that time, as alpha's status bar
 // reads them. Zeros before a call ran here
@@ -194,7 +216,7 @@ func (a *Agent) billing(route provider.Route, err error) error {
 		if link.URL != "" {
 			lines = append(lines, "Billing for "+label+": "+link.URL)
 		}
-		lines = append(lines, "You can switch providers for now with /model <model> --provider <name>.")
+		lines = append(lines, "Until then you can switch to another provider with /model <model> --provider <name>.")
 	}
 	return fmt.Errorf("%w\n\n%s", err, strings.Join(lines, "\n"))
 }
@@ -278,7 +300,8 @@ func (a *Agent) Usage(ctx context.Context, id, argument string) (string, error) 
 	if len(words) > 0 {
 		spec, _ := a.providers.RouteSpec(route)
 		if routeErr != nil || spec.ResetUsage == nil {
-			return "", errors.New("Only ChatGPT or Codex subscriptions have banked usage resets. Switch to one with /model first.")
+			return "", errors.New("The provider this session runs on has no banked usage resets. Switch to a subscription that has them with " +
+				"/model first.")
 		}
 		return spec.ResetUsage(ctx, settings, route, slices.Contains(words[1:], "--force")), nil
 	}

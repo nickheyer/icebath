@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"mime"
@@ -24,36 +25,31 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Largest image of a chat's message handed to the model as it is, a bigger one being named by where it is kept alone
+// Largest chat message image sent to the model unchanged. A bigger image reaches the model only by its saved path
 const chatImageLimit = 20 << 20
 
 // How often a session followed for its chat is looked at for whether the agent still holds it
 const heldEvery = 15 * time.Second
 
-// The agent as the chat apps see it: what answers the people who write there. It holds the agent rather than embedding it, so the host of
-// the chat apps closing its registrants never closes the agent, which the server it serves closes
+// The agent from the chat apps' side: it answers the people who write there. Chats keeps a pointer to the agent rather than embedding
+// it, so when the chat app host closes its registrants, the agent stays open. The server the agent serves closes it
 type Chats struct {
 	Agent *Agent
 }
 
-// The agent as what answers in the chats of the chat apps
+// The agent that answers in every chat app conversation
 func (a *Agent) Chats() Chats {
 	return Chats{Agent: a}
 }
 
-// The agent brings no chat apps of its own
+// The agent itself has no chat apps
 func (Chats) Platforms(*config.Config) []gateway.Platform { return nil }
 
-// Sends what a user wrote in a chat into its session, as a window's message goes: a command runs, anything else is queued, steers the
-// reply or stops it as the session's settings say. The images it carried go to the model with it, a command that lists the commands
-// lists those the user may run in the chat alone, the ones the chat answers itself among them, and a command typed bare that sets
-// something the user picks, such as /model, asks it as a question of the chat
+// Sends what a user wrote in a chat into its session, the same way a window message goes: a command runs, and anything else is queued,
+// steers the reply or stops it, following the session's settings. Its images go to the model with it. A command that lists the commands
+// lists only those the user may run in the chat, including the commands the chat answers itself. A bare command that sets something the
+// user picks, such as /model, asks for the value as a chat question
 func (c Chats) Send(ctx context.Context, session string, said gateway.Said) error {
-	// A note is told with the next reply, and starts none itself
-	if said.Note {
-		c.Agent.noteNext(session, said.Text)
-		return nil
-	}
 	var media []*sessionsv1.Media
 	for _, file := range said.Files {
 		if file.Kind != gateway.Image && file.Kind != gateway.Sticker {
@@ -84,18 +80,19 @@ func (c Chats) Send(ctx context.Context, session string, said gateway.Said) erro
 		answered[i] = slash.Command{Name: command.Name, Aliases: command.Aliases, Usage: command.Usage, Help: command.Help,
 			Steers: command.Steers}
 	}
-	// What the user said aloud is answered as speech is, and what they said over a reply read aloud tells the model it was cut off
+	// Speech from the user gets a spoken answer, and speech over a reply read aloud tells the model the reply was cut off
 	return c.Agent.wrote(ctx, session, writing{text: said.Text, voice: said.Spoken, interrupted: said.Cut, known: known, answered: answered,
-		commands: said.Commands, picks: true, media: media, grace: said.Grace, platform: said.ID, waits: said.Waits, surface: said.Platform})
+		commands: said.Commands, picks: true, media: media, grace: said.Grace, platform: said.ID, waits: said.Waits, surface: said.Platform,
+		asker: approvals.Asker{ID: said.From.ID, Name: said.From.Name, Chat: said.ChatType}})
 }
 
-// What a session keeps of a message its writer took back in a chat app
+// The text a session keeps for a message its writer took back in a chat app
 const retracted = "[The user took this message back, so what it said is gone.]"
 
-// Takes back a message a user sent the session from a chat app, by the id the app knows it by. One that still waits, in the queue or
-// as a steer of the reply, is taken out before the agent reads it. One the agent read keeps its place, and what it said and carried is
-// replaced by a line saying it was taken back, in the session and in every copy of it, which the windows of the session then show.
-// Reworded names lines the session was shown of the message as part of other messages, each with what takes its place there
+// Takes back a message a user sent the session from a chat app, by the app's id for it. A message that still waits, in the queue or as
+// a steer for the reply, is removed before the agent reads it. A message the agent read keeps its place, and its text and attachments
+// are replaced by a line saying it was taken back, in the session and in every copy, which the session windows then show. Reworded
+// lists the lines the session was shown that quoted the message inside other messages, each with its replacement text
 func (c Chats) Retract(ctx context.Context, session, id string, reworded map[string]string) error {
 	if id == "" {
 		return nil
@@ -140,10 +137,11 @@ func (c Chats) Retract(ctx context.Context, session, id string, reworded map[str
 	if err != nil || r == nil {
 		return err
 	}
+	settings := a.settings(r)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, message := range changed {
-		r.publish(&agentv1.WatchResponse{Event: &agentv1.WatchResponse_Changed{Changed: message}})
+		r.publish(&agentv1.WatchResponse{Event: &agentv1.WatchResponse_Changed{Changed: a.showMessage(settings, message)}})
 	}
 	return nil
 }
@@ -192,7 +190,7 @@ func (c Chats) Follow(ctx context.Context, session string, hold bool) (<-chan ga
 				return false
 			}
 		}
-		// What stands as the following starts: how the session stands, a reply running, and what waits on the user
+		// The state when following starts: the session status, a running reply, and anything waiting on the user
 		if standing.Standing != nil && !tell(standing) {
 			return
 		}
@@ -214,7 +212,7 @@ func (c Chats) Follow(ctx context.Context, session string, hold bool) (<-chan ga
 			case <-a.ctx.Done():
 				return
 			case <-held.C:
-				// A session the agent closed says nothing more, and one held again later is another run of it
+				// A session the agent closed sends nothing more. Holding it again later starts a separate run
 				if !a.holds(r) {
 					return
 				}
@@ -223,8 +221,8 @@ func (c Chats) Follow(ctx context.Context, session string, hold bool) (<-chan ga
 					return
 				}
 				told, is := chatEvent(event)
-				// What the reply holds of how far it got and which model served it goes with its messages, its tool calls and what became
-				// of a message sent meanwhile
+				// The reply's progress and the model that served it go with its messages, its tool calls and the outcome for a message
+				// sent meanwhile
 				if is && (told.Message != 0 || len(told.Calls) > 0 || told.Taken != "") {
 					r.mu.Lock()
 					told.Step, told.Steps, told.Model, told.Served = r.step, r.steps, r.asked, r.served
@@ -250,11 +248,11 @@ func (c Chats) Follow(ctx context.Context, session string, hold bool) (<-chan ga
 	return out, nil
 }
 
-// Mark a warning of the agent starts with, as its notices write one
+// Mark that starts an agent warning in its notices
 const warningMark = "⚠"
 
-// What a chat tells a person the first time a message they sent while the agent worked was queued, read at its next step or stopped
-// the reply: how /busy changes what becomes of such a message
+// The tip a chat shows the first time a user's message sent while the agent worked was queued, read at the next step, or stopped the
+// reply. Each tip explains how /busy changes the handling of such a message
 var busyTips = map[string]string{
 	gateway.TakenQueued: "💡 Tip: your message was queued rather than stopping the reply. Send /busy " + agentconfig.BusyInterrupt +
 		" to make new messages stop the reply immediately, or /busy status to see the current mode. This tip shows once.",
@@ -266,7 +264,7 @@ var busyTips = map[string]string{
 		"status to see the current mode. This tip shows once.",
 }
 
-// What a chat hears of an event of its session, false for one a chat does not show
+// The chat event for an event in its session, false when a chat does not show that event
 func chatEvent(event *agentv1.WatchResponse) (gateway.Event, bool) {
 	switch e := event.GetEvent().(type) {
 	case *agentv1.WatchResponse_Message:
@@ -289,7 +287,7 @@ func chatEvent(event *agentv1.WatchResponse) (gateway.Event, bool) {
 		return gateway.Event{Standing: &gateway.Standing{Model: e.State.GetModel(), Used: e.State.GetContextUsed(),
 			Window: e.State.GetContextMax()}}, true
 	case *agentv1.WatchResponse_Notice:
-		// What became of a message sent while the agent worked is told as that, which the chat words as its settings say
+		// The outcome for a message sent while the agent worked is passed on as an outcome, and the chat words it following its settings
 		switch {
 		case strings.TrimSpace(e.Notice) == "":
 			return gateway.Event{}, false
@@ -301,7 +299,7 @@ func chatEvent(event *agentv1.WatchResponse) (gateway.Event, bool) {
 			return gateway.Event{Taken: gateway.TakenSteered, Tip: busyTips[gateway.TakenSteered]}, true
 		}
 		failed := strings.HasPrefix(e.Notice, agentlaunch.Failed)
-		// What a command did opens with the command as it was typed (echo), and is short, as is the word that the reply stopped
+		// A command note opens with the command exactly as typed (echo) and is short, and so is the note that the reply stopped
 		short := strings.HasPrefix(e.Notice, "`") || e.Notice == agentlaunch.Stopped
 		return gateway.Event{Notice: e.Notice, Cut: e.Notice == agentlaunch.Stopped, Failed: failed,
 			Warning: failed || strings.HasPrefix(e.Notice, warningMark), Short: short && !failed}, true
@@ -319,8 +317,8 @@ func chatEvent(event *agentv1.WatchResponse) (gateway.Event, bool) {
 	return gateway.Event{}, false
 }
 
-// The tool calls a message of the transcript starts or ends, as a chat hears of them: those a message of the agent makes, or the one a
-// tool's result ends
+// The tool calls a transcript message starts or ends, in the form a chat receives them: the calls an agent message makes, or the call a
+// tool result ends
 func chatCalls(message *sessionsv1.Message) []gateway.Call {
 	if message.GetRemoved() {
 		return nil
@@ -329,9 +327,9 @@ func chatCalls(message *sessionsv1.Message) []gateway.Call {
 	case sessionsv1.Role_ROLE_ASSISTANT:
 		var calls []gateway.Call
 		for _, call := range message.GetToolCalls() {
-			// A call through tool search is heard of as a call of the tool it runs
+			// A call through tool search is reported under the tool it runs
 			call = tools.Shown(call)
-			calls = append(calls, gateway.Call{ID: call.GetId(), Tool: call.GetName(), Arguments: call.GetArguments()})
+			calls = append(calls, gateway.Call{ID: call.GetId(), Tool: call.GetName(), Arguments: cmp.Or(call.GetShown(), call.GetArguments())})
 		}
 		return calls
 	case sessionsv1.Role_ROLE_TOOL:
@@ -340,7 +338,7 @@ func chatCalls(message *sessionsv1.Message) []gateway.Call {
 	return nil
 }
 
-// The approval prompts waiting as a chat shows them
+// The waiting approval prompts, in the form a chat shows
 func chatApprovals(waiting *agentv1.Approvals) []gateway.Approval {
 	var out []gateway.Approval
 	for _, p := range waiting.GetPending() {
@@ -354,7 +352,7 @@ func chatApprovals(waiting *agentv1.Approvals) []gateway.Approval {
 	return out
 }
 
-// The questions the agent waits on that have no answer yet, as a chat asks them. nil once none is left
+// The unanswered questions the agent waits on, in the form a chat asks them. nil once no question is left
 func chatQuestions(set *agentv1.Questions) *gateway.Questions {
 	if set.GetId() == "" {
 		return nil
@@ -373,7 +371,7 @@ func chatQuestions(set *agentv1.Questions) *gateway.Questions {
 	return out
 }
 
-// Stops the reply running in the session. One the agent does not hold has none
+// Stops the running reply in the session. A session the agent does not hold has no reply to stop
 func (c Chats) Stop(_ context.Context, session string) error {
 	a := c.Agent
 	a.mu.Lock()
@@ -385,7 +383,7 @@ func (c Chats) Stop(_ context.Context, session string) error {
 	return a.Stop(session)
 }
 
-// Answers the approval prompt of the id with one of the choices it takes
+// Answers the approval prompt with the given id, using one of the choices it takes
 func (c Chats) Approve(_ context.Context, session, id, choice string) error {
 	var err error
 	if choice == approvals.Deny {
@@ -396,26 +394,42 @@ func (c Chats) Approve(_ context.Context, session, id, choice string) error {
 	return err
 }
 
-// Answers one question of the set the agent asked
-func (c Chats) Answer(_ context.Context, session, set, question string, values []string) error {
-	_, err := c.Agent.Answer(session, set, question, values)
+// ApproveCard answers the approval prompt of the card when the authority check allows the answer.
+func (c Chats) ApproveCard(_ context.Context, session, id, choice, by string, may func(approvals.Authority) bool) error {
+	_, err := c.Agent.ApproveCard(session, approvals.Answer{ID: id, Choice: choice, By: by}, may)
 	return err
 }
 
-// Ends the session a chat leaves for the next: its reply stops, it ends for the reason given as its hooks know it, what they have to say
-// is told in the next, and on_session_reset hears of both
+// RestrictCard updates whether a card's prompt is restricted from answering.
+func (c Chats) RestrictCard(session, id string, restricted bool) {
+	c.Agent.approvals.Restrict(session, id, restricted)
+}
+
+// ObserveCard registers a settlement callback for the waiting card prompt.
+func (c Chats) ObserveCard(session, id string, observe func(reason string)) bool {
+	return c.Agent.approvals.ObserveSettle(session, id, observe)
+}
+
+// Answers one question in the set the agent asked. A command that asked the question continues in the chat request's language
+func (c Chats) Answer(ctx context.Context, session, set, question string, values []string) error {
+	_, err := c.Agent.Answer(ctx, session, set, question, values)
+	return err
+}
+
+// Ends the session a chat leaves for the next one. Its reply stops, it ends for the given reason in the form its hooks know, their
+// messages go to the next session, and on_session_reset hears about both
 func (c Chats) Leave(ctx context.Context, left, next, reason string) error {
 	return c.Agent.leaveFor(ctx, left, next, reason, hooks.StopNewSession)
 }
 
-// Takes the session up in this process for a chat app to go on in it, refused with *sessions.Elsewhere while another icebath runs it
+// Takes the session up in this process so a chat app can continue in it. Refused with *sessions.Elsewhere while another icebath runs it
 func (c Chats) Hold(_ context.Context, session string) error {
 	_, err := c.Agent.run(session)
 	return err
 }
 
-// Lets go of the session this process runs once the command running in it has told its note, so another icebath may take it up; its
-// windows go on viewing it. Nothing for a session not run here
+// Releases the session this process runs once the command running in it has sent its note, so another icebath may take it up. Its
+// windows keep viewing it. Does nothing when this process does not run the session
 func (c Chats) Release(_ context.Context, session string) error {
 	if r := c.Agent.here(session); r != nil {
 		r.released.Store(true)
@@ -423,7 +437,8 @@ func (c Chats) Release(_ context.Context, session string) error {
 	return nil
 }
 
-// Lets go of the session this process runs now, so another icebath or a window may take it up. Nothing for a session not run here
+// Releases the session this process runs now, so another icebath or a window may take it up. Does nothing when this process does not
+// run the session
 func (c Chats) Drop(_ context.Context, session string) error {
 	if r := c.Agent.here(session); r != nil {
 		c.Agent.close(r, "")
@@ -431,16 +446,16 @@ func (c Chats) Drop(_ context.Context, session string) error {
 	return nil
 }
 
-// End ends a session now because its window starts a new session, and returns the messages that its hooks have for the user. The session
-// that takes its place names it with its first message, and on_session_reset hears of both then.
+// End ends a session now because its window starts a new session, and returns the messages that its hooks have for the user. The
+// replacement session refers to it in its first message, and on_session_reset then hears about both.
 func (a *Agent) End(ctx context.Context, id string) ([]string, error) {
 	return a.end(ctx, id, "", sessions.EndNewSession, hooks.StopNewSession)
 }
 
-// end ends a session for the boundary reason given and returns the messages that its hooks have for the user. In this process, when it
-// runs the session, the reply is stopped and the session is no longer run. Otherwise the store marks the session ended, unless another
-// process runs it, which then ends it itself. next is the session that takes its place, empty when none exists yet. Ending a session
-// that ended before changes nothing: its hooks hear of the end one time, and the store keeps the first end.
+// end ends a session for the boundary reason given and returns the messages that its hooks have for the user. When this process runs
+// the session, it stops the reply and stops running the session. When another process runs it, that process ends it. When no process
+// runs it, the store marks it ended. next is the replacement session, empty when it does not exist yet. Ending a session that ended
+// before changes nothing: its hooks hear about the end once, and the store keeps the first end.
 func (a *Agent) end(ctx context.Context, id, next, reason, stop string) ([]string, error) {
 	messages := a.endSession(ctx, id, reason, next)
 	if old := a.here(id); old != nil {
@@ -457,9 +472,9 @@ func (a *Agent) end(ctx context.Context, id, next, reason, stop string) ([]strin
 	return messages, nil
 }
 
-// Ends the session left for the next for the boundary reason given: in this process when it runs the session, its reply stopped and the
-// session let go of, otherwise in the store when no other process runs it. One another process runs is that process's to end. Its hooks
-// hear it end, what they have to say is told in the next, and on_session_reset hears of both
+// Ends the session left for the next one, for the given boundary reason. When this process runs the session, it stops the reply and
+// releases the session. When another process runs it, that process ends it. When no process runs it, the store ends it. Its hooks hear
+// the end, their messages go to the next session, and on_session_reset hears about both
 func (a *Agent) leaveFor(ctx context.Context, left, next, reason, stop string) error {
 	r, err := a.run(next)
 	if err != nil {

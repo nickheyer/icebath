@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -26,6 +27,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // Version the traces name as the tool that wrote them
@@ -430,7 +432,7 @@ func (h *hfClient) lfs(ctx context.Context, repo, oid string, data []byte) error
 		return errors.New(object.Error.Message)
 	}
 	if upload, ok := object.Actions["upload"]; ok {
-		put, err := http.NewRequestWithContext(ctx, "PUT", upload.Href, bytes.NewReader(data))
+		put, err := http.NewRequestWithContext(ctx, "PUT", h.onHub(upload.Href), bytes.NewReader(data))
 		if err != nil {
 			return err
 		}
@@ -447,8 +449,37 @@ func (h *hfClient) lfs(ctx context.Context, repo, oid string, data []byte) error
 		}
 	}
 	if verify, ok := object.Actions["verify"]; ok {
+		// The verify request carries the token, so it goes only to the endpoint's origin
+		href := h.onHub(verify.Href)
+		if !httpx.SameBaseOrigin(h.endpoint, href) {
+			return fmt.Errorf("Hugging Face answered with a verify address on %s, outside %s, so icebath did not send the token there.",
+				shownOrigin(href), h.endpoint)
+		}
 		body, _ := json.Marshal(map[string]any{"oid": oid, "size": len(data)})
-		return h.raw(ctx, "POST", verify.Href, bytes.NewReader(body), "application/vnd.git-lfs+json", nil)
+		return h.raw(ctx, "POST", href, bytes.NewReader(body), "application/vnd.git-lfs+json", nil)
 	}
 	return nil
+}
+
+// Addresses of Hugging Face's own hub and its staging hub, which its answers name even to a client of another endpoint, such as a proxy
+var defaultHubs = []string{"https://huggingface.co", "https://hub-ci.huggingface.co"}
+
+// onHub returns an address from a Hugging Face answer with each default hub address in it replaced by the endpoint when the endpoint is
+// another hub, as huggingface_hub's fix_hf_endpoint_in_url does
+func (h *hfClient) onHub(address string) string {
+	if slices.Contains(defaultHubs, h.endpoint) {
+		return address
+	}
+	for _, hub := range defaultHubs {
+		address = strings.ReplaceAll(address, hub, h.endpoint)
+	}
+	return address
+}
+
+// shownOrigin returns the scheme and host of an address for an error text, without its user, path and query, which may carry a signature
+func shownOrigin(address string) string {
+	if parsed, err := url.Parse(address); err == nil && parsed.Host != "" {
+		return parsed.Scheme + "://" + parsed.Host
+	}
+	return "an address without a host"
 }

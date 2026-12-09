@@ -33,9 +33,10 @@ func refuse(kind *room.Refusal, format string, args ...any) error {
 }
 
 // Stops the work of the room under the id of the stop: the stop is written to the log, which ends every discussion started before
-// it. Every reply that waits or was put off is cancelled. And every one that runs or was lost is noted as being stopped and its run
-// asked to stop wherever it goes on, the worker of the room cancelling it once the run ended. The event of the stop, how many replies
-// it reached, and whether the stop was written under that id before. Safe from an icebath that does not run the replies of the room
+// it. Every reply that waits or was put off is cancelled, the run of one put off asked to stop wherever it may still go on. And every one
+// that runs or was lost is noted as being stopped and its run asked to stop wherever it goes on, the worker of the room cancelling it
+// once the run ended. The event of the stop, how many replies it reached, and whether the stop was written under that id before. Safe
+// from an icebath that does not run the replies of the room
 func (r *Runtime) Halt(ctx context.Context, binding room.Binding, cancel string) (room.Event, int, bool, error) {
 	event, replayed, err := r.store.Stop(ctx, binding, cancel)
 	if err != nil {
@@ -75,8 +76,14 @@ func (r *Runtime) stop(ctx context.Context, found room.Room, identity room.Ident
 			return false, err
 		}
 		switch task.Status {
-		case room.Queued, room.Deferred:
+		case room.Queued:
 			_, err = r.store.Cancel(ctx, identity, cancel, task.Cancels)
+		case room.Deferred:
+			// A try put off while its run could not be looked at or did not stop may still go on where it ran, so that run is asked to
+			// stop as the try is cancelled
+			if _, err = r.store.Cancel(ctx, identity, cancel, task.Cancels); err == nil {
+				r.interrupt(found, task, stopWhy)
+			}
 		case room.Running, room.Indeterminate:
 			if _, err = r.store.BeginStop(ctx, identity, cancel, task.Cancels); err == nil {
 				r.interrupt(found, task, stopWhy)
@@ -178,8 +185,8 @@ func (r *Runtime) Retry(ctx context.Context, binding room.Binding, task string, 
 	return &retried, nil
 }
 
-// Lets go of a reply so the discussion goes on without it: one that was put off is cancelled, and one that was lost is cancelled too,
-// its run asked to stop wherever it may still go on. Fenced on the try and the stops given, as the reply stands for 0 and 0; the reply
+// Lets go of a reply so the discussion goes on without it: one that was put off or lost is cancelled, its run asked to stop wherever it
+// may still go on. Fenced on the try and the stops given, as the reply stands for 0 and 0; the reply
 // as it stands after, which letting it go again gives too. Safe from an icebath that does not run the replies of the room
 func (r *Runtime) Discard(ctx context.Context, binding room.Binding, task string, generation, cancels int64) (room.Task, error) {
 	found, err := r.store.Room(ctx, binding.Room, false)
@@ -200,6 +207,8 @@ func (r *Runtime) Discard(ctx context.Context, binding room.Binding, task string
 	var discarded room.Task
 	switch current.Status {
 	case room.Deferred:
+		// A try put off while its run could not be looked at or did not stop may still go on where it ran, so that run is asked to stop
+		r.interrupt(found, current, goneWhy)
 		discarded, err = r.store.Cancel(ctx, current.Identity, cancel, cancels)
 	case room.Indeterminate:
 		r.interrupt(found, current, goneWhy)

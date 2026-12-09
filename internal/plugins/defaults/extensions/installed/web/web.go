@@ -20,7 +20,7 @@ type backends struct {
 }
 
 func Register(registry *web.Registry, kinds *extensions.Registry) {
-	kinds.Register(extensions.Parts{Take: []extensions.Kind{{Noun: "web backend", Spec: &protocolv1.WebBackend{}}}})
+	kinds.Register(extensions.Parts{Take: []extensions.Kind{{Noun: "web backend", Spec: &protocolv1.WebBackend{}, Private: true}}})
 	registry.Register(backends{host: kinds.Host()})
 }
 

@@ -101,8 +101,8 @@ func Register(
 	agent.approvals.OnYolo(agent.skipped)
 	creds.Counting(agent.seated)
 	stores.OnStart(agent.serve)
-	// A window writes through the sessions service only what it may write here, as the gate lets it: a session run here by another live
-	// window is refused
+	// The gate decides what a window may write here through the sessions service, and it refuses a session that another live window runs
+	// here
 	stores.Guarding(agent.writable)
 	// A session that was closed or deleted releases its run here and the background subagents it started. A deleted session also releases
 	// the details its earlier run left
@@ -122,6 +122,9 @@ func Register(
 	// A write this process made to a session it runs was refused, or this process took a session or released one: the running sessions are
 	// looked at again in the store, and a session with lapsed ownership is taken back (reclaim)
 	stores.OnOwning(agent.recheckOwners)
+	// A delete or a prune removes the folder where each session keeps its spawn trees, an archive keeps the folder, and a move to another
+	// profile moves the folder to that profile
+	stores.Register(treeFolders{})
 	registry.Register(&service{agent: agent})
 	providers.Follow(agent)
 	skillset.Register(runner{agent})
@@ -141,15 +144,15 @@ func (s *service) Mount(services *connect.Server) {
 	agentv1connect.RegisterAgentServiceHandler(services, s)
 }
 
-// Refusal of a session that does not run on the profile a request names, otherwise on its window's, otherwise on the one in use: not found,
-// the same as an id of no session, so a request never learns that it is there
+// scoped refuses the session unless it runs on the request profile, the way inScope checks it. The refusal is the not found error that an
+// unknown id gets, so a request never learns that the session exists
 func (a *Agent) scoped(ctx context.Context, profile, id string) error {
 	_, err := a.inScope(ctx, profile, id)
 	return err
 }
 
-// Record of the session of the id when it runs on the profile a request names, otherwise on its window's, otherwise on the one in use,
-// refused as scoped refuses it
+// inScope returns the session record when the session runs on the request profile: the profile that the request names, otherwise its
+// window's profile, otherwise the profile in use. A session on another profile gets the not found error
 func (a *Agent) inScope(ctx context.Context, profile, id string) (*sessionsv1.Session, error) {
 	settings, err := server.Profile(ctx, a.config, profile)
 	if err != nil {
@@ -169,9 +172,9 @@ func (a *Agent) inScope(ctx context.Context, profile, id string) (*sessionsv1.Se
 	return session, nil
 }
 
-// Run to read the session of the id by, when it runs on the profile a request names, otherwise on its window's, otherwise on the one in
-// use; a session of another profile is not found. The run this process has of it, otherwise one made from its record that nothing keeps,
-// owns or writes through, so a look at a session never takes it
+// look returns a run for reading the session when inScope finds the session, and the refusal from inScope otherwise. The run is the run
+// this process has for the session, otherwise a detached run made from the record, which nothing keeps, owns or writes through, so a
+// look at a session never takes it
 func (a *Agent) look(ctx context.Context, profile, id string) (*run, error) {
 	session, err := a.inScope(ctx, profile, id)
 	if err != nil {
@@ -194,9 +197,10 @@ func (a *Agent) detached(session *sessionsv1.Session) *run {
 	return r
 }
 
-// Ongoing sessions of the profile on each account of the provider, across every process working on the profile: the sessions a live
-// process runs, not ended, whose record keeps them on the account of the provider, which "Take turns" gives a new session the account with
-// the fewest of. A clone that has not run yet holds no account, and a subagent counts from the moment it is made on its parent's
+// seated counts the ongoing sessions on the profile for each provider account, across every process working on the profile. Each session
+// that a live process runs and that has not ended counts on the account that its record has for the provider. "Take turns" gives a new
+// session the account with the lowest count. A clone that has not run yet has no account, and a subagent counts from the moment it is
+// made on the account that its parent has
 func (a *Agent) seated(ctx context.Context, profile, provider string) (map[string]int, error) {
 	store, err := a.store()
 	if err != nil {
@@ -218,7 +222,8 @@ func (a *Agent) seated(ctx context.Context, profile, provider string) (map[strin
 	return counts, nil
 }
 
-// Name of the profile a request names, otherwise of its window's, otherwise of the one in use
+// profileOf returns the name for the request profile: the profile that the request names, otherwise its window's profile, otherwise the
+// profile in use
 func (a *Agent) profileOf(ctx context.Context, profile string) (string, error) {
 	settings, err := server.Profile(ctx, a.config, profile)
 	if err != nil {
@@ -239,7 +244,7 @@ func (s *service) Send(ctx context.Context, request *agentv1.SendRequest) (*agen
 	if err != nil {
 		return nil, err
 	}
-	// The session the window leaves for this one ends only when it is of the same profile. One of another profile is left as it is
+	// The session that the window leaves for this one ends only when it runs on the same profile. A session on another profile stays open
 	left := request.GetLeft()
 	if left == request.GetSessionId() || left != "" && (s.agent.scoped(ctx, request.GetProfile(), left) != nil || !s.mayEnd(ctx, left)) {
 		left = ""
@@ -271,7 +276,8 @@ func (s *service) Send(ctx context.Context, request *agentv1.SendRequest) (*agen
 }
 
 func (s *service) Finalize(ctx context.Context, request *agentv1.FinalizeRequest) (*agentv1.FinalizeResponse, error) {
-	// Only sessions of the profile end, and only those the window may write. One of another profile or another window is left as it is
+	// Only the sessions on the request profile end, and only those that the window may write. A session on another profile or in another
+	// window stays open
 	var ids []string
 	for _, id := range request.GetSessionIds() {
 		if s.agent.scoped(ctx, request.GetProfile(), id) == nil && s.mayEnd(ctx, id) {
@@ -281,8 +287,8 @@ func (s *service) Finalize(ctx context.Context, request *agentv1.FinalizeRequest
 	return &agentv1.FinalizeResponse{Messages: s.agent.Finalize(ctx, ids, request.GetReason())}, nil
 }
 
-// Whether the window of the request may end the session, as the gate would let it write it, without taking it: a session run here only
-// when the window may write its run. One run nowhere here is left to the store's owner check
+// mayEnd reports whether the request window may end the session without taking it. A session that this process runs ends only when the
+// gate would let the window write its run. A session that no process here runs is left to the owner check in the store
 func (s *service) mayEnd(ctx context.Context, id string) bool {
 	r := s.agent.here(id)
 	if r == nil {

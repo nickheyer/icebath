@@ -9,7 +9,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// Color packed as a kind byte over a palette index or 24 bit RGB, zero for the default
+// Color packs a kind byte above a palette index or a 24 bit RGB value. Zero selects the terminal default color
 type Color uint32
 
 const (
@@ -22,7 +22,7 @@ const (
 // Basic palette entry 0 to 15
 func Basic(n uint8) Color { return kindBasic | Color(n&15) }
 
-// Entry of the 256 color palette
+// Indexed returns the 256 color palette entry n
 func Indexed(n uint8) Color { return kindIndexed | Color(n) }
 
 // Direct 24 bit color
@@ -42,7 +42,7 @@ func ColorOf(c color.Color) Color {
 	return RGB(uint8(r>>8), uint8(g>>8), uint8(b>>8))
 }
 
-// Standard library form of the color, nil for the default
+// Std returns the color in standard library form, or nil when c is the default color
 func (c Color) Std() color.Color {
 	switch c & kindMask {
 	case kindBasic:
@@ -77,14 +77,15 @@ const (
 	UnderDashed
 )
 
-// Colors, underline shape and attributes of a cell, comparable with ==
+// Style describes how a cell looks: its colors, underline shape and attributes. Two styles compare with ==
 type Style struct {
 	Fg, Bg, Ul Color
 	Under      uint8
 	Attrs      uint8
 }
 
-// Applies SGR parameters to the pen the way the toolkit's serializer means them
+// Applies SGR parameters to the pen the way the toolkit's serializer means them. Conceal (8) is never set, because only stored text asks
+// for it and it hides the text it is set on, so reveal (28) has nothing to clear.
 func readSGR(params ansi.Params, pen *Style) {
 	if len(params) == 0 {
 		*pen = Style{}
@@ -96,7 +97,7 @@ func readSGR(params ansi.Params, pen *Style) {
 		case param == 0:
 			*pen = Style{}
 		case param >= 1 && param <= 9 && param != 4:
-			pen.Attrs |= [10]uint8{0, AttrBold, AttrFaint, AttrItalic, 0, AttrBlink, AttrRapidBlink, AttrReverse, AttrConceal, AttrStrike}[param]
+			pen.Attrs |= [10]uint8{0, AttrBold, AttrFaint, AttrItalic, 0, AttrBlink, AttrRapidBlink, AttrReverse, 0, AttrStrike}[param]
 		case param == 4:
 			next, _, ok := params.Param(i+1, 0)
 			if more && ok {
@@ -117,8 +118,6 @@ func readSGR(params ansi.Params, pen *Style) {
 			pen.Attrs &^= AttrBlink | AttrRapidBlink
 		case param == 27:
 			pen.Attrs &^= AttrReverse
-		case param == 28:
-			pen.Attrs &^= AttrConceal
 		case param == 29:
 			pen.Attrs &^= AttrStrike
 		case param >= 30 && param <= 37:
@@ -165,7 +164,8 @@ func digits(n int) int {
 	return d
 }
 
-// Appends the SGR parameters that select a color in the slot whose base is 30, 40 or 50
+// appendColor appends the SGR parameters that select c in the color slot with base 30 for the foreground, 40 for the background or 50
+// for the underline
 func appendColor(b []byte, c Color, base int) []byte {
 	v := int(c & 0xffffff)
 	switch c & kindMask {
@@ -224,7 +224,7 @@ func onParams(b []byte, s Style) []byte {
 	return b
 }
 
-// SGR parameter of an underline shape
+// underParam returns the SGR parameter for underline shape u
 func underParam(u uint8) string {
 	return [...]string{"24", "4", "4:2", "4:3", "4:4", "4:5"}[u]
 }
@@ -308,11 +308,13 @@ func sgrCost(from Style, known bool, to Style) int {
 	return len(appendSGR(buf[:0], from, known, to))
 }
 
-// Most colors whose nearest in the terminal's profile is kept: more than a screen shows at once even where it is all pictures drawn in
-// cells, each cell of which has two colors of its own, so a row of a picture parsed again finds its colors kept
+// colorsKept caps how many colors the cache maps to their nearest color in the terminal profile. The cap is more than one screen shows
+// at once, even when the screen is all pictures drawn in cells with two colors each, so a picture row parsed again finds its colors still
+// cached
 const colorsKept = 1 << 16
 
-// Style the profile can show, colors mapped to the nearest the terminal has
+// convertStyle returns s with every color mapped to the nearest color that profile p can show, and remembers each conversion in cache.
+// NoTTY drops the whole style, ASCII drops only the colors, and a basic underline color becomes the matching indexed color
 func convertStyle(s Style, p colorprofile.Profile, cache map[Color]Color) Style {
 	switch p {
 	case colorprofile.TrueColor:
@@ -359,7 +361,7 @@ func newLinkTable() *linkTable {
 	return &linkTable{ids: map[linkKey]uint32{}, list: []linkKey{{}}}
 }
 
-// Id of a hyperlink, adding it on first sight
+// id returns the ID for a hyperlink and adds a new link to the table. An empty URL has ID zero
 func (t *linkTable) id(url, params string) uint32 {
 	if url == "" {
 		return 0
@@ -374,15 +376,15 @@ func (t *linkTable) id(url, params string) uint32 {
 	return id
 }
 
-// Most links the table holds before it starts over: every link ever shown is kept by its number, which the cells drawn name it by, so a
-// long run that shows link after link would grow it without end
+// linksKept is the maximum number of links in the table before it starts over. The table keeps every link it ever numbered, because drawn
+// cells refer to links by number, so a long run that shows link after link would grow the table without end
 const linksKept = 1 << 16
 
-// Whether the table holds as many links as it keeps
+// full reports whether the table has reached linksKept links, not counting the no link entry
 func (t *linkTable) full() bool { return len(t.list) > linksKept }
 
-// Starts the table over with the no link entry alone. The numbers handed out before name nothing after it, so whoever holds cells
-// that name links by them lets go of those cells first
+// reset starts the table over with only the no link entry. Numbers given out before the reset refer to nothing after it, so a caller
+// that keeps cells with link numbers must drop those cells first
 func (t *linkTable) reset() {
 	clear(t.ids)
 	t.list = append(t.list[:0:0], linkKey{})

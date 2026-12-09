@@ -2,24 +2,25 @@ package tty
 
 import "strings"
 
-// The terminal a program runs in as its environment names it, and what stands between the two: the one identification of the terminal the
-// app reads what it supports by, its images and its notifications alike
+// Identity describes the terminal where a program runs, read from its environment, and any multiplexer or SSH link between the program and
+// the terminal. The app reads every terminal capability from this one identification, for images and notifications alike.
 type Identity struct {
-	// Name of a terminal known by name, lower case: kitty, ghostty, wezterm, konsole, rio, vscode, iterm, mintty, hyper, foot, xterm, mlterm,
-	// alacritty, warp, apple, urxvt, vte, linux or dumb. Else TERM lower cased, empty where the environment names none
+	// Name is the lower-case name of a recognized terminal: kitty, ghostty, wezterm, konsole, rio, vscode, iterm, mintty, hyper, foot, xterm,
+	// mlterm, alacritty, warp, apple, urxvt, vte, linux or dumb. For any other terminal it is TERM in lower case, and it is empty when TERM is
+	// unset.
 	Name string
-	// tmux stands between the program and the terminal, which passes a sequence on to the terminal under it while its allow-passthrough
-	// option is on
+	// Tmux reports whether the program runs inside tmux. tmux passes a wrapped sequence through to the outer terminal only while its
+	// allow-passthrough option is on.
 	Tmux bool
-	// GNU screen stands between them, tmux not
+	// Screen reports whether the program runs inside GNU screen and not inside tmux
 	Screen bool
-	// The program runs over SSH, the terminal on another computer
+	// Remote reports whether the program runs over SSH, with the terminal on another computer
 	Remote bool
 }
 
-// The terminal the environment names: by a specific TERM first, then by the marks of terminals that keep TERM generic, then by
-// TERM_PROGRAM, then by marks a terminal leaves its children, which a terminal started inside another inherits, so those of a parent lose
-// to fresher ones
+// Identify reads the terminal from the environment. It checks a specific TERM first, then the variables that terminals with a generic TERM
+// set, then TERM_PROGRAM, and then the variables that a terminal leaves for its child processes. A terminal started inside another terminal
+// inherits those variables from the parent, so they come last and lose to every fresher sign.
 func Identify(getenv func(string) string) Identity {
 	id := Identity{Tmux: getenv("TMUX") != "", Remote: getenv("SSH_CONNECTION") != "" || getenv("SSH_TTY") != "" || getenv("SSH_CLIENT") != ""}
 	id.Screen = !id.Tmux && getenv("STY") != ""
@@ -27,7 +28,7 @@ func Identify(getenv func(string) string) Identity {
 	return id
 }
 
-// Name of the terminal the environment names, TERM lower cased for one known by no other mark
+// named returns the terminal name from the environment, or TERM in lower case when no other variable identifies the terminal.
 func named(getenv func(string) string) string {
 	term := strings.ToLower(getenv("TERM"))
 	prog := strings.ToLower(getenv("TERM_PROGRAM"))
@@ -76,15 +77,16 @@ func named(getenv func(string) string) string {
 	return term
 }
 
-// What a user calls each terminal known by name
+// titles maps each recognized terminal name to the display title for that terminal.
 var titles = map[string]string{
-	"kitty": "kitty", "ghostty": "Ghostty", "wezterm": "WezTerm", "konsole": "Konsole", "rio": "Rio", "vscode": "the terminal of VS Code",
+	"kitty": "kitty", "ghostty": "Ghostty", "wezterm": "WezTerm", "konsole": "Konsole", "rio": "Rio", "vscode": "the VS Code terminal",
 	"iterm": "iTerm2", "mintty": "mintty", "hyper": "Hyper", "foot": "foot", "xterm": "xterm", "mlterm": "mlterm", "alacritty": "Alacritty",
 	"warp": "Warp", "apple": "macOS Terminal", "urxvt": "urxvt", "vte": "a VTE terminal", "linux": "the Linux console",
 	"dumb": "a dumb terminal",
 }
 
-// The terminal as a user calls it: the name of one known by name, otherwise what its TERM says, otherwise this terminal
+// Title returns the display title for the terminal. A recognized terminal gets its known title, any other terminal gets its Name, which is
+// the lower-case TERM value, and a terminal without a name gets "this terminal".
 func (i Identity) Title() string {
 	if title, ok := titles[i.Name]; ok {
 		return title
@@ -95,7 +97,8 @@ func (i Identity) Title() string {
 	return "this terminal"
 }
 
-// A terminal's title opening a sentence: a name stays as its terminal writes it, words before one start with a capital
+// Opening returns a terminal title for the start of a sentence. A title that opens with "the", "a" or "this" gets a capital first letter.
+// A terminal name keeps the casing that the terminal itself uses, so kitty stays lower case.
 func Opening(title string) string {
 	for _, lead := range []string{"the ", "a ", "this "} {
 		if strings.HasPrefix(title, lead) {
@@ -105,7 +108,7 @@ func Opening(title string) string {
 	return title
 }
 
-// The sequence wrapped to pass through tmux or GNU screen to the terminal under it, the same text with neither
+// Wrap wraps seq so that it passes through tmux or GNU screen to the outer terminal. Without either multiplexer it returns seq unchanged.
 func (i Identity) Wrap(seq string) string {
 	switch {
 	case i.Tmux:

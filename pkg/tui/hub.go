@@ -2,13 +2,11 @@ package tui
 
 import (
 	"cmp"
-	"errors"
 	"slices"
 	"strings"
 	"sync"
 
 	tea "charm.land/bubbletea/v2"
-	"connectrpc.com/connect/v2"
 	"go.yaml.in/yaml/v3"
 
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
@@ -305,7 +303,7 @@ func Call[R any](hub *cards.Hub, call func() (R, error), then func(result R) tea
 		result, err := call()
 		return func() tea.Cmd {
 			if err != nil {
-				return hub.Fail(Reason(err))
+				return hub.Fail(lang.Reason(err))
 			}
 			return then(result)
 		}
@@ -323,12 +321,4 @@ func Waiting(loaded bool, err error, none string) string {
 		return cards.Loading
 	}
 	return none
-}
-
-// Reason returns an error's words for the user: a service error's message, or the error's text in the window's language.
-func Reason(err error) string {
-	if failure, ok := errors.AsType[*connect.Error](err); ok {
-		return failure.Message()
-	}
-	return lang.Error(err)
 }

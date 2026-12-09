@@ -51,7 +51,7 @@ func TestSpawnHUDLimitsAndActiveWidths(t *testing.T) {
 			want:   "subagents 1 of 3 at once",
 		},
 		{
-			name: "nested depth allowed and not yet reached",
+			name: "nested depth allowed and below the cap",
 			agents: []*agentv1.Subagent{
 				{Id: "a1", Status: "running", Depth: 0},
 				{Id: "a2", Status: "running", Depth: 0},
@@ -85,8 +85,8 @@ func TestSpawnHUDLimitsAndActiveWidths(t *testing.T) {
 
 func TestSpawnStateKeepsBackgroundSubagentsLiveAcrossTurnEnd(t *testing.T) {
 	var s spawnState
-	s.apply(&agentv1.Subagent{Kind: "start", Id: "a1", Goal: "Review auth", Model: "gpt-6.2-sol"})
-	s.apply(&agentv1.Subagent{Kind: "start", Id: "a2", Goal: "Review UI", Model: "gpt-6.2-sol"})
+	s.apply(&agentv1.Subagent{Kind: "start", Id: "a1", Goal: "Review auth", Model: "model-a"})
+	s.apply(&agentv1.Subagent{Kind: "start", Id: "a2", Goal: "Review UI", Model: "model-a"})
 
 	// Parent turn ends while both subagents are still working in the background.
 	if tree := s.finish("sess-1"); tree != nil {
@@ -96,7 +96,7 @@ func TestSpawnStateKeepsBackgroundSubagentsLiveAcrossTurnEnd(t *testing.T) {
 		t.Fatalf("expected closing=true and 2 live agents, got closing=%v len=%d", s.closing, len(s.agents))
 	}
 
-	// Subsequent progress and tool events keep updating live state; newer tool supersedes older progress note.
+	// Later progress and tool events keep updating the live state. The newer tool step replaces the older progress note.
 	s.apply(&agentv1.Subagent{Kind: "progress", Id: "a1", Text: "[1/2] Read (5)", ToolCount: 5})
 	s.apply(&agentv1.Subagent{Kind: "tool", Id: "a1", Tool: "Search", Preview: "auth.go", ToolCount: 6})
 	if got := s.latest("a1"); got != "Search   auth.go" {
@@ -129,14 +129,14 @@ func TestSpawnDrawnShowsToolCountAndFallbackActivityStep(t *testing.T) {
 		kit:  &tui.Kit{Env: &cards.Env{Theme: theme.Blackwall()}},
 		desk: &desk{},
 	}
-	c.spawn.apply(&agentv1.Subagent{Kind: "start", Id: "a1", Goal: "Review auth", Model: "gpt-6.2-sol"})
+	c.spawn.apply(&agentv1.Subagent{Kind: "start", Id: "a1", Goal: "Review auth", Model: "model-a"})
 	c.spawn.apply(&agentv1.Subagent{Kind: "tool", Id: "a1", Tool: "Read", Preview: "auth.go", ToolCount: 3})
 
 	// Second agent simulates a registry fallback subagent without live spawn.agents entry.
 	agents := append(c.spawn.live(), &agentv1.Subagent{
 		Id:     "a2",
 		Goal:   "Review UI",
-		Model:  "gpt-6.2-sol",
+		Model:  "model-a",
 		Status: "running",
 		Tool:   "running Search",
 	})
@@ -180,9 +180,9 @@ func TestHeldByAnotherLiveProcessAllowsRelaunchAndBlocksConcurrentLive(t *testin
 		t.Error("saved card from exited process should not be treated as held by another live process")
 	}
 
-	// Legacy layout without Process field must reopen.
+	// A saved card without the Process field must reopen.
 	if d.heldByAnotherLiveProcess(chatState{Session: "s1"}) {
-		t.Error("legacy saved card without Process should reopen")
+		t.Error("saved card without Process should reopen")
 	}
 
 	// Another live process on the same host (parent PID of test runner) must be skipped.

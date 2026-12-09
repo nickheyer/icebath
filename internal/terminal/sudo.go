@@ -242,22 +242,41 @@ func SudoHeadless(output string) bool {
 	return false
 }
 
-// What sudo prints when the password it was given is wrong, in lower case: sudo's words after each try and the count of tries it ends
-// with ("1 incorrect password attempt", "3 incorrect password attempts"), and sudo-rs's
-var sudoWrong = []string{
-	"sorry, try again",
-	"incorrect password attempt",
-	"sudo: authentication failed",
-	"incorrect authentication attempt",
-}
+// What sudo prints when the password it was given is wrong, in any case, at the start of a line: sudo's words after each try, the count
+// of tries it ends with ("1 incorrect password attempt", "Maximum 3 incorrect authentication attempts") and sudo-rs's, after sudo's own
+// prompt too, which ends without a line break. A log line that quotes an old rejection, as sudo cat /var/log/auth.log prints one, starts
+// with its time, so it is never read as one
+const sudoWrongPattern = `^[ \t]*(?:\[sudo[^\]\n]*\][^\n]*?:[ \t]*)?` +
+	`(?:sudo(?:-rs)?:[ \t]*(?:(?:maximum[ \t]+)?\p{Nd}+[ \t]+)?(?:incorrect (?:password|authentication) attempts?|authentication failed)` +
+	`|(?:sudo(?:-rs)?:[ \t]*)?(?:sorry|authentication failed), try again)`
+
+var sudoWrong = regexp.MustCompile(`(?im)` + sudoWrongPattern)
 
 // Whether sudo turned down the password it was given
 func SudoWrongPassword(output string) bool {
-	lowered := strings.ToLower(output)
-	for _, marker := range sudoWrong {
-		if strings.Contains(lowered, marker) {
-			return true
-		}
+	return sudoWrong.MatchString(output)
+}
+
+// sudo's own messages, looked for line by line in the raw output of a kept window: a password can be one of their words (sudo, sorry,
+// attempt), so the masked output may no longer read as them. The pattern is made of the phrases SudoHeadless reads and the pattern
+// SudoWrongPassword reads, so a match read on its own line tells them what the raw line did. Every match holds one of the cues
+var sudoWatch = &rawWatch{pattern: sudoDiagnostics(), cues: cased("sudo", "sorry", "authentication")}
+
+// Pattern of what the sudo detectors look for, in any case: the headless messages and the wrong password ones at the start of a line
+func sudoDiagnostics() *regexp.Regexp {
+	phrases := make([]string, 0, len(sudoHeadless)+1)
+	for _, phrase := range sudoHeadless {
+		phrases = append(phrases, regexp.QuoteMeta(phrase))
 	}
-	return false
+	phrases = append(phrases, "(?:"+sudoWrongPattern+")")
+	return regexp.MustCompile(`(?im)` + strings.Join(phrases, "|"))
+}
+
+// Each word in lower, upper and capitalised case
+func cased(words ...string) []string {
+	var out []string
+	for _, word := range words {
+		out = append(out, strings.ToLower(word), strings.ToUpper(word), strings.ToUpper(word[:1])+strings.ToLower(word[1:]))
+	}
+	return out
 }

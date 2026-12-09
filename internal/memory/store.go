@@ -132,6 +132,30 @@ func (r Result) Consolidating() bool {
 	return !r.OK() && r.Problem != Unreadable && r.Problem != Flagged
 }
 
+// What the user is shown of a change the store refused, one sentence that begins Not saved. Empty for a change it made
+func (r Result) Shown() string {
+	var why string
+	switch r.Problem {
+	case Fine:
+		return ""
+	case Unreadable:
+		why = "the file could not be read."
+	case Flagged:
+		why = "the text looks like it could steer the agent."
+	case Full:
+		why = "it would hold " + strs.Thousands(r.Used) + " of " + strs.Thousands(r.Limit) + " characters, so the agent makes room first."
+	case Emptying:
+		why = "it would empty the file."
+	case Stale:
+		why = "the entry it changes was changed since."
+	case Invalid:
+		why = "the change was incomplete."
+	default:
+		why = "the entry it changes was not found as written."
+	}
+	return "Not saved because " + why
+}
+
 // One change of a batch
 type Op struct {
 	Action  string `json:"action"`
@@ -669,11 +693,16 @@ func readFile(path string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	data = []byte(strings.TrimPrefix(string(data), "\xef\xbb\xbf"))
 	if !utf8.Valid(data) {
 		return "", false
 	}
-	return strings.ReplaceAll(strings.ReplaceAll(string(data), "\r\n", "\n"), "\r", "\n"), true
+	return unified(string(data)), true
+}
+
+// Text as the store reads it: a leading byte order mark dropped and every line break a newline
+func unified(text string) string {
+	text = strings.TrimPrefix(text, "\xef\xbb\xbf")
+	return strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
 }
 
 // Entries of the text of a file: split on the whole delimiter, so a bare section sign stays, each trimmed and none empty

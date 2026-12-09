@@ -36,12 +36,14 @@ func Register(cfg *config.Config) {
 		config.Setting{Key: BridgeToken, Title: "Token", About: "Token required with each Raft hint.",
 			Help: "Leave empty to generate a token each time Raft connects.", Default: "", Secret: true, Env: []string{"RAFT_CHANNEL_TOKEN"},
 			Advanced: true})
+	// Commands keep getting the Raft profile, as the agent's commands run the raft program as it and Raft's terminal facet hands it them,
+	// the way upstream lets every command see RAFT_PROFILE
 	cfg.Register(config.Sections{{
 		Key:      Key,
 		Parent:   gatewayconfig.Key,
 		Title:    "Raft",
 		About:    "Connect your agent to a Raft workspace",
 		Order:    250,
-		Settings: slices.Concat(settings, access.Settings(Key, Shape)),
+		Settings: gatewayconfig.Private(slices.Concat(settings, access.Settings(Key, Shape)), "RAFT_PROFILE"),
 	}})
 }

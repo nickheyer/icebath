@@ -18,6 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/link"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
 	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -334,7 +335,8 @@ func (s *Seats) Dispatch(ctx context.Context, cfg *config.Config, token, key str
 	if err != nil {
 		return room.GuestRun{}, false, err
 	}
-	session = s.sessionOf(ctx, claims.Profile, session)
+	title := sessions.FitTitle("Room: " + strs.Filled(dispatch.Name, dispatch.Room))
+	session = s.sessionOf(ctx, claims, session, title)
 	kept, replayed, err := s.store.AdmitGuest(ctx, room.GuestRun{Scope: scope, Task: dispatch.Task, Generation: dispatch.Generation,
 		Run: "gr_" + strs.Random(16), Origin: origin(scope, dispatch.Task, dispatch.Generation), Profile: claims.Profile,
 		Room: claims.Room, Member: claims.Member, Epoch: claims.Epoch, Digest: digest, Session: session})
@@ -347,8 +349,8 @@ func (s *Seats) Dispatch(ctx context.Context, cfg *config.Config, token, key str
 		return room.GuestRun{}, false, err
 	}
 	g := &guest{run: kept, settings: settings, session: session}
-	request := runner.Request{Profile: claims.Profile, Source: room.Source, Origin: kept.Origin, Title: "Room: " + strs.Filled(dispatch.Name,
-		dispatch.Room), Session: session, Text: dispatch.Prompt + lines, Media: media, Instructions: dispatch.Instructions, Hidden: true,
+	request := runner.Request{Profile: claims.Profile, Source: room.Source, Origin: kept.Origin, Title: title, Session: session,
+		Text: dispatch.Prompt + lines, Media: media, Instructions: dispatch.Instructions, Hidden: true,
 		Watch: func(step runner.Step) {
 			s.watched(g, step)
 		}}
@@ -379,19 +381,31 @@ func (s *Seats) drop(ctx context.Context, run room.GuestRun) {
 	}
 }
 
-// The session the profile answers the room in, empty when it has none or the one it had is no longer one of the profile's: the next
-// reply starts a session of its own
-func (s *Seats) sessionOf(ctx context.Context, profile, session string) string {
+// The session the profile of the seat answers the room in, empty when it has none or the one it had is no longer a session of the
+// profile made for a room: the next reply starts a session of its own, so a reply never runs in a session that is not the room's. A
+// session that no longer carries the room's title, as after the room was renamed, takes the title again and is hidden. A title that could
+// not be given is logged, and the reply runs in the session all the same, since the seat finds it by its runs and not by its title
+func (s *Seats) sessionOf(ctx context.Context, claims link.Claims, session, title string) string {
 	if session == "" {
 		return ""
 	}
-	kept, err := s.host.Store(s.host.Settings(profile))
+	kept, err := s.host.Store(s.host.Settings(claims.Profile))
 	if err != nil {
 		return session
 	}
 	held, err := kept.Get(ctx, session)
-	if err != nil || held.GetProfile() != profile {
+	switch {
+	case err != nil || held.GetProfile() != claims.Profile:
 		return ""
+	case held.GetSource() != room.Source:
+		log.Warn().Str("room", claims.Room).Str("member", claims.Member).Str("session", session).Str("source", held.GetSource()).
+			Msg("The session a profile answered a room on another icebath in is not a session made for a room, so its next reply starts a " +
+				"session of its own")
+		return ""
+	}
+	if _, err := sessions.Label(ctx, kept, held, title, room.Source); err != nil {
+		log.Warn().Str("room", claims.Room).Str("member", claims.Member).Str("session", session).Err(err).
+			Msg("The session a profile answers a room on another icebath in could not take the room's title")
 	}
 	return session
 }

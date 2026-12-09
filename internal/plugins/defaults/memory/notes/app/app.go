@@ -23,7 +23,8 @@ func (views) Views() []toolsapp.View {
 	return []toolsapp.View{{Tool: notestools.Name, Line: line, Result: result, Fails: true}}
 }
 
-// The file the call writes, with how many changes when it makes more than one
+// line returns the title for the memory file that the call writes, and the change count when the call makes more than one change. It
+// returns an empty string when the arguments do not target a memory file.
 func line(call toolsapp.Call) string {
 	var args struct {
 		Target     string `json:"target"`
@@ -39,8 +40,8 @@ func line(call toolsapp.Call) string {
 	return text
 }
 
-// What became of the write: the entries it added, changed and removed as the lines of a diff under how full the file is now, a write held
-// for the user, or what the tool told the user in place of the reply
+// result shows what the write did: the entries it added, changed and removed as diff lines under how full the file is, a note for a write
+// that waits for the user, or the text that the tool displayed to the user in place of the result. A failed call shows its failure.
 func result(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	if call.Failed {
 		return toolsapp.Failure(call, look)
@@ -89,7 +90,8 @@ func result(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	return &toolsapp.Shown{Head: head, Rows: rows, Open: true}
 }
 
-// What the tool told the user of a write that changed nothing it lists, otherwise that it saved
+// told shows the text that the tool displayed to the user for a write with no listed changes or an unreadable result, and otherwise a
+// dim head that says the write saved
 func told(call toolsapp.Call, look theme.Theme) *toolsapp.Shown {
 	if shown := toolsapp.Displayed(call, look); shown != nil {
 		return shown

@@ -11,7 +11,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	browsertools "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/browser/tools"
 	"github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	browserv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/browser/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/browser/v1/browserv1connect"
 )
@@ -30,16 +29,14 @@ func (s *service) Mount(services *connect.Server) {
 	browserv1connect.RegisterBrowserServiceHandler(services, s)
 }
 
-// Endpoint safe to show, its credentials masked
-func shown(endpoint string) string { return redact.Text(endpoint, false, redact.Ends) }
-
 func (s *service) Status(ctx context.Context, request *browserv1.StatusRequest) (*browserv1.StatusResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	// Said as the settings write it, its credentials masked, never with the value of a variable it names
-	return &browserv1.StatusResponse{Connected: s.browser.Endpoint(cfg) != "", Url: shown(s.browser.Shown(cfg)),
+	// The address in the form the settings write it, never with the value of a variable it refers to. Masked hides each credential query
+	// parameter, each long path token and the password in the user info, where a cloud browser may carry its key
+	return &browserv1.StatusResponse{Connected: s.browser.Endpoint(cfg) != "", Url: browsertools.Masked(cfg, s.browser.Shown(cfg)),
 		Variable: s.browser.Holder(cfg)}, nil
 }
 
@@ -55,6 +52,8 @@ func (s *service) Connect(ctx context.Context, request *browserv1.ConnectRequest
 		}
 	}
 	connected, endpoint, err := s.browser.Connect(ctx, cfg, request.GetUrl(), say)
+	// Connect masks the address in each refusal and failure it words, and the address and the note below go through Masked, so a key in
+	// the query, a path token or a password never reaches a client
 	if bad, ok := errors.AsType[*browsertools.BadAddress](err); ok {
 		return connect.NewError(connect.CodeInvalidArgument, bad.Error())
 	}
@@ -64,12 +63,13 @@ func (s *service) Connect(ctx context.Context, request *browserv1.ConnectRequest
 	if sent != nil {
 		return sent
 	}
-	note := "Connected to your browser at " + shown(endpoint) + ". Every agent session browses there."
+	shown := browsertools.Masked(cfg, endpoint)
+	note := "Connected to your browser at " + shown + ". Every agent session browses there."
 	if !connected {
 		note = "Your browser is not connected yet. The steps above say why."
 	}
 	return out.Send(&browserv1.ConnectEvent{Event: &browserv1.ConnectEvent_Connected{Connected: &browserv1.Connected{Connected: connected,
-		Url: shown(endpoint), Note: note}}})
+		Url: shown, Note: note}}})
 }
 
 func (s *service) Disconnect(ctx context.Context, request *browserv1.DisconnectRequest) (*browserv1.DisconnectResponse, error) {

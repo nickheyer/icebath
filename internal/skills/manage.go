@@ -16,6 +16,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/rs/zerolog/log"
+
 	"github.com/nickheyer/icebath/v2/internal/config"
 	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
 	"github.com/nickheyer/icebath/v2/internal/tools/fuzzy"
@@ -349,42 +351,75 @@ func (s *Scope) locateForWrite(ctx context.Context, name, action, suffix string)
 	return dir, nil
 }
 
+// Text with its line endings made newlines
+func lineFeeds(text string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
+}
+
 // Text of a file with its line endings made newlines
 func readNormal(path string) (string, error) {
 	content, err := readStrict(path)
-	return strings.ReplaceAll(strings.ReplaceAll(content, "\r\n", "\n"), "\r", "\n"), err
+	return lineFeeds(content), err
 }
 
-// Writes a file of a skill after the background review's read guard and the description budget, then scans the skill when that is
-// on and puts the file back as it was when the scan blocks it
+// Writes a file of a skill after, in order, the background review's read guard, the description budget of the skill's SKILL.md and, for a
+// write of a background origin, the findings the files the write reaches hold before it, then scans what it wrote. The write lands
+// where the target's links lead, so a link keeps being a link and the file it leads to changes. A scan that blocks the write, can't finish
+// or has no guard to scan with puts the file back byte for byte, or removes the file the write made, a dangling link's included, the link
+// kept as it was
 func (s *Scope) guardedWrite(ctx context.Context, name, dir, target, action, label, content string) (Result, error) {
-	var original *string
-	if fsx.Exists(target) {
+	var original []byte
+	existed := fsx.Exists(target)
+	if existed {
 		if refused := s.readGuard(ctx, name, target, action, label); refused != nil {
 			return refused, nil
 		}
-		text, err := readNormal(target)
+		data, err := os.ReadFile(target)
 		if err != nil {
 			return nil, err
 		}
-		original = &text
+		original = data
 	}
 	if target == filepath.Join(dir, "SKILL.md") {
-		if problem := budgetError(content, original); problem != "" {
+		var before *string
+		if existed {
+			text, err := strictText(original, target)
+			if err != nil {
+				return nil, err
+			}
+			text = lineFeeds(text)
+			before = &text
+		}
+		if problem := budgetError(content, before); problem != "" {
 			return failure(problem, nil), nil
 		}
 	}
-	if err := fsx.Replace(target, []byte(content), 0o644); err != nil {
+	scope, baseline, refusal := s.scanBaseline(ctx, dir, target)
+	if refusal != "" {
+		return failure(refusal, nil), nil
+	}
+	real, err := landing(target)
+	if err != nil {
+		return failure(fmt.Sprintf("Cannot write %s: %s", label, strs.Sentence(err.Error())), nil), nil
+	}
+	// A file a link leads to is written only inside the skill unless it is there already, as a SKILL.md kept elsewhere and linked in
+	if !fsx.Exists(real) {
+		if problem := outside(real, dir); problem != "" {
+			return failure(problem, nil), nil
+		}
+	}
+	made := missingFolders(real)
+	if err := fsx.Replace(real, []byte(content), 0o644); err != nil {
 		return nil, err
 	}
-	blocked, err := s.scanWrite(ctx, dir)
-	if err != nil || blocked == "" {
-		return nil, err
+	blocked := s.scanWrite(ctx, dir, scope, baseline)
+	if blocked == "" {
+		return nil, nil
 	}
-	if original != nil {
-		err = fsx.Replace(target, []byte(*original), 0o644)
-	} else if err = os.Remove(target); errors.Is(err, fs.ErrNotExist) {
-		err = nil
+	if existed {
+		err = fsx.Replace(real, original, 0o644)
+	} else {
+		err = removeMade(real, made)
 	}
 	if err != nil {
 		return nil, err
@@ -392,20 +427,59 @@ func (s *Scope) guardedWrite(ctx context.Context, name, dir, target, action, lab
 	return failure(blocked, nil), nil
 }
 
-// Why the scan of a skill the agent wrote blocks it, none when it doesn't or scanning is off
-func (s *Scope) scanWrite(ctx context.Context, dir string) (string, error) {
-	scanner, ok := capability[Scanner](s.registry)
-	if !s.Config.GetBool(skillsconfig.GuardAgentCreated) || !ok {
-		return "", nil
+// Folders a write to the path makes, the deepest first: those it lies in that are not there yet
+func missingFolders(p string) []string {
+	var out []string
+	for dir := filepath.Dir(p); !fsx.Lexists(dir); dir = filepath.Dir(dir) {
+		if parent := filepath.Dir(dir); parent == dir {
+			break
+		}
+		out = append(out, dir)
 	}
-	verdict, err := scanner.Scan(ctx, s.Config, dir, "agent-created")
-	if err != nil {
-		return "", err
+	return out
+}
+
+// Removes a file a write made and the folders it made for it that are left empty
+func removeMade(p string, folders []string) error {
+	if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
-	if verdict.Allowed {
-		return "", nil
+	for _, folder := range folders {
+		if os.Remove(folder) != nil {
+			break
+		}
 	}
-	return fmt.Sprintf("Security scan blocked this skill (%s):\n%s", verdict.Reason, verdict.Report), nil
+	return nil
+}
+
+// Whether a write of the agent's must pass the guard: always for one of a background origin, for one in the foreground when
+// skills.guard_agent_created is on
+func (s *Scope) scanRequired(ctx context.Context) bool {
+	return skillsconfig.Guarded(s.Config) || background(ctx)
+}
+
+// Why the scan of a skill the agent wrote blocks the write, none when it lets the write stay or no scan is required. It reads the files of
+// the scope, every file of the skill when nil, and counts only the findings the baseline does not hold. A scan that can't finish, or no
+// guard to scan with, blocks
+func (s *Scope) scanWrite(ctx context.Context, dir string, scope []string, baseline map[FindingKey]int) string {
+	if !s.scanRequired(ctx) {
+		return ""
+	}
+	verdict, err := s.registry.mustScan(ctx, s.Config, ScanRequest{Dir: dir, Source: agentCreated, Files: scope, Baseline: baseline,
+		Skill: true})
+	switch {
+	case err != nil:
+		return unscanned(dir, err)
+	case verdict.Allowed:
+		return ""
+	}
+	return fmt.Sprintf("Security scan blocked this skill (%s):\n%s", verdict.Reason, verdict.Report)
+}
+
+// Refusal of a write whose required scan could not finish, said in the log too
+func unscanned(dir string, err error) string {
+	log.Warn().Str("skill", dir).AnErr("err", err).Msg("skills: the security scan of a skill write could not complete, so the write was blocked")
+	return "Security scan could not complete, so this skill was blocked: " + strs.Sentence(strs.Lower(pathError(err)))
 }
 
 // Adds the index's cut of the description when it will be cut
@@ -428,7 +502,13 @@ func withLint(result Result, skillMD string, before *string) {
 		for _, f := range lintText(*before, filepath.Dir(skillMD)) {
 			standing[f.Rule] = true
 		}
-		findings = slices.DeleteFunc(findings, func(f Finding) bool { return standing[f.Rule] })
+		kept := findings[:0]
+		for _, f := range findings {
+			if !standing[f.Rule] {
+				kept = append(kept, f)
+			}
+		}
+		findings = kept
 	}
 	if len(findings) > 0 {
 		result["lint_warnings"] = findings
@@ -639,7 +719,9 @@ func (s *Scope) delete(ctx context.Context, name string, absorbed *string) (Resu
 	if into != "" {
 		note = fmt.Sprintf(" Content absorbed into '%s'.", into)
 	}
-	if reviewing(ctx) != nil {
+	// A review's delete archives the skill, and so does one a review or the curator made that the user approved later, so it stays
+	// recoverable
+	if reviewing(ctx) != nil || replaying(ctx) {
 		dest, err := s.Archive(ctx, name)
 		if err != nil {
 			return failure(fmt.Sprintf("failed to archive '%s': %s", name, err), nil), nil
@@ -834,11 +916,11 @@ func summarized(ops []Op) string {
 	return fmt.Sprintf("batch(%d ops: %s) on %s", len(ops), strings.Join(actions, ", "), strings.Join(sortedList(names), ", "))
 }
 
-// gist returns one line saying what an operation does, with the full description a create or an edit sets.
+// gist returns one line saying what an operation does, with the full description a create, an edit or a patch carrying a whole text sets.
 func gist(op Op) string {
 	content := strs.Deref(op.Content)
 	switch {
-	case (op.Action == "create" || op.Action == "edit") && content != "":
+	case (op.Action == "create" || op.Action == "edit" || op.Action == "patch") && content != "":
 		fm, _ := Parse(content)
 		description := strs.Line(fm.Description())
 		n := utf8.RuneCountInString(content)

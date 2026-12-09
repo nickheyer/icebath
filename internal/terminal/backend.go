@@ -149,10 +149,14 @@ type Exec struct {
 	Limit int
 	// File the whole output is copied to once it passes Limit
 	Spill string
+	// Profile whose held secret values a kept window masks as the output arrives
+	Profile string
 	// Whether the user asked the running tool to hand its work to the background, consumed when it answers true
 	Yield func() bool
-	// Takes the still running command into the background with the output so far, its result ending the call. nil keeps waiting
-	Handoff func(p Proc, output string) *Result
+	// Takes the still running command into the background with the output so far, its result ending the call. Held is the raw end of the
+	// output still held back from masking, the start of a value perhaps, which only the job that reads on may take, never a result. nil
+	// keeps waiting
+	Handoff func(p Proc, output, held string) *Result
 	// Variables of this command alone, such as those naming the session it runs for, set over the session's own after its snapshot is
 	// sourced. A name given no value is unset
 	Env map[string]string
@@ -181,6 +185,10 @@ type Result struct {
 	// Background job the command went on as
 	Yielded string
 	Pid     int
+	// Sudo diagnostics seen in the raw output within the part shown, which masking may have hidden
+	Signals []string
+	// Value of each closing marker line a kept window cut out of the raw output, by marker, nil for a line with none
+	controls map[string]*string
 }
 
 // A running command

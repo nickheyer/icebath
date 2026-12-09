@@ -17,15 +17,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Page of the Model list area: the limits and abilities set for models, then the options of the online list, then its advanced settings
-// with the lists of models of single kinds
+// modelList is the Model list area page: the limits and abilities set for models, then the everyday model list options, then an
+// Advanced row for the rarely changed model list settings
 type modelList struct {
-	// Provider and model whose limits open over the page once it is read, empty for none
+	// focus and model select the provider and model for a limits page that opens over this page once the options load. Empty focus
+	// skips that page
 	focus, model string
 	kit          *tui.Kit
 	service      providerv1connect.ProviderServiceClient
@@ -38,17 +40,18 @@ type modelList struct {
 	limits       []*providerv1.Limit
 	loaded       bool
 	err          error
-	// Whether a reading of the limits succeeded, after which one that fails leaves them listed
+	// had reports whether a limits reading has succeeded. After that, a failed reading keeps the earlier limits listed
 	had   bool
 	views cards.Watched
-	// Readings of the limits asked for and answered so far, so an answer that comes after a later one is dropped, and the changes of
-	// what was read, which the rows are made again by
+	// asked and answered count the limits readings requested and answered so far, so the page drops an answer that arrives after the
+	// answer to a later reading. gen counts the changes to the read limits, and the rows rebuild when it changes
 	asked, answered int
 	gen             uint64
 }
 
-// What the rows of a page of the model list were made of: what was read of the limits, the look, the names of providers
-// kept and how many settings its Advanced row counts. The everyday settings it lists are kept beside it
+// listKey records the inputs that built the rows on a model list page: the gen counter for the read limits, the theme, the count of
+// provider name listings kept so far and the setting count on the Advanced row. The page keeps the everyday settings that it lists
+// beside the key
 type listKey struct {
 	gen   uint64
 	look  theme.ID
@@ -67,7 +70,7 @@ type modelRow struct {
 func (m *modelList) open() tea.Cmd {
 	t := m.kit.Env.Theme
 	var rows []modelRow
-	// Rows as last made and what they were made of, handed back as the very rows while none of it changed
+	// Rows returns the last built cells again while the inputs recorded in made and madeOf stay the same
 	var cells [][]string
 	var made listKey
 	var madeOf []*configv1.Setting
@@ -79,7 +82,8 @@ func (m *modelList) open() tea.Cmd {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Columns: pageColumns,
-		// None while the limits are read the first time or could not be, so the page says so in their place
+		// Rows returns nil during the first limits reading and after readings that all failed, so the page shows the reading state or the
+		// error instead
 		Rows: func() [][]string {
 			if !m.loaded || m.err != nil && !m.had {
 				rows, cells, madeOK = nil, nil, false
@@ -236,15 +240,15 @@ func (m *modelList) rare() int {
 	return len(own)
 }
 
-// load reads the limits again. A reading that fails the first time says why in place of the rows; a later one says why under them and
-// leaves what was read before listed.
+// load reads the limits again. While no reading has succeeded, a failed reading shows its reason in place of the rows. After a
+// successful reading, a failed reading shows its reason under the rows and keeps the earlier limits listed.
 func (m *modelList) load() tea.Cmd {
 	m.asked++
 	asked := m.asked
 	return tui.Async(func() func() tea.Cmd {
 		limits, err := m.service.Limits(m.kit.Env.Ctx, &providerv1.LimitsRequest{Profile: m.profile})
 		return func() tea.Cmd {
-			// The answer of a later reading came first, and is the newer one
+			// A later reading answered first, and its answer is newer
 			if asked < m.answered {
 				return nil
 			}
@@ -257,14 +261,14 @@ func (m *modelList) load() tea.Cmd {
 			m.list.Refresh()
 			m.views.Refresh()
 			if err != nil {
-				return m.hub.Fail(tui.Reason(err))
+				return m.hub.Fail(lang.Reason(err))
 			}
 			return nil
 		}
 	})
 }
 
-// Limit of the model of the provider as last read, a new one setting nothing when there is none yet
+// limit returns the limit for the provider model from the last reading, or a new limit that sets nothing when no such limit exists
 func (m *modelList) limit(provider, model string) *providerv1.Limit {
 	for _, limit := range m.limits {
 		if limit.GetProvider() == provider && limit.GetModel() == model {
@@ -307,7 +311,7 @@ func (m *modelList) addLimit() tea.Cmd {
 	})
 }
 
-// List to pick from as a step of a job
+// choices returns a pick list for one job step
 func (m *modelList) choices(title, intro string, choices []tui.Choice, pick func(choice tui.Choice) tea.Cmd) *cards.List {
 	t := m.kit.Env.Theme
 	var rows [][]string
@@ -321,8 +325,8 @@ func (m *modelList) choices(title, intro string, choices []tui.Choice, pick func
 		Pick:    true,
 		Intro:   func() []string { return []string{intro} },
 		Columns: []render.Column{{Flex: 1}},
-		// The choices never change, so the rows are made once for each look and handed back as the very rows while it stays on, which the
-		// list takes as rows that did not change
+		// The choices never change, so Rows builds the rows once per theme and returns the same rows while that theme stays active. The
+		// list treats the same rows as unchanged
 		Rows: func() [][]string {
 			if now := m.kit.Env.Theme; rows == nil || look != now.ID() {
 				look, rows = now.ID(), make([][]string, len(choices))
@@ -370,7 +374,7 @@ func (m *modelList) pickModel(j *job, entry tui.Choice) tea.Cmd {
 			}
 			typed := err != nil || response.GetUnlisted() != ""
 			if typed {
-				choices = append(choices, tui.Choice{ID: "\x00", Title: "Other model", Detail: cmp.Or(response.GetUnlisted(), tui.Reason(err))})
+				choices = append(choices, tui.Choice{ID: "\x00", Title: "Other model", Detail: cmp.Or(response.GetUnlisted(), lang.Reason(err))})
 			}
 			return j.Show(m.choices(j.title, "Pick a model from "+entry.Title+".", choices, func(choice tui.Choice) tea.Cmd {
 				if choice.ID != "\x00" {
@@ -385,7 +389,7 @@ func (m *modelList) pickModel(j *job, entry tui.Choice) tea.Cmd {
 	})
 }
 
-// Fields of a limit, by name
+// fieldContext and the other field constants identify the rows on a limit page
 const (
 	fieldContext   = "context"
 	fieldTools     = "tools"
@@ -429,7 +433,7 @@ func (m *modelList) limitPage(provider, model string) tea.Cmd {
 	return m.hub.Push(list)
 }
 
-// windowWords says the context window a limit sets, and nothing while it sets none.
+// windowWords returns in words the context window that a limit sets, or an empty string when the limit leaves the context window unset.
 func windowWords(n int64) string {
 	if n <= 0 {
 		return ""
@@ -508,7 +512,7 @@ func (m *modelList) keep(limit *providerv1.Limit) tea.Cmd {
 func (m *modelList) advanced() tea.Cmd {
 	t := m.kit.Env.Theme
 	var rows []*configv1.Setting
-	// Rows as last made and what they were made of, handed back as the very rows while none of it changed
+	// Rows returns the last built cells again while the inputs recorded in made stay the same
 	var cells [][]string
 	var made listKey
 	madeOK := false

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -64,8 +65,9 @@ type sending struct {
 }
 
 // The syncs of the rooms this installation hosts with the peers they are shared with, every second while the server runs: each sends the
-// events a peer does not keep yet, how the work of each room stands, what this installation was doing in it, the rooms it is to drop,
-// the answers to the changes it queued and the pieces of the files it asked for, and takes the changes its people queued since
+// events a peer does not keep yet, how the work of each room stands, what this installation was doing in it once the peer keeps the
+// events that record follows, the rooms it is to drop, the answers to the changes it queued and the pieces of the files it asked for,
+// and takes the changes its people queued since
 type Pump struct {
 	verbs *Verbs
 	wake  chan struct{}
@@ -77,6 +79,8 @@ type Pump struct {
 	syncing map[target]bool
 	acks    map[target][]ack
 	sending map[target][]*sending
+	// Records of the work of rooms staged for each peer's copies, by room, which the next exchange with that peer carries
+	staged map[target]map[string]room.Evidence
 }
 
 // The pump starts no runs of its own
@@ -175,7 +179,8 @@ type pushedRoom struct {
 	Events    []pushedEvent `json:"events"`
 	// How its work stands, as Told. None for a disbanded room
 	Status json.RawMessage `json:"status,omitempty"`
-	Work   *room.Evidence  `json:"work,omitempty"`
+	// The record of what the home was doing in it, staged for the peer's copy, none while no record goes with this sync
+	Work *room.Evidence `json:"work,omitempty"`
 	// When it was disbanded in milliseconds since 1970, 0 while it lives
 	Disbanded int64 `json:"disbanded"`
 }
@@ -220,6 +225,35 @@ type syncResult struct {
 	Error     string `json:"error,omitempty"`
 	Authority string `json:"authority,omitempty"`
 	Epoch     int64  `json:"epoch,omitempty"`
+	// When the copy the peer keeps of the room was made, in milliseconds since 1970, 0 while it keeps none. A copy made again is reached
+	// by another route, so a record of work it took before goes to it again
+	Copy int64 `json:"copy,omitempty"`
+	// The record of work the sync carried as the peer took it, or why it did not and the delivery status that refusal gives the record
+	Work       *workAck `json:"work,omitempty"`
+	WorkError  string   `json:"work_error,omitempty"`
+	WorkStatus string   `json:"work_status,omitempty"`
+}
+
+// What a peer answers of a record of the work of a room it took: the record by its room, host, epoch, revision, digest and hosts. It
+// tells that the record arrived and grants nothing
+type workAck struct {
+	Room      string `json:"room"`
+	Authority string `json:"authority"`
+	Epoch     int64  `json:"epoch"`
+	Revision  int64  `json:"revision"`
+	Digest    string `json:"digest"`
+	Lineage   string `json:"lineage"`
+}
+
+// The answer that taking the record gives
+func ackOf(evidence room.Evidence) workAck {
+	return workAck{Room: evidence.Room, Authority: evidence.Authority, Epoch: evidence.Epoch, Revision: evidence.Revision,
+		Digest: evidence.Digest, Lineage: evidence.Lineage}
+}
+
+// The route a peer's copy of a room is reached by, which changes when the copy is made again
+func copyRoute(made int64) string {
+	return "copy-" + strconv.FormatInt(made, 10)
 }
 
 // A change the people of a peer queued on a room, with the files of a message it sends
@@ -278,7 +312,20 @@ func (p *Pump) once(ctx context.Context, t target) (bool, error) {
 	body := syncBody{Home: authority, Label: label(t.profile), URL: strings.TrimRight(strings.TrimSpace(cfg.GetString(serverconfig.PublicURL)),
 		"/"), Rooms: []pushedRoom{}, Removed: []string{}}
 	more := false
-	latest, disbanded := map[string]int64{}, map[string]bool{}
+	latest, disbanded, sent := map[string]int64{}, map[string]bool{}, map[string]room.Evidence{}
+	// The records staged for the peer go with this exchange, and come back for the next one unless it carried them across
+	p.mu.Lock()
+	staged := p.staged[t]
+	delete(p.staged, t)
+	p.mu.Unlock()
+	carried := false
+	defer func() {
+		if !carried {
+			p.mu.Lock()
+			p.restore(t, staged)
+			p.mu.Unlock()
+		}
+	}()
 	for _, share := range shares {
 		found, err := v.store.Room(ctx, share.Room, true)
 		switch {
@@ -322,10 +369,9 @@ func (p *Pump) once(ctx context.Context, t target) (bool, error) {
 		} else {
 			pushed.Disbanded, disbanded[found.ID] = found.Disbanded.UnixMilli(), true
 		}
-		if evidence, ok, err := v.store.Evidence(ctx, found.ID); err != nil {
-			return false, err
-		} else if ok {
-			pushed.Work = &evidence
+		// The record staged for the peer's copy goes while the room is hosted at the host and epoch it was staged under
+		if record, ok := staged[found.ID]; ok && record.Authority == found.Authority && record.Epoch == found.Epoch {
+			pushed.Work, sent[found.ID] = &record, record
 		}
 		latest[found.ID] = page.Latest
 		more = more || page.More
@@ -335,7 +381,7 @@ func (p *Pump) once(ctx context.Context, t target) (bool, error) {
 	body.Acks = p.acks[t]
 	p.acks[t] = nil
 	budget := syncFileBytes
-	var sent []*sending
+	var pieces []*sending
 	var moved []int
 	for _, file := range p.sending[t] {
 		if budget <= 0 {
@@ -344,7 +390,7 @@ func (p *Pump) once(ctx context.Context, t target) (bool, error) {
 		end := min(len(file.data), file.offset+budget)
 		body.Files = append(body.Files, pushedFile{Room: file.room, Event: file.event, File: file.file, SHA256: file.digest,
 			Offset: int64(file.offset), Data: base64.StdEncoding.EncodeToString(file.data[file.offset:end])})
-		sent, moved = append(sent, file), append(moved, end-file.offset)
+		pieces, moved = append(pieces, file), append(moved, end-file.offset)
 		budget -= end - file.offset
 	}
 	p.mu.Unlock()
@@ -356,8 +402,9 @@ func (p *Pump) once(ctx context.Context, t target) (bool, error) {
 		p.mu.Unlock()
 		return false, err
 	}
+	carried = true
 	p.mu.Lock()
-	for i, file := range sent {
+	for i, file := range pieces {
 		file.offset += moved[i]
 	}
 	kept := p.sending[t][:0]
@@ -373,6 +420,7 @@ func (p *Pump) once(ctx context.Context, t target) (bool, error) {
 		if err := p.settle(ctx, t, result, latest[result.Room], disbanded[result.Room]); err != nil {
 			return false, err
 		}
+		more = p.deliver(ctx, t, answer.Installation, result, sent) || more
 	}
 	for _, id := range answer.Removed {
 		if err := v.store.Unshared(ctx, id, t.profile, t.peer); err != nil {
@@ -397,7 +445,8 @@ func (p *Pump) once(ctx context.Context, t target) (bool, error) {
 }
 
 // Takes in what the peer answered of one room: the seq it keeps, its refusal, or a later host of the room, to whom this installation
-// gives the room up, the room no longer shared from here. A disbanded room the peer keeps whole is no longer shared
+// gives the room up, the room no longer shared from here and the seats it gave members of other icebaths taken back. A disbanded room
+// the peer keeps whole is no longer shared
 func (p *Pump) settle(ctx context.Context, t target, result syncResult, latest int64, disbanded bool) error {
 	v := p.verbs
 	if result.Authority != "" {
@@ -409,6 +458,11 @@ func (p *Pump) settle(ctx context.Context, t target, result syncResult, latest i
 		}
 		log.Info().Str("room", demoted.ID).Str("authority", demoted.Authority).Int64("epoch", demoted.Epoch).
 			Msg("A room hosted here was taken over by another icebath, so it is given up to it")
+		// The room is given up either way. Seats that could not be taken back here are taken back before its copy takes its place
+		if err := v.runtime.Recall(ctx, demoted.ID); err != nil {
+			log.Warn().Str("room", demoted.ID).Str("authority", demoted.Authority).Err(err).
+				Msg("The seats a room given up to another icebath gave members of other icebaths could not be taken back")
+		}
 		v.runtime.Wake()
 		return nil
 	}
@@ -416,6 +470,73 @@ func (p *Pump) settle(ctx context.Context, t target, result syncResult, latest i
 		return v.store.Unshared(ctx, result.Room, t.profile, t.peer)
 	}
 	return v.store.Synced(ctx, result.Room, t.profile, t.peer, result.Stored, result.Error)
+}
+
+// Takes in what the peer answered of the record of work the exchange carried for one room, as the delivery status of that record over
+// the route of the peer's copy: taken when the peer took that very record, the status the peer gave a record it refused, and the wrong
+// answer when it took another. A record the peer did not judge stays waiting. Then stages the record the copy is to get next, which the
+// next exchange carries once the copy keeps the log through the event the record follows. A room the peer hosts at a later epoch and one
+// the peer keeps no copy of stage nothing. Whether a record waits for the next exchange
+func (p *Pump) deliver(ctx context.Context, t target, installation string, result syncResult, sent map[string]room.Evidence) bool {
+	v := p.verbs
+	if installation == "" || result.Authority != "" || result.Copy == 0 {
+		return false
+	}
+	route := copyRoute(result.Copy)
+	if record, ok := sent[result.Room]; ok {
+		status := result.WorkStatus
+		switch {
+		case status != "":
+		case result.Work != nil && *result.Work == ackOf(record):
+			status = room.SendAcked
+		case result.Work != nil:
+			status = room.SendInvalidAck
+		}
+		if status != "" {
+			if _, err := v.store.SendStatus(ctx, result.Room, installation, route, record, status); err != nil && ctx.Err() == nil {
+				log.Warn().Str("room", result.Room).Str("peer", t.peer).Err(err).Msg("How a peer took a room's work record could not be noted")
+			}
+		}
+	}
+	record, ready, err := v.store.Stage(ctx, result.Room, installation, route, result.Stored)
+	if err != nil {
+		if ctx.Err() == nil && !errors.Is(err, room.ErrClosed) {
+			log.Debug().Str("room", result.Room).Str("peer", t.peer).Err(err).Msg("A room's work record could not be staged for a peer")
+		}
+		return false
+	}
+	if !ready {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.stagedFor(t)[result.Room] = record
+	return true
+}
+
+// The records staged for the peer, made the first time. The caller holds the lock
+func (p *Pump) stagedFor(t target) map[string]room.Evidence {
+	if p.staged == nil {
+		p.staged = map[target]map[string]room.Evidence{}
+	}
+	if p.staged[t] == nil {
+		p.staged[t] = map[string]room.Evidence{}
+	}
+	return p.staged[t]
+}
+
+// Gives back the records staged for the peer that an exchange took and did not carry across, behind any staged since. The caller holds
+// the lock
+func (p *Pump) restore(t target, staged map[string]room.Evidence) {
+	if len(staged) == 0 {
+		return
+	}
+	kept := p.stagedFor(t)
+	for id, record := range staged {
+		if _, newer := kept[id]; !newer {
+			kept[id] = record
+		}
+	}
 }
 
 // Makes one change the people of the peer queued on a room shared with it, as a person of that peer: a message with its files, a new
@@ -643,7 +764,12 @@ func (v *Verbs) take(ctx context.Context, cfg *config.Config, local string, body
 			result.Authority, result.Epoch = own.Authority, own.Epoch
 			return result
 		}
-		// A room this installation gave up is kept from here on as the copy its new host shares
+		// A room this installation gave up is kept from here on as the copy its new host shares, once each seat it gave a member of
+		// another icebath is taken back or owed to be, as the room's links go with it and no grant of a seat may go unrevoked
+		if err := v.runtime.Recall(ctx, own.ID); err != nil {
+			result.Error = worded(err)
+			return result
+		}
 		if err := v.store.Shed(ctx, own.ID); err != nil {
 			result.Error = worded(err)
 			return result
@@ -664,16 +790,35 @@ func (v *Verbs) take(ctx context.Context, cfg *config.Config, local string, body
 	if pushed.Disbanded > 0 {
 		disbanded = time.UnixMilli(pushed.Disbanded)
 	}
+	// The record of the work goes in apart from the log, once the log it follows is in, so a record the copy refuses never holds the log
+	// back and the home is told about each on its own
 	stored, err := v.store.Ingest(ctx, room.Pushed{Room: pushed.Room, Name: pushed.Name, Members: pushed.Members, Authority: pushed.Authority,
 		Epoch: pushed.Epoch, Latest: pushed.Latest, Events: events, Home: body.Home, Label: body.Label, URL: body.URL, Profile: cfg.Profile(),
-		Status: string(pushed.Status), Work: pushed.Work, Disbanded: disbanded})
+		Status: string(pushed.Status), Disbanded: disbanded})
 	if err != nil {
 		result.Error = worded(err)
-		if copied, read := v.store.Replica(ctx, pushed.Room, true); read == nil {
-			result.Stored = copied.Room.Latest
+	} else {
+		result.Stored = stored
+	}
+	copied, read := v.store.Replica(ctx, pushed.Room, true)
+	if read != nil {
+		return result
+	}
+	result.Stored, result.Copy = copied.Room.Latest, copied.Room.Created.UnixMilli()
+	if pushed.Work == nil {
+		return result
+	}
+	if err := v.store.TakeWork(ctx, pushed.Room, body.Home, *pushed.Work); err != nil {
+		result.WorkError = worded(err)
+		switch {
+		case errors.Is(err, room.ErrInvalid):
+			result.WorkStatus = room.SendInvalid
+		case errors.Is(err, room.ErrAuthority), errors.Is(err, room.ErrChanged), errors.Is(err, room.ErrNoRoom):
+			result.WorkStatus = room.SendRejected
 		}
 		return result
 	}
-	result.Stored = stored
+	taken := ackOf(*pushed.Work)
+	result.Work = &taken
 	return result
 }

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
@@ -38,12 +39,32 @@ func (g Guest) check() error {
 	return nil
 }
 
+// outranked reports whether a seat reserved for the host at the epoch outranks the guest's claim: a newer epoch does, and so does the
+// same epoch hosted elsewhere
+func (g Guest) outranked(authority string, epoch int64) bool {
+	return epoch > g.Epoch || epoch == g.Epoch && authority != g.Authority
+}
+
+// checkScope refuses a seat scope that is not the SHA-256 digest in lower case hex that a seat grant names its scope with
+func checkScope(scope string) error {
+	if len(scope) != 64 || strings.Trim(scope, "0123456789abcdef") != "" {
+		return refuse(causeInvalid, "A seat scope is a SHA-256 digest in lower case hex.")
+	}
+	return nil
+}
+
 // Reserves the seat for the room as hosted at its epoch until the time given: a newer epoch takes the seat from an older one, which is
 // revoked with every other seat of the room for the profile at an older epoch, and the same epoch is the seat again. ErrReauthorize
-// when a newer epoch, or the same epoch hosted elsewhere, holds the seat
+// when a newer epoch, or the same epoch hosted elsewhere, holds a live seat of the room for the profile, and when the member's own
+// seat for the profile was reserved at such an epoch, even once that seat was revoked, so a stale claim never takes back a seat a newer
+// host revoked
 func (s *Store) Reserve(ctx context.Context, guest Guest) error {
 	if err := guest.check(); err != nil {
 		return err
+	}
+	// A reservation that runs out by now is refused before the write begins, so it never waits for the rooms writer
+	if guest.Expires.UnixMilli() <= time.Now().UnixMilli() {
+		return refuse(causeInvalid, "A seat is reserved until a time to come.")
 	}
 	return s.write(ctx, func(t *tx) error {
 		now := t.stamp()
@@ -65,7 +86,7 @@ func (s *Store) Reserve(ctx context.Context, guest Guest) error {
 				rows.Close()
 				return err
 			}
-			if epoch > guest.Epoch || epoch == guest.Epoch && authority != guest.Authority {
+			if guest.outranked(authority, epoch) {
 				rows.Close()
 				return ErrReauthorize
 			}
@@ -80,6 +101,18 @@ func (s *Store) Reserve(ctx context.Context, guest Guest) error {
 		if _, err := t.ExecContext(ctx, `UPDATE guests SET revoked_at = ?, updated_at = ? WHERE room_id = ? AND profile = ? AND epoch < ? `+
 			`AND revoked_at IS NULL`, now, now, guest.Room, guest.Profile, guest.Epoch); err != nil {
 			return err
+		}
+		// The member's own seat outranks a stale claim even when it was revoked, which the live seats above leave out
+		var authority string
+		var epoch int64
+		err = t.QueryRowContext(ctx, `SELECT authority, epoch FROM guests WHERE room_id = ? AND member_id = ? AND profile = ?`, guest.Room,
+			guest.Member, guest.Profile).Scan(&authority, &epoch)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+		case err != nil:
+			return err
+		case guest.outranked(authority, epoch):
+			return ErrReauthorize
 		}
 		_, err = t.ExecContext(ctx, `INSERT INTO guests (room_id, member_id, profile, home, authority, epoch, expires_at, revoked_at, `+
 			`created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?) ON CONFLICT (room_id, member_id, profile) DO UPDATE SET `+
@@ -126,10 +159,18 @@ func (s *Store) Holds(ctx context.Context, guest Guest) (bool, error) {
 	return held, err
 }
 
-// Revokes every grant of the scope issued up to now, and the seat it reserved, for as long as the grant could have been used
+// Revokes every grant of the scope issued up to now, and the seat it reserved, for as long as the grant could have been used. A time
+// that is already past writes nothing. A revocation written before keeps the later of the two revoke times and of the two expiries
 func (s *Store) Revoke(ctx context.Context, scope string, guest Guest, until time.Time) error {
+	if err := checkScope(scope); err != nil {
+		return err
+	}
 	if err := guest.check(); err != nil {
 		return err
+	}
+	// A revocation whose time is already past writes nothing and takes no write lock
+	if until.UnixMilli() <= time.Now().UnixMilli() {
+		return nil
 	}
 	return s.write(ctx, func(t *tx) error {
 		now := t.stamp()
@@ -166,8 +207,12 @@ func (s *Store) Unseat(ctx context.Context, profile string) (int, error) {
 	return gone, err
 }
 
-// Whether a grant of the scope issued at the time was revoked since
+// Whether a grant of the scope issued at the time was revoked since: a revocation of the scope that has not expired was written at that
+// time or after it
 func (s *Store) Revoked(ctx context.Context, scope string, issued time.Time) (bool, error) {
+	if err := checkScope(scope); err != nil {
+		return false, err
+	}
 	var revoked bool
 	err := s.read(ctx, func(q sqlitex.Querier) error {
 		return q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM revoked WHERE scope = ? AND expires_at > ? AND before_at >= ?)`, scope,

@@ -50,6 +50,12 @@ service RoomsService {
   rpc Promote(PromoteRequest) returns (PromoteResponse);
   // Who hosted a room from its start, and what each host was doing in it as it last told
   rpc Work(WorkRequest) returns (WorkResponse);
+  // The settings of a room: what it is for, the notes every member reads, and who a message that names nobody goes to
+  rpc Settings(SettingsRequest) returns (SettingsResponse);
+  // Saves the settings of a room this icebath hosts, which apply from the next message. A routing or a lead left out keeps its value
+  rpc Configure(ConfigureRequest) returns (ConfigureResponse);
+  // Replaces the members of a room this icebath hosts while no work goes on in it
+  rpc EditMembers(EditMembersRequest) returns (EditMembersResponse);
 }
 
 // One seat of a room: the profile of this computer that answers from it, or a profile of another icebath, and what it is called in the
@@ -80,7 +86,7 @@ message Room {
   // Icebath that hosts it, the only one that writes its log, and how often it changed hands, from 1
   string authority = 4;
   int64 epoch = 5;
-  // How often its name or its standing changed, from 1
+  // How often its name, its members or its standing changed, from 1
   int64 revision = 6;
   // Seq of the newest event of its log, 0 for an empty one
   int64 latest = 7;
@@ -444,6 +450,49 @@ message Loss {
   int64 epoch = 3;
 }
 
+// The settings of a room, and the event that saved them: room.context_set
+message ContextSet {
+  // What the room is for, and the notes every member reads with each message
+  string purpose = 1;
+  string notes = 2;
+  // Who a message that names nobody goes to: everyone, lead or auto
+  string routing = 3;
+  // Id of the member that leads the room under lead routing
+  string lead = 4;
+}
+
+// The members of the room changed: room.members_changed
+message MembersChanged {
+  repeated Member previous = 1;
+  repeated Member members = 2;
+  // Revision of the room the change was made against
+  int64 revision = 3;
+}
+
+// The room picked who answers a message that names nobody: room.routed
+message Routed {
+  string discussion = 1;
+  string thread = 2;
+  // Ids of the members picked, none when every member answers
+  repeated string members = 3;
+  bool everyone = 4;
+  // The pick failed, so every member answers
+  bool fallback = 5;
+}
+
+// The lead of the room gave a message that names nobody to members: room.assignment
+message Assignment {
+  string discussion = 1;
+  string thread = 2;
+  // Task the lead picked in, and the lead
+  string task = 3;
+  string lead = 4;
+  // Ids of the members that take the message
+  repeated string members = 5;
+  // The lead named nobody or could not pick, so it takes the message itself
+  bool fallback = 6;
+}
+
 // One event of the log of a room
 message Event {
   string room = 1;
@@ -473,6 +522,10 @@ message Event {
     Outage outage = 23;
     Claim claim = 24;
     Loss loss = 25;
+    ContextSet settings = 26;
+    MembersChanged membership = 27;
+    Routed routed = 28;
+    Assignment assignment = 29;
   }
 }
 
@@ -819,4 +872,51 @@ message WorkResponse {
   repeated Span spans = 1;
   // What each host was doing, the host now first
   repeated Evidence records = 2;
+}
+
+message SettingsRequest {
+  string profile = 1;
+  string room = 2;
+}
+
+message SettingsResponse {
+  // The newest settings, the default ones for a room that never saved any
+  ContextSet settings = 1;
+}
+
+message ConfigureRequest {
+  string profile = 1;
+  string room = 2;
+  // Id of this save, one made for it when empty. Saving again under it gives the settings saved the first time
+  string id = 3;
+  // An empty purpose or empty notes clear them
+  string purpose = 4;
+  string notes = 5;
+  // Left out, each keeps the value the room has
+  optional string routing = 6;
+  optional string lead = 7;
+}
+
+message ConfigureResponse {
+  ContextSet settings = 1;
+  Event event = 2;
+  // The settings were saved under that id before
+  bool existed = 3;
+}
+
+message EditMembersRequest {
+  string profile = 1;
+  string room = 2;
+  // Id of this change, one made for it when empty. Changing again under it gives the room as it is
+  string id = 3;
+  // Revision of the room the change was made against, as the room was shown
+  int64 revision = 4;
+  // Every member the room seats after the change, in order. A member of another icebath stays, and none is added
+  repeated Member members = 5;
+}
+
+message EditMembersResponse {
+  Room room = 1;
+  // The members were changed under that id before
+  bool existed = 2;
 }

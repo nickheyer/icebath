@@ -6,15 +6,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 )
 
-// Action of the window that attaches the image on the clipboard to the message, as /paste does
+// imageAction is the window action that attaches the clipboard image to the message, like /paste
 const imageAction = "session.image"
 
-// Actions of the window's own in the key map that attach to the message being written: the image on the clipboard
+// pasteKeys lists the window key map actions that attach content to the message being written. Attaching the clipboard image is the only
+// such action
 var pasteKeys = []keys.Action{
 	{ID: imageAction, Context: keys.Session, Label: "paste image", Doc: "Attach the image on the clipboard to the message, as /paste does"},
 }
 
-// /paste: attaches the image on the clipboard to the message being written, as its label at the cursor
+// paste handles /paste: it attaches the clipboard image to the message being written, shown as a label at the cursor. With an argument,
+// it shows the usage instead
 func (c *chat) paste(argument string) (tea.Cmd, bool) {
 	if argument != "" {
 		c.say("/paste "+argument, "Usage: /paste. It attaches the image on the clipboard to the message you are writing.")

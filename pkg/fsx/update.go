@@ -16,6 +16,10 @@ import (
 // Longest an update waits for another process or goroutine changing the same file
 const updateWait = 10 * time.Second
 
+// Longest UpdateKeep waits for another writer of the same file, as long as a writer of a .env file waits, since another program of the same
+// install may be changing it too
+const keepWait = 15 * time.Second
+
 // How long after a file or folder last changed another change may still leave its version as it is: a write in place of the same size, or
 // an entry made and another removed, within the same tick of the times its file system keeps, two seconds on the coarsest (FAT)
 const unsettled = 2 * time.Second
@@ -29,7 +33,19 @@ func LockPath(path string) string {
 // which are written whole with perm. A file change returns unchanged is not written. The lock is waited for up to ten seconds, across
 // goroutines and processes alike
 func Update(path string, perm os.FileMode, change func(old []byte) ([]byte, error)) error {
-	release, err := Lock(context.Background(), LockPath(path), updateWait)
+	return update(path, updateWait, change, func(next []byte) error { return Write(path, next, perm) })
+}
+
+// Update that writes the new bytes as Keep writes them: an existing file keeps its mode, setgid included, without the bits for others
+// unless others keeps them, and a new file gets perm. The lock is waited for up to fifteen seconds
+func UpdateKeep(path string, perm os.FileMode, others bool, change func(old []byte) ([]byte, error)) error {
+	return update(path, keepWait, change, func(next []byte) error { return Keep(path, next, perm, others) })
+}
+
+// Changes the file at path under the lock beside it, waited for up to wait: change gets its bytes, nil when it is missing, and save writes
+// the bytes change returns unless they are the bytes the file holds
+func update(path string, wait time.Duration, change func(old []byte) ([]byte, error), save func(next []byte) error) error {
+	release, err := Lock(context.Background(), LockPath(path), wait)
 	if err != nil {
 		return err
 	}
@@ -46,7 +62,7 @@ func Update(path string, perm os.FileMode, change func(old []byte) ([]byte, erro
 	if !missing && bytes.Equal(old, next) {
 		return nil
 	}
-	return Write(path, next, perm)
+	return save(next)
 }
 
 // Changes the JSON file at path under its lock: change edits the value read from it, the zero value when the file is missing or empty,

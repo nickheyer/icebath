@@ -44,7 +44,7 @@ func Register(cfg *config.Config) {
 			Order:  10,
 			Settings: []config.Setting{
 				{Key: VaultEnabled, Title: "Accounts", About: "Use 1Password accounts for autofill. Requires the op CLI.",
-					Default: false, Custom: true},
+					Default: true, Custom: true},
 				{Key: VaultAccount, Title: "Account", About: "1Password account for autofill.", Default: "",
 					Empty: true, Picks: Accounts},
 				{Key: VaultTokenEnv, Title: "Token variable", About: "Environment variable containing a service account token.",

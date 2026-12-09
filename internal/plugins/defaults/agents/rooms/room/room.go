@@ -2,7 +2,10 @@ package room
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -10,67 +13,76 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What the store keeps of rooms at most
+// The store keeps rooms within these limits
 const (
-	// Most members a room seats
+	// MaxMembers caps the members in one room
 	MaxMembers = 128
-	// Most bytes the members of a room take as the file keeps them
+	// maxMembersBytes caps the stored bytes for the members in one room
 	maxMembersBytes = 128 << 10
-	// MaxName is the character limit for a room's name, a member's or a message author's name, and a takeover's reason. Every icebath that
-	// keeps a copy of the room refuses a longer one in its log, so text written there is cut to it with "..."
+	// MaxName caps the characters in a room name, a member name, a message author name and a takeover reason. Every icebath that keeps
+	// a copy of the room refuses a longer name in its log, so text written there is cut to this limit with "..."
 	MaxName = 200
-	// Most rooms, and most events of a log, one read gives
+	// PageLimit caps the rooms in one list read and the events in one log read
 	PageLimit = 500
-	// Most rooms that live at once
+	// maxLive caps the live rooms at once
 	maxLive = 256
-	// Most disbanded rooms whose logs are kept, the newest first
+	// maxDisbanded caps the disbanded rooms with kept logs, and the newest stay
 	maxDisbanded = 512
-	// How long the log of a disbanded room is kept. Past it the log is removed and only the id stays, never to be used again
+	// Retention is how long the log for a disbanded room stays. After it the store removes the log and keeps the id, which is never used
+	// again
 	Retention = 90 * 24 * time.Hour
+	// owedPerMember and owedTotal cap the grant revokes owed to one member and to every member together. When the table is full the
+	// store first deletes the expired rows
+	owedPerMember = 4
+	owedTotal     = 512
+	// owedHorizon caps how long a revoke stays owed at the full time a seat grant serves: a day to start replies, then a month to follow
+	// them. A revoke that never lands is tried again until its grant expires, because the grant passes at its member icebath until then
+	owedHorizon = 31 * 24 * time.Hour
 )
 
-// Source of the sessions members answer in and of the runs that answer, which tells them from every other session and run of this
+// Source labels the member sessions and the runs that answer in rooms, which sets them apart from every other session and run on this
 // computer
 const Source = "room"
 
-// One seat of a room: the profile of this computer that answers from it, or the profile of another icebath, and what it is called in
-// the room
+// Member is one seat in a room: the profile on this computer that answers from it, or the profile on another icebath, and the seat
+// name in the room
 type Member struct {
 	ID string `json:"id"`
-	// Profile of this computer that answers, empty for a member of another icebath
+	// Profile is the local profile that answers. A member on another icebath has an empty profile
 	Profile string `json:"profile"`
-	// Name it is addressed by with an @ before it
+	// Handle is the name that addresses the member after an @
 	Handle string `json:"handle"`
-	// What a user reads for it, its handle when empty
+	// Name is the label a user reads. An empty name shows the handle
 	Name string `json:"name,omitempty"`
-	// Where a member of another icebath answers from, nil for a profile of this computer
+	// Peer locates a member on another icebath. A local profile has a nil peer
 	Peer *Peer `json:"peer,omitempty"`
 }
 
-// Where a member of another icebath answers from
+// Peer locates a member on another icebath
 type Peer struct {
-	// Id of that icebath as a host of rooms, and the profile there that answers
+	// Installation is that icebath as a room host, and Profile is the profile there that answers
 	Installation string `json:"installation"`
 	Profile      string `json:"profile"`
-	// Address the profile there takes the replies of the room at, as its catalog gave it. Empty while it is not known, as for a member of
-	// the icebath a room was taken over from, which is then seated again where that icebath is a peer
+	// URL is the address where the remote profile takes the room replies, from its catalog. It stays empty while unknown, like for a
+	// member on the icebath a room was taken over from, which gets seated again where that icebath is a peer
 	URL string `json:"url"`
-	// Profile of this computer whose peer seated it, and the name that profile gives the peer, empty for a member seated otherwise, such
-	// as by an icebath the room was continued from
+	// Via is the local profile with the peer that seated the member, and Name is the peer name in that profile. Both stay empty when the
+	// member was seated another way, such as by the icebath that hosted the room before a takeover
 	Via  string `json:"via,omitempty"`
 	Name string `json:"name,omitempty"`
 }
 
-// Whether the member answers from another icebath
+// Remote reports whether the member answers from another icebath
 func (m Member) Remote() bool {
 	return m.Peer != nil
 }
 
-// What answers from the seat as a user reads it: the profile of this computer, or the profile there and the peer it is of
+// Answers returns the label a user reads for what answers from the seat: the local profile, or the remote profile and its peer
 func (m Member) Answers() string {
 	if m.Peer == nil {
 		return m.Profile
@@ -78,34 +90,35 @@ func (m Member) Answers() string {
 	return m.Peer.Profile + " of " + strs.Filled(m.Peer.Name, m.Peer.Installation)
 }
 
-// A room as the store keeps it
+// Room is a room in the store
 type Room struct {
 	ID      string
 	Name    string
 	Members []Member
-	// Icebath that hosts it, the only one that writes its log, and how often it changed hands, from 1
+	// Authority is the icebath that hosts the room and alone writes its log. Epoch counts the hosts, from 1
 	Authority string
 	Epoch     int64
-	// How often its name or its standing changed, from 1
+	// Revision counts the room changes from 1: renames, roster edits, profile renames that reseat a member, host changes and the
+	// disbanding
 	Revision int64
-	// Seq of the newest event of its log, 0 for an empty one, and the bytes its events take
+	// Latest is the seq for the newest log event and is 0 when the log is empty. Bytes is the size that the events take
 	Latest int64
 	Bytes  int64
-	// When it was made, when it last changed, and when it was disbanded, zero while it lives
+	// The room times are Created, Updated and Disbanded. Disbanded is zero while the room lives
 	Created, Updated, Disbanded time.Time
 }
 
-// Whether the room was not disbanded
+// Live reports whether the room was not disbanded
 func (r Room) Live() bool {
 	return r.Disbanded.IsZero()
 }
 
-// The room as what hosts it names it, which every fenced write of it carries
+// Binding returns the room with its host and epoch, which every fenced write to it carries
 func (r Room) Binding() Binding {
 	return Binding{Room: r.ID, Authority: r.Authority, Epoch: r.Epoch}
 }
 
-// The seat of the id, false when the room has none
+// Member returns the seat with the id, and false when the room has no such seat
 func (r Room) Member(id string) (Member, bool) {
 	for _, member := range r.Members {
 		if member.ID == id {
@@ -115,28 +128,30 @@ func (r Room) Member(id string) (Member, bool) {
 	return Member{}, false
 }
 
-// A room to make: its id, one made for it when empty, its name and its members
+// Spec describes a room to make: the id, with one made up when it is empty, the name and the members. A non-nil Owner claims the room
+// for its actor in the same write
 type Spec struct {
 	ID      string
 	Name    string
 	Members []Member
+	Owner   *OwnerClaim
 }
 
-// What is left of a disbanded room
+// Tombstone is the remainder of a disbanded room
 type Tombstone struct {
 	Room      string
 	Disbanded time.Time
-	// The log of the room was removed, and nothing but its id is kept
+	// Expired reports whether the store removed the room log and keeps only the id
 	Expired bool
-	// Event that says it was disbanded, nil for a room disbanded before whose log was removed since
+	// Event is the disbanding event. It stays nil when the room was disbanded earlier and its log was removed
 	Event *Event
-	// The room was disbanded before this call
+	// Replayed reports whether the room was already disbanded before this call
 	Replayed bool
 }
 
 const roomColumns = "id, name, members, authority, epoch, next_seq, event_bytes, revision, created_at, updated_at, disbanded_at"
 
-// The room a row holds
+// scanRoom reads the room in a row
 func scanRoom(row scanner) (Room, error) {
 	var found Room
 	var members string
@@ -153,7 +168,7 @@ func scanRoom(row scanner) (Room, error) {
 	return found, nil
 }
 
-// Room of the id as the querier reads it, disbanded or not. false when there is no row of it
+// roomOf reads the room with the id through the querier, disbanded or not, and returns false when the room has no row
 func roomOf(ctx context.Context, q sqlitex.Querier, id string) (Room, bool, error) {
 	found, err := scanRoom(q.QueryRowContext(ctx, `SELECT `+roomColumns+` FROM rooms WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -162,15 +177,15 @@ func roomOf(ctx context.Context, q sqlitex.Querier, id string) (Room, bool, erro
 	return found, err == nil, err
 }
 
-// Whether the id was a disbanded room's, never to be used again
+// retired reports whether the id belonged to a disbanded room and is never used again
 func retired(ctx context.Context, q sqlitex.Querier, id string) (bool, error) {
 	var found bool
 	err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM retired WHERE room_id = ?)`, id).Scan(&found)
 	return found, err
 }
 
-// Room of the id that lives, or a disbanded one too when asked: ErrExpired for one whose log was removed, ErrNoRoom for any other that
-// is not there
+// wanted returns the live room with the id, or a disbanded room too when asked. It refuses ErrExpired for a room with a removed log,
+// and ErrNoRoom for any other missing room
 func wanted(ctx context.Context, q sqlitex.Querier, id string, disbanded bool) (Room, error) {
 	found, ok, err := roomOf(ctx, q, id)
 	if err != nil {
@@ -191,8 +206,8 @@ func wanted(ctx context.Context, q sqlitex.Querier, id string, disbanded bool) (
 	return Room{}, ErrNoRoom
 }
 
-// Room the binding names, as long as it lives and is still hosted as the binding says: ErrNoRoom for one that is gone or disbanded,
-// ErrAuthority for one that changed hands
+// hosted returns the room in the binding while it lives under the binding host and epoch. It refuses ErrNoRoom for a missing or
+// disbanded room, and ErrAuthority for a room that moved to another host
 func hosted(ctx context.Context, q sqlitex.Querier, binding Binding) (Room, error) {
 	found, ok, err := roomOf(ctx, q, binding.Room)
 	switch {
@@ -206,17 +221,18 @@ func hosted(ctx context.Context, q sqlitex.Querier, binding Binding) (Room, erro
 	return found, nil
 }
 
-// The name of a room as typed, trimmed. A refusal for one that is empty or too long
+// named returns the typed room name, trimmed of the whitespace Python's str.strip trims, and refuses an empty name or a name that is too
+// long
 func named(text string) (string, error) {
-	name := strings.TrimSpace(text)
+	name := jsonx.PyStrip(text)
 	if name == "" || utf8.RuneCountInString(name) > MaxName {
 		return "", refuse(causeInvalid, "A room has a name of up to %d characters.", MaxName)
 	}
 	return name, nil
 }
 
-// The members as the store keeps them and as its file writes them: each with an id, a profile and a handle of its own shape, no id
-// twice, no more of them than a room seats. Who may sit together and what they may be called is the policy's to say
+// seated returns the members in their stored form and the stored text for them: each with a well formed id, profile and handle, no id
+// twice, and no more members than a room seats. The policy decides who may sit together and which names they may use
 func seated(members []Member) ([]Member, string, error) {
 	if len(members) > MaxMembers {
 		return nil, "", refuse(causeInvalid, "A room seats %d members at most.", MaxMembers)
@@ -242,7 +258,7 @@ func seated(members []Member) ([]Member, string, error) {
 		if member.Handle, err = ident(member.Handle, "member handle"); err != nil {
 			return nil, "", err
 		}
-		if member.Name = strings.TrimSpace(member.Name); utf8.RuneCountInString(member.Name) > MaxName {
+		if member.Name = jsonx.PyStrip(member.Name); utf8.RuneCountInString(member.Name) > MaxName {
 			return nil, "", refuse(causeInvalid, "The name of a member has %d characters at most.", MaxName)
 		}
 		if seen[member.ID] {
@@ -261,11 +277,14 @@ func seated(members []Member) ([]Member, string, error) {
 	return out, string(encoded), nil
 }
 
-// Makes the room, hosted by this installation, its log starting with the event that says so. The room that is there already when it is
-// the same one, and false. ErrRoomTaken for an id that holds another room or was a disbanded one's, ErrFull for more rooms than live at
-// once
+// Create makes the room, hosted by this installation, with a log that starts with the creation event. With an owner claim in the
+// spec, the claim runs first in the same write, behind the epoch fence: a room id that has no owner and that the store never held gets
+// the claiming actor as its owner, and any other room id needs a stored owner that belongs to the actor, otherwise ErrOwner. The claim
+// and the room commit or roll back together. It returns the existing room and false when that room is the same room, and refuses
+// ErrRoomTaken for an id that belongs to another room, to a disbanded room or to the copy of a room another icebath shares with this
+// one, and ErrFull when too many rooms live at once
 func (s *Store) Create(ctx context.Context, spec Spec) (Room, bool, error) {
-	id := strings.TrimSpace(spec.ID)
+	id := jsonx.PyStrip(spec.ID)
 	if id == "" {
 		id = NewID()
 	}
@@ -281,11 +300,21 @@ func (s *Store) Create(ctx context.Context, spec Spec) (Room, bool, error) {
 	if err != nil {
 		return Room{}, false, err
 	}
+	if spec.Owner != nil {
+		if err := checkOwner(spec.Owner.Actor); err != nil {
+			return Room{}, false, err
+		}
+	}
 	var made Room
 	var fresh bool
 	err = s.write(ctx, func(t *tx) error {
 		made, fresh = Room{}, false
 		authority := s.self()
+		if spec.Owner != nil {
+			if err := t.claim(ctx, authority, id, *spec.Owner, true); err != nil {
+				return err
+			}
+		}
 		gone, err := retired(ctx, t, id)
 		if err != nil {
 			return err
@@ -293,18 +322,25 @@ func (s *Store) Create(ctx context.Context, spec Spec) (Room, bool, error) {
 		if gone {
 			return refuse(causeRoomTaken, "The id %s belonged to a disbanded room and can't be reused. Give the new room another id.", id)
 		}
+		var copied bool
+		if err := t.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM replicas WHERE room_id = ?)`, id).Scan(&copied); err != nil {
+			return err
+		}
+		if copied {
+			return refuse(causeRoomTaken, "The id %s belongs to a room another icebath shares with this one. Give the new room another id.", id)
+		}
 		existing, ok, err := roomOf(ctx, t, id)
 		if err != nil {
 			return err
 		}
 		if ok {
-			kept, err := json.Marshal(existing.Members)
+			stored, err := json.Marshal(existing.Members)
 			switch {
 			case err != nil:
 				return err
 			case !existing.Live():
 				return refuse(causeRoomTaken, "The id %s belonged to a disbanded room and can't be reused. Give the new room another id.", id)
-			case existing.Name != name || string(kept) != encoded:
+			case existing.Name != name || string(stored) != encoded:
 				return refuse(causeRoomTaken, "A room with the id %s already exists with another name or other members. Give the new room "+
 					"another id.", id)
 			case existing.Authority != authority:
@@ -344,8 +380,8 @@ func (s *Store) Create(ctx context.Context, spec Spec) (Room, bool, error) {
 	return made, fresh, nil
 }
 
-// Rooms, the one that changed last first: those that live, and the disbanded ones whose logs are kept too when asked, at most limit of
-// them after the first offset
+// List returns rooms, the most recently changed first: the live rooms, plus the disbanded rooms with kept logs when asked, up to limit
+// rooms after the first offset rooms
 func (s *Store) List(ctx context.Context, disbanded bool, limit, offset int) ([]Room, error) {
 	if limit < 1 || limit > PageLimit {
 		return nil, refuse(causeInvalid, "A list of rooms gives between 1 and %d rooms at once.", PageLimit)
@@ -374,7 +410,7 @@ func (s *Store) List(ctx context.Context, disbanded bool, limit, offset int) ([]
 	return out, err
 }
 
-// The room of the id that lives, or a disbanded one whose log is kept too when asked
+// Room returns the live room with the id, or a disbanded room with a kept log too when asked
 func (s *Store) Room(ctx context.Context, id string, disbanded bool) (Room, error) {
 	id, err := ident(id, "room id")
 	if err != nil {
@@ -389,13 +425,44 @@ func (s *Store) Room(ctx context.Context, id string, disbanded bool) (Room, erro
 	return found, err
 }
 
-// Rooms this installation hosts that live, by id, as what hosts them names them
+// Claimed returns the newest authority.claimed event at the epoch that the room is hosted at now, and false when no takeover started
+// that epoch. A disbanded room with a kept log is readable too when asked
+func (s *Store) Claimed(ctx context.Context, id string, disbanded bool) (Event, bool, error) {
+	id, err := ident(id, "room id")
+	if err != nil {
+		return Event{}, false, err
+	}
+	var claim Event
+	var ok bool
+	err = s.read(ctx, func(q sqlitex.Querier) error {
+		claim, ok = Event{}, false
+		found, err := wanted(ctx, q, id, disbanded)
+		if err != nil {
+			return err
+		}
+		claims, err := events(ctx, q, `SELECT `+eventColumns+` FROM events WHERE room_id = ? AND kind = ? AND epoch = ? ORDER BY seq DESC `+
+			`LIMIT 1`, found.ID, KindClaim, found.Epoch)
+		if err != nil {
+			return err
+		}
+		if len(claims) > 0 {
+			claim, ok = claims[0], true
+		}
+		return nil
+	})
+	if err != nil {
+		return Event{}, false, err
+	}
+	return claim, ok, nil
+}
+
+// Hosted returns the live rooms that this installation hosts, by id, each with its host and epoch
 func (s *Store) Hosted(ctx context.Context) ([]Binding, error) {
 	return s.bindings(ctx, `SELECT id, authority, epoch FROM rooms WHERE disbanded_at IS NULL AND authority = ? ORDER BY id`)
 }
 
-// Rooms this installation hosts that have something to do, the one that waited longest first: events the policy has not read, a task
-// that has not ended, or one that ended whose outcome is not in the log yet
+// Due returns the rooms that this installation hosts with work to do, the longest waiting first: events the policy has not read, a task
+// that has not ended, or an ended task with an outcome missing from the log
 func (s *Store) Due(ctx context.Context) ([]Binding, error) {
 	return s.bindings(ctx, `SELECT r.id, r.authority, r.epoch FROM rooms r WHERE r.disbanded_at IS NULL AND r.authority = ? AND (`+
 		`r.next_seq - 1 > COALESCE((SELECT c.through_seq FROM cursors c WHERE c.room_id = r.id), 0) `+
@@ -406,7 +473,7 @@ func (s *Store) Due(ctx context.Context) ([]Binding, error) {
 		`OR (t.status != 'deferred' AND p.kind IN ('turn.settled', 'turn.failed', 'turn.cancelled')))))) ORDER BY r.updated_at, r.id`)
 }
 
-// Rooms a query that takes this installation's id gives, each as what hosts it names it
+// bindings returns the rooms that a query taking this installation's id reads, each with its host and epoch
 func (s *Store) bindings(ctx context.Context, query string) ([]Binding, error) {
 	var out []Binding
 	err := s.read(ctx, func(q sqlitex.Querier) error {
@@ -428,9 +495,9 @@ func (s *Store) bindings(ctx context.Context, query string) ([]Binding, error) {
 	return out, err
 }
 
-// Renames a room that lives and writes the event that says so, under the id given, in one write. The room and the event as they are
-// when an event of the id renamed it so before, and true. ErrEventTaken for an id that holds another event, ErrAuthority when another
-// icebath hosts the room
+// Rename renames a live room and writes the renaming event under the given event id, in one write. It returns the room and the event
+// with true when an event with that id already renamed the room to the same name, and refuses ErrEventTaken for an id with another
+// event and ErrAuthority when another icebath hosts the room
 func (s *Store) Rename(ctx context.Context, binding Binding, event, name string) (Room, Event, bool, error) {
 	id, err := ident(binding.Room, "room id")
 	if err != nil {
@@ -480,9 +547,11 @@ func (s *Store) Rename(ctx context.Context, binding Binding, event, name string)
 	return renamed, written, replayed, nil
 }
 
-// Disbands the room for good: its log ends with the event that says so, its id is never used again, and its log is kept for the
-// retention unless the store needs the space sooner. A room disbanded before gives what is left of it, as replayed. ErrAuthority when
-// another icebath hosts it
+// Disband disbands the room for good: the log ends with the disbanding event, the id is never used again, and the log stays for the
+// retention unless the store needs the space sooner. The room member homes and attempt homes go in the same write. A room disbanded
+// earlier returns its tombstone as replayed. It refuses ErrAuthority when another icebath hosts the room, and ErrHeldGrants while the
+// room still holds an unexpired member grant waiting for revocation, after deleting the held grants that expired. The grant of every
+// link the room still keeps is owed to be revoked in the same write, and refuses ErrOwedFull when it can't be
 func (s *Store) Disband(ctx context.Context, binding Binding) (Tombstone, error) {
 	id, err := ident(binding.Room, "room id")
 	if err != nil {
@@ -519,6 +588,17 @@ func (s *Store) Disband(ctx context.Context, binding Binding) (Tombstone, error)
 		if found.Authority != binding.Authority || found.Epoch != binding.Epoch {
 			return ErrAuthority
 		}
+		var held bool
+		if err := t.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM owed WHERE room_id = ? AND held = 1 AND expires_at > ?)`, id,
+			t.stamp()).Scan(&held); err != nil {
+			return err
+		}
+		if held {
+			return ErrHeldGrants
+		}
+		if _, err := t.ExecContext(ctx, `DELETE FROM owed WHERE room_id = ? AND held = 1 AND expires_at <= ?`, id, t.stamp()); err != nil {
+			return err
+		}
 		said, err := t.put(ctx, found, "system:room-disbanded", system(), Disbanding{}, marginLast)
 		if err != nil {
 			return err
@@ -534,14 +614,23 @@ func (s *Store) Disband(ctx context.Context, binding Binding) (Tombstone, error)
 		if _, err := t.ExecContext(ctx, `INSERT OR IGNORE INTO retired (room_id, retired_at) VALUES (?, ?)`, id, t.stamp()); err != nil {
 			return err
 		}
+		for _, table := range []string{"homes", "attempt_homes"} {
+			if _, err := t.ExecContext(ctx, `DELETE FROM `+table+` WHERE room_id = ?`, id); err != nil {
+				return err
+			}
+		}
+		// A link saved since the caller retired the links is owed here, in the write that ends the room
+		if _, err := t.retireLinks(ctx, id, true, nil); err != nil {
+			return err
+		}
 		if err := t.forsake(ctx, id); err != nil {
 			return err
 		}
 		if _, err := t.prune(ctx, true, maxStoreBytes); err != nil {
 			return err
 		}
-		_, kept, err := roomOf(ctx, t, id)
-		left = Tombstone{Room: id, Disbanded: time.UnixMilli(t.stamp()), Expired: !kept, Event: &said}
+		_, stays, err := roomOf(ctx, t, id)
+		left = Tombstone{Room: id, Disbanded: time.UnixMilli(t.stamp()), Expired: !stays, Event: &said}
 		return err
 	})
 	if err != nil {
@@ -550,7 +639,8 @@ func (s *Store) Disband(ctx context.Context, binding Binding) (Tombstone, error)
 	return left, nil
 }
 
-// Removes the logs of the disbanded rooms kept past the retention or past the most kept, their ids staying retired. How many went
+// Prune removes the logs for disbanded rooms kept past the retention or past the cap, and their ids stay retired. It returns how many
+// rooms it removed
 func (s *Store) Prune(ctx context.Context) (int, error) {
 	var gone int
 	err := s.write(ctx, func(t *tx) error {
@@ -561,15 +651,17 @@ func (s *Store) Prune(ctx context.Context) (int, error) {
 	return gone, err
 }
 
-// Tables that keep rows of a room, each by the column that names it, in the order they go when the room does
+// dependents lists the tables with room rows, each with its room column, in deletion order. The rooms row goes last. The work tables
+// also follow the rooms row through the cascade on their links
 var dependents = [][2]string{{"transcript", "room_id"}, {"publications", "room_id"}, {"watermarks", "room_id"}, {"active", "room_id"},
 	{"threads", "room_id"}, {"cursors", "room_id"}, {"asks", "room_id"}, {"stalls", "room_id"}, {"sessions", "room_id"}, {"tasks", "room_id"},
-	{"leases", "room_id"}, {"links", "room_id"}, {"receipts", "room_id"}, {"shares", "room_id"}, {"work", "room_id"}, {"events", "room_id"},
+	{"leases", "room_id"}, {"links", "room_id"}, {"receipts", "room_id"}, {"shares", "room_id"}, {"homes", "room_id"},
+	{"attempt_homes", "room_id"}, {"router_claims", "room_id"}, {"work_sends", "room_id"}, {"work", "room_id"}, {"events", "room_id"},
 	{"rooms", "id"}}
 
-// Removes disbanded rooms with everything kept of them but their retired ids: those disbanded longer ago than the retention when aged,
-// those past the most kept, the newest staying, and the oldest until the events of every room take no more than the budget when it is
-// not negative. How many went
+// prune removes disbanded rooms with every row they have except their retired ids: when aged, the rooms disbanded longer ago than the
+// retention, then the rooms past the cap while the newest stay, and, when the budget is not negative, the earliest disbanded rooms
+// until the events in every room take no more than the budget. It returns how many rooms it removed
 func (t *tx) prune(ctx context.Context, aged bool, budget int64) (int, error) {
 	picked := map[string]bool{}
 	pick := func(query string, args ...any) error {
@@ -598,12 +690,12 @@ func (t *tx) prune(ctx context.Context, aged bool, budget int64) (int, error) {
 		return 0, err
 	}
 	if budget >= 0 {
-		kept, err := t.bytes(ctx)
+		stored, err := t.bytes(ctx)
 		if err != nil {
 			return 0, err
 		}
-		if kept > budget {
-			over, err := t.oldest(ctx, kept-budget)
+		if stored > budget {
+			over, err := t.oldest(ctx, stored-budget)
 			if err != nil {
 				return 0, err
 			}
@@ -627,6 +719,11 @@ func (t *tx) prune(ctx context.Context, aged bool, budget int64) (int, error) {
 	if err := t.forsake(ctx, ids...); err != nil {
 		return 0, err
 	}
+	// The transport bindings of the sessions the rooms noted go with those sessions
+	if _, err := t.ExecContext(ctx, `DELETE FROM transports WHERE session IN (SELECT session FROM sessions WHERE room_id IN (`+
+		marks(len(ids))+`))`, ids...); err != nil {
+		return 0, err
+	}
 	for _, table := range dependents {
 		if _, err := t.ExecContext(ctx, `DELETE FROM `+table[0]+` WHERE `+table[1]+` IN (`+marks(len(ids))+`)`, ids...); err != nil {
 			return 0, err
@@ -635,14 +732,15 @@ func (t *tx) prune(ctx context.Context, aged bool, budget int64) (int, error) {
 	return len(ids), nil
 }
 
-// Bytes the events of every room take together
+// bytes returns the bytes that the events in every room take together
 func (t *tx) bytes(ctx context.Context) (int64, error) {
 	var total int64
 	err := t.QueryRowContext(ctx, `SELECT COALESCE(SUM(event_bytes), 0) FROM rooms`).Scan(&total)
 	return total, err
 }
 
-// Disbanded rooms, the one disbanded first first, whose events take at least the excess together, or all of them when they take less
+// oldest returns disbanded rooms, the earliest disbanded first, until their events add up to the excess, or every disbanded room when
+// they add up to less
 func (t *tx) oldest(ctx context.Context, excess int64) ([]string, error) {
 	rows, err := t.QueryContext(ctx, `SELECT id, event_bytes FROM rooms WHERE disbanded_at IS NOT NULL ORDER BY disbanded_at, id`)
 	if err != nil {
@@ -662,8 +760,8 @@ func (t *tx) oldest(ctx context.Context, excess int64) ([]string, error) {
 	return out, rows.Err()
 }
 
-// Gives the new name to a renamed profile in every room that seats it, so its members go on answering as the profile under its new
-// name. How many rooms seat it
+// Reseat gives the new name to a renamed profile in every room that seats it, so its members keep answering as the renamed profile. It
+// returns how many rooms seat the profile
 func (s *Store) Reseat(ctx context.Context, old, renamed string) (int, error) {
 	if err := exact(old, "member profile"); err != nil {
 		return 0, err
@@ -694,9 +792,9 @@ func (s *Store) Reseat(ctx context.Context, old, renamed string) (int, error) {
 		if err := rows.Close(); err != nil {
 			return err
 		}
-		for id, kept := range rosters {
+		for id, stored := range rosters {
 			var members []Member
-			if err := json.Unmarshal([]byte(kept), &members); err != nil {
+			if err := json.Unmarshal([]byte(stored), &members); err != nil {
 				return err
 			}
 			seats := false
@@ -704,7 +802,7 @@ func (s *Store) Reseat(ctx context.Context, old, renamed string) (int, error) {
 				if members[i].Profile == old {
 					members[i].Profile, seats = renamed, true
 				}
-				// A member of another icebath seated through a peer of the profile is reached through that peer under its new name
+				// A remote member that a peer in the profile seated keeps its route through that peer under the new profile name
 				if members[i].Peer != nil && members[i].Peer.Via == old {
 					members[i].Peer.Via, seats = renamed, true
 				}
@@ -727,8 +825,8 @@ func (s *Store) Reseat(ctx context.Context, old, renamed string) (int, error) {
 	return moved, err
 }
 
-// Rooms that live and seat the profile, or a member of another icebath reached through a peer of it, by id, which is what keeps a profile
-// from being deleted while a room counts on it
+// Seating returns, by id, the live rooms that seat the profile, or a remote member reached through a peer in the profile. These rooms
+// keep the profile from being deleted while a room counts on it
 func (s *Store) Seating(ctx context.Context, profile string) ([]string, error) {
 	var out []string
 	err := s.read(ctx, func(q sqlitex.Querier) error {
@@ -752,4 +850,59 @@ func (s *Store) Seating(ctx context.Context, profile string) ([]string, error) {
 		return rows.Err()
 	})
 	return out, err
+}
+
+// GrantDigest returns the SHA-256 hex digest of a member grant, the non-secret key that an owed revoke is stored and logged under
+func GrantDigest(grant string) string {
+	sum := sha256.Sum256([]byte(grant))
+	return hex.EncodeToString(sum[:])
+}
+
+// HardExpiry returns when a seat grant and every grant renewal stop serving, read from the unsigned grant claims without the signing
+// key: the horizon claim, otherwise the expires claim. A grant that can't be read counts as serving until now plus owedHorizon, the full
+// time a grant may serve
+func HardExpiry(grant string, now time.Time) time.Time {
+	if ends, ok := grantEnd(grant); ok {
+		return ends
+	}
+	return now.Add(owedHorizon)
+}
+
+// grantEnd reads the horizon claim, otherwise the expires claim, from a grant in the form that seats sign: the URL-safe base64 claims,
+// a dot, and the URL-safe base64 signature. Every seat grant has an expires claim, so a grant without one can't be read. It returns
+// false when the grant can't be read
+func grantEnd(grant string) (time.Time, bool) {
+	encoded, signature, ok := strings.Cut(grant, ".")
+	if !ok {
+		return time.Time{}, false
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(encoded, "="))
+	if err != nil {
+		return time.Time{}, false
+	}
+	if _, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(signature, "=")); err != nil {
+		return time.Time{}, false
+	}
+	var claims map[string]json.RawMessage
+	if err := json.Unmarshal(payload, &claims); err != nil {
+		return time.Time{}, false
+	}
+	expires, ok := millis(claims["expires"])
+	if !ok {
+		return time.Time{}, false
+	}
+	if _, given := claims["horizon"]; !given {
+		return time.UnixMilli(expires), true
+	}
+	horizon, ok := millis(claims["horizon"])
+	return time.UnixMilli(horizon), ok
+}
+
+// millis reads a claim that counts milliseconds since 1970. It returns false when the claim is missing, null or not a number
+func millis(raw json.RawMessage) (int64, bool) {
+	var value *float64
+	if len(raw) == 0 || json.Unmarshal(raw, &value) != nil || value == nil {
+		return 0, false
+	}
+	return int64(*value), true
 }

@@ -9,6 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/backup"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/board"
+	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
 type kept struct{}
@@ -30,19 +31,33 @@ func (kept) Keeps(cfg *config.Config) []backup.Kept {
 	}
 }
 
-// How many tasks the file of a board holds
-func (kept) Count(ctx context.Context, at backup.Kept, file string) (int64, string, bool) {
+// How many tasks and task events the file of a board holds, both read on one connection in one read transaction so they agree. A file
+// that is no board, or that can't be read, is not counted, which never means it holds none
+func (kept) Tally(ctx context.Context, at backup.Kept, file string) ([]backup.Tally, bool) {
 	if !at.Database || at.Title != "Task boards" || path.Base(filepath.ToSlash(at.Path)) != "kanban.db" {
-		return 0, "", false
+		return nil, false
 	}
-	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(file)+"?mode=ro&_pragma=busy_timeout(5000)")
+	uri, err := sqlitex.URI(file, "mode=ro&_pragma=busy_timeout(5000)")
 	if err != nil {
-		return 0, "", false
+		return nil, false
+	}
+	db, err := sql.Open("sqlite", uri)
+	if err != nil {
+		return nil, false
 	}
 	defer db.Close()
-	var n int64
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM tasks`).Scan(&n); err != nil {
-		return 0, "", false
+	db.SetMaxOpenConns(1)
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, false
 	}
-	return n, "tasks", true
+	defer tx.Rollback()
+	var tasks, events int64
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM tasks`).Scan(&tasks); err != nil {
+		return nil, false
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM task_events`).Scan(&events); err != nil {
+		return nil, false
+	}
+	return []backup.Tally{{N: tasks, What: "tasks"}, {N: events, What: "events"}}, true
 }

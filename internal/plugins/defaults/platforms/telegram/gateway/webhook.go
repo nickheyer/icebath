@@ -2,14 +2,13 @@ package gateway
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
-	"net/http"
 	"strings"
 	"time"
 
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
+
 	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/gateway/wire"
 	telegramconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/telegram/config"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
@@ -34,15 +33,29 @@ func DeleteWebhook(ctx context.Context, cfg *config.Config) error {
 	return callOutside(ctx, cfg, "deleteWebhook", map[string]any{"drop_pending_updates": false}, nil)
 }
 
-// callOutside calls a Bot API method for the profile's bot without a connection: the token, the Bot API address and the proxy come from the
-// profile's settings. It does nothing when the profile has no token.
+// callOutside calls a Bot API method for the profile's bot without a connection. The token, the Bot API address, the proxy and the
+// fallback addresses come from the profile's settings (reach), the same way the connected bot reads them. The token sits in the call
+// address, so the call goes through caller and never follows a redirect, and every failure comes back without the token. callOutside
+// does nothing when the profile has no token.
 func callOutside(ctx context.Context, cfg *config.Config, method string, params, out any) error {
 	token := strings.TrimSpace(cfg.GetString(telegramconfig.Token))
 	if token == "" {
 		return nil
 	}
 	base, _ := addresses(cfg.GetString(telegramconfig.BaseURL), cfg.GetString(telegramconfig.FileURL), token)
-	env := httpx.Env(cfg.Getenv)
+	logger := log.With().Str("app", telegramconfig.Name).Logger()
+	env, ways := reach(cfg, httpx.Env(cfg.Getenv), base, &logger)
+	ctx, cancel := context.WithTimeout(ctx, webhookWait)
+	defer cancel()
+	// The call reads the answer, sits out a short flood wait and hides the token like every call of the connected bot (do)
+	return (&bot{base: base, token: token, client: caller(env, ways)}).call(ctx, method, params, out)
+}
+
+// reach returns the environment for each Telegram request that the profile sends, and the ways to Telegram's own Bot API. The Telegram
+// proxy setting replaces the profile proxy. The ways are nil unless base is Telegram's own Bot API and the settings list fallback
+// addresses or turn on the DNS lookups. reach keeps only the fallback addresses that are public IPv4 addresses, and logs a warning that
+// lists the others.
+func reach(cfg *config.Config, env httpx.Env, base string, logger *zerolog.Logger) (httpx.Env, *paths) {
 	if proxy := strings.TrimSpace(cfg.GetString(telegramconfig.Proxy)); proxy != "" {
 		profile := env
 		env = func(name string) string {
@@ -55,21 +68,20 @@ func callOutside(ctx context.Context, cfg *config.Config, method string, params,
 			return profile(name)
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, webhookWait)
-	defer cancel()
-	var got answer
-	err := wire.JSON(ctx, httpx.Client(env, 0), http.MethodPost, base+"/"+method, nil, params, &got)
-	if failed, ok := errors.AsType[*wire.Error](err); ok && json.Unmarshal([]byte(failed.Body), &got) == nil && got.Description != "" {
-		err = nil
+	var listed []string
+	for _, address := range cfg.GetStringSlice(telegramconfig.Fallbacks) {
+		if address = strings.TrimSpace(address); address != "" {
+			listed = append(listed, address)
+		}
 	}
-	if err != nil {
-		return scrub(err, token)
+	fallbacks := usable(listed)
+	if len(fallbacks) < len(listed) {
+		logger.Warn().Strs("listed", listed).Strs("kept", fallbacks).
+			Msg("The bot skips the fallback addresses that are not public IPv4 addresses")
 	}
-	if !got.OK {
-		return errors.New("Telegram refused the request: " + got.Description)
+	discover := cfg.GetBool(telegramconfig.Discover)
+	if !telegrams(base) || len(fallbacks) == 0 && !discover {
+		return env, nil
 	}
-	if out != nil && len(got.Result) > 0 {
-		return json.Unmarshal(got.Result, out)
-	}
-	return nil
+	return env, &paths{env: env, listed: fallbacks, discover: discover, limit: cfg.GetDuration(telegramconfig.DiscoverLimit), log: logger}
 }

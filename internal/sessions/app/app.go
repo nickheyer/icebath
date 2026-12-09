@@ -1,5 +1,6 @@
-// Session storage, search, insights and /autoprune in this app. /autoprune alone opens Session storage, on and off turn the deleting of
-// old sessions as the server starts on and off, and later puts the question about a low disk off for a week
+// Package app adds the Session storage, search and insights screens and /autoprune to the terminal app. /autoprune with no argument
+// opens Session storage, on and off turn automatic session pruning at server start on or off, and later postpones the low disk question for
+// a week
 package app
 
 import (
@@ -19,6 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1/sessionsv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1/toolsv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
@@ -52,7 +54,7 @@ func autoprune(kit *tui.Kit, settings configv1connect.ConfigServiceClient, argum
 	return kit.WM.Toast(strings.TrimSpace(argument)+" is not an option for /autoprune. Give on, off or later.", wm.Warn, wm.DefaultToastTTL)
 }
 
-// Saves a setting as its row in Settings does, saying what that row says, or told when given
+// keep saves a setting like its row in Settings does and shows the message that the row shows, or the told text when it is not empty
 func keep(kit *tui.Kit, settings configv1connect.ConfigServiceClient, key, value, told string) tea.Cmd {
 	return tui.Async(func() func() tea.Cmd {
 		_, err := settings.Set(kit.Env.Ctx, &configv1.SetRequest{Key: key, Value: value})
@@ -69,7 +71,7 @@ func keep(kit *tui.Kit, settings configv1connect.ConfigServiceClient, key, value
 		}
 		return func() tea.Cmd {
 			if err != nil {
-				return kit.WM.Toast("Could not save the change: "+strings.TrimSuffix(tui.Reason(err), ".")+".", wm.Error, wm.DefaultToastTTL)
+				return kit.WM.Toast("Could not save the change: "+strings.TrimSuffix(lang.Reason(err), ".")+".", wm.Error, wm.DefaultToastTTL)
 			}
 			if now != nil {
 				return tea.Batch(kit.Changed(key, now.GetValue()), kit.WM.Toast(told, wm.Success, wm.DefaultToastTTL))

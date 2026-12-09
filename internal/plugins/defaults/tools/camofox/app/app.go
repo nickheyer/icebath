@@ -1,5 +1,5 @@
-// How the window shows the camofox tools: the page each opened or read as its lines, what each click, key and scroll did, the images a page
-// holds, the screenshot it looked at with what was seen there, a page script's value and the cookies imported
+// How the window shows the camofox tools: each opened or read page as its lines, the outcome for each click, key press and scroll, the page
+// images, the screenshot that the helper model examined and its analysis, the page script value and the imported cookies
 package app
 
 import (
@@ -23,7 +23,7 @@ func Register(registry *toolsapp.Registry) {
 	registry.Register(views{})
 }
 
-// Views of the camofox tools
+// views gives the window views for the camofox tools.
 type views struct{}
 
 func (v views) Views() []toolsapp.View {
@@ -42,7 +42,7 @@ func (v views) Views() []toolsapp.View {
 	}
 }
 
-// What a camofox tool answered, as far as the window shows it
+// page has the camofox result fields that the window shows.
 type page struct {
 	URL      string `json:"url"`
 	Title    string `json:"title"`
@@ -64,20 +64,20 @@ type page struct {
 	Imported   any    `json:"imported"`
 }
 
-// The result read, false when it holds none
+// decoded decodes the call result into a page, or returns false when the call has no readable result.
 func decoded(call toolsapp.Call) (page, bool) {
 	var p page
 	ok := call.Decode(&p)
 	return p, ok
 }
 
-// Whole number of a count the server gave, 0 for one it gave none of
+// count returns a count from the server as a whole number, or 0 when the value is missing or is not a number.
 func count(value any) int {
 	n, _ := value.(float64)
 	return int(n)
 }
 
-// Text and a detail after it, the text alone when there is no detail
+// detailed returns text followed by detail, or only text when detail is empty.
 func detailed(text, detail string) string {
 	if detail == "" {
 		return text
@@ -85,11 +85,11 @@ func detailed(text, detail string) string {
 	return text + " · " + detail
 }
 
-// Text of a page on one line, escape sequences it carries dropped
+// plain returns page text on one line and drops any escape sequences in it.
 func plain(text string) string { return strs.Line(ansi.Strip(text)) }
 
-// The address the page ended up at, once the call answered. The one asked for until then. The address alone is read of the result, the
-// text of the page skipped rather than copied
+// landed returns the address where the page ended up after the call answered. Until then it returns an empty line, so the window keeps
+// the requested address. landed decodes only the address from the result and skips the page text instead of copying it.
 func landed(call toolsapp.Call) string {
 	var p struct {
 		URL string `json:"url"`
@@ -117,7 +117,8 @@ func kept(stored string, from, to int) []toolsapp.KeptText {
 	return []toolsapp.KeptText{{Path: stored, From: from, To: to}}
 }
 
-// The page opened under its title and how many things on it can be used, what to note of it and where to watch it, then its text
+// opened shows the opened page under its title with the count of usable elements, then any warning, the live view address and the page
+// text.
 func opened(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	p, ok := decoded(call)
 	if !ok {
@@ -139,7 +140,7 @@ func opened(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	return shown
 }
 
-// The text of the page and how many things on it can be used
+// read shows the page text under the count of usable elements. Without an element count, the head gives the line count instead.
 func read(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	p, ok := decoded(call)
 	if !ok {
@@ -156,7 +157,7 @@ func read(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	return &toolsapp.Shown{Head: render.Dim(head, look), Rows: rows, Open: len(rows) <= openRows && stored == "", Kept: kept(stored, 0, len(rows))}
 }
 
-// Where the page is after the click
+// clicked shows the page address after the click.
 func clicked(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	p, ok := decoded(call)
 	if !ok {
@@ -165,7 +166,7 @@ func clicked(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	return &toolsapp.Shown{Head: render.Dim(detailed("Clicked", plain(p.URL)), look)}
 }
 
-// What was typed, a secret in it masked
+// typed shows the typed text from the result, which has any secret masked.
 func typed(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	p, ok := decoded(call)
 	if !ok {
@@ -219,11 +220,12 @@ func images(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	return shown
 }
 
-// The screenshot looked at and what the helper model saw in it
+// looked shows the screenshot that the helper model examined and the analysis from the model.
 func (v views) looked(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	p, ok := decoded(call)
 	if !ok {
-		// A result too long for the session that went to a file, which the guard leaves to a view whose call carries a screenshot
+		// A result too long for the session went to a file. The guard passes that result to the view when the call carries a screenshot,
+		// so this view shows the saved file
 		return toolsapp.Saved(toolsapp.Call{Result: call.Result}, look)
 	}
 	data, _, _ := generation.Inline(call.Display)
@@ -236,7 +238,7 @@ func (v views) looked(call toolsapp.Call, width int, look theme.Theme) *toolsapp
 	return &toolsapp.Shown{Head: render.Dim(head, look), Rows: lines, Pictures: toolsapp.Pictures(picture), Open: true}
 }
 
-// What the page script returned: a short value on the head, a text as its lines, a list or object laid out
+// evaluated shows the page script result: a short value in the head, a text as its lines, and a list or object laid out as an outline.
 func evaluated(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	p, ok := decoded(call)
 	if !ok {
@@ -271,7 +273,7 @@ func evaluated(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown 
 	return nil
 }
 
-// The cookie file, and the sites it is kept to
+// cookiesLine shows the cookie file path and any domain suffix that limits the import.
 func cookiesLine(call toolsapp.Call) string {
 	var args struct {
 		Path   string `json:"cookies_path"`

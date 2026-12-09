@@ -1,4 +1,4 @@
-// Tiling window manager for terminal cards with workspaces, floating dialogs, a command palette and spring motion
+// Package wm is a tiling window manager for terminal cards with workspaces, floating dialogs, a command palette and spring motion.
 package wm
 
 import (
@@ -11,7 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// Panel the manager places, frames and feeds messages
+// Card is a panel that the manager places, frames and feeds messages.
 type Card interface {
 	Title() string
 	Init() tea.Cmd
@@ -19,17 +19,17 @@ type Card interface {
 	View(width, height int) string
 }
 
-// Card with a stable identity, so opening it twice focuses the one already open
+// Keyed is a card with a stable identity, so opening it twice focuses the card that is already open.
 type Keyed interface {
 	Key() string
 }
 
-// Card with an icon shown before its title
+// Glypher is a card with an icon shown before its title.
 type Glypher interface {
 	Glyph() string
 }
 
-// Card with a short trailer at the right of its top edge
+// Statuser is a card with a short trailer at the right end of its top edge.
 type Statuser interface {
 	Status() string
 }
@@ -56,7 +56,7 @@ func titleForms(c Card) []string {
 	return nil
 }
 
-// Card whose top edge carries a line beside its title: what it does now, then its facts, most important first
+// Liner is a card with a line on its top edge beside its title: what the card does now, then its facts, most important first.
 type Liner interface {
 	Line() Line
 }
@@ -82,28 +82,30 @@ type FactsHolder interface {
 	FactsInside(w int, fit bool) (inside, changed bool)
 }
 
-// Card that places the terminal cursor relative to its content origin
+// Cursorer is a card that places the terminal cursor relative to its content origin.
 type Cursorer interface {
 	Cursor() *tea.Cursor
 }
 
-// Card that declares the content size it opens at when floating and the least it is useful at when tiled
+// Sized is a card that declares its content size: the size it opens with when floating, and the minimum useful size when tiled.
 type Sized interface {
 	MinSize() (w, h int)
 }
 
-// Card whose content may be swept with the mouse to copy text
+// Selectable is a card with content that the user can sweep with the mouse to copy text.
 type Selectable interface {
 	Selectable() bool
 }
 
-// Card whose text scrolls under a sweep held past its edge, so one sweep can cover more than a window of it
+// SweepScroller is a card with text that scrolls while a sweep is held past its edge, so one sweep can cover more text than one window
+// shows.
 type SweepScroller interface {
-	// Window rows the scrolling text fills, the first and one past the last
+	// SweepArea returns the window rows that the scrolling text fills: the first row and one past the last row
 	SweepArea() (top, bottom int)
-	// Scrolls the text by rows, negative toward its start, returning the rows it moved
+	// SweepScroll scrolls the text by rows, with negative rows toward its start, and returns the rows it moved
 	SweepScroll(rows int) int
-	// Plain text of window rows counted from the first row of the window, rows outside the window included
+	// SweepRows returns the plain text for the window rows between from and to, counted from the first window row, including rows
+	// outside the window
 	SweepRows(from, to int) []string
 }
 
@@ -147,17 +149,17 @@ func grabs(c Card, x, y int) bool {
 	return ok && g.Grabs(x, y)
 }
 
-// Card that opens as a floating dialog over the tiles
+// Floater is a card that opens as a floating dialog over the tiles.
 type Floater interface {
 	Floating() bool
 }
 
-// Card the close command leaves alone when it answers false
+// Closable is a card that can refuse the close command: the close command leaves the card open while Closable returns false.
 type Closable interface {
 	Closable() bool
 }
 
-// Card that takes every key as typed while it answers true, only the actions of its own contexts firing
+// Raw is a card that takes every key as typed while Raw returns true. Only the actions in the card's own contexts still fire.
 type Raw interface {
 	Raw() bool
 }
@@ -167,7 +169,7 @@ func raw(c Card) bool {
 	return ok && r.Raw()
 }
 
-// Card that wraps others and can say whether it holds one
+// Holder is a card that wraps other cards and reports whether it wraps a given card.
 type Holder interface {
 	Holds(Card) bool
 }
@@ -207,12 +209,12 @@ func inner(c Card) Card {
 	return c
 }
 
-// Card that paints its content into cells itself, the buffer sized to its content and cleared beforehand
+// Painter is a card that paints its content into cells itself. The buffer matches the content size and is cleared beforehand.
 type Painter interface {
 	Paint(buf *uv.Buffer)
 }
 
-// Raw card that still lets some keys fire the actions of other contexts, such as the window keys of a terminal
+// Passer is a raw card that still lets some keys fire actions in other contexts, such as the terminal window keys.
 type Passer interface {
 	Passes(tea.KeyPressMsg) bool
 }
@@ -222,7 +224,7 @@ func passes(c Card, msg tea.KeyPressMsg) bool {
 	return ok && p.Passes(msg)
 }
 
-// Card handed every pointer motion over its content, in content coordinates
+// Tracker is a card that receives every pointer motion over its content, in content coordinates.
 type Tracker interface {
 	Tracks() bool
 }
@@ -232,17 +234,17 @@ func tracks(c Card) bool {
 	return ok && t.Tracks()
 }
 
-// Message meant for one card alone, delivered to it instead of every card, even once it has closed
+// Addressed is a message for only one card. The manager delivers it to that card instead of every card, even after the card closed.
 type Addressed interface {
 	Addressee() Card
 }
 
-// Card that moves on its own, given scaled seconds or zero to jump to rest, answering whether its view changed
+// Animator is a card that moves on its own. Animate takes scaled seconds, or zero to jump to rest, and reports whether the view changed.
 type Animator interface {
 	Animate(dt float64) bool
 }
 
-// Card that needs the frame clock running even while the screen rests, such as one refreshing on an interval
+// Waker is a card that needs the frame clock running even while the screen rests, such as a card that refreshes on an interval.
 type Waker interface {
 	Awake() bool
 }
@@ -252,28 +254,28 @@ func wakes(c Card) bool {
 	return ok && w.Awake()
 }
 
-// Positioned is a card told the screen cell where its content starts before it paints, in the composed frame's columns, which the
-// pointer and ToastRegion use too. Pictures placed by screen position do not need it: the kit finds them in each composed frame by their
+// Positioned is a card that receives the screen cell where its content starts before it paints, in the composed frame's columns, which
+// the pointer and ToastRegion use too. Pictures placed by screen position do not need it: the kit finds them in each composed frame by their
 // cell marks.
 type Positioned interface {
 	Origin(x, y int)
 }
 
-// Card that keeps state between runs, handed back on the next start what it reported
+// Stateful is a card that keeps state between runs. On the next start, SetState receives the state that State reported.
 type Stateful interface {
 	State() any
 	SetState(json.RawMessage) error
 }
 
-// Sent to a card when it gains or loses the input focus
+// FocusMsg is sent to a card when it gains or loses the input focus.
 type FocusMsg struct {
 	Focused bool
 }
 
-// Sent to a card once it is closed, before its frame has left the stage
+// ClosedMsg is sent to a card after it closes, before its frame leaves the stage.
 type ClosedMsg struct{}
 
-// Identity used to find a card again, its key or else its title
+// keyOf returns the identity that finds a card again: its key, otherwise its title.
 func keyOf(c Card) string {
 	if k, ok := c.(Keyed); ok {
 		return k.Key()
@@ -281,7 +283,7 @@ func keyOf(c Card) string {
 	return c.Title()
 }
 
-// Glyph a card names for itself, the theme card mark when it names none
+// glyphOf returns the glyph that a card sets for itself, or the theme card mark when the card has no glyph.
 func glyphOf(c Card, t theme.Theme) string {
 	if g, ok := c.(Glypher); ok {
 		return g.Glyph()
@@ -289,7 +291,8 @@ func glyphOf(c Card, t theme.Theme) string {
 	return t.Glyphs.Card
 }
 
-// Overlay with a step of its own behind the close key: Back takes the key for that step and reports true, false letting the overlay close
+// Backer is an overlay with its own step behind the close key. Back takes the key for that step and returns true, or returns false to
+// let the overlay close.
 type Backer interface {
 	Back() bool
 }
@@ -311,10 +314,11 @@ func minSize(c Card) (int, int) {
 	return 0, 0
 }
 
-// Hint is a button on the bottom edge of the focused card. Enter presses the first button, tab moves to the next, and a click presses any.
-// A button shows the one key that presses it, and that key is enter, esc, y, n or a number: the key among those four that its action is
-// bound to, otherwise the next free number, 1 to 9 and then 0. While the card takes text, a number types, so the numbered buttons show no
-// key and answer tab and a click. A button never shows a key that does something else at the card now (buttonKeys).
+// Hint is a button on the bottom edge of the focused card. Enter presses the first button, tab moves to the next button, and a click
+// presses any button. A button shows the one key that presses it, and that key is enter, esc, y, n or a number: the key among those four
+// that the keymap binds to its action, otherwise the next free number, 1 to 9 and then 0. While the card takes text, a number types, so
+// the numbered buttons do not show a key and answer only tab and a click. A button never shows a key that does something else at the
+// card now (buttonKeys).
 type Hint struct {
 	Action string
 	// Label is the word on the button. When empty, the button shows its action's label
@@ -324,13 +328,13 @@ type Hint struct {
 	By  string
 }
 
-// Card with buttons: the things to do with what it shows now, the one enter does first
+// Hinter is a card with buttons for the things to do with what it shows now. Enter presses the first button.
 type Hinter interface {
 	Hints() []Hint
 }
 
-// Typer is a card that says whether letters and numbers typed now go into its text, such as a field with the cursor in it. A card that is
-// not a Typer takes text while one of its keymap contexts is a text field's.
+// Typer is a card that reports whether letters and numbers typed now go into its text, such as a field with the cursor in it. A card that
+// is not a Typer takes text while one of its keymap contexts is a text field context.
 type Typer interface {
 	Typing() bool
 }
@@ -356,12 +360,12 @@ func TakesText(c Card) bool {
 	return false
 }
 
-// Card that names its kind, such as Session or Terminal, for the commands the palette lists for it
+// Kinded is a card that reports its kind, such as Session or Terminal, for the commands that the palette lists for the card.
 type Kinded interface {
 	Kind() string
 }
 
-// Card that says which actions of its contexts it has a use for, so the palette lists those and no others
+// Answerer is a card that reports which actions in its contexts it uses, so the palette lists only those actions.
 type Answerer interface {
 	Answers(action string) bool
 }
@@ -378,26 +382,28 @@ func hintsOf(c Card) []Hint {
 	return nil
 }
 
-// Card that paints a line of its own into its bottom edge, its status, given the columns the two parts may take together
+// Footer is a card that paints its own status line into its bottom edge. Footer receives room, the column count for both parts together.
 type Footer interface {
 	Footer(room int) FooterLine
 }
 
-// Status a card paints into its bottom edge, a part at the left end and one at the right end with the border running between them
+// FooterLine is the status that a card paints into its bottom edge: a part at the left end and a part at the right end, with the border
+// running between them.
 type FooterLine struct {
 	Left, Right string
-	// Spans of either part that fire an action when clicked
+	// Spans lists the spans in either part that fire an action when clicked
 	Spans []FooterSpan
 }
 
-// Columns of a footer part, counted from its first cell, that fire an action when clicked
+// FooterSpan marks the columns from X0 to X1 in a footer part, counted from the first cell in that part, that fire Action when clicked.
+// Right selects the right part.
 type FooterSpan struct {
 	X0, X1 int
 	Right  bool
 	Action string
 }
 
-// Card that names the keymap contexts in force while it holds the input, most specific first
+// Contexter is a card that lists the active keymap contexts while it has the input focus, most specific first.
 type Contexter interface {
 	Contexts() []string
 }
@@ -409,7 +415,7 @@ func contextsOf(c Card) []string {
 	return nil
 }
 
-// Keymap action fired at the focused card
+// ActionMsg is a keymap action fired at the focused card.
 type ActionMsg struct {
 	ID string
 }

@@ -21,6 +21,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/brand"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
@@ -71,7 +72,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 				}
 				return keep(kit, settings, appconfig.Style, strconv.Quote(look.Name))
 			},
-			// The styles a user may wear, as /style [name] is completed, the one worn said so
+			// Styles a user can choose when /style [name] is completed. The current style is marked
 			Values: func(kit *tui.Kit, _ string, _ []string) []cards.Offer {
 				var out []cards.Offer
 				for _, name := range kit.Env.Styles.Names() {
@@ -97,13 +98,19 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 			Short:   "Edit, import or export keyboard shortcuts",
 			Slash:   []string{"keys"},
 			Aliases: []string{"keybindings"},
-			Usage:   "[words to search | edit | export [file] | import <file> | reload | reset | option on|off]",
+			Usage:   "[words to search | edit | export [file] | import <file> | reload | reset | option on|off | vi on|off]",
 			Actions: leaderKeys,
 			Open:    func(kit *tui.Kit, argument string) tea.Cmd { return keysCommand(kit, settings, argument) },
 			Follows: map[string]func(*tui.Kit, string) tea.Cmd{
 				appconfig.Option: func(_ *tui.Kit, value string) tea.Cmd {
 					keys.SetOption(app.On(value))
 					return nil
+				},
+				// The message box of every session and room window edits with vi keys from the start and the moment the switch changes,
+				// and every card hears that the keys changed
+				appconfig.Vim: func(kit *tui.Kit, value string) tea.Cmd {
+					kit.Env.Keys.SetVi(app.On(value))
+					return rebound
 				},
 				appconfig.LeaderWait: func(kit *tui.Kit, value string) tea.Cmd {
 					kit.WM.SetLeaderWait(leaderWait(value))
@@ -126,8 +133,11 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}, (&switches{settings: settings}).screens()...)
 }
 
-// What follows the settings of Theme: the style the app wears, the light style and whether it is worn, whether the windows move and a
-// comet runs round the one in front, and what each picture of the backdrop of a new session is
+// rebound tells every card that the keys changed, so each message box binds its keys again
+func rebound() tea.Msg { return keys.ChangedMsg{} }
+
+// Follows the Theme settings: the style, the light style and the color mode, window animations, the comet around the active window, and
+// each backdrop picture for new sessions
 func themed() map[string]func(*tui.Kit, string) tea.Cmd {
 	follows := map[string]func(*tui.Kit, string) tea.Cmd{
 		appconfig.Style: func(kit *tui.Kit, value string) tea.Cmd {
@@ -148,12 +158,12 @@ func themed() map[string]func(*tui.Kit, string) tea.Cmd {
 			kit.WM.SetMotion(motion)
 			return nil
 		},
-		// A light runs round the frame of the window in front, which wakes the frames that carry it
+		// A light runs around the active window's border. Turning it on wakes the frames that draw it
 		appconfig.Comet: func(kit *tui.Kit, value string) tea.Cmd {
 			kit.WM.SetCascade(app.On(value))
 			return kit.WM.Wake()
 		},
-		// The app is drawn right to left for a language written so, unless it is kept left to right
+		// The app is drawn right to left for a right-to-left language, unless the setting keeps it left to right
 		appconfig.Direction: func(kit *tui.Kit, value string) tea.Cmd {
 			var direction string
 			yaml.Unmarshal([]byte(value), &direction)
@@ -161,29 +171,38 @@ func themed() map[string]func(*tui.Kit, string) tea.Cmd {
 			return nil
 		},
 	}
-	for key, slot := range appconfig.Backdrops() {
+	for key, picture := range appconfig.Backdrops() {
+		slot := slotOf(picture)
 		follows[key] = func(kit *tui.Kit, value string) tea.Cmd { return backdrop(kit, slot, value) }
 	}
 	return follows
 }
 
-// Text a value holds as YAML, such as the name of a style or a mode
+// Kit size for each backdrop size a setting gives
+var backdropSizes = map[string]brand.Size{appconfig.SizeLarge: brand.Large, appconfig.SizeMedium: brand.Medium, appconfig.SizeSmall: brand.Small}
+
+// Kit slot for the picture a backdrop setting keeps
+func slotOf(picture appconfig.Backdrop) brand.Slot {
+	return brand.Slot{Logo: picture.Logo, Size: backdropSizes[picture.Size]}
+}
+
+// Text in a YAML value, for example a style name or a mode
 func scalar(value string) string {
 	var text string
 	yaml.Unmarshal([]byte(value), &text)
 	return strings.TrimSpace(text)
 }
 
-// What a value of a setting of the backdrop says a picture is: icebath's, none, or a file
+// Reads the picture from a backdrop setting's value: icebath's picture, no picture, or a file
 func pictureOf(value string) string {
 	var picture string
 	yaml.Unmarshal([]byte(value), &picture)
 	return strings.TrimSpace(picture)
 }
 
-// A picture of the backdrop was set, or the app started with it: new sessions draw their backdrop from the pictures as they are now, every
-// card drawn again once as a new look has them. A file that can't be drawn is looked at off the UI loop and said in a toast. One that
-// can be is said nothing of, and nothing reaches the UI loop for it
+// Applies a backdrop picture after it was set, and at startup. New sessions draw their backdrop from the current pictures, and every card
+// is drawn again once, the same way a new look redraws them. A file that can't be drawn is checked off the UI loop and reported in a
+// toast. A file that draws well reports nothing, and nothing reaches the UI loop for it
 func backdrop(kit *tui.Kit, slot brand.Slot, value string) tea.Cmd {
 	brand.Put(slot, pictureOf(value))
 	kit.WM.Repaint()
@@ -196,12 +215,13 @@ func backdrop(kit *tui.Kit, slot brand.Slot, value string) tea.Cmd {
 	})
 }
 
-// shownPicture returns the picture's name or file, and nothing for no picture.
+// shownPicture returns the picture's name or file, or an empty text when no picture is set.
 func shownPicture(ask tui.Ask) string {
 	return pictureOf(ask.Values[ask.Key])
 }
 
-// Picker of a picture of the backdrop: icebath's, or a file to name. The empty key leaves it empty, which draws no picture
+// Opens the picker for a backdrop picture: icebath's picture, or a file path to type. The empty key clears the setting, and then no
+// picture is drawn
 func pickPicture(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 	current := pictureOf(ask.Values[ask.Key])
 	file := ""
@@ -257,7 +277,7 @@ func pickPicture(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 	return cmd
 }
 
-// Saves the value of a setting of the profile in use as its control in Settings does, saying in a toast what that control says
+// Saves a setting value for the profile in use the way its control in Settings does, and shows the same toast that control shows
 func keep(kit *tui.Kit, settings configv1connect.ConfigServiceClient, key, value string) tea.Cmd {
 	return tui.Async(func() func() tea.Cmd {
 		_, err := settings.Set(kit.Env.Ctx, &configv1.SetRequest{Key: key, Value: value})
@@ -270,7 +290,7 @@ func keep(kit *tui.Kit, settings configv1connect.ConfigServiceClient, key, value
 		}
 		return func() tea.Cmd {
 			if err != nil {
-				why := strings.TrimSuffix(tui.Reason(err), ".")
+				why := strings.TrimSuffix(lang.Reason(err), ".")
 				return kit.WM.Toast("Could not save the change: "+why+".", wm.Error, wm.DefaultToastTTL)
 			}
 			told := now.GetTitle() + " is now " + now.GetShown() + "."
@@ -279,15 +299,15 @@ func keep(kit *tui.Kit, settings configv1connect.ConfigServiceClient, key, value
 	})
 }
 
-// A value of the style setting and the name of the style it holds
+// A style setting value with the style name inside it
 type styleValue struct {
 	value, name string
 }
 
-// The style setting as last read, which the row of the style asks for on every paint of its page
+// The style setting from the last read. The style row asks for it every time its page is painted
 var lastStyle atomic.Pointer[styleValue]
 
-// Name of the style a value of the setting holds
+// Style name inside a setting value
 func styleOf(value string) string {
 	if last := lastStyle.Load(); last != nil && last.value == value {
 		return last.name
@@ -299,8 +319,8 @@ func styleOf(value string) string {
 	return name
 }
 
-// What the row of the style setting shows: the style's name with a capital first letter, or the text that names a variable as ${NAME} as it
-// is written
+// Text for the style setting's row: the style name with a capital first letter, or the written text when it refers to a variable as
+// ${NAME}
 func shownStyle(ask tui.Ask) string {
 	var written string
 	if yaml.Unmarshal([]byte(ask.Values[ask.Key]), &written) == nil && config.Referencing(written) {
@@ -309,12 +329,12 @@ func shownStyle(ask tui.Ask) string {
 	return strs.Capital(styleOf(ask.Values[ask.Key]))
 }
 
-// Picker of the style the app draws with, from every style it has: those of the kit and those the profile and its extensions bring
+// Opens the picker for the app's style, with every style available: the kit's styles and the styles the profile and its extensions bring
 func pickStyle(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 	current := styleOf(ask.Values[ask.Key])
 	looks := kit.Env.Styles.All()
-	// The styles never change while the list shows, so their rows are made once for each style worn and handed back as the very rows while
-	// it stays on, which the list takes as rows that did not change
+	// The styles never change while the list is open, so the rows are built once for the current style and the same slice is returned while
+	// that style stays on. The list treats an unchanged slice as unchanged rows
 	var rows [][]string
 	var worn theme.ID
 	var list *cards.List

@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
+	"github.com/nickheyer/icebath/v2/pkg/display"
 )
 
 // TestEachToggleCyclesItsValues checks alpha's switches: the value that each word after /timestamps, /battery, /mouse, /statusbar,
@@ -26,11 +26,12 @@ func TestEachToggleCyclesItsValues(t *testing.T) {
 		start string
 		round []string
 	}{
-		{"mouse", Mouse, wm.MouseAll, []string{wm.MouseOff, wm.MouseAll}},
-		{"status bar", StatusBar, StatusBottom, []string{StatusOff, StatusTop, StatusOff}},
-		{"density", Density, DensityDense, []string{DensityComfortable, DensityCompact, DensityComfortable}},
-		{"tool lines", Progress, ProgressAll, []string{ProgressVerbose, ProgressOff, ProgressNew, ProgressAll}},
-		{"indicator", Indicator, IndicatorUnicode, []string{IndicatorEmoji, IndicatorASCII, IndicatorUnicode}},
+		{"mouse", Mouse, display.MouseAll, []string{display.MouseOff, display.MouseAll}},
+		{"status bar", StatusBar, display.StatusBottom, []string{display.StatusOff, display.StatusTop, display.StatusOff}},
+		{"density", Density, display.DensityDense, []string{display.DensityComfortable, display.DensityCompact, display.DensityComfortable}},
+		{"tool lines", Progress, display.ProgressAll, []string{display.ProgressVerbose, display.ProgressOff, display.ProgressNew,
+			display.ProgressAll}},
+		{"indicator", Indicator, display.IndicatorUnicode, []string{display.IndicatorEmoji, display.IndicatorASCII, display.IndicatorUnicode}},
 	}
 	for _, c := range cycles {
 		now := c.start
@@ -45,19 +46,20 @@ func TestEachToggleCyclesItsValues(t *testing.T) {
 			t.Errorf("the %s took a word it does not know: %q, %v", c.name, kept, ok)
 		}
 	}
-	for word, want := range map[string]string{"wheel": wm.MouseClicks, "buttons": wm.MouseClicks, "scroll": wm.MouseClicks, "on": wm.MouseAll,
-		"any": wm.MouseAll, "off": wm.MouseOff} {
-		if got, _ := Mouse(word, wm.MouseOff); got != want {
+	for word, want := range map[string]string{"wheel": display.MouseClicks, "buttons": display.MouseClicks, "scroll": display.MouseClicks,
+		"on": display.MouseAll, "any": display.MouseAll, "off": display.MouseOff} {
+		if got, _ := Mouse(word, display.MouseOff); got != want {
 			t.Errorf("/mouse %s sets %s, want %s", word, got, want)
 		}
 	}
-	for word, want := range map[string]string{"on": StatusTop, "top": StatusTop, "bottom": StatusBottom, "off": StatusOff} {
-		if got, _ := StatusBar(word, StatusBottom); got != want {
+	for word, want := range map[string]string{"on": display.StatusTop, "top": display.StatusTop, "bottom": display.StatusBottom,
+		"off": display.StatusOff} {
+		if got, _ := StatusBar(word, display.StatusBottom); got != want {
 			t.Errorf("/statusbar %s sets %s, want %s", word, got, want)
 		}
 	}
-	for word, want := range map[string]string{"on": DensityCompact, "off": DensityComfortable, "dense": DensityDense} {
-		if got, _ := Density(word, DensityComfortable); got != want {
+	for word, want := range map[string]string{"on": display.DensityCompact, "off": display.DensityComfortable, "dense": display.DensityDense} {
+		if got, _ := Density(word, display.DensityComfortable); got != want {
 			t.Errorf("/density %s sets %s, want %s", word, got, want)
 		}
 	}
@@ -65,32 +67,20 @@ func TestEachToggleCyclesItsValues(t *testing.T) {
 		level   string
 		session bool
 		ok      bool
-	}{"": {"", false, true}, "minimal": {DetailMinimal, false, true}, "everything --session": {DetailEverything, true, true},
-		"--session detailed": {DetailDetailed, true, true}, "normal minimal": {"", false, false}, "loud": {"", false, false}} {
+	}{"": {"", false, true}, "minimal": {display.DetailMinimal, false, true}, "everything --session": {display.DetailEverything, true, true},
+		"--session detailed": {display.DetailDetailed, true, true}, "normal minimal": {"", false, false}, "loud": {"", false, false}} {
 		level, session, ok := Detail(words)
 		if level != want.level || session != want.session || ok != want.ok {
 			t.Errorf("/detail %s asks for %q, %v, %v", words, level, session, ok)
 		}
 	}
-	for _, level := range Details {
-		parts, ok := Of(level)
-		if !ok || Level(parts) != level {
-			t.Errorf("the parts of %s spell %s", level, Level(parts))
-		}
-	}
-	if parts, _ := Of(DetailMinimal); parts.Progress != ProgressOff || parts.Reasoning != FoldHidden || parts.Open {
-		t.Errorf("minimal sets %+v", parts)
-	}
-	if level := Level(Preset{Progress: ProgressNew, Reasoning: FoldOpen}); level != DetailCustom {
-		t.Errorf("a preset that matches none of the levels spells %s, want %s", level, DetailCustom)
-	}
-	if frames := Spinner(IndicatorEmoji); len(frames) != 16 || frames[0] != frames[1] || frames[1] == frames[2] {
+	if frames := Spinner(display.IndicatorEmoji); len(frames) != 16 || frames[0] != frames[1] || frames[1] == frames[2] {
 		t.Errorf("the moon turns through %v", frames)
 	}
-	if frames := Spinner(IndicatorASCII); !slices.Equal(frames, []string{"|", "/", "-", `\`}) {
+	if frames := Spinner(display.IndicatorASCII); !slices.Equal(frames, []string{"|", "/", "-", `\`}) {
 		t.Errorf("the strokes are %v", frames)
 	}
-	if Spinner(IndicatorUnicode) != nil {
+	if Spinner(display.IndicatorUnicode) != nil {
 		t.Error("the current style's wheel was replaced")
 	}
 }

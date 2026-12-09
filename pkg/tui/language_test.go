@@ -14,14 +14,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Folder of the bundled catalogs below the root of the module, and the domain files of the kit and of the forms of a language
+// Catalog folders below the module root and the domain files a window speaks with: the terminal app's catalogs with the kit's domain
+// file, and the host's catalogs with the domain file for a language's forms
 const (
-	carriedCatalogs = "internal/languages/locales"
-	kitDomain       = "kit"
-	formsDomain     = "lang"
+	appCatalogs  = "internal/languages/app/locales"
+	hostCatalogs = "internal/languages/locales"
+	kitDomain    = "kit"
+	formsDomain  = "lang"
 )
 
-// A language as icebath carries it for the window: its catalogs of the kit and of the forms, read from the tree of the module above the
+// A language with the catalogs a window speaks it with: the kit's catalog and the forms catalog, read from the module tree above the
 // folder the test runs in
 func carried(t *testing.T, id string) *base.Language {
 	t.Helper()
@@ -44,27 +46,28 @@ func carried(t *testing.T, id string) *base.Language {
 		t.Fatalf("%s is not a known language", id)
 	}
 	var layers []base.Catalog
-	for _, domain := range []string{kitDomain, formsDomain} {
-		data, err := os.ReadFile(filepath.Join(root, carriedCatalogs, id, domain+".yaml"))
+	for _, file := range []struct{ folder, domain string }{{appCatalogs, kitDomain}, {hostCatalogs, formsDomain}} {
+		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(file.folder), id, file.domain+".yaml"))
 		if err != nil {
-			t.Fatalf("the %s catalog for %s can't be read: %v", domain, id, err)
+			t.Fatalf("the %s catalog for %s can't be read: %v", file.domain, id, err)
 		}
 		catalog, err := base.Parse(data)
 		if err != nil {
-			t.Fatalf("the %s catalog for %s is invalid: %v", domain, id, err)
+			t.Fatalf("the %s catalog for %s is invalid: %v", file.domain, id, err)
 		}
 		layers = append(layers, catalog)
 	}
 	return base.New(known, layers...)
 }
 
-// What the window handed on as it took a language: the settings the cards are told and what is written to the terminal as it is
+// The commands a window gives when it takes a language: the setting changes for the cards and the raw text for the terminal
 type spoken struct {
 	settings []cards.SettingChangedMsg
 	raw      []string
 }
 
-// Runs the command and every command it hands on, as the UI loop would, gathering what the cards are told and what goes to the terminal
+// Runs the command and every command it returns, like the UI loop, and keeps the setting changes for the cards and the raw text for the
+// terminal
 func (s *spoken) run(cmd tea.Cmd) {
 	if cmd == nil {
 		return
@@ -83,17 +86,17 @@ func (s *spoken) run(cmd tea.Cmd) {
 	}
 }
 
-// Words a language says its own way, said by the window, and the words it says them with
+// A text a language says its own way, a function that says it in the window, and the words wanted
 type saying struct {
 	what string
 	say  func() string
 	want string
 }
 
-// After tui.Language the window speaks the language in every one of the sixteen icebath carries: the kit's messages, plurals with the
-// forms of the language, dates, sizes and lists are said in its words, the cards are told the setting language, a language written right
-// to left has the terminal stop ordering text itself and one written left to right after it has it order text again, the same language
-// twice tells nothing, and English after them speaks English again
+// After tui.Language the window speaks each of the sixteen languages icebath carries. The kit's messages, plurals with the language's
+// forms, dates, sizes and lists come out in its words, and the cards get the language setting. A language written right to left makes the
+// terminal stop ordering text itself, and a language written left to right after it makes the terminal order text again. The same
+// language twice changes nothing, and English after them speaks English again
 func TestTheWindowSpeaksTheLanguageItIsGiven(t *testing.T) {
 	t.Cleanup(func() { lang.Use(base.English) })
 	m := &model{kit: &Kit{WM: wm.New(), shared: &shared{settings: map[string]string{}}}}
@@ -115,7 +118,7 @@ func TestTheWindowSpeaksTheLanguageItIsGiven(t *testing.T) {
 		"ru": {
 			{"a day of a month", func() string { return lang.Window().DayMonth(may) }, "2 мая"},
 			{"a month of a year", func() string { return lang.Window().MonthYear(may) }, "май 2026 г."},
-			{"a plural of a few", func() string { return lang.N(2, "%s line", "%s lines", number(2)) }, "2 строки"},
+			{"a plural for a few", func() string { return lang.N(2, "%s line", "%s lines", number(2)) }, "2 строки"},
 			{"a plural of many", func() string { return lang.N(5, "%s line", "%s lines", number(5)) }, "5 строк"},
 		},
 		"ar": {

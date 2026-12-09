@@ -10,10 +10,12 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/dlclark/regexp2/v2"
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/cast"
 
 	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
+	"github.com/nickheyer/icebath/v2/internal/approvals/detect"
 	"github.com/nickheyer/icebath/v2/internal/auxiliary"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
@@ -136,13 +138,17 @@ type Approvals struct {
 	hooks *hooks.Hooks
 	// Told what came of each request put through a transport, by the transport's name, such as what measures the approvals. nil for none
 	transportEnds atomic.Pointer[func(transport, outcome string)]
-	// What Suggest read of the sessions' transcripts, so a session that did not change since is not read again
+	// Verdicts Suggest gave the commands it read, by the reader that judged them, so a command read again is not judged again
 	mines mines
+	// Leases the background children hold on the prompts of each session, by session; a.mu guards them
+	leases map[string]map[*Lease]struct{}
+	// The approval policy rule over the launch flags the hand-over gave, built once on first use; nil before the hand-over
+	rule atomic.Pointer[func() *regexp2.Regexp]
 }
 
 // What one session's approvals keep
 type session struct {
-	// Keys allowed for the rest of the session
+	// Keys allowed for the rest of the session, each under the profile that allowed it, as grantKey spells it
 	approved map[string]bool
 	yolo     bool
 	// Prompts waiting for an answer, oldest first
@@ -312,17 +318,51 @@ func Confirms(cfg *config.Config) bool {
 	return cfg.GetBool(approvalsconfig.DestructiveConfirm)
 }
 
-// Whether the key is allowed for the session or always, an entry of the allowlist read as it reads for use
-func (a *Approvals) approved(cfg *config.Config, id, key string) bool {
-	if slices.ContainsFunc(items(cfg, approvalsconfig.Allowlist), func(each config.Item) bool { return slices.Contains(uses(each), key) }) {
-		return true
+// Where an earlier answer that covers a finding is kept: an entry of the allowlist that lets the whole command through, an always answer
+// the allowlist holds, or an answer given earlier in the session
+const (
+	scopeAllowlist = "allowlist"
+	scopePermanent = "permanent"
+	scopeSession   = "session"
+)
+
+// Where the key is allowed, from one read of the allowlist and then of the session's answers: permanent when the allowlist holds it, as
+// each entry reads for use, session when the session allowed it under the profile of the settings, empty when neither. The finding of a
+// command too complex to read to the end is never allowed by either, so only a person decides it, one run at a time
+func (a *Approvals) scope(cfg *config.Config, id, key string) string {
+	if key == detect.ScanIncomplete {
+		return ""
+	}
+	if a.permanent(cfg, key) {
+		return scopePermanent
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.sessions[id] != nil && a.sessions[id].approved[key]
+	if s := a.sessions[id]; s != nil && s.approved[grantKey(cfg.Profile(), key)] {
+		return scopeSession
+	}
+	return ""
 }
 
-// Records an answer that lasts: session allows the keys for the rest of the session, always also adds them to the allowlist
+// Whether the key is allowed for the session or always
+func (a *Approvals) approved(cfg *config.Config, id, key string) bool {
+	return a.scope(cfg, id, key) != ""
+}
+
+// Whether the allowlist holds the key, each entry read as it reads for use. Never for the finding of a command too complex to read to the end
+func (a *Approvals) permanent(cfg *config.Config, key string) bool {
+	return key != detect.ScanIncomplete &&
+		slices.ContainsFunc(items(cfg, approvalsconfig.Allowlist), func(each config.Item) bool { return slices.Contains(uses(each), key) })
+}
+
+// How an answer for the rest of a session is kept: under the profile that gave it as well as its key, so an answer given under one profile
+// never covers the same session running under another, such as a subagent of another profile
+func grantKey(profile, key string) string {
+	return profile + "\x00" + key
+}
+
+// Records an answer that lasts: session allows the keys for the rest of the session under the profile of the settings, always also adds
+// them to the allowlist
 func (a *Approvals) remember(cfg *config.Config, id, choice string, keys []string) error {
 	if choice != Session && choice != Always {
 		return nil
@@ -330,7 +370,7 @@ func (a *Approvals) remember(cfg *config.Config, id, choice string, keys []strin
 	a.mu.Lock()
 	s := a.session(id)
 	for _, key := range keys {
-		s.approved[key] = true
+		s.approved[grantKey(cfg.Profile(), key)] = true
 	}
 	a.mu.Unlock()
 	if choice != Always {

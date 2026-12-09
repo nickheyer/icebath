@@ -19,7 +19,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Row of the page of a service: using it, an option, a key kept elsewhere, or the row of its advanced options
+// placeRow is a row on a service page: the Use row, an option, a key setting outside the service section, or the advanced options row.
 type placeRow struct {
 	use      bool
 	setting  *configv1.Setting
@@ -27,12 +27,13 @@ type placeRow struct {
 	advanced bool
 }
 
-// Place pages open of the name as last read, nil when it is gone
+// place returns the place with the given name from the last reading, or nil when that place is gone.
 func (p *page) place(name string) *browserv1.Service {
 	return p.byName[name]
 }
 
-// Opens the page of a service over the first view: how it stands, Use, its options and the keys it shares
+// placePage opens a service page over the first view, with the service state, the Use row, the service options and the keys that the
+// service shares with other features.
 func (p *page) placePage(name string) tea.Cmd {
 	place := p.place(name)
 	if place == nil {
@@ -45,11 +46,11 @@ func (p *page) placePage(name string) tea.Cmd {
 	}
 	var shown []placeRow
 	var view *cards.List
-	// A view opened over the page, whose change the service is read again for once it closes
+	// opened reports whether the page opened a view over itself. The page reads the service again when that view closes
 	opened := false
 	view = cards.NewList(p.kit.Env, cards.ListSpec{
-		// Back on top once a view over it closed, it reads the browser again, which an option changed there may have changed. The options
-		// are kept as they were changed, so they are not read again
+		// When the page is back on top after a view over it closed, the page reads the browser again, because an option changed in that view
+		// may have changed the browser state. The options keep the values from that view, so the page does not read them again
 		OnFocus: func(*cards.List) tea.Cmd {
 			if !opened || p.hub.Top() != view {
 				return nil
@@ -147,7 +148,7 @@ func (p *page) placeStatus(name string) string {
 	}
 	status := place.GetState()
 	switch {
-	// In use under Automatic: the key held decides it, which choosing a place changes
+	// Under Automatic, the service is in use because its key is set, and choosing a place changes that
 	case place.GetChosen() && p.places.GetChosen() == "":
 		status = "In use under Automatic"
 	case place.GetChosen():
@@ -159,14 +160,15 @@ func (p *page) placeStatus(name string) string {
 	return status
 }
 
-// Rows of the page of a service, and the cells of the row of its advanced options when there is one
+// placeRows returns the rows on a service page, and the cells for the advanced options row when the page has that row.
 func (p *page) placeRows(name string) ([]placeRow, []string) {
 	place := p.place(name)
 	if place == nil {
 		return nil, nil
 	}
 	var rows []placeRow
-	// One in use only while no other is chosen can be chosen, so it stays in use whatever else is set up later
+	// A service in use only under Automatic keeps its Use row, so the user can choose the service and keep it in use regardless of what is
+	// set up later
 	if !place.GetChosen() || p.places.GetChosen() == "" {
 		rows = append(rows, placeRow{use: true})
 	}
@@ -185,8 +187,8 @@ func (p *page) placeRows(name string) ([]placeRow, []string) {
 	return rows, advanced
 }
 
-// Options of a service, those of its own section alone, and the cells of the row of its advanced ones with what it opens. The advanced
-// ones in place, no row, while they are few
+// placeOptions returns the options in the service section only, plus the cells for the advanced options row and the function that opens
+// the advanced options. While the advanced options are few, they show among the other options and the page has no advanced row.
 func (p *page) placeOptions(name string) (shown []*configv1.Setting, advanced []string, open func() tea.Cmd) {
 	place := p.place(name)
 	if place == nil || place.GetSection() == "" {
@@ -199,7 +201,7 @@ func (p *page) placeOptions(name string) (shown []*configv1.Setting, advanced []
 	return append(everyday, rare...), nil, nil
 }
 
-// Cells of a row of the page of a service, the row of its advanced options having the cells given
+// placeCells returns the cells for a service page row. The advanced options row uses the cells in advanced.
 func (p *page) placeCells(r placeRow, advanced []string) []string {
 	t := p.kit.Env.Theme
 	switch {
@@ -213,7 +215,7 @@ func (p *page) placeCells(r placeRow, advanced []string) []string {
 	return advanced
 }
 
-// Opens the agent's pages in the service from now on, as Location does
+// use saves the service as the place where the agent's web pages open, like a pick in the Location picker.
 func (p *page) use(name string) tea.Cmd {
 	place := p.place(name)
 	if place == nil {
@@ -236,8 +238,8 @@ func (p *page) use(name string) tea.Cmd {
 	})
 }
 
-// Picker of where pages open: this computer, the cloud services and the browsers holding pages of their own, each with how it stands. One
-// that is ready is chosen. One that needs a key opens its page, where the key is set
+// pickPlace picks where pages open: this computer, Automatic, the cloud services and the browsers with their own pages, each with its
+// state. Picking a ready place chooses it, and picking a place that is not ready opens its page, where the user can set the key.
 func pickPlace(kit *tui.Kit, hub *cards.Hub, service browserv1connect.BrowserServiceClient, ask tui.Ask) tea.Cmd {
 	hub.Busy("Reading where pages can open...")
 	return tui.Call(hub, func() (*browserv1.ServicesResponse, error) {

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/rs/zerolog/log"
 
@@ -67,6 +68,9 @@ func opsOf(payload json.RawMessage) ([]Op, error) {
 
 // The payload of the operations, the action it does and the skills it writes to, comma separated
 func payloadOf(ops []Op) (json.RawMessage, string, string, error) {
+	if len(ops) == 0 {
+		return nil, "", "", errors.New("A write needs at least one operation.")
+	}
 	var names []string
 	for _, op := range ops {
 		if op.Name != "" && !slices.Contains(names, op.Name) {
@@ -86,59 +90,80 @@ func payloadOf(ops []Op) (json.RawMessage, string, string, error) {
 	return data, action, strings.Join(names, ","), err
 }
 
-// Holds the operations for the user's approval, answering the tool what became of them, and tells the user once that something waits
-func (s *Scope) stage(ctx context.Context, ops []Op, summary, reason string) Result {
+// Whether nobody answers where a write is made on the surface: nothing there to ask, a scheduled job, or a surface nobody answers on
+func nobodyAnswers(platform string, asks bool) bool {
+	return !asks || tools.Scheduled(platform) || tools.Unattended(platform)
+}
+
+// What the tool answers of a write held for the user: the id it waits under and where they review it, and where it is kept when nobody can
+// answer where it was made, such as a scheduled job
+func (s *Scope) heldMessage(id string, alone bool) string {
+	message := "Staged for approval as " + id + " because skills.write_approval is on. It is not saved yet: the user reviews it with " +
+		"/skills pending or on the Waiting page in /skills."
+	if alone {
+		message += " The held write is kept in " + s.Queue().Dir + "."
+	}
+	return message
+}
+
+// Holds the operations as one write waiting for the user's approval, made at the source given, who asked for it read from the context, and
+// tells the user once that something waits
+func (s *Scope) queued(ctx context.Context, ops []Op, summary, reason, source string) (pending.Record, error) {
 	payload, action, target, err := payloadOf(ops)
 	if err != nil {
-		return failure("The write could not be held for approval: "+err.Error()+" Not saved.", nil)
+		return pending.Record{}, err
 	}
-	origin := pending.Foreground
-	if actor(ctx) == ActorCurator {
-		origin = pending.Curator
-	}
-	if reviewing(ctx) != nil {
-		origin = pending.Review
-	}
-	held, err := s.Queue().Stage(ctx, pending.Record{Subsystem: pending.Skills, Action: action, Summary: summary, Origin: origin,
-		Payload: payload, Session: s.Session, Source: s.Platform, Reason: reason, Target: target})
+	held, err := s.Queue().Stage(ctx, pending.Record{Subsystem: pending.Skills, Action: action, Summary: summary, Origin: Origin(ctx),
+		Payload: payload, Session: s.Session, Source: source, Reason: reason, Target: target})
 	if err != nil {
-		return failure("The write could not be held for approval: "+pathError(err)+". Not saved.", nil)
+		return pending.Record{}, err
 	}
 	if tell := s.registry.shared().tell; tell != nil {
 		tell(s.Config.Profile(), waitingNotice)
 	}
-	return Result{"success": true, "staged": true, "pending_id": held.ID,
-		"message": "Staged for approval (skills.write_approval is on and nobody could approve it here). Not yet saved: the user reviews it " +
-			"with /skills pending."}
+	return held, nil
+}
+
+// Holds the operations for the user's approval, answering the tool what became of them. Alone says nobody can answer where the write was
+// made, so the answer names the folder it is kept in too
+func (s *Scope) stage(ctx context.Context, ops []Op, summary, reason string, alone bool) Result {
+	held, err := s.queued(ctx, ops, summary, reason, s.Platform)
+	if err != nil {
+		return failure("The write could not be held for approval: "+strs.Sentence(pathError(err))+" Not saved.", nil)
+	}
+	return Result{"success": true, "staged": true, "pending_id": held.ID, "message": s.heldMessage(held.ID, alone)}
 }
 
 // What becomes of a write that may need the user's approval: nil to go ahead, otherwise what the tool answers, a refusal or the write held
-// for approval. A user's own write needs none. A review or the curator holds its writes, as nobody it runs for watches it. The agent
-// asks the user, and holds the write where nobody can be asked or nobody answered
+// for approval. A user's own write needs none. A review or the curator holds its writes, as nobody it runs for watches it. The agent asks
+// the user every time, showing each file the write changes, with no answer that lets a later write through, and holds the write where
+// nobody can be asked or nobody answered
 func (s *Scope) approve(ctx context.Context, gist string, ops []Op) Result {
-	if !s.Config.GetBool(skillsconfig.WriteApproval) || actor(ctx) == ActorUser {
+	if !skillsconfig.Approval(s.Config) || actor(ctx) == ActorUser {
 		return nil
 	}
+	alone := nobodyAnswers(s.Platform, s.Gate != nil)
 	switch {
 	case reviewing(ctx) != nil:
-		return s.stage(ctx, ops, gist, "A background review made it while nobody watched.")
+		return s.stage(ctx, ops, gist, "A background review made it while nobody watched.", alone)
 	case actor(ctx) == ActorCurator:
-		return s.stage(ctx, ops, gist, "The curator made it while nobody watched.")
-	case s.Approve == nil:
-		return s.stage(ctx, ops, gist, "Nobody could be asked where it was made.")
+		return s.stage(ctx, ops, gist, "The curator made it while nobody watched.", alone)
+	case s.Gate == nil:
+		return s.stage(ctx, ops, gist, "Nobody could be asked where it was made.", true)
 	}
-	err := s.Approve(ctx, gist, RiskWrite)
+	steps := s.fold(ops)
+	err := s.Gate(ctx, tools.Gate{Key: RiskWrite, Description: RiskWrite, Target: gist + "\n\n" + describe(steps), Strict: true,
+		Edits: editsOf(steps)})
 	if err == nil {
 		return nil
 	}
 	if refusal, ok := errors.AsType[*tools.Refusal](err); ok && (refusal.Outcome == "blocked" || refusal.Outcome == "timeout") {
-		reason := "Nobody answered in time."
 		if refusal.Outcome == "blocked" {
-			reason = "Nobody was there to approve it."
+			return s.stage(ctx, ops, gist, "Nobody was there to approve it.", true)
 		}
-		return s.stage(ctx, ops, gist, reason)
+		return s.stage(ctx, ops, gist, "Nobody answered in time.", alone)
 	}
-	return failure("Skill write not approved: "+err.Error()+" Not saved.", nil)
+	return failure("Skill write not approved: "+strs.Sentence(err.Error())+" Not saved.", nil)
 }
 
 // Drops the writes held longer than the settings keep them, saying so in the log
@@ -180,86 +205,221 @@ func (s *Scope) Waiting(ctx context.Context, looked bool) ([]Waiting, error) {
 	return out, nil
 }
 
-// Text of a file of a skill as it is now, empty for one that is not there
-func (s *Scope) fileOf(name, file string) string {
-	dir, found := s.Find(name)
-	if !found {
-		return ""
+// Text of a file as it is now, a byte order mark dropped, nil for a file that is not there or can't be read
+func textOf(file string) *string {
+	if file == "" {
+		return nil
 	}
-	data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(file)))
+	data, err := os.ReadFile(file)
 	if err != nil {
-		return ""
+		return nil
 	}
-	return string(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}))
+	text := string(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}))
+	return &text
 }
 
 // File of its skill an operation writes: SKILL.md for a whole skill, otherwise the supporting file it names
 func fileOfOp(op Op) string {
-	if op.Action == "create" || op.Action == "edit" || op.Action == "patch" && set(op.Content) || !set(op.FilePath) {
+	if op.Action == "create" || op.Action == "edit" || op.Action == "delete" || op.Action == "patch" && set(op.Content) || !set(op.FilePath) {
 		return "SKILL.md"
 	}
 	return path.Clean(strings.TrimLeft(*op.FilePath, "/"))
 }
 
-// What the operations would change, alpha's diff: each operation against what the ones before it in the write left of its file, otherwise
-// the file as it is now. A removal and a deletion said in words, a patch that would not apply said so
-func (s *Scope) diffOf(ops []Op) string {
-	left := map[[2]string]*string{}
-	base := func(name, file string) string {
-		if text, ok := left[[2]string{name, file}]; ok {
-			return strs.Deref(text)
+// One operation of a write over what the ones before it left: the file of its skill it writes, the skill's folder and where that file is,
+// empty where the skill is not found or the file is not one skill_manage writes, its text before and after, nil where there is none, and what
+// is said in place of a diff of the two where there is none
+type step struct {
+	op              Op
+	file, dir, path string
+	before, after   *string
+	said            string
+}
+
+// Where the operation's file is in the skill's folder, or why skill_manage would refuse the file it names: none named where one must be, a
+// path outside the support folders, or one that leaves the skill. No file outside the skill is ever read for an operation
+func located(op Op, dir string) (string, string) {
+	switch op.Action {
+	case "write_file", "remove_file":
+	case "patch":
+		if set(op.Content) || !set(op.FilePath) {
+			return filepath.Join(dir, "SKILL.md"), ""
 		}
-		return s.fileOf(name, file)
+	default:
+		return filepath.Join(dir, "SKILL.md"), ""
 	}
-	var parts []string
-	for i, op := range ops {
-		file := fileOfOp(op)
-		key := [2]string{op.Name, file}
-		before, said := base(op.Name, file), ""
-		var after string
+	file := strs.Deref(op.FilePath)
+	target := filepath.Join(dir, filepath.FromSlash(file))
+	if filepath.IsAbs(file) {
+		target = file
+	}
+	problem := filePathError(file)
+	if problem == "" {
+		problem = outside(target, dir)
+	}
+	return target, problem
+}
+
+// The operations of a write in order, alpha's fold: each over what the ones before it in the write left of its file, otherwise the file as
+// it is now. A patch folds through the matcher an approval runs, and one that would not apply is said so and leaves its file as it was. A
+// removal and a deletion are said in words
+func (s *Scope) fold(ops []Op) []step {
+	dirs := map[string]string{}
+	dirOf := func(op Op) string {
+		if op.Action == "create" {
+			category, _ := op.Category.(string)
+			dirs[op.Name] = s.newDir(op.Name, strings.TrimSpace(category))
+		}
+		if dir, ok := dirs[op.Name]; ok {
+			return dir
+		}
+		dir, _ := s.Find(op.Name)
+		dirs[op.Name] = dir
+		return dir
+	}
+	left := map[[2]string]*string{}
+	out := make([]step, 0, len(ops))
+	for _, op := range ops {
+		st := step{op: op, file: fileOfOp(op), dir: dirOf(op)}
+		if st.dir != "" {
+			target, problem := located(op, st.dir)
+			if problem != "" {
+				st.said = "The operation would not apply: " + strs.Sentence(problem)
+				out = append(out, st)
+				continue
+			}
+			st.path = target
+		}
+		key := [2]string{op.Name, st.file}
+		if text, touched := left[key]; touched {
+			st.before = text
+		} else {
+			st.before = textOf(st.path)
+		}
 		switch op.Action {
 		case "create", "edit":
-			after = strs.Deref(op.Content)
+			content := strs.Deref(op.Content)
+			st.after = &content
 		case "patch":
 			if set(op.Content) {
-				after = *op.Content
+				content := *op.Content
+				st.after = &content
 				break
 			}
-			edit, err := fuzzy.Replace(before, strs.Deref(op.OldString), strs.Deref(op.NewString), op.ReplaceAll)
+			edit, err := fuzzy.Replace(strs.Deref(st.before), strs.Deref(op.OldString), strs.Deref(op.NewString), op.ReplaceAll)
 			if err != nil {
-				said = "The patch would not apply now: " + err.Error()
+				st.said = "The patch would not apply now: " + err.Error()
 				break
 			}
-			after = edit.Content
+			st.after = &edit.Content
 		case "write_file":
-			after = strs.Deref(op.FileContent)
+			content := strs.Deref(op.FileContent)
+			st.after = &content
 		case "remove_file":
-			said = "Removes " + file + " from the skill " + op.Name + "."
-			empty := ""
-			left[key] = &empty
+			st.said = "Removes " + st.file + " from the skill " + op.Name + "."
+			left[key] = nil
 		case "delete":
-			said = "Deletes the skill " + op.Name + ", which goes to the archive."
+			st.said = "Deletes the skill " + op.Name + "."
 		default:
-			said = "Does " + op.Action + " to the skill " + op.Name + "."
+			st.said = "Does " + op.Action + " to the skill " + op.Name + "."
 		}
+		if st.said == "" {
+			left[key] = st.after
+		}
+		out = append(out, st)
+	}
+	return out
+}
+
+// What the folded operations would change, alpha's diff: each one's unified diff, or what it says in its place. Several are numbered, each
+// under its gist
+func describe(steps []step) string {
+	parts := make([]string, 0, len(steps))
+	for i, st := range steps {
+		said := st.said
 		if said == "" {
-			if said = diff.Files(before, after, op.Name+"/"+file); said == "" {
+			if said = diff.Files(strs.Deref(st.before), strs.Deref(st.after), st.op.Name+"/"+st.file); said == "" {
 				said = "The text is unchanged."
 			}
-			kept := after
-			left[key] = &kept
 		}
-		if len(ops) > 1 {
-			said = fmt.Sprintf("Operation %d of %d: %s\n%s", i+1, len(ops), gist(op), said)
+		if len(steps) > 1 {
+			said = fmt.Sprintf("Operation %d of %d: %s\n%s", i+1, len(steps), gist(st.op), said)
 		}
 		parts = append(parts, said)
 	}
 	return strings.Join(parts, "\n\n")
 }
 
+// What the operations would change, each against what the ones before it in the write left of its file, otherwise the file as it is now
+func (s *Scope) diffOf(ops []Op) string {
+	if len(ops) == 0 {
+		return "The write holds no operations."
+	}
+	return describe(s.fold(ops))
+}
+
+// The changes the folded operations make to files, as an approval shows them beside what it asks: each file written with its text before
+// and after, each file removed, and every file of a deleted skill. A skill that is not found and a patch that would not apply show none
+func editsOf(steps []step) []tools.Edit {
+	var edits []tools.Edit
+	for _, st := range steps {
+		switch {
+		case st.path == "":
+		case st.op.Action == "delete":
+			edits = append(edits, removals(st.dir)...)
+		case st.op.Action == "remove_file" || st.said == "":
+			edits = append(edits, tools.Edit{Path: st.path, Before: st.before, After: st.after})
+		}
+	}
+	return merged(edits)
+}
+
+// Every file under the folder as a change that removes it, with its text before
+func removals(dir string) []tools.Edit {
+	var out []tools.Edit
+	for _, rel := range files(dir) {
+		file := filepath.Join(dir, filepath.FromSlash(rel))
+		out = append(out, tools.Edit{Path: file, Before: textOf(file)})
+	}
+	return out
+}
+
+// The edits as an approval shows them: one per file, its text before the first edit of it and after the last, those that change nothing
+// left out, and bytes that are no text described in words
+func merged(edits []tools.Edit) []tools.Edit {
+	var out []tools.Edit
+	at := map[string]int{}
+	for _, e := range edits {
+		if i, seen := at[e.Path]; seen {
+			out[i].After = e.After
+			continue
+		}
+		at[e.Path] = len(out)
+		out = append(out, e)
+	}
+	kept := out[:0]
+	for _, e := range out {
+		if e.Before == nil && e.After == nil || e.Before != nil && e.After != nil && *e.Before == *e.After {
+			continue
+		}
+		kept = append(kept, tools.Edit{Path: e.Path, Before: readable(e.Before), After: readable(e.After)})
+	}
+	return kept
+}
+
+// Text as a person is shown it: as it is, or in words for bytes that are no text, such as an image. nil for none
+func readable(text *string) *string {
+	if text == nil || utf8.ValidString(*text) {
+		return text
+	}
+	said := "(" + strs.Size(float64(len(*text))) + " that are not text)"
+	return &said
+}
+
 // Applies the held write of the id through the one write path, its guard scan and the change log, as its origin made it: the writes to the
-// same skills held before it first, oldest first. Where one of them can't be applied, as a skill changed since, it and every later write to
-// those skills are refused together, the reason said. What was applied, as a sentence a user reads
+// same skills held before it first, oldest first. A write a review or the curator made is applied as theirs, keeping the scan it needed,
+// and one operation alone the way skill_manage runs one. Where one of them can't be applied, as a skill changed since, it and every later
+// write to those skills are refused together, the reason said. What was applied, as a sentence a user reads
 func (s *Scope) Allow(ctx context.Context, id string) (string, error) {
 	s.expire(ctx)
 	q := s.Queue()
@@ -280,11 +440,16 @@ func (s *Scope) Allow(ctx context.Context, id string) (string, error) {
 				problem = "it can't be read: " + err.Error()
 				return errors.New(problem)
 			}
-			who := ActorAgent
+			replayed := As(ctx, ActorAgent)
 			if r.Origin == pending.Curator || r.Origin == pending.Review {
-				who = ActorCurator
+				replayed = As(replay(ctx), ActorCurator)
 			}
-			result, err := s.batchOf(As(ctx, who), ops, true)
+			var result Result
+			if len(ops) == 1 {
+				result, err = s.one(replayed, ops[0], true)
+			} else {
+				result, err = s.batchOf(replayed, ops, true)
+			}
 			if err != nil {
 				return err
 			}

@@ -25,7 +25,7 @@ const (
 	layoutFrequency = 16.0
 )
 
-// Response and bounce of a spring, named for the motion it gives
+// Spring sets how fast a spring responds and how much it bounces. Each preset is named for the motion it gives
 type Spring struct {
 	Frequency float64
 	Damping   float64
@@ -103,10 +103,10 @@ func (v *Value) StepCells(dt float64) bool {
 	return false
 }
 
-// Advances a value drawn in steps of a levels-th of a unit by dt seconds, such as a fade drawn in a few shades or a share of a slide drawn
-// in whole cells, resting once it shows the step of its target on its way there, and reports whether it is still moving. Meant for springs
-// that do not overshoot, which never leave the step of their target once they reach it, so the frames of a tail that draws nothing new are
-// not spent
+// Advances a value by dt seconds and reports whether it is still moving. The caller draws the value at levels steps per unit, such as a
+// fade drawn in a few shades or a slide fraction drawn in whole cells. The value rests as soon as it shows its target step on the way
+// there. StepLevels suits springs that do not overshoot: such a spring never leaves the target step after it reaches that step, so no
+// frames go to a tail that draws nothing new
 func (v *Value) StepLevels(dt, levels float64) bool {
 	if !v.Step(dt) {
 		return false
@@ -118,12 +118,12 @@ func (v *Value) StepLevels(dt, levels float64) bool {
 	return true
 }
 
-// Box whose edges animate independently, with size springs that never overshoot
+// Box with edges that animate independently on size springs that never overshoot
 type Rect struct {
 	X, Y, W, H Value
 }
 
-// Builds a resting rectangle in cells whose edges move critically damped, so a card never overshoots its place by a cell and comes back
+// Builds a resting rectangle in cells with critically damped edges, so a card never overshoots its place by a cell and comes back
 func NewRect(x, y, w, h float64) Rect {
 	layout := Spring{Frequency: layoutFrequency, Damping: 1}
 	return Rect{X: NewValueWith(x, layout), Y: NewValueWith(y, layout), W: NewValueWith(w, layout), H: NewValueWith(h, layout)}
@@ -187,7 +187,7 @@ type FrameMsg struct {
 	gen uint64
 }
 
-// Schedules frames quickly while motion is active and slowly while the screen is at rest
+// Schedules frames quickly while motion is active and slowly while the screen is idle
 type Clock struct {
 	Active int
 	Idle   int
@@ -198,7 +198,8 @@ type Clock struct {
 
 var clockIDs atomic.Uint64
 
-// Builds a clock with the given active and idle frame rates; a non-positive idle rate disables idle frames
+// Builds a clock with the given active and idle frame rates. An active rate under 1 runs at 60 frames per second, and an idle rate of zero
+// or less disables idle frames
 func NewClock(active, idle int) Clock {
 	if active < 1 {
 		active = 60

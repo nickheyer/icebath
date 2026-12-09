@@ -20,7 +20,9 @@ import (
 	"github.com/andybalholm/brotli"
 	"github.com/klauspost/compress/zstd"
 
+	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/web"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -38,9 +40,37 @@ type browser struct {
 	header http.Header
 }
 
-func newBrowser(connections http.RoundTripper) *browser {
+// newBrowser returns an engine's browser for one search on the search's connections. It follows a redirect the way a browser does,
+// under the shared redirect rule: the browser headers go to every hop, and the jar adds the cookies of each address the browser reaches,
+// but once a hop leaves the engine's origin it loses the credential headers and the Referer, and a request body bound for another
+// origin is not sent again. A hop to another origin must pass web.SafeURL, so a search engine never sends the browser into a private
+// or internal network unless the web settings allow it. Without a proxy for the search, the connections serve the engine's own origin
+// and a hop to another origin goes through the web.Configured transport, which checks every address it dials. With a proxy for the
+// search, every request goes through that proxy, which resolves each name itself, and the proxy is dialed without a check, the way
+// web.Client dials the profile proxy
+func newBrowser(cfg *config.Config, connections *http.Transport, proxied bool) *browser {
 	jar, _ := cookiejar.New(nil)
-	return &browser{client: &http.Client{Transport: connections, Jar: jar}, header: impersonate()}
+	var client *http.Client
+	if proxied {
+		client = &http.Client{Transport: connections}
+	} else {
+		client = web.Configured(cfg, connections)
+	}
+	client.Jar = jar
+	follow := httpx.Redirecting(func(string) bool { return true })
+	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+		// SafeURL reads the address that the engine sent, before the shared rule drops the parts of the first address it repeats
+		target := next.URL.String()
+		if err := follow(next, via); err != nil {
+			return err
+		}
+		if httpx.SameBaseOrigin(via[0].URL.String(), target) || web.SafeURL(cfg, target) {
+			return nil
+		}
+		return &web.BlockedError{Message: "The search engine redirected the request to " + next.URL.Host +
+			", which is a private or internal address or one icebath cannot check, so icebath did not follow the redirect."}
+	}
+	return &browser{client: client, header: impersonate()}
 }
 
 // cookies sets the cookies that the site receives after this call.

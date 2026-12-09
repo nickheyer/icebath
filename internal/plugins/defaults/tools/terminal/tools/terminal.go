@@ -18,7 +18,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	hostconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 	"github.com/nickheyer/icebath/v2/internal/tools"
-	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 )
 
 const description = `Run shell commands on the OS/shell/backend named in your environment section. The working directory, files and exported variables persist between calls: activate a virtualenv or export once, not before every command.
@@ -291,16 +290,13 @@ func (r *registrant) foreground(ctx context.Context, call *tools.Call, lease *te
 		run = macosOpen(run)
 	}
 	run, stdin := r.sudo(ctx, call, lease, run)
-	limit := cfg.GetInt(toolsconfig.OutputMaxBytes)
-	if limit <= 0 {
-		limit = 50_000
-	}
+	limit := outputLimit(cfg)
 	var res *terminal.Result
 	cwd := ""
 	for attempt := 0; ; attempt++ {
 		cwd = lease.Folder(req.workdir)
 		exec := terminal.Exec{Cwd: cwd, Timeout: timeout, Stdin: stdin, Limit: limit, Spill: r.spill(cfg), Yield: env.Yield, Env: tools.SessionVars(call),
-			Session: call.SessionID}
+			Session: call.SessionID, Profile: cfg.Profile()}
 		if _, local := lease.Env.(terminal.Spawner); local {
 			exec.Handoff = r.handoff(call, command, cwd)
 		}
@@ -338,9 +334,10 @@ const yieldedNote = "The user sent a message while this command was running, so 
 	"running. You will be notified when it exits (notify_on_complete). Read the user's message and respond to it now, and use " +
 	"process_manage(action='poll'|'wait'|'log', session_id=...) to check on this command."
 
-// Takes the still running command into the background, notified of its end when the session can be told
-func (r *registrant) handoff(call *tools.Call, command, cwd string) func(terminal.Proc, string) *terminal.Result {
-	return func(p terminal.Proc, soFar string) *terminal.Result {
+// Takes the still running command into the background, notified of its end when the session can be told. The job is seeded with the
+// output so far and the raw end still held back from masking, which it masks as the rest arrives; the result shows the masked output only
+func (r *registrant) handoff(call *tools.Call, command, cwd string) func(terminal.Proc, string, string) *terminal.Result {
+	return func(p terminal.Proc, soFar, held string) *terminal.Result {
 		host, ok := p.(*terminal.HostProc)
 		if !ok {
 			log.Warn().Str("handle", fmt.Sprintf("%T", p)).Msg("foreground command could not be moved to the background")
@@ -348,7 +345,7 @@ func (r *registrant) handoff(call *tools.Call, command, cwd string) func(termina
 		}
 		send := deliver(call.Env)
 		job := r.host.Jobs.Adopt(terminal.Launch{Config: call.Env.Config, Session: call.SessionID, Command: command, Cwd: cwd, Deliver: send,
-			Notify: send != nil && r.host.Jobs.Allowed(call.Env.Config)}, host, soFar)
+			Notify: send != nil && r.host.Jobs.Allowed(call.Env.Config)}, host, soFar+held)
 		log.Info().Str("session_id", job.ID).Int("pid", job.Pid).Msg("foreground command yielded to background")
 		return &terminal.Result{Output: soFar, Yielded: job.ID, Pid: job.Pid}
 	}

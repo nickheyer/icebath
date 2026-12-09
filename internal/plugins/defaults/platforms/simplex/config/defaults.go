@@ -27,6 +27,6 @@ func Register(cfg *config.Config) {
 		Title:    "SimpleX",
 		About:    "Your SimpleX Chat profile",
 		Order:    85,
-		Settings: slices.Concat(settings, access.Settings(Key, Shape)),
+		Settings: gatewayconfig.Private(slices.Concat(settings, access.Settings(Key, Shape))),
 	}})
 }

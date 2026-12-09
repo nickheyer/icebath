@@ -49,8 +49,8 @@ type services struct {
 }
 
 func Register(registry *generation.Registry, cfg *config.Config, kinds *extensions.Registry, metrics *monitoring.Registry, checks *doctor.Registry) {
-	kinds.Register(extensions.Parts{Take: []extensions.Kind{{Noun: "image service", Spec: &protocolv1.ImageService{}, Faults: imageFaults},
-		{Noun: "video service", Spec: &protocolv1.VideoService{}}}})
+	kinds.Register(extensions.Parts{Take: []extensions.Kind{{Noun: "image service", Spec: &protocolv1.ImageService{}, Faults: imageFaults,
+		Private: true}, {Noun: "video service", Spec: &protocolv1.VideoService{}, Private: true}}})
 	host, told := kinds.Host(), measures{host: metrics}
 	s := services{host: host, told: told, registry: registry}
 	registry.Register(s)

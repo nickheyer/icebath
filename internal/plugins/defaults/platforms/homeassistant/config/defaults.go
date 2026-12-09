@@ -16,7 +16,7 @@ func Register(cfg *config.Config) {
 	entity := &config.Entry{Noun: "entity"}
 	settings := []config.Setting{
 		{Key: URL, Title: "Address", About: "Home Assistant URL.", Default: DefaultURL, Starts: []string{"http://", "https://"},
-			Env: []string{"HASS_URL"}},
+			Env: []string{"HASS_URL"}, Private: true},
 		{Key: Token, Title: "Token", About: "Long-lived Home Assistant access token.",
 			Help: "Create one under Security in your Home Assistant profile.", Default: "", Secret: true,
 			Env: []string{"HASS_TOKEN"}},
@@ -56,6 +56,6 @@ func Register(cfg *config.Config) {
 		Title:    "Home Assistant",
 		About:    "Monitor and control Home Assistant entities",
 		Order:    220,
-		Settings: slices.Concat(settings, access.Settings(Key, Shape)),
+		Settings: gatewayconfig.Private(slices.Concat(settings, access.Settings(Key, Shape))),
 	}})
 }

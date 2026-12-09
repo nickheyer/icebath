@@ -21,39 +21,41 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen of the providers of the profile, the page of the Providers area
+// Screen identifies the providers screen, the Providers area page
 const Screen = "providers"
 
-// Screen of the model list, the page of the Model list area
+// ModelList identifies the model list screen, the Model list area page
 const ModelList = "models"
 
-// Start of the argument of the providers screen that opens the page of the provider named after it, such as logins:anthropic
+// LoginsOf starts a providers screen argument that opens the page for the provider name after the prefix, such as logins:vendor-a
 const LoginsOf = "logins:"
 
-// Start of the argument of the providers screen that opens the page of an account, the provider then the account after it, such as
-// account:anthropic:work
+// AccountOf starts a providers screen argument that opens an account page. The provider name and the account name follow the prefix,
+// such as account:vendor-a:work
 const AccountOf = "account:"
 
-// Start of the argument of the providers screen that starts adding a provider of the kind named after it, such as add:openrouter
+// AddOf starts a providers screen argument that starts adding a provider with the kind after the prefix, such as add:vendor-a
 const AddOf = "add:"
 
-// Start of the argument of the providers screen that opens a plugin subpage for a provider spec, such as page:llamacpp:Models & engine
+// PageOf starts a providers screen argument that opens a plugin subpage for a provider spec, such as page:vendor-a:Models
 const PageOf = "page:"
 
-// Start of the argument of the model list that opens the limits of one model, the provider then the model after it, such as
-// limit:openrouter:vendor/model-b
+// LimitOf starts a model list argument that opens the limits for one model. The provider name and the model follow the prefix, such
+// as limit:vendor-a:vendor/model-b
 const LimitOf = "limit:"
 
 type screens struct {
 	connectors *Connectors
-	// Names providers are shown by, by profile and then by their names there, read with every listing
+	// names caches provider display names by profile and then by provider name, and every listing refreshes it
 	names *names
-	// Variable a profile has on this computer, the window's profile for an empty name, which the sign-ins the window runs here read
+	// getenv returns a profile environment variable on this computer, using the window profile when profile is empty. Sign-ins run by
+	// the window on this computer read these variables
 	getenv func(profile, name string) string
 }
 
@@ -61,7 +63,7 @@ func Register(host *app.App, connectors *Connectors) {
 	host.Register(screens{connectors: connectors, names: &names{shown: map[string]map[string]string{}}, getenv: host.Getenv})
 }
 
-// Names providers are shown by, kept from the listings so a row that names one can say it at once
+// names keeps the provider display names from each listing, so a row that mentions a provider can show its display name at once
 type names struct {
 	mu    sync.Mutex
 	shown map[string]map[string]string
@@ -69,7 +71,7 @@ type names struct {
 	kept atomic.Uint64
 }
 
-// Keeps the names of the providers of a listing of the profile
+// keep stores the provider display names from one profile listing
 func (n *names) keep(profile string, providers []*providerv1.Provider) {
 	kept := make(map[string]string, len(providers))
 	for _, entry := range providers {
@@ -81,10 +83,10 @@ func (n *names) keep(profile string, providers []*providerv1.Provider) {
 	n.kept.Add(1)
 }
 
-// Count of the listings kept so far, which rows that show names keep what they made by
+// seen returns the count of listings kept so far. Rows that show display names compare it to decide when to rebuild
 func (n *names) seen() uint64 { return n.kept.Load() }
 
-// Whether the last listing of the profile names a provider of the id
+// has reports whether the last listing for the profile includes a provider with the id
 func (n *names) has(profile, id string) bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -92,7 +94,8 @@ func (n *names) has(profile, id string) bool {
 	return ok
 }
 
-// Name the provider is shown by, its own name while no listing named it, and whether a listing of the profile was kept
+// of returns the display name for the provider id, or the id itself when no listing includes that provider, and reports whether a
+// listing for the profile was kept
 func (n *names) of(profile, id string) (string, bool) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -134,8 +137,8 @@ func (s screens) Screens(conn *connect.Client) []tui.Screen {
 			name, search := profile.Split(argument)
 			p := &providers{kit: kit, service: service, settings: settings, connectors: connectors, profile: name, names: s.names,
 				getenv: s.getenv}
-			// The page of one provider opens straight away, as the question of an account that ran out asks. So does the page of one of its
-			// accounts, or adding a provider of one kind
+			// A provider page opens straight away when the argument asks for it, for example from the question about an exhausted account.
+			// An account page and the add flow for a provider kind also open straight away
 			search = strings.TrimSpace(search)
 			if id, ok := strings.CutPrefix(search, LoginsOf); ok {
 				p.focus, search = strings.TrimSpace(id), ""
@@ -164,7 +167,7 @@ func (s screens) Screens(conn *connect.Client) []tui.Screen {
 		Open: func(kit *tui.Kit, argument string) tea.Cmd {
 			name, rest := profile.Split(argument)
 			m := &modelList{kit: kit, service: service, settings: settings, profile: name, names: s.names}
-			// The limits of one model open over the page, the provider then the model after LimitOf
+			// The limits page for one model opens over the model list. The provider name and the model follow LimitOf
 			if names, ok := strings.CutPrefix(strings.TrimSpace(rest), LimitOf); ok {
 				m.focus, m.model, _ = strings.Cut(names, ":")
 			}
@@ -179,29 +182,30 @@ type providers struct {
 	settings   configv1connect.ConfigServiceClient
 	connectors []Connector
 	names      *names
-	// Profile the providers are of, the one in use when empty
+	// profile is the profile for these providers. Empty selects the profile in use
 	profile string
-	// Provider whose page opens once the providers are read, empty for none, and the account of it whose page opens over it
+	// focus is the provider with the page that opens once the providers are read, and account is the provider account with the page that
+	// opens over the provider page. Both are empty when no page should open
 	focus, account       string
 	focusSpec, focusPage string
-	// Kind of provider whose adding starts once the providers are read, empty for none
+	// adding is the provider kind to start adding once the providers are read, or empty to add nothing
 	adding         string
 	returnAfterAdd bool
-	// Provider whose page opened before the providers were first read, as the page asked for opens at once
+	// early is the provider with the page that opened before the first provider reading arrived, because a requested page opens at once
 	early string
 	hub   *cards.Hub
 	list  *cards.List
 	rows  []*providerv1.Provider
 	// Providers as last read by their names
 	byName map[string]*providerv1.Provider
-	// Changes of what the first view lists so far: the providers, whether they were read and why not
+	// gen counts the changes to the first view inputs so far: the providers, whether they were read and why a reading failed
 	gen uint64
-	// Readings of the providers started so far, and the latest of them whose answer is listed, so an answer that comes after a later one
-	// lists nothing
+	// reads counts the provider readings started so far, and listed is the latest reading with a listed answer. An answer that arrives
+	// after the answer to a later reading lists nothing
 	reads, listed int
-	// Time limits by model of a provider as last decoded, and the setting they were decoded from
+	// limits caches the per-model time limits decoded for a provider, with the source setting
 	limits decodedLimits
-	// Option rows of the settings, as Settings draws and changes them
+	// options draws and changes setting rows like the Settings screen
 	options *configapp.Rows
 	// Lists over the first one, refreshed whenever the providers are read
 	views  cards.Watched
@@ -209,23 +213,25 @@ type providers struct {
 	err    error
 	// Whether the first reading was handled, which opens the kinds to add on a profile with no provider
 	settled bool
-	// What each provider whose page opened signs in with, by its name
+	// signed has the sign-in details for each provider with an open page, keyed by provider name
 	signed map[string]*signedIn
-	// Variable a profile has on this computer, the window's profile for an empty name, which the sign-ins the page runs here read
+	// getenv returns a profile environment variable on this computer, using the window profile when profile is empty. Sign-ins run by
+	// the page on this computer read these variables
 	getenv func(profile, name string) string
 }
 
-// Variable the profile of the page has on this computer, which a sign-in the page runs here reads, such as for its proxy
+// env returns an environment variable from the page profile on this computer. Sign-ins that the page runs here read these variables,
+// for example to find a proxy
 func (p *providers) env(name string) string {
 	return p.getenv(p.profile, name)
 }
 
-// root is a row of the first view: a profile provider, or the add row when provider is nil.
+// root is a first view row: a profile provider, or the add row when provider is nil.
 type root struct {
 	provider *providerv1.Provider
 }
 
-// roots returns the rows of the first view: the providers, then the add row. The list is empty before the first reading and after
+// roots returns the first view rows: the providers, then the add row. The list is empty before the first reading and after
 // readings that all failed, so the page shows that it is reading or why it could not read. Rows from an earlier reading stay listed when a
 // later reading fails.
 func (p *providers) roots() []root {
@@ -239,7 +245,7 @@ func (p *providers) roots() []root {
 	return append(rows, root{})
 }
 
-// What the rows of the first view were made of: the providers as read and the look
+// rootKey records the inputs that built the first view rows: the gen counter and the theme
 type rootKey struct {
 	gen  uint64
 	look theme.ID
@@ -249,7 +255,7 @@ type rootKey struct {
 func (p *providers) open(search string) tea.Cmd {
 	t := p.kit.Env.Theme
 	var shown []root
-	// Rows as last made and what they were made of, handed back as the very rows while neither changed
+	// Rows returns the last built cells again while the inputs recorded in made stay the same
 	var cells [][]string
 	var made rootKey
 	madeOK := false
@@ -337,7 +343,7 @@ func (p *providers) open(search string) tea.Cmd {
 		p.list.Filter(search)
 	}
 	cmds := []tea.Cmd{cmd, p.load(""), p.options.Load(nil)}
-	// The page of the provider asked for opens at once, saying it is loading until the providers are read
+	// The requested provider page opens at once and shows a loading state until the providers are read
 	if p.focus != "" {
 		p.early = p.focus
 		cmds = append(cmds, p.show(p.focus))
@@ -362,12 +368,13 @@ func (p *providers) remove(l *cards.List, entry *providerv1.Provider) tea.Cmd {
 	return nil
 }
 
-// Reads the providers again, those ready to use first, then those not connected, then those that can't be used, each by name. The one
-// named selected is in hand, the first provider when none is. A profile with no provider opens the kinds to add on the first reading
+// load reads the providers again and lists them by name in three groups: ready to use, not connected, and unusable. The cursor moves
+// to the provider named selected. When the first reading has no such provider, the cursor moves to the first provider. A profile without
+// providers opens the kinds to add on the first reading
 func (p *providers) load(selected string) tea.Cmd { return p.reload(selected, nil) }
 
-// Reads the providers as load does, then runs then once they were read. A reading that fails says why and leaves what was read before
-// listed
+// reload reads the providers like load, then runs then after the reading succeeds. A reading that fails shows the reason and keeps the
+// earlier rows listed
 func (p *providers) reload(selected string, then func() tea.Cmd) tea.Cmd {
 	p.reads++
 	read := p.reads
@@ -387,7 +394,7 @@ func (p *providers) reload(selected string, then func() tea.Cmd) tea.Cmd {
 		return func() tea.Cmd {
 			first := !p.settled
 			p.settled = true
-			// An answer that comes after the answer of a later reading lists nothing, the later one being newer
+			// An answer that arrives after the answer to a later reading lists nothing, because the later answer is newer
 			if read > p.listed {
 				p.err, p.loaded = err, true
 				if err == nil {
@@ -421,7 +428,7 @@ func (p *providers) reload(selected string, then func() tea.Cmd) tea.Cmd {
 			p.views.Refresh()
 			switch {
 			case err != nil:
-				opened = p.hub.Fail(tui.Reason(err))
+				opened = p.hub.Fail(lang.Reason(err))
 			case p.focus != "" && !found:
 				// The page opened at once for a provider the profile turned out not to have closes again
 				if p.early != "" {
@@ -438,7 +445,7 @@ func (p *providers) reload(selected string, then func() tea.Cmd) tea.Cmd {
 				p.list.Select(0)
 			}
 			p.focus, p.account, p.focusSpec, p.focusPage, p.adding, p.early = "", "", "", "", "", ""
-			// What the pages that are open say of the sign-in follows what was just read, such as an account picked, removed or renewed
+			// The open pages update their sign-in details from the new reading, for example after the user picks, removes or renews an account
 			if err == nil {
 				opened = tea.Batch(opened, p.rereadSigned())
 			}
@@ -450,7 +457,7 @@ func (p *providers) reload(selected string, then func() tea.Cmd) tea.Cmd {
 	})
 }
 
-// Provider of the profile with the name as last read, nil when it is gone
+// find returns the profile provider with the name from the last reading, or nil when that provider is gone
 func (p *providers) find(name string) *providerv1.Provider {
 	return p.byName[name]
 }
@@ -497,7 +504,7 @@ func rank(entry *providerv1.Provider) int {
 	return 1
 }
 
-// Heading of the providers of a rank
+// heading returns the group heading for providers with the given rank
 func heading(rank int) string {
 	switch rank {
 	case 0:
@@ -508,7 +515,7 @@ func heading(rank int) string {
 	return "Not connected"
 }
 
-// State of a provider as its row says it, by the one function of the server, warm while it is not ready
+// stateWords returns the provider state that the server reports, in a warm color while the provider is not ready
 func (p *providers) stateWords(entry *providerv1.Provider) string {
 	if Ready(entry) {
 		return render.Good(entry.GetState(), p.kit.Env.Theme)
@@ -541,7 +548,7 @@ func providerFacts(entry *providerv1.Provider) []render.Fact {
 		{Label: "Account use", Value: glance(entry.GetAccountUsage())}}
 }
 
-// Format of requests of a provider in words, as the Request format setting names it
+// modeWords returns the Request format option title for mode, or mode with spaces for underscores when no option matches
 func modeWords(mode string) string {
 	for _, option := range providerconfig.Modes() {
 		if option.Value == mode && option.Value != "" {

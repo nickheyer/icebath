@@ -1,5 +1,5 @@
-// The secrets command: the subcommands of each secret store, which the stores register, and what every store shares: how each stands,
-// turning one on or off, and the order they are asked in
+// The secrets command: the commands that each secret store registers, and what every store shares: the state of each, turning one on or
+// off, and the order in which the stores are asked
 package cli
 
 import (
@@ -16,14 +16,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 	secretsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/secrets/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/secrets/v1/secretsv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/rpcerr"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
 const about = "Secret stores load your API keys each time icebath starts, so you do not have to keep them in the keys file. icebath works " +
 	"with Bitwarden Secrets Manager, 1Password and your own helper command. In the app, /secrets shows them."
 
-// Commands of the secret stores, under icebath secrets
+// Commands that the secret stores register under icebath secrets
 type Commands struct {
 	cli.Registry
 }
@@ -44,9 +44,9 @@ func (c *Commands) Commands(conn *connect.Client) []*cobra.Command {
 	return []*cobra.Command{root}
 }
 
-// Settings of the profile whose text holds a reference to a variable, each said as the settings list it, as it is written, by key: what the
-// rows of a store's status show in place of the value the state of the store read for them, so no variable's value is shown for a
-// reference to it. A setting that holds no reference, and one that can't be read, is left out, its row saying what the state says
+// Profile settings written as a reference to a variable, by key, each with the text shown for it in the settings list. A store's status
+// rows show this text instead of the value from the store's state, so no variable's value appears beside a reference to it. A setting
+// with no reference, or one that can't be read, is left out, and its row shows what the state says
 func References(ctx context.Context, settings configv1connect.ConfigServiceClient, profile string, keys ...string) map[string]string {
 	out := map[string]string{}
 	for _, key := range keys {
@@ -61,7 +61,7 @@ func References(ctx context.Context, settings configv1connect.ConfigServiceClien
 	return out
 }
 
-// State of a store in the words the page says it in: On with how many variables it fills, Off, or what it needs
+// State of a store in the words its page uses: On with the count of variables it fills, Off, or what it needs
 func standing(source *secretsv1.Source) string {
 	switch {
 	case !source.GetEnabled():
@@ -72,7 +72,7 @@ func standing(source *secretsv1.Source) string {
 	return "On · " + strs.Count(int(source.GetFills()), "variable")
 }
 
-// Prints every store, how it stands and what its last fetch did, fetching them again when asked
+// Prints every store with its state and what its last fetch did, fetching them again when asked
 func status(service secretsv1connect.SecretServiceClient) *cobra.Command {
 	reload := false
 	command := &cobra.Command{Use: "status", Short: "Show each secret store and what it loaded",
@@ -135,7 +135,7 @@ func status(service secretsv1connect.SecretServiceClient) *cobra.Command {
 	return command
 }
 
-// Turns a store on or off, as its page does
+// Turns a store on or off, the same way its page does
 func turn(service secretsv1connect.SecretServiceClient, on bool) *cobra.Command {
 	use, short, long := "on <store>", "Turn a secret store on", "Turns the store on, so it fills its variables from now on and each time icebath starts."
 	if !on {
@@ -146,7 +146,7 @@ func turn(service secretsv1connect.SecretServiceClient, on bool) *cobra.Command 
 			c := cli.NewConsole(cmd)
 			done, err := service.Switch(cmd.Context(), &secretsv1.SwitchRequest{Name: args[0], On: on})
 			if err != nil {
-				return c.Fail("✗ " + strs.Sentence(tui.Reason(err)))
+				return c.Fail("✗ " + strs.Sentence(rpcerr.Reason(cmd.Context(), err)))
 			}
 			c.Say(c.Tick() + " " + done.GetNote())
 			return nil
@@ -164,7 +164,7 @@ func order(service secretsv1connect.SecretServiceClient) *cobra.Command {
 			if len(args) > 0 {
 				done, err := service.Reorder(cmd.Context(), &secretsv1.ReorderRequest{Names: args})
 				if err != nil {
-					return c.Fail("✗ " + strs.Sentence(tui.Reason(err)))
+					return c.Fail("✗ " + strs.Sentence(rpcerr.Reason(cmd.Context(), err)))
 				}
 				c.Say(c.Tick() + " " + done.GetNote())
 				return nil

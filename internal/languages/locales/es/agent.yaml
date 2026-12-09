@@ -1,0 +1,14 @@
+# Spanish words of the agent server: refused messages, the answers of /continue and the notice of a filtered message
+"A reply in this session was cut off when icebath stopped, so the session waits for you. Send /continue to pick the reply up where it stopped, or /discard to drop it.": "Una respuesta de este chat se cortó cuando icebath se detuvo, así que el chat te espera. Envía /continue para retomar la respuesta donde se quedó, o /discard para descartarla."
+"%s Send it again once the session catches up.": "%s Envíalo de nuevo cuando el chat se ponga al día."
+"This session already has %d message waiting for its turn, so this one was not queued. ⟨plural⟩ This session already has %d messages waiting for their turns, so this one was not queued.":
+  one: "Este chat ya tiene %d mensaje esperando su turno, así que este no se puso en la cola."
+  other: "Este chat ya tiene %d mensajes esperando su turno, así que este no se puso en la cola."
+"The session is busy with another turn or a summary, so this message did not run. Send it again once that finishes.": "El chat está ocupado con otra respuesta o un resumen, así que este mensaje no se procesó. Envíalo de nuevo cuando eso termine."
+"Couldn't resume the interrupted reply: %w": "No se pudo retomar la respuesta interrumpida: %w"
+"The interrupted reply is already resuming.": "La respuesta interrumpida ya se está retomando."
+"This session has no interrupted reply to resume.": "Este chat no tiene ninguna respuesta interrumpida que retomar."
+"Resuming the interrupted reply.": "Retomando la respuesta interrumpida."
+"The room refused this message: %s.": "La sala rechazó este mensaje: %s."
+"The room could not check that its member may still answer, so the message did not run. %s": "La sala no pudo comprobar que su miembro todavía puede responder, así que el mensaje no se procesó. %s"
+"notice:content_refused:text": "El filtro de seguridad del proveedor rechazó este mensaje, así que el modelo ya no lo ve. Prueba con otra petición."

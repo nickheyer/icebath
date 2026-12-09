@@ -25,14 +25,14 @@ import (
 )
 
 const (
-	// Ids editors know the options of a session the agent brings by: the model that answers it, and how hard that model thinks
+	// Option ids editors use for the session options the agent adds: the model that answers the session, and how hard that model thinks
 	modelOption  = "model"
 	effortOption = "reasoning_effort"
-	// The choice of effort of a session held to none, which thinks as hard as its profile says
+	// The effort choice that leaves the session on its profile effort
 	effortDefault = "default"
-	// Most models of one provider an editor is offered
+	// Cap on the models from one provider that an editor is offered
 	offeredLimit = 200
-	// What a message that carries images and no words says in their place, as a message has to say something
+	// Text sent in place of words for a message with images and no words, because a message must have some text
 	imageOnly = "[image]"
 )
 
@@ -48,13 +48,14 @@ func (a *Agent) Editors() Editors {
 	return Editors{Agent: a}
 }
 
-// Text of the setting under the key as the user wrote it, every ${NAME} kept: what is shown of it
+// The setting text under the key, unchanged from what the user wrote, with every ${NAME} kept, for display
 func writtenText(settings *config.Config, key string) string {
 	return strings.TrimSpace(cast.ToString(settings.Written(key)))
 }
 
-// Model a route the settings name runs on as a user reads it, as the settings write it: the model the setting under the key names, a
-// shortcut it names as the shortcut writes its model, otherwise the default model of the provider as the provider's settings write it
+// The route model for the settings, shown the way the user and the settings write it: the model the key's setting names, a named
+// shortcut's model in the form the shortcut writes it, and otherwise the provider's default model in the form the provider settings
+// write it
 func shownModel(settings *config.Config, instance provider.Instance, key, model string) string {
 	named := strings.TrimSpace(settings.GetString(key))
 	if found, ok := lookupAlias(settings, named); ok {
@@ -66,7 +67,7 @@ func shownModel(settings *config.Config, instance provider.Instance, key, model 
 	return instance.Model.Put(model)
 }
 
-// A model of a provider of the profile as an editor names it: the provider, a slash and the model
+// A profile provider model in the form an editor uses: the provider, a slash and the model
 func modelChoice(name, model string) string {
 	if name == "" {
 		return model
@@ -74,8 +75,8 @@ func modelChoice(name, model string) string {
 	return name + "/" + model
 }
 
-// What a user sets on a session from their editor that the agent decides: the model that answers it, among those the providers of the
-// profile that are ready offer as the model picker lists them, and how hard that model thinks
+// The session options a user sets from their editor that the agent controls: the model that answers the session, chosen from the models
+// the ready profile providers offer in model picker order, and how hard that model thinks
 func (e Editors) Options(cfg *config.Config, session *sessionsv1.Session) []acp.Option {
 	a := e.Agent
 	id := session.GetId()
@@ -87,8 +88,8 @@ func (e Editors) Options(cfg *config.Config, session *sessionsv1.Session) []acp.
 		value, _ := own.Values[key].(string)
 		return value
 	}
-	// The model that answers is the one of the session's settings: one chosen for it, otherwise the one it was fixed with when it first
-	// ran, otherwise for a session that has not run yet the one of its profile. It is shown as the settings write it
+	// The answering model comes from the session settings: a model chosen for the session, otherwise the model fixed on its first run, and
+	// for a session that has not run yet, its profile model. It is shown in the form the settings write it
 	settings := cfg.In(session.GetProfile()).With(own.Layer())
 	name, model := settings.GetString(agentconfig.Provider), settings.GetString(agentconfig.Model)
 	shown, about := writtenText(settings, agentconfig.Model), writtenText(settings, agentconfig.Provider)
@@ -96,7 +97,7 @@ func (e Editors) Options(cfg *config.Config, session *sessionsv1.Session) []acp.
 		name, model = instance.ID, cmp.Or(route.Model, model)
 		shown, about = shownModel(settings, instance, agentconfig.Model, model), instance.ID
 	}
-	// Each choice holds the session to the model of the provider it was offered for
+	// Each choice sets the session to the chosen model on the provider that offered it
 	held := map[string][2]string{}
 	picking := acp.Option{ID: modelOption, Title: "Model", Kind: acp.Model, Value: modelChoice(name, model),
 		Set: func(ctx context.Context, value string) (string, error) {
@@ -111,12 +112,13 @@ func (e Editors) Options(cfg *config.Config, session *sessionsv1.Session) []acp.
 			return note, a.keepOwn(ctx, r, values)
 		}}
 	for _, instance := range a.providers.Instances(cfg) {
-		// A provider whose accounts can't take a request now is no choice, read as kept, nothing renewed
+		// A provider with no account able to take a request now is left out. Accounts are read from storage without renewing anything
 		route, err := a.looking()(instance, "")
 		if err != nil {
 			continue
 		}
-		// The models picked for the provider, each titled as its settings write it, otherwise those it offers as its list was last read
+		// The models picked for the provider, each titled in the form its settings write it. When none are picked, the models the
+		// provider offered in its last read list
 		ids, titles := instance.Models, instance.Listed
 		if len(ids) == 0 {
 			ids = a.models.Host().Catalog(a.ctx, cfg, route, false).IDs
@@ -155,7 +157,7 @@ func (e Editors) Options(cfg *config.Config, session *sessionsv1.Session) []acp.
 	return []acp.Option{picking, thinking}
 }
 
-// Keeps the values as the session's own settings over its profile's, a nil value letting go of its key
+// Saves the values as the session's own settings on top of its profile settings. A nil value drops its key
 func (e Editors) Keep(ctx context.Context, session string, values map[string]any) error {
 	r, err := e.Agent.run(session)
 	if err != nil {
@@ -184,8 +186,8 @@ func (e Editors) Watch(ctx context.Context, session, editor string) (acp.Window,
 		marks: map[*agentv1.WatchResponse]acp.End{}, turns: map[string]*ticket{}}
 	w.ctx, w.cancel = context.WithCancel(ctx)
 	state := a.state(r)
-	// What the session showed and the window's place among the watchers are taken in one step, so the window tells all that came after
-	// and nothing of it twice
+	// The session's shown content and the window's place among the watchers are taken in one step, so the window reports everything that
+	// came after and nothing twice
 	var shown acp.Shown
 	var questions *agentv1.Questions
 	err = a.replayed(ctx, r, store, r.sessionID, func(messages []*sessionsv1.Message) {
@@ -221,7 +223,7 @@ type window struct {
 	left   sync.Once
 
 	mu sync.Mutex
-	// The end each mark tells of, and the turn of each message of the editor that waits or runs, by the id of the message
+	// The end each mark reports, and the turn for each editor message that waits or runs, by message id
 	marks map[*agentv1.WatchResponse]acp.End
 	turns map[string]*ticket
 }
@@ -230,7 +232,7 @@ func (w *window) Events() <-chan acp.Event {
 	return w.told
 }
 
-// Takes the window off the session: the editor is told nothing more, and the session is let go of once nothing else watches it
+// Takes the window off the session: the editor receives nothing more, and the session is released once nothing else watches it
 func (w *window) leave() {
 	w.left.Do(func() {
 		w.cancel()
@@ -280,7 +282,7 @@ func (w *window) tell(state *agentv1.WatchResponse, prompts []approvals.Prompt, 
 		case <-a.ctx.Done():
 			return
 		case <-held.C:
-			// A session the agent closed says nothing more, and one held again later is another run of it
+			// A session the agent closed sends nothing more. Holding it again later starts a separate run
 			if !a.holds(w.run) {
 				say(acp.Event{Notice: "The session was closed, so this editor no longer gets its updates. Load it again to continue."})
 				return
@@ -345,8 +347,8 @@ func (w *window) sent(failure string) bool {
 	return false
 }
 
-// Puts the end of what a message of the editor started among what the session publishes, so the editor is told of it after everything
-// the session did before it; r.mu held
+// Adds the end of the work an editor message started to the session's published events, so the editor hears about it after everything
+// the session did before. r.mu held
 func (w *window) mark(end acp.End) {
 	sign := &agentv1.WatchResponse{}
 	w.mu.Lock()
@@ -356,9 +358,9 @@ func (w *window) mark(end acp.End) {
 	mark(w.run, w.events, sign)
 }
 
-// Sends what a user wrote in the editor into the session, as a window's message goes: a command runs, anything else waits its turn,
-// steers the reply or stops it as the session's settings say. The editor is told under the id of the message once what it started has
-// ended, which for a message that starts no turn of its own is as soon as it was sent
+// Sends what a user wrote in the editor into the session, the same way a window message goes: a command runs, and anything else waits
+// its turn, steers the reply or stops it, following the session's settings. The editor hears about the end under the message id once
+// the work started by the message has ended, which is right after sending for a message that does not start a turn
 func (w *window) Send(ctx context.Context, said acp.Said) error {
 	a, r := w.agent, w.run
 	turn := newTicket()
@@ -379,8 +381,8 @@ func (w *window) Send(ctx context.Context, said acp.Said) error {
 	err := a.wrote(ctx, r.sessionID(), writing{text: text, media: said.Media, platform: said.ID, turn: turn, surface: acp.Source})
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	// A message that waits its turn, began it or was told its end already, such as one taken out of the queue at once, has its end
-	// told that way
+	// A message that waits its turn, began it, or already had its end reported, such as a message taken out of the queue at once, has
+	// its end reported through that path
 	waits := len(turn.ended) > 0 || slices.ContainsFunc(r.queue, func(q queued) bool { return q.ticket == turn })
 	select {
 	case <-turn.started:
@@ -398,8 +400,8 @@ func (w *window) Send(ctx context.Context, said acp.Said) error {
 	return err
 }
 
-// Stops what the message of the id started, its reply while that runs or the message itself while it waits. With no id, the reply
-// running in the session
+// Stops what the message with the given id started: its reply while that runs, or the message itself while it waits. With no id, stops
+// the running reply in the session
 func (w *window) Stop(id string) {
 	if id == "" {
 		w.agent.Stop(w.run.sessionID())
@@ -413,7 +415,7 @@ func (w *window) Stop(id string) {
 	}
 }
 
-// Answers the approval prompt of the id with one of the choices it takes
+// Answers the approval prompt with the given id, using one of the choices it takes
 func (w *window) Approve(id, choice string) error {
 	var err error
 	if choice == approvals.Deny {
@@ -424,13 +426,14 @@ func (w *window) Approve(id, choice string) error {
 	return err
 }
 
-// Answers one question of the set the agent asked
+// Answers one question in the set the agent asked. A command that asked the question continues in the window context's language, or the
+// session language when that context does not carry one
 func (w *window) Answer(set, question string, values []string) error {
-	_, err := w.agent.Answer(w.run.sessionID(), set, question, values)
+	_, err := w.agent.Answer(w.ctx, w.run.sessionID(), set, question, values)
 	return err
 }
 
-// What an editor hears of an event of its session, false for one an editor is not told
+// The editor event for an event in its session, false when an editor does not receive that event
 func editorEvent(event *agentv1.WatchResponse) (acp.Event, bool) {
 	switch e := event.GetEvent().(type) {
 	case *agentv1.WatchResponse_Delta:
@@ -463,7 +466,7 @@ func editorEvent(event *agentv1.WatchResponse) (acp.Event, bool) {
 	return acp.Event{}, false
 }
 
-// The approval prompts waiting as an editor asks them, each with the changes to files it is about
+// The waiting approval prompts, in the form an editor asks them, each with the file changes it covers
 func editorApprovals(waiting *agentv1.Approvals) []acp.Approval {
 	var out []acp.Approval
 	for _, p := range waiting.GetPending() {
@@ -479,7 +482,7 @@ func editorApprovals(waiting *agentv1.Approvals) []acp.Approval {
 	return out
 }
 
-// The questions the agent waits on that have no answer yet, as an editor asks them. nil once none is left
+// The unanswered questions the agent waits on, in the form an editor asks them. nil once no question is left
 func editorQuestions(set *agentv1.Questions) *acp.Questions {
 	if set.GetId() == "" {
 		return nil

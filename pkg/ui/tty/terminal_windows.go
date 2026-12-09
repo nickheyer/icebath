@@ -55,7 +55,8 @@ func (t *ttyState) raw() error {
 	return t.vt()
 }
 
-// Makes an opened console input the standard input for the session, the reader then seeing console resize events
+// adoptInput makes an opened console input the standard input for the session, so the reader sees console resize events. The returned
+// call puts the previous standard input back
 func adoptInput(in *os.File) (func() error, error) {
 	if in == os.Stdin {
 		return func() error { return nil }, nil
@@ -81,7 +82,8 @@ func (p *Program) suspend(string) bool { return false }
 // Whether the console hung up, never so on Windows, where a console that closes sends the program a terminate
 func hungUp(*os.File) error { return nil }
 
-// Console close, logoff and shutdown, which Go reports as a terminate, and the console interrupts, handled until the returned stop is called
+// signals handles the first console interrupt, close, logoff or shutdown that arrives before the returned stop is called. Go reports a
+// close, logoff or shutdown as a terminate
 func (p *Program) signals() func() {
 	ch := make(chan os.Signal, 1)
 	signal.Notify(ch, syscall.SIGTERM, syscall.SIGINT)

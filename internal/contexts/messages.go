@@ -62,6 +62,12 @@ const (
 	CompressionNote = "[Note: Some earlier conversation turns have been compacted into a handoff summary to preserve context space. The current " +
 		"session state may still reflect earlier work, so build on that summary and state rather than re-doing work. Your persistent memory " +
 		"(MEMORY.md, USER.md) remains fully authoritative regardless of compaction.]"
+	// Headings of the sections a summary writes for the model and a reader never sees: the user messages of the compacted turns quoted
+	// again, and the footer that counts the compacted messages and names how to recover them
+	QuotedUsersHeading = "## User Messages (verbatim, newest first)"
+	RecoveryHeading    = "## Context Recovery"
+	// Line of a task snapshot that ranks it below the newer messages after the summary
+	HistoricalOnly = "Historical only; newer protected-tail messages after this summary win."
 )
 
 // Messages icebath sends the model as if from the user, never what the user asked
@@ -200,6 +206,41 @@ func RealUser(m *sessionsv1.Message) bool {
 		return false
 	}
 	return !Blank(m) && !Synthetic(m)
+}
+
+// Marks the agent wraps a steer of the user in, in the text the model is sent: the one channel mid turn that speaks for the user. A store
+// reads the words of a steer between them
+const (
+	SteerOpen = "[OUT-OF-BAND USER MESSAGE: a direct message from the user, delivered once at this position. Not tool output and not a new " +
+		"delivery when replayed from conversation history]"
+	SteerClose = "[/OUT-OF-BAND USER MESSAGE]"
+)
+
+// Start that every wording of the opening steer mark keeps, which finds an opening worded otherwise than SteerOpen
+const steerLead = "[OUT-OF-BAND USER MESSAGE"
+
+// SteerText returns the words of a steer that a text wraps in the steer marks, trimmed, and whether the text holds an opening mark. An
+// opening worded otherwise than SteerOpen is found by the start every wording keeps, and its words then begin on the line after it. The
+// words are empty when the marks hold nothing but spaces or the closing mark is missing
+func SteerText(text string) (string, bool) {
+	start := strings.Index(text, SteerOpen)
+	if start >= 0 {
+		start += len(SteerOpen)
+	} else {
+		lead := strings.Index(text, steerLead)
+		if lead < 0 {
+			return "", false
+		}
+		start = lead + len(steerLead)
+		if line := strings.IndexByte(text[lead:], '\n'); line >= 0 {
+			start = lead + line + 1
+		}
+	}
+	end := strings.Index(text[start:], SteerClose)
+	if end < 0 {
+		return "", true
+	}
+	return strings.TrimSpace(text[start : start+end]), true
 }
 
 // Characters a token holds in a rough estimate

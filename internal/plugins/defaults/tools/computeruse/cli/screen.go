@@ -15,11 +15,12 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/cli"
 	botdesktopv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/botdesktop/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/botdesktop/v1/botdesktopv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/rpcerr"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
-// The screen commands: the agent desktop of the profile, the headless screen its computer_use drives on Linux
+// The screen commands: start, stop, check and install the agent desktop, the hidden Linux screen where computer use runs for the profile
 func screen(service botdesktopv1connect.DesktopServiceClient, profile *string) *cobra.Command {
 	root := &cobra.Command{
 		Use:   "screen",
@@ -37,7 +38,7 @@ func screen(service botdesktopv1connect.DesktopServiceClient, profile *string) *
 			"exit status is 1 while it is not running.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			st, err := service.Status(cmd.Context(), &botdesktopv1.StatusRequest{Profile: named(cmd, *profile)})
+			st, err := service.Status(cmd.Context(), &botdesktopv1.StatusRequest{Profile: *profile})
 			if err != nil {
 				return err
 			}
@@ -52,9 +53,9 @@ func screen(service botdesktopv1connect.DesktopServiceClient, profile *string) *
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli.NewConsole(cmd)
-			st, err := service.Start(cmd.Context(), &botdesktopv1.StartRequest{Profile: named(cmd, *profile)})
+			st, err := service.Start(cmd.Context(), &botdesktopv1.StartRequest{Profile: *profile})
 			if err != nil {
-				c.Failure("The agent desktop did not start. " + strs.Full(tui.Reason(err)))
+				c.Failure("The agent desktop did not start. " + strs.Full(term.StripTags(term.SanitizeDisplay(rpcerr.Reason(cmd.Context(), err)))))
 				return cli.Exit(1)
 			}
 			c.Success(running(st) + ".")
@@ -69,7 +70,7 @@ func screen(service botdesktopv1connect.DesktopServiceClient, profile *string) *
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli.NewConsole(cmd)
-			reply, err := service.Stop(cmd.Context(), &botdesktopv1.StopRequest{Profile: named(cmd, *profile), Force: force})
+			reply, err := service.Stop(cmd.Context(), &botdesktopv1.StopRequest{Profile: *profile, Force: force})
 			if connect.CodeOf(err) == connect.CodePermissionDenied {
 				c.Failure("A user is using the agent desktop, so it was not stopped. Run icebath computer-use screen stop --force to stop it anyway.")
 				return cli.Exit(1)
@@ -93,7 +94,7 @@ func screen(service botdesktopv1connect.DesktopServiceClient, profile *string) *
 		Long:  "Installs TigerVNC and core Xfce packages through the system package manager after confirmation.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return installScreen(cmd, service, named(cmd, *profile), yes)
+			return installScreen(cmd, service, *profile, yes)
 		},
 	}
 	install.Flags().BoolVarP(&yes, "yes", "y", false, "Install without asking first")
@@ -101,7 +102,7 @@ func screen(service botdesktopv1connect.DesktopServiceClient, profile *string) *
 	return root
 }
 
-// What runs: the profile's agent desktop, its display and its screen size, as a sentence without its period
+// The sentence for a running agent desktop: its profile, display and screen size, without the period
 func running(st *botdesktopv1.Screen) string {
 	text := "The agent desktop for the profile " + st.GetProfile() + " is running"
 	if display := st.GetDisplay(); display != "" {
@@ -178,7 +179,7 @@ func report(c *cli.Console, st *botdesktopv1.Screen, asJSON bool) error {
 		c.Say("  Watch it with /desktop in the app, or open its VNC socket in a VNC viewer.")
 		return nil
 	case st.GetBlocker() != "":
-		c.Say("The agent desktop for the profile " + st.GetProfile() + " is installed but not running. " + strs.Full(st.GetBlocker()))
+		c.Say("The agent desktop for the profile " + st.GetProfile() + " is installed but not running. " + strs.Full(term.StripTags(term.SanitizeDisplay(st.GetBlocker()))))
 	default:
 		c.Say("The agent desktop for the profile " + st.GetProfile() + " is installed but not running. Start it with icebath computer-use screen start.")
 	}
@@ -187,8 +188,9 @@ func report(c *cli.Console, st *botdesktopv1.Screen, asJSON bool) error {
 
 // Installs the screen's packages on the server's machine, asking first on a terminal and asking the sudo password there when it needs one
 func installScreen(cmd *cobra.Command, service botdesktopv1connect.DesktopServiceClient, profile string, yes bool) error {
+	ctx := cmd.Context()
 	console := cli.NewConsole(cmd)
-	st, err := service.Status(cmd.Context(), &botdesktopv1.StatusRequest{Profile: named(cmd, profile)})
+	st, err := service.Status(ctx, &botdesktopv1.StatusRequest{Profile: profile})
 	if err != nil {
 		return err
 	}
@@ -210,9 +212,9 @@ func installScreen(cmd *cobra.Command, service botdesktopv1connect.DesktopServic
 	if !yes && console.Interactive() && !console.Confirm("Run it now? It installs "+strings.Join(st.GetMissing(), ", ")+" on this computer.", true) {
 		return cli.Exit(1)
 	}
-	stream, err := service.Install(cmd.Context(), &botdesktopv1.InstallRequest{Profile: named(cmd, profile)})
+	stream, err := service.Install(ctx, &botdesktopv1.InstallRequest{Profile: profile})
 	if err != nil {
-		console.Failure("The install did not start. " + strs.Full(tui.Reason(err)))
+		console.Failure("The install did not start. " + strs.Full(term.StripTags(term.SanitizeDisplay(rpcerr.Reason(ctx, err)))))
 		return cli.Exit(1)
 	}
 	defer stream.Close()
@@ -223,17 +225,17 @@ func installScreen(cmd *cobra.Command, service botdesktopv1connect.DesktopServic
 		}
 		if err != nil {
 			if connect.CodeOf(err) == connect.CodeFailedPrecondition {
-				console.Failure(strs.Full(tui.Reason(err)))
+				console.Failure(strs.Full(term.StripTags(term.SanitizeDisplay(rpcerr.Reason(ctx, err)))))
 				return cli.Exit(1)
 			}
 			return err
 		}
 		switch kind := event.GetKind().(type) {
 		case *botdesktopv1.InstallEvent_Line:
-			console.Say(kind.Line)
+			console.Say(term.StripTags(term.SanitizeDisplay(kind.Line)))
 		case *botdesktopv1.InstallEvent_Password:
 			password, _ := console.Secret("Password for sudo: ")
-			if _, err := service.Password(cmd.Context(), &botdesktopv1.PasswordRequest{Id: kind.Password, Password: password}); err != nil {
+			if _, err := service.Password(ctx, &botdesktopv1.PasswordRequest{Id: kind.Password, Password: password}); err != nil {
 				return err
 			}
 		case *botdesktopv1.InstallEvent_Done:

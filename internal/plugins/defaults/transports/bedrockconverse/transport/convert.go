@@ -34,6 +34,10 @@ type carried struct {
 // reasoning blocks replayed turns carry
 const fieldReplayedReasoning = "messages.content.reasoningContent"
 
+// fieldToolChoice is the path a refusal of the tool choice a request asks is kept under. Remedy drop: the request leaves the choice to the
+// model
+const fieldToolChoice = "toolConfig.toolChoice"
+
 // markerField returns the path a refusal of the cachePoint markers of a section is kept under.
 func markerField(placement string) string {
 	switch placement {
@@ -49,7 +53,7 @@ func block(kind string, value any) map[string]any { return map[string]any{kind: 
 
 func textBlock(text string) map[string]any { return map[string]any{"text": text} }
 
-// Text when it holds more than space, otherwise the placeholder
+// Text when it holds more than space, otherwise the text that stands in for it
 func safe(text string) string {
 	if strings.TrimSpace(text) == "" {
 		return emptyText
@@ -255,8 +259,9 @@ func withoutReasoningUnless(blocks []any, reasons bool) []any {
 }
 
 // System blocks and strictly alternating turns of the request's messages for the model on the provider, with what the provider refused for
-// the model left out
-func convert(messages []*sessionsv1.Message, maker, model string, facts provider.Facts) ([]any, []any) {
+// the model left out. A request without toolConfig carries its tool history as text, since Converse refuses toolUse and toolResult blocks
+// without it
+func convert(messages []*sessionsv1.Message, maker, model string, facts provider.Facts, textual bool) ([]any, []any) {
 	reasons := facts.Sends(fieldReplayedReasoning)
 	var system, turns []any
 	add := func(role string, blocks []any) {
@@ -275,9 +280,16 @@ func convert(messages []*sessionsv1.Message, maker, model string, facts provider
 				system = append(system, textBlock(m.GetText()))
 			}
 		case sessionsv1.Role_ROLE_TOOL:
+			if textual {
+				add("assistant", []any{textBlock(resultText(m))})
+				continue
+			}
 			add("user", []any{block("toolResult", map[string]any{"toolUseId": m.GetToolCallId(), "content": []any{textBlock(safe(m.GetText()))}})})
 		case sessionsv1.Role_ROLE_ASSISTANT:
 			blocks := assistantBlocks(m, issued(m, maker, model), reasons)
+			if textual && len(m.GetToolCalls()) > 0 {
+				blocks = calledText(blocks, m)
+			}
 			if len(blocks) == 0 {
 				blocks = []any{textBlock(emptyText)}
 			}
@@ -296,6 +308,98 @@ func convert(messages []*sessionsv1.Message, maker, model string, facts provider
 		turns = []any{}
 	}
 	return system, turns
+}
+
+// resultText returns a tool result as the assistant text of tool history, as upstream tool_history_for_request writes it: its text and a
+// note for each part that holds no text, each on a line of its own. It goes as the assistant's, never the user's, so text a tool printed
+// never reads as the user's
+func resultText(m *sessionsv1.Message) string {
+	lines := []string{m.GetText()}
+	for range m.GetMedia() {
+		lines = append(lines, "[non-text content]")
+	}
+	return "[Tool result " + m.GetToolCallId() + "]: " + strings.Join(lines, "\n")
+}
+
+// calledText returns the blocks of a turn with tool calls in tool history as text: its reasoning blocks, then its text with the calls named
+// after it, as upstream tool_history_for_request writes them, in place of its text and toolUse blocks
+func calledText(blocks []any, m *sessionsv1.Message) []any {
+	kept := slices.DeleteFunc(slices.Clone(blocks), func(b any) bool {
+		block, _ := b.(map[string]any)
+		return block["text"] != nil || block["toolUse"] != nil
+	})
+	lines := make([]string, 0, len(m.GetToolCalls()))
+	for _, call := range m.GetToolCalls() {
+		lines = append(lines, "  "+cmp.Or(call.GetName(), "tool")+"("+call.GetArguments()+")")
+	}
+	text := ""
+	if said := m.GetText(); said != "" {
+		text = said + "\n"
+	}
+	return append(kept, textBlock(text+"[Tool calls:\n"+strings.Join(lines, "\n")+"\n]"))
+}
+
+// choice is a tool choice in the terms of Converse: auto, any, none, or tool with the name of the tool it forces. Its kind is empty when the
+// request asks none
+type choice struct{ kind, name string }
+
+// choiceOf reads the tool_choice a request's fields give, in the OpenAI shape, the Anthropic Messages shape or Converse's own: auto,
+// required or any, none, or a forced function or tool by its name, a bare tool name too. Nothing given reads as no choice, and a choice
+// that names no tool as auto
+func choiceOf(value any) choice {
+	text := ""
+	switch v := value.(type) {
+	case nil:
+		return choice{}
+	case string:
+		text = strings.TrimSpace(v)
+	case map[string]any:
+		switch kind, _ := v["type"].(string); kind {
+		case "auto", "required", "none", "any":
+			return choiceOf(kind)
+		}
+		for _, kind := range []string{"auto", "any"} {
+			if _, ok := v[kind]; ok {
+				return choice{kind: kind}
+			}
+		}
+		function, _ := v["function"].(map[string]any)
+		forced, _ := v["tool"].(map[string]any)
+		name := cmp.Or(transport.Text(function["name"]), transport.Text(forced["name"]), transport.Text(v["name"]))
+		if name == "" {
+			return choice{kind: "auto"}
+		}
+		return choice{kind: "tool", name: name}
+	}
+	switch text {
+	case "", "auto":
+		return choice{kind: "auto"}
+	case "required", "any":
+		return choice{kind: "any"}
+	case "none":
+		return choice{kind: "none"}
+	}
+	return choice{kind: "tool", name: text}
+}
+
+// converseChoice returns the toolConfig.toolChoice of a request that sends tools: auto, any for required, or the forced tool under the name
+// the request sends it by, a reserved name's alias. nil when the request makes no choice, which Converse reads as auto. Converse has no
+// none choice: a request that chooses none goes without its tools
+func converseChoice(chosen choice, aliases map[string]string) map[string]any {
+	switch chosen.kind {
+	case "auto", "any":
+		return map[string]any{chosen.kind: map[string]any{}}
+	case "tool":
+		name := chosen.name
+		for alias, original := range aliases {
+			if original == name {
+				name = alias
+				break
+			}
+		}
+		return map[string]any{"tool": map[string]any{"name": name}}
+	}
+	return nil
 }
 
 // OpenAI shaped tools as Converse tool specs
@@ -448,14 +552,24 @@ func oneShot(messages []*sessionsv1.Message, tools []map[string]any) bool {
 	return users <= 1
 }
 
-// Body of a Converse request: its turns and system blocks, inference settings, tools, the model's reasoning, and cachePoint markers on the
-// system prompt, the tools and the second newest turn unless a source says the model caches nothing, those Bedrock refused for the model
-// left off
+// Body of a Converse request: its turns and system blocks, inference settings, tools with the tool choice, the model's reasoning, and
+// cachePoint markers on the system prompt, the tools and the second newest turn unless a source says the model caches nothing, those
+// Bedrock refused for the model left off
 func (c *client) body(p *prepared, tools []map[string]any) map[string]any {
 	facts := p.call.Facts
-	system, turns := convert(p.request.Messages, c.route.Provider, p.foundation, facts)
+	// The tools go unless the model takes none or the request chooses none, which Converse has no choice for
+	sent := tools
+	switch {
+	case len(tools) == 0:
+	case facts.Tools == provider.No:
+		log.Warn().Str("model", p.model).Msg("A model's tools were left out, because its provider refuses tools for it, so it answers in text")
+		sent = nil
+	case p.chosen.kind == "none":
+		sent = nil
+	}
+	system, turns := convert(p.request.Messages, c.route.Provider, p.foundation, facts, len(sent) == 0)
 	marked := map[string]bool{}
-	if p.cache && !oneShot(p.request.Messages, tools) && facts.Caching != provider.No && facts.Sends(transport.FieldCacheMarkers) {
+	if p.cache && !oneShot(p.request.Messages, sent) && facts.Caching != provider.No && facts.Sends(transport.FieldCacheMarkers) {
 		for _, placement := range placements {
 			if facts.Sends(markerField(placement)) {
 				marked[placement] = true
@@ -477,16 +591,16 @@ func (c *client) body(p *prepared, tools []map[string]any) map[string]any {
 	if temperature := p.spec.Temperature(facts, p.request.Temperature); temperature != nil {
 		inference["temperature"] = *temperature
 	}
-	if len(tools) > 0 {
-		if facts.Tools == provider.No {
-			log.Warn().Str("model", p.model).Msg("A model's tools were left out, because its provider refuses tools for it, so it answers in text")
-		} else {
-			specs := toolSpecs(tools)
-			if marked["tools"] {
-				specs = append(specs, cachePoint())
-			}
-			body["toolConfig"] = map[string]any{"tools": specs}
+	if len(sent) > 0 {
+		specs := toolSpecs(sent)
+		if marked["tools"] {
+			specs = append(specs, cachePoint())
 		}
+		config := map[string]any{"tools": specs}
+		if choice := converseChoice(p.chosen, p.aliases); choice != nil {
+			config["toolChoice"] = choice
+		}
+		body["toolConfig"] = config
 	}
 	if marked["messages"] && len(turns) >= 2 {
 		turn := turns[len(turns)-2].(map[string]any)

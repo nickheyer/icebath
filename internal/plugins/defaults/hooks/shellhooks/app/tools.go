@@ -15,13 +15,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// The tools icebath has, which a pattern of the tools of a hook or a webhook picks from: read when a page needs them, and kept so a pattern
-// is said by the names of its tools. Taken in on the UI loop, under a lock so the words of a pattern may be asked for from anywhere
+// The tools icebath has, for picking the tool pattern on a hook or a webhook: read when a page needs them, and kept so a pattern can be
+// worded with tool titles. They are taken in on the UI loop, under a lock so any goroutine can word a pattern
 type tools struct {
 	service toolsv1connect.ToolServiceClient
 	mu      sync.Mutex
@@ -32,8 +33,8 @@ type tools struct {
 	gen    int
 }
 
-// Reads the tools of the profile, sorted off the UI loop and taken in on it, then runs then with why they could not be read, nil when they
-// were
+// Reads the profile tools, sorts them off the UI loop and takes them in on it, then runs then with the read error, nil when the read
+// worked
 func (t *tools) load(kit *tui.Kit, profile string, then func(err error) tea.Cmd) tea.Cmd {
 	return tui.Async(func() func() tea.Cmd {
 		response, err := t.service.List(kit.Env.Ctx, &toolsv1.ListRequest{Profile: profile})
@@ -82,7 +83,7 @@ func (t *tools) state() ([]*toolsv1.Tool, int, bool) {
 	return t.list, t.gen, t.read
 }
 
-// Title of the tool of the name, false for a name no tool read has
+// titled returns the title for the tool with the name, and false when no tool read has that name
 func (t *tools) titled(name string) (string, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -90,7 +91,7 @@ func (t *tools) titled(name string) (string, bool) {
 	return title, ok
 }
 
-// Title of the tool of the name, the name itself for one not read
+// title returns the title for the tool with the name, or the name when no tool read has it
 func (t *tools) title(name string) string {
 	if title, ok := t.titled(name); ok {
 		return title
@@ -98,7 +99,7 @@ func (t *tools) title(name string) string {
 	return name
 }
 
-// A pattern as a user reads it: the titles of the tools it names one by one, and any other part of it as it is written
+// words turns a pattern into words for a user: the title for each part that is a tool name, and any other part as written
 func (t *tools) words(pattern string) string {
 	var said []string
 	for _, part := range parts(pattern) {
@@ -107,7 +108,7 @@ func (t *tools) words(pattern string) string {
 	return strs.And(said)
 }
 
-// What a row shows for a pattern held, nothing for none so the setting says what is in effect
+// shown returns the row text for the pattern held, or nothing when there is no pattern so the setting says what is in effect
 func (t *tools) shown(ask tui.Ask) string {
 	pattern := held(ask)
 	if pattern == "" {
@@ -116,13 +117,13 @@ func (t *tools) shown(ask tui.Ask) string {
 	return t.words(pattern)
 }
 
-// Pattern the picker is asked about
+// held returns the pattern in the picker request, trimmed
 func held(ask tui.Ask) string {
 	pattern, _ := tui.Held(ask.Values[ask.Key])
 	return strings.TrimSpace(pattern)
 }
 
-// Parts of a pattern joined by | outside of any group or set, each trimmed
+// parts splits a pattern at each | outside any group or set and drops the blank parts. Each part keeps its spaces, like the hook match
 func parts(pattern string) []string {
 	var out []string
 	depth, start, escaped := 0, 0, false
@@ -145,8 +146,8 @@ func parts(pattern string) []string {
 	return slices.DeleteFunc(out, func(part string) bool { return strings.TrimSpace(part) == "" })
 }
 
-// Tells whether the pattern matches the name of a tool as a hook matches it, the whole name. A pattern that is no expression matches the
-// name it spells alone. The pattern is compiled once, for every name asked about after
+// matcher returns a test of whether a whole tool name matches the pattern, in the same way a hook matches. A pattern that does not compile
+// matches only a tool with exactly that name. The pattern is compiled once, for every name tested after
 func matcher(pattern string) func(name string) bool {
 	re, err := regexp2.Compile(`\A(?:`+pattern+`)\z`, regexp2.None)
 	if err != nil {
@@ -187,10 +188,10 @@ type ticks struct {
 	covered []bool
 }
 
-// Opens the tools to tick over the hub: a row to type a pattern of names, then each tool under its group ticked while the pattern names
-// it, enter ticking or unticking it and handing the pattern back at once. While the pattern names a tool the empty key leaves it empty,
-// which is every tool. The tools as last read show at once and are read again behind them. While they were never read the note along the
-// bottom says they are being read
+// Opens the tool picker over the hub: a row to type a pattern, then each tool under its group, ticked while the pattern lists it by name.
+// Enter ticks or unticks a tool and gives the pattern back at once. While the pattern lists a tool, the empty key clears the pattern,
+// which means every tool. The tools as last read show at once and are read again behind them. Until they are first read, the note along
+// the bottom says they are being read
 func (t *tools) open(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 	pattern := held(ask)
 	var list *cards.List
@@ -235,7 +236,7 @@ func (t *tools) open(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 		}
 		shown = next
 	}
-	// Tool of row i, nil for the row before the tools and for no row
+	// tool returns the tool on row i, or nil outside the tool rows
 	tool := func(i int) *toolsv1.Tool {
 		if i < 1 || i-1 >= len(shown.listed) {
 			return nil
@@ -250,7 +251,7 @@ func (t *tools) open(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 		Pick:    true,
 		Intro:   func() []string { return ask.Intro },
 		Columns: []render.Column{{}, {}, {Flex: 1}},
-		// The rows are made again only once the tools, the pattern or the look changed, and handed back as the very rows while they did not
+		// fresh rebuilds the rows only after the tools, the pattern or the look changed, and the same rows come back while nothing changed
 		Rows: func() [][]string {
 			fresh()
 			return shown.rows
@@ -318,7 +319,7 @@ func (t *tools) open(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 		case read:
 			return nil
 		case err != nil:
-			return hub.Fail(tui.Reason(err))
+			return hub.Fail(lang.Reason(err))
 		}
 		hub.Quiet()
 		return nil

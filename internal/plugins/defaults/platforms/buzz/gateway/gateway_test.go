@@ -17,9 +17,12 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/gateway"
 	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
+	"github.com/nickheyer/icebath/v2/internal/hooks"
 	buzzconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/buzz/config"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
 )
 
 const (
@@ -388,4 +391,38 @@ func TestBuzzSocket(t *testing.T) {
 		t.Errorf("the relay was asked by the program while the connection stood: %q", polled)
 	}
 	close(push)
+}
+
+// The buzz program is run with the relay and the key of the account although no command of the profile gets a variable of Buzz's own,
+// and with the owner's approval only where the account has one
+func TestBuzzProgramGetsWhatCommandsGoWithout(t *testing.T) {
+	t.Setenv("BUZZ_RELAY_URL", "wss://relay.example")
+	t.Setenv("BUZZ_PRIVATE_KEY", botKey)
+	t.Setenv("BUZZ_AUTH_TAG", "an approval of the environment")
+	var commands *terminal.Terminal
+	cfg := gatewaytest.Config(t, func(cfg *config.Config) {
+		buzzconfig.Register(cfg)
+		commands = terminal.New(cfg, hooks.New(cfg))
+	}, nil)
+	t.Cleanup(func() { commands.Close() })
+	platform := gatewaytest.Platform(t, func(registry *gateway.Registry) { Register(registry, commands) })
+	link, _ := gatewaytest.Link(t, cfg, platform)
+	bare := commands.ChildEnv(cfg, nil)
+	for _, name := range []string{"BUZZ_RELAY_URL", "BUZZ_PRIVATE_KEY", "BUZZ_AUTH_TAG"} {
+		if value, ok := bare[name]; ok {
+			t.Errorf("a command of the profile has %s=%q", name, value)
+		}
+	}
+	a := &account{link: link, terminal: commands, relay: "wss://relay.example", key: botKey}
+	env := a.environ()
+	if env["BUZZ_RELAY_URL"] != "wss://relay.example" || env["BUZZ_PRIVATE_KEY"] != botKey {
+		t.Errorf("the buzz program has the relay %q and the key %q", env["BUZZ_RELAY_URL"], env["BUZZ_PRIVATE_KEY"])
+	}
+	if value, ok := env["BUZZ_AUTH_TAG"]; ok {
+		t.Errorf("the buzz program of an account without an approval has BUZZ_AUTH_TAG=%q", value)
+	}
+	a.approval = `["auth","owner","conditions","signature"]`
+	if got := a.environ()["BUZZ_AUTH_TAG"]; got != a.approval {
+		t.Errorf("the buzz program has the approval %q, want %q", got, a.approval)
+	}
 }

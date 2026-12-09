@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// Longest the event stream may stay silent before it is taken for dead
+// sseIdle is how long the event stream may stay silent before the transport closes it as dead
 const sseIdle = 300 * time.Second
 
 // Legacy SSE transport: one GET event stream for answers, messages posted to the endpoint it announces
@@ -42,7 +42,7 @@ func StartSSE(ctx context.Context, opts HTTPOptions, connectTimeout time.Duratio
 		return nil, err
 	}
 	t := &SSE{client: client, stream: opts.URL, headers: opts.Headers, recv: make(chan *Message, 64), done: make(chan struct{}), ready: make(chan struct{})}
-	// The stream lives as long as the transport, the connect context bounding only its opening
+	// The stream lives as long as the transport. The connect context bounds only the time it takes to open
 	streamCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	t.cancel = cancel
 	detach := context.AfterFunc(ctx, cancel)
@@ -62,7 +62,7 @@ func StartSSE(ctx context.Context, opts HTTPOptions, connectTimeout time.Duratio
 	if kind := ContentType(resp); kind != "text/event-stream" {
 		drain(resp.Body)
 		cancel()
-		return nil, fmt.Errorf("The SSE address answered with a page of type %s instead of an event stream.", kind)
+		return nil, fmt.Errorf("The SSE address answered with a page of type %s instead of an event stream.", excerpt(kind))
 	}
 	t.body = resp.Body
 	go t.pump(resp.Body)
@@ -194,7 +194,8 @@ func (t *SSE) pump(body io.ReadCloser) {
 	}
 }
 
-// Endpoint resolved against the stream URL, refused on another origin
+// sameOrigin returns the endpoint resolved against the stream URL, and refuses an endpoint on another origin. The refusal shows the host
+// that the server sent through excerpt
 func sameOrigin(base, endpoint string) (string, error) {
 	b, err := url.Parse(base)
 	if err != nil {
@@ -206,7 +207,7 @@ func sameOrigin(base, endpoint string) (string, error) {
 	}
 	resolved := b.ResolveReference(e)
 	if originOf(resolved) != originOf(b) {
-		return "", fmt.Errorf("The server said to send messages to %s, which is not %s, the server icebath connected to.", resolved.Host, b.Host)
+		return "", fmt.Errorf("The server said to send messages to %s, which is not %s, the server icebath connected to.", excerpt(resolved.Host), b.Host)
 	}
 	return resolved.String(), nil
 }

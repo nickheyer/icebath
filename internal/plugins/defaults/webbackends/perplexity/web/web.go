@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/mcp"
 	perplexityconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/perplexity/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/web"
@@ -63,7 +64,8 @@ func key(cfg *config.Config) string {
 }
 
 // post posts to Perplexity and reads the JSON answer into v. A missing key, or Perplexity's message with a failing status, is the failure,
-// which the model receives directly. The error is any other problem.
+// which the model receives directly, so the message goes on one line, cut to 300 characters and with every credential and hidden
+// character masked (mcp.BodyHead). The error is any other problem.
 func post(ctx context.Context, cfg *config.Config, endpoint string, payload, v any) (string, error) {
 	key := key(cfg)
 	if key == "" {
@@ -89,7 +91,7 @@ func post(ctx context.Context, cfg *config.Config, endpoint string, payload, v a
 		return "", err
 	}
 	if response.Status >= 400 {
-		return response.Detail(), nil
+		return mcp.BodyHead(response.Detail()), nil
 	}
 	return "", response.Decode(v)
 }
@@ -126,7 +128,7 @@ type snippet struct {
 }
 
 // extract returns each page's parts that are relevant to the URLs' words, one page for each URL in the requested order. A page that
-// Perplexity left out or flagged has the error.
+// Perplexity left out or flagged has the error, Perplexity's words for a flag in the form a failed answer gives them.
 func extract(ctx context.Context, cfg *config.Config, urls []string, _ string) ([]*web.Page, error) {
 	var answer struct {
 		Results []json.RawMessage `json:"results"`
@@ -152,7 +154,7 @@ func extract(ctx context.Context, cfg *config.Config, urls []string, _ string) (
 		page := &web.Page{URL: url, Content: row.Text.String()}
 		switch {
 		case row.Error != "":
-			page.Error = row.Error.String()
+			page.Error = cmp.Or(mcp.BodyHead(row.Error.String()), "extraction failed")
 		case row.Text == "":
 			page.Error = "no content returned"
 		}

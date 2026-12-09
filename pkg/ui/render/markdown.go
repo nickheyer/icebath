@@ -25,6 +25,7 @@ import (
 	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/text"
 
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
@@ -810,7 +811,7 @@ func (s *Stream) Lines(m *Markdown, text string, width int, t theme.Theme) []str
 		return s.lines
 	}
 	done := len(s.source)
-	if end := settled(text, done); end > done {
+	if end := strs.Settled(text, done); end > done {
 		// Only blank lines before the first block render to nothing
 		if chunk := text[done:end]; strings.TrimSpace(chunk) != "" {
 			s.kept = joinBlocks(s.kept, m.lines(chunk, width, t))
@@ -833,124 +834,4 @@ func joinBlocks(before, after []string) []string {
 		return before
 	}
 	return append(append(before, ""), after...)
-}
-
-// settled returns the offset, at or after from, where the text's last block that a later line can still change starts: the start of the
-// last line after a blank line that opens a paragraph or a heading, outside fenced code and raw HTML, because such a line ends every block
-// before it. It returns from, which starts a line outside them, when no line does.
-func settled(text string, from int) int {
-	at, fence, raw, blank := from, "", "", false
-	for i := from; i < len(text); {
-		end := strings.IndexByte(text[i:], '\n')
-		whole := end >= 0
-		if !whole {
-			end = len(text) - i
-		}
-		line := text[i : i+end]
-		switch {
-		case fence != "":
-			if whole && closesFence(line, fence) {
-				fence = ""
-			}
-		case raw != "":
-			if strings.Contains(strings.ToLower(line), raw) {
-				raw = ""
-			}
-		default:
-			if blank && opensBlock(line, whole) {
-				at = i
-			}
-			if whole {
-				if fence = fenceOf(line); fence == "" {
-					raw = rawEnd(line)
-				}
-			}
-		}
-		if blank = strings.TrimSpace(line) == ""; !whole {
-			break
-		}
-		i += end + 1
-	}
-	return at
-}
-
-// opensBlock reports whether a line that starts in its first column opens a paragraph or a heading: no list item, quote, table, raw HTML,
-// fenced code, rule, reference or definition starts there. It returns false while the line is still too short to tell.
-func opensBlock(line string, whole bool) bool {
-	r, size := utf8.DecodeRuneInString(line)
-	switch {
-	case line == "" || r == utf8.RuneError && size <= 1:
-		return false
-	case r == '#':
-		return strings.TrimLeft(line, "#") != "" || whole
-	case r == '-' || r == '*' || r == '+' || r == '_':
-		// A list item starts with its mark and a space, and a rule has only its marks
-		rest := line[1:]
-		return rest != "" && rest[0] != ' ' && rest[0] != '\t' && strings.Trim(line, string(r)+" \t") != ""
-	case r == '`' || r == '~':
-		// Three marks open fenced code. Fewer start code or struck text inside a paragraph
-		marks := len(line) - len(strings.TrimLeft(line, string(r)))
-		return marks < 3 && marks < len(line)
-	case r >= '0' && r <= '9':
-		// Digits, then a dot or a bracket and a space, start a numbered list item
-		digits := len(line) - len(strings.TrimLeft(line, "0123456789"))
-		rest := line[digits:]
-		if rest == "" || digits <= 9 && (rest[0] == '.' || rest[0] == ')') && (len(rest) == 1 || rest[1] == ' ' || rest[1] == '\t') {
-			return false
-		}
-		return true
-	}
-	return !strings.ContainsRune(" \t>|<[:", r)
-}
-
-// fenceOf returns the marks that open fenced code on the line, and empty text when the line does not open fenced code.
-func fenceOf(line string) string {
-	trimmed := strings.TrimLeft(line, " ")
-	if len(line)-len(trimmed) > 3 || trimmed == "" || trimmed[0] != '`' && trimmed[0] != '~' {
-		return ""
-	}
-	marks := trimmed[:len(trimmed)-len(strings.TrimLeft(trimmed, trimmed[:1]))]
-	if len(marks) < 3 || marks[0] == '`' && strings.Contains(trimmed[len(marks):], "`") {
-		return ""
-	}
-	return marks
-}
-
-// closesFence reports whether the line closes the fenced code that the marks opened.
-func closesFence(line, marks string) bool {
-	trimmed := strings.TrimLeft(line, " ")
-	if len(line)-len(trimmed) > 3 {
-		return false
-	}
-	run := len(trimmed) - len(strings.TrimLeft(trimmed, marks[:1]))
-	return run >= len(marks) && strings.TrimSpace(trimmed[run:]) == ""
-}
-
-// rawEnd returns the lower case text that ends the raw HTML that the line opens and leaves open, which a blank line does not end. It
-// returns empty text when the line does not leave such raw HTML open.
-func rawEnd(line string) string {
-	trimmed := strings.ToLower(strings.TrimLeft(line, " "))
-	if len(line)-len(trimmed) > 3 || !strings.HasPrefix(trimmed, "<") {
-		return ""
-	}
-	for _, tag := range []string{"script", "pre", "style", "textarea"} {
-		if rest, ok := strings.CutPrefix(trimmed, "<"+tag); ok && (rest == "" || rest[0] == ' ' || rest[0] == '>' || rest[0] == '\t') {
-			if end := "</" + tag + ">"; !strings.Contains(rest, end) {
-				return end
-			}
-			return ""
-		}
-	}
-	for _, pair := range [][2]string{{"<!--", "-->"}, {"<?", "?>"}, {"<![cdata[", "]]>"}} {
-		if rest, ok := strings.CutPrefix(trimmed, pair[0]); ok {
-			if !strings.Contains(rest, pair[1]) {
-				return pair[1]
-			}
-			return ""
-		}
-	}
-	if len(trimmed) > 2 && trimmed[1] == '!' && trimmed[2] >= 'a' && trimmed[2] <= 'z' && !strings.Contains(trimmed, ">") {
-		return ">"
-	}
-	return ""
 }

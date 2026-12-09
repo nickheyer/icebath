@@ -1,5 +1,5 @@
-// Verify in this app: check that the project in the working folder builds, passes its tests and starts, step by step on a page, with the
-// steps, the port and the time limits of the run chosen first
+// The Verify screen checks that the project in the working folder builds, passes its tests and starts. A page runs the steps one by one,
+// and the user picks the steps, the port and the run time limits first
 package app
 
 import (
@@ -27,7 +27,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen of Verify
+// Screen is the ID for the Verify screen
 const Screen = "verify"
 
 type screens struct{}
@@ -51,7 +51,8 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 			name, _ := profile.Split(argument)
 			p := &page{kit: kit, service: service, folder: kit.Env.WorkDir(), steps: slices.Clone(verifytools.Steps),
 				limit: seconds(recipes.PhaseTimeout), wait: seconds(recipes.ReadyTimeout)}
-			// A run beside a window is evidence for its session, on the profile the session runs on unless another is named
+			// A run opened beside a session window counts as evidence for that session and uses the session profile, unless the argument
+			// picks a different profile
 			if shown, ok := kit.Focused().(tui.Sessioned); ok && (name == "" || name == shown.Profile()) {
 				p.session, name = shown.Session(), shown.Profile()
 			}
@@ -63,17 +64,19 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 
 func seconds(s float64) time.Duration { return time.Duration(s * float64(time.Second)) }
 
-// The page of Verify for the folder: what it runs, and how
+// page is the Verify page for a folder: the steps to run and the options for each run
 type page struct {
 	kit     *tui.Kit
 	service verifyv1connect.VerifyServiceClient
 	profile string
-	// Session of the window the page was opened beside, which its runs are evidence for. Empty for none
+	// The session in the focused window when the page opened. Runs from the page count as evidence for that session. It is empty when no
+	// session window had focus
 	session string
 	folder  string
 	hub     *cards.Hub
 	list    *cards.List
-	// Steps a run takes, the port the app is asked on, 0 for the one the recipe names, the time limits, and whether a run saves the recipe
+	// The run options: the steps a run takes, the port for the readiness check, the time limits, and whether a run saves the recipe. Port
+	// zero uses the recipe port
 	steps       []string
 	port        int
 	limit, wait time.Duration
@@ -81,7 +84,7 @@ type page struct {
 	rows        []row
 }
 
-// Row of the page: a way to run, or an option of the runs
+// row is a page row: a way to run, or a run option
 type row struct {
 	title, value, about string
 	group               string
@@ -123,7 +126,7 @@ func (p *page) open() tea.Cmd {
 	return cmd
 }
 
-// Rows of the page: running the steps chosen and reading the recipe, then the options of a run
+// order returns the page rows: running the chosen steps and reading the recipe, then the run options
 func (p *page) order() []row {
 	chosen := make([]string, 0, len(p.steps))
 	for _, step := range verifytools.Steps {
@@ -151,7 +154,7 @@ func (p *page) order() []row {
 	}
 }
 
-// Steps chosen, every one said as all
+// stepsValue returns the chosen steps, or All when every step is chosen
 func (p *page) stepsValue() string {
 	if len(p.steps) == len(verifytools.Steps) {
 		return "All"
@@ -172,7 +175,7 @@ func (p *page) portValue() string {
 	return strconv.Itoa(p.port)
 }
 
-// Runs the steps chosen
+// run runs the chosen steps
 func (p *page) run() tea.Cmd {
 	request := &verifyv1.RunRequest{Save: p.save}
 	if len(p.steps) < len(verifytools.Steps) {
@@ -181,7 +184,7 @@ func (p *page) run() tea.Cmd {
 	return p.verify("Verify", request)
 }
 
-// Asks which steps a run takes
+// chooseSteps asks which steps a run takes
 func (p *page) chooseSteps() tea.Cmd {
 	var fields []cards.Field
 	for _, step := range verifytools.Steps {
@@ -205,7 +208,7 @@ func (p *page) chooseSteps() tea.Cmd {
 	})
 }
 
-// What each step does, under its switch
+// stepHelp is the help text under each step switch
 var stepHelp = map[string]string{
 	"bootstrap": "Installs what the project needs, such as its packages.",
 	"build":     "Builds the project.",
@@ -213,7 +216,7 @@ var stepHelp = map[string]string{
 	"start":     "Starts the app, waits for it to answer and stops it.",
 }
 
-// Asks the port the started app is asked on
+// changePort asks for the port that the readiness check uses on the started app
 func (p *page) changePort() tea.Cmd {
 	value := ""
 	if p.port != 0 {
@@ -236,7 +239,7 @@ func (p *page) changePort() tea.Cmd {
 	})
 }
 
-// Asks a time limit, in seconds or with its unit such as 10m
+// changeTime asks for a time limit, in seconds or with a unit such as 10m
 func (p *page) changeTime(title, help string, into *time.Duration) tea.Cmd {
 	f := p.kit.Flow(p.hub, title)
 	field := cards.Field{ID: "time", Label: title, Value: typed(*into), Select: true, Help: help + " A number with s, m or h.",
@@ -253,13 +256,13 @@ func (p *page) changeTime(title, help string, into *time.Duration) tea.Cmd {
 	})
 }
 
-// Length of time written as a number of seconds or with a unit, longer than nothing
+// length parses a length of time written as a number of seconds or with a unit, and accepts only a length above zero
 func length(text string) (time.Duration, bool) {
 	d, ok := config.Length(text, time.Second)
 	return d, ok && d > 0
 }
 
-// Length of time as a user types it, which length reads back: 10m, 1m30s, 1h, its zero minutes and seconds left off
+// typed writes d the way a user types it, in a form that length parses back: 10m, 1m30s or 1h, without zero minutes or zero seconds
 func typed(d time.Duration) string {
 	spelled := d.String()
 	for _, zero := range []string{"0s", "0m"} {
@@ -270,7 +273,7 @@ func typed(d time.Duration) string {
 	return spelled
 }
 
-// Runs verify on a job page: what it does now beside a spinner, then the recipe or how each step went
+// verify runs Verify on a job page. The page shows the current status beside a spinner, then the recipe or the result for each step.
 func (p *page) verify(title string, request *verifyv1.RunRequest) tea.Cmd {
 	request.Profile, request.SessionId, request.Folder, request.Port = p.profile, p.session, p.folder, int32(p.port)
 	request.Timeout, request.ReadyTimeout = p.limit.Seconds(), p.wait.Seconds()
@@ -280,7 +283,7 @@ func (p *page) verify(title string, request *verifyv1.RunRequest) tea.Cmd {
 			return tui.Outcome{Err: err}
 		}
 		defer stream.Close()
-		// The report is the last event of a run, so a stream that ends without one ended before the run did
+		// The report is the final run event, so a stream that ends without a report ended before the run finished
 		reported := false
 		outcome := tui.Stream(stream.Receive, func(event *verifyv1.RunEvent, outcome *tui.Outcome) {
 			switch kind := event.GetKind().(type) {
@@ -309,7 +312,8 @@ func (p *page) verify(title string, request *verifyv1.RunRequest) tea.Cmd {
 	}, nil)
 }
 
-// The recipe as rows of its steps, the port and the path it asks the app on, and what the detection found, under the folder of its project
+// showRecipe shows a line that describes the project and its folder, then a table with the step commands, the port and the readiness
+// path, and then what the detection found.
 func showRecipe(out tui.Output, report *verifyv1.Report) {
 	r := report.GetRecipe()
 	out.Line(verifytools.Described(r.GetName(), report.GetRoot(), r.GetManifest())+".", tui.ToneStep)
@@ -327,7 +331,7 @@ func showRecipe(out tui.Output, report *verifyv1.Report) {
 	}
 }
 
-// How each step went as a table, whether the app answered, and the end of the output of what failed
+// showReport shows a table with the result for each step, whether the app answered, and the last output lines from each failed step
 func showReport(out tui.Output, report *verifyv1.Report) {
 	r := report.GetRecipe()
 	out.Line(verifytools.Described(r.GetName(), report.GetRoot(), r.GetManifest())+".", tui.ToneStep)
@@ -364,7 +368,7 @@ func showReport(out tui.Output, report *verifyv1.Report) {
 	}
 }
 
-// The end of what a step printed under its heading, none when it printed nothing
+// tail shows the end of the step output under the heading, and shows nothing when the step printed nothing
 func tail(out tui.Output, heading, text string) {
 	if text = strings.TrimRight(text, " \t\r\n"); text == "" {
 		return

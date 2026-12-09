@@ -5,27 +5,29 @@ import (
 	"time"
 )
 
-// Card that shows a session at work, which says what the session is doing, so what keeps the user company in the app, such as a pet,
-// reacts to it
+// Doing is a card that shows a session and reports what the session is doing, so a companion in the app, such as a pet, can react to
+// the session.
 type Doing interface {
-	// What the session shown does now and what last happened in it, read on the UI loop
+	// Doing returns what the shown session does now and what last happened in it. The UI loop calls it.
 	Doing() Activity
 }
 
-// What a session does and what last happened in it
+// Activity reports what a session does and what last happened in it.
 type Activity struct {
-	// A reply is under way, it waits on the user for an approval or an answer, a tool it called is at work, it thinks before it writes
+	// Busy reports an active reply, Waiting reports that the session waits for the user to approve or answer, Tool reports a running tool
+	// call, and Thinking reports that the session thinks before it writes.
 	Busy, Waiting, Tool, Thinking bool
-	// When its last reply ended well and whether it left every task of its list done, when one failed, when the user last sent it a
-	// message from this window and what that said, and when anything last happened in it. Zero for never
+	// Ended is when the last reply ended well, and Finished reports whether that reply left every task on its task list done. Failed is
+	// when a reply last failed. Said is when the user last sent the session a message from this window, and Message is the message text.
+	// Last is when anything last happened in the session. A zero time means never.
 	Ended    time.Time
 	Finished bool
 	Failed   time.Time
 	Said     time.Time
 	Message  string
 	Last     time.Time
-	// Cell of the screen where what it does shows now, which what keeps the user company may look at: the approval or the question
-	// that waits, otherwise the composer while the user types, otherwise the newest line while a reply is written. Spotted false for none
+	// Spot is the screen cell that shows what the session does now, so a companion can look at it: the waiting approval or question, then
+	// the composer while the user types, then the newest line while a reply is written. Spotted is false when no such cell exists.
 	Spot    image.Point
 	Spotted bool
 }

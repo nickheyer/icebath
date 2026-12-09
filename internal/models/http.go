@@ -25,41 +25,43 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Longest any one request of a catalog or probe takes, its whole body included
+// requestDeadline caps how long one catalog or probe request may take, including its full body
 const requestDeadline = 15 * time.Second
 
-// Most of a body read
+// bodyLimit caps the bytes read from one body
 const bodyLimit = 64 << 20
 
-// What the requests of a route's provider made outside its transport carry to the provider's own host, such as a listing of its models
-// or a probe of its windows: the route's headers, which hold what the provider adds (ANTHROPIC_CUSTOM_HEADERS, OpenAI-Project, its own
-// Headers), and its Query parameters
+// routing has what a route carries on the provider requests made outside its transport, such as a model listing or a window probe,
+// when they go to the route's origin. headers has what the provider adds (ANTHROPIC_CUSTOM_HEADERS, OpenAI-Project and the provider's
+// own Headers), and query has the provider's Query parameters
 type routing struct {
-	host    string
+	origin  httpx.Origin
 	headers map[string]string
 	query   url.Values
 }
 
 type routingKey struct{}
 
-// Context whose requests to the route's own host carry the route's headers under their own and its Query parameters, the latter none for a
-// route AWS signs. How the host asks every registrant about a route, so no listing, probe or usage reading of a provider goes without them
+// Routed returns a context with requests that carry the route's headers, under their own headers, and its Query parameters when they
+// go to the route's base URL origin, the same scheme, host and port. A route that AWS signs leaves its Query parameters out. The host
+// asks every registrant about a route with this context, so every provider listing, probe or usage reading sends them
 func Routed(ctx context.Context, cfg *config.Config, route provider.Route) context.Context {
-	r := routing{host: provider.BaseHost(route.BaseURL), headers: route.Headers}
+	r := routing{origin: httpx.BaseOrigin(route.BaseURL), headers: route.Headers}
 	if route.Sign == nil && route.Provider != "" {
 		r.query = provider.QueryOf(cfg.View(providerconfig.Key).View(route.Provider))
 	}
-	if r.host == "" || len(r.headers) == 0 && len(r.query) == 0 {
+	if r.origin.Host == "" || len(r.headers) == 0 && len(r.query) == 0 {
 		return ctx
 	}
 	return context.WithValue(ctx, routingKey{}, r)
 }
 
-// The headers and address of a request with what the context's route carries to the route's own host: its headers under the request's own,
-// so a header icebath controls stays the request's, and its Query parameters
+// carried adds the context route's headers and Query parameters to a request that goes to the route's origin, and returns the request
+// address and headers. The route headers go under the request headers, so a header that icebath controls keeps the request value. A
+// request to another scheme, host or port gets neither, so a secret in the route headers never follows it
 func carried(ctx context.Context, target string, headers map[string]string) (string, map[string]string) {
 	r, ok := ctx.Value(routingKey{}).(routing)
-	if !ok || provider.BaseHost(target) != r.host {
+	if !ok || httpx.BaseOrigin(target) != r.origin {
 		return target, headers
 	}
 	out := map[string]string{}
@@ -77,26 +79,26 @@ func carried(ctx context.Context, target string, headers map[string]string) (str
 	return provider.Queried(target, r.query), out
 }
 
-// Why a provider gave no list of models of its own, as the requests of its listing met it: the address asked last, and the error status it
-// answered with, the failure to reach it or an answer that holds no list. An answer with no models when none of those
+// Unlisted explains why a provider has no model list: the last address asked, and the error status in the answer, the failure to reach
+// the address, or an answer without a list. When none of those apply, the answer was an empty list
 type Unlisted struct {
 	URL    string
 	Status int
 	Err    error
 	Shape  bool
-	// None is true when no plugin lists the models of the route's kind and the route has no address to ask.
+	// None is true when no plugin lists the models for the route's kind and the route has no address to ask.
 	None bool
 }
 
-// Context key of the Unlisted a listing notes what its requests met in
+// unlistedKey is the context key for the Unlisted where a listing notes what its requests met
 type unlistedKey struct{}
 
-// Context whose requests note what they meet in the Unlisted
+// noting returns a context with requests that note what they meet in the Unlisted
 func noting(ctx context.Context, unlisted *Unlisted) context.Context {
 	return context.WithValue(ctx, unlistedKey{}, unlisted)
 }
 
-// Notes what a request of a listing met, when the context is one's
+// noted notes what a listing request met, when the context belongs to a listing
 func noted(ctx context.Context, note func(*Unlisted)) {
 	if unlisted, ok := ctx.Value(unlistedKey{}).(*Unlisted); ok {
 		note(unlisted)
@@ -108,7 +110,7 @@ func (u Unlisted) Refused() bool {
 	return u.Err != nil || u.Status == http.StatusUnauthorized || u.Status == http.StatusForbidden
 }
 
-// Why the provider with the name has no models of its own to pick, then what to do, in sentences a user reads
+// Reason explains, in sentences for the user, why the named provider has no models to pick and what to do next
 func (u Unlisted) Reason(name string) string {
 	at := ""
 	if u.URL != "" {
@@ -132,7 +134,7 @@ func (u Unlisted) Reason(name string) string {
 	return fmt.Sprintf("%s returned an empty model list%s.", name, at)
 }
 
-// What reaching an address failed on, as the end of a sentence
+// unreached returns the reason that reaching an address failed, worded as the end of a sentence
 func unreached(err error) string {
 	var dns *net.DNSError
 	var certificate *tls.CertificateVerificationError
@@ -156,8 +158,8 @@ func unreached(err error) string {
 	return "of this error: " + text
 }
 
-// JSON a GET of the address answers with, asked through the proxy and authorities of the profile's environment, an error for any status
-// but success
+// GetJSON sends a GET to the address through the proxy and authorities in the profile environment and returns the JSON answer. Any
+// status other than success is an error
 func GetJSON(ctx context.Context, cfg *config.Config, target string, timeout time.Duration, headers map[string]string) (any, error) {
 	reply, err := send(ctx, cfg.Getenv, http.MethodGet, target, headers, nil, timeout, true)
 	if err != nil {
@@ -173,7 +175,7 @@ func GetJSON(ctx context.Context, cfg *config.Config, target string, timeout tim
 	return data, err
 }
 
-// Non success status of a request
+// StatusError is an answer to a request with a status other than success
 type StatusError struct {
 	Status int
 	URL    string
@@ -183,7 +185,7 @@ func (e *StatusError) Error() string {
 	return fmt.Sprintf("%s answered with HTTP status %d", e.URL, e.Status)
 }
 
-// Status of an error a request failed with, 0 when it got no answer
+// Status returns the HTTP status in a request error, or 0 when the request did not get an answer
 func Status(err error) int {
 	if status, ok := errors.AsType[*StatusError](err); ok {
 		return status.Status
@@ -191,7 +193,7 @@ func Status(err error) int {
 	return 0
 }
 
-// What one request was answered with
+// answer has the status, headers and body that answer one request
 type answer struct {
 	status int
 	header http.Header
@@ -202,7 +204,7 @@ func (a *answer) ok() bool {
 	return a.status >= 200 && a.status < 300
 }
 
-// Body as any JSON value
+// json returns the body as any JSON value
 func (a *answer) json() (any, error) {
 	var data any
 	if err := json.Unmarshal(bytes.TrimPrefix(a.body, []byte("\xef\xbb\xbf")), &data); err != nil {
@@ -211,7 +213,7 @@ func (a *answer) json() (any, error) {
 	return data, nil
 }
 
-// Body when it is a JSON object, otherwise an empty one
+// object returns the body when it is a JSON object, and otherwise an empty object
 func (a *answer) object() map[string]any {
 	data, _ := a.json()
 	if object, ok := data.(map[string]any); ok {
@@ -220,9 +222,11 @@ func (a *answer) object() map[string]any {
 	return map[string]any{}
 }
 
-// Sends one request through the proxy and authorities of the environment, the profile's, under the timeout for connecting and for each
-// read, and the deadline for the whole of it. A redirect is followed when asked, credentials dropped on the way to another origin; else
-// the redirect is the answer
+// send sends one request through the proxy and authorities in the profile environment, under the timeout for connecting and for each
+// read and the deadline for the full request. A redirect is followed when asked, with httpx.Redirect: once a hop leaves the first
+// request's origin, that hop and every later hop keep only the portable headers and lose the Referer, the user info and each repeated
+// credential query parameter, and a hop off the origin that would send the body again ends the chain with the redirect as the answer. A
+// redirect that is not followed is the answer
 func send(ctx context.Context, env httpx.Env, method, target string, headers map[string]string, body []byte, timeout time.Duration, follow bool) (*answer,
 	error) {
 	if timeout <= 0 {
@@ -254,19 +258,7 @@ func send(ctx context.Context, env httpx.Env, method, target string, headers map
 		if !follow {
 			return http.ErrUseLastResponse
 		}
-		if len(via) >= 10 {
-			return errors.New("stopped after 10 redirects, so the address may loop")
-		}
-		if origin(next.URL) != origin(via[0].URL) {
-			for name := range headers {
-				if lower := strings.ToLower(name); lower != "accept" && lower != "user-agent" {
-					next.Header.Del(name)
-				}
-			}
-			next.Header.Del("Authorization")
-			next.Header.Del("Cookie")
-		}
-		return nil
+		return httpx.Redirect(next, via)
 	}}
 	response, err := client.Do(request)
 	if err != nil {
@@ -295,11 +287,8 @@ func send(ctx context.Context, env httpx.Env, method, target string, headers map
 	return &answer{status: response.StatusCode, header: response.Header, body: data}, nil
 }
 
-func origin(u *url.URL) string {
-	return strings.ToLower(u.Scheme + "://" + u.Host)
-}
-
-// Whether the request failed while connecting, which a server that took the connection and then went quiet does not
+// connectTimeout reports whether the request failed while connecting. A server that took the connection and then went quiet does not
+// count
 func connectTimeout(err error) bool {
 	if op, ok := errors.AsType[*net.OpError](err); ok {
 		return op.Op == "dial" && op.Timeout()
@@ -326,7 +315,7 @@ func Bearer(key string) map[string]string {
 	return bearer(key)
 }
 
-// Bearer header of a key, none without one
+// bearer returns the Bearer header for a key, or an empty map without a key
 func bearer(key string) map[string]string {
 	if key = strings.TrimSpace(key); key == "" {
 		return map[string]string{}
@@ -334,8 +323,9 @@ func bearer(key string) map[string]string {
 	return map[string]string{"Authorization": "Bearer " + key}
 }
 
-// JSON object one request is answered with, asked through the proxy and authorities of the profile's environment, empty for an empty
-// body. A StatusError for any status but success. Redirects are followed, without the credentials when they lead to another origin
+// Request sends one request through the proxy and authorities in the profile environment and returns the JSON object in the answer. An
+// empty body gives an empty object, and any status other than success gives a StatusError. Redirects are followed, without the
+// credentials when they lead to another origin
 func Request(ctx context.Context, cfg *config.Config, method, target string, headers map[string]string, body []byte, timeout time.Duration) (map[string]any,
 	error) {
 	reply, err := send(ctx, cfg.Getenv, method, target, headers, body, timeout, true)

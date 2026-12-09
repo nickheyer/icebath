@@ -18,16 +18,18 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Row of a provider's page: an account, a credential found outside the accounts, the row that adds an account, an option of the provider
-// by name, or a setting of its kind as Settings draws it
+// pageRow is a provider page row: an account, a credential found outside the accounts, the row that adds an account, a named provider
+// option, a provider kind setting in the Settings layout, or a plugin page
 type pageRow struct {
 	account *providerv1.Account
-	// Variable or program of a credential found outside the accounts, and whether the provider leaves it out
+	// outside is the variable or program for a credential found outside the accounts, and off reports whether the provider leaves that
+	// credential out
 	outside    string
 	off        bool
 	adds       bool
@@ -36,7 +38,7 @@ type pageRow struct {
 	pluginPage *Page
 }
 
-// Options of a provider's page, and the rows after them that open a page or act
+// optionName and the other option constants identify the provider page options and the rows after them that open a page or act
 const (
 	optionName      = "name"
 	optionDefault   = "default"
@@ -50,16 +52,17 @@ const (
 	optionRemove    = "remove"
 )
 
-// Settings of a provider the options stand for, by option
+// optionKeys maps each option to the provider setting that the option represents
 var optionKeys = map[string]string{optionName: providerconfig.Title, optionDefault: providerconfig.DefaultModel, optionModels: providerconfig.Models,
 	optionAddress: providerconfig.BaseURL, optionUsed: providerconfig.Account, optionExhausted: providerconfig.OnExhausted}
 
-// Options that stand for a setting, in one order, so the settings a page was drawn with are told from those of a later read
+// keyedOptions lists the options that represent a setting in a fixed order, so a page can compare the settings that drew it with the
+// settings from a later read
 var keyedOptions = [...]string{optionName, optionDefault, optionModels, optionAddress, optionUsed, optionExhausted}
 
-// What the rows of a provider's page were made of: the provider as read, the look, the names of providers kept, the day that words of the
-// clock follow, how many settings its Advanced row counts and the setting each option stands for. The everyday settings of its kind are
-// kept beside it
+// pageKey records the inputs that built the rows on a provider page: the read provider, the theme, the count of provider name listings
+// kept so far, the current day for relative clock words, the setting count on the Advanced row and the setting for each keyed option.
+// The page keeps the everyday provider kind settings beside the key
 type pageKey struct {
 	entry   *providerv1.Provider
 	look    theme.ID
@@ -88,7 +91,7 @@ func (p *providers) pages(spec string) []Page {
 	return out
 }
 
-// Setting of the provider the option stands for, nil for an option that stands for none
+// settingOf returns the provider setting that the option represents, or nil when the option has no setting
 func (p *providers) settingOf(entry *providerv1.Provider, option string) *configv1.Setting {
 	if name := optionKeys[option]; name != "" {
 		return p.options.Setting(entry.GetSection() + "." + name)
@@ -96,8 +99,10 @@ func (p *providers) settingOf(entry *providerv1.Provider, option string) *config
 	return nil
 }
 
-// Rows of the page: the accounts, the credentials found outside them, the row that adds an account. Then the options, those of two
-// accounts or more only with two, the kind's own everyday settings. Then usage, advanced and remove
+// entries returns the page rows: the accounts, the credentials found outside them, and the add row when the provider has a way to add
+// an account. Then the options, with the account choice options only for two or more accounts or one account plus an outside credential,
+// then the everyday provider kind settings and the plugin pages. Then the usage row when the provider reports usage, then advanced and
+// remove
 func (p *providers) entries(entry *providerv1.Provider, everyday []*configv1.Setting) []pageRow {
 	var rows []pageRow
 	for _, account := range entry.GetAccounts() {
@@ -141,7 +146,7 @@ func isVariable(source string) bool {
 	return config.EnvName(credentials.SourceName(source))
 }
 
-// Name of a row of a credential from outside the accounts
+// outsideName returns the row name for a credential found outside the accounts
 func outsideName(source string) string {
 	if isVariable(source) {
 		return "Key in " + credentials.SourceName(source)
@@ -149,8 +154,9 @@ func outsideName(source string) string {
 	return source + " on this computer"
 }
 
-// Opens the page of the provider over the list: who it is connected as or what it needs, its accounts, its options, then what opens and
-// removing it. Before the providers are first read it opens at once under the name the last listing gave, saying it is loading
+// show opens the provider page over the list: the provider standing, the accounts, the options, then the rows that open pages and the
+// remove row. Before the first provider reading, the page opens at once under the display name from the last listing and shows a
+// loading state
 func (p *providers) show(name string) tea.Cmd {
 	t := p.kit.Env.Theme
 	current := func() *providerv1.Provider { return p.find(name) }
@@ -161,8 +167,8 @@ func (p *providers) show(name string) tea.Cmd {
 		return nil
 	}
 	var rows []pageRow
-	// Rows as last made and what they were made of, handed back as the very rows while none of it changed, so the list neither compares
-	// nor measures them nor asks what each says under it again
+	// Rows returns the last built cells again while the inputs recorded in made and madeOf stay the same, so the list skips comparing and
+	// measuring the rows and reading their details again
 	var cells [][]string
 	var made pageKey
 	var madeOf []*configv1.Setting
@@ -322,11 +328,13 @@ type signedIn struct {
 	details []*providerv1.Detail
 	checked []*providerv1.Detail
 	err     error
-	// A reading is under way, and another was asked for while it was, which starts once it ends
+	// reading reports whether a reading is active, and again reports whether another reading was requested meanwhile. That reading
+	// starts when the active reading ends
 	reading, again bool
-	// A check is under way
+	// checking reports whether a check is active
 	checking bool
-	// Readings asked for so far, so a check that one started after keeps nothing of a sign-in that may have changed since
+	// reads counts the readings requested so far. A check keeps its findings only when no reading started after the check began,
+	// because the sign-in may have changed
 	reads int
 	// note is the number of the busy note that shows while the sign-in is read the first time
 	note int
@@ -395,7 +403,7 @@ func (p *providers) checkSigned(name string) tea.Cmd {
 			signed.checking = false
 			defer p.views.Refresh()
 			if err != nil {
-				return p.hub.Fail("The sign-in could not be checked. " + strs.Sentence(tui.Reason(err)))
+				return p.hub.Fail("The sign-in could not be checked. " + strs.Sentence(lang.Reason(err)))
 			}
 			if signed.reads == reads {
 				signed.checked = response.GetDetails()
@@ -408,8 +416,9 @@ func (p *providers) checkSigned(name string) tea.Cmd {
 	})
 }
 
-// Reads what the provider signs in with and as whom off the UI thread, as the server keeps it, renewing nothing. A reading asked for while
-// one is under way starts once it ends. What the last check found goes, as the sign-in it was of may have changed
+// readSigned reads the stored provider sign-in and identity from the server off the UI thread, without renewing anything. A reading
+// requested during an active reading starts when the active reading ends. The last check findings are cleared, because the checked
+// sign-in may have changed
 func (p *providers) readSigned(name string) tea.Cmd {
 	if p.signed == nil {
 		p.signed = map[string]*signedIn{}
@@ -434,7 +443,7 @@ func (p *providers) readSigned(name string) tea.Cmd {
 		response, err := p.service.Status(p.kit.Env.Ctx, &providerv1.StatusRequest{Provider: name, Profile: p.profile})
 		return func() tea.Cmd {
 			// A failure raises a toast when it is new, and a reading again that fails the same way stays quiet
-			fresh := err != nil && (signed.err == nil || tui.Reason(err) != tui.Reason(signed.err))
+			fresh := err != nil && (signed.err == nil || lang.Reason(err) != lang.Reason(signed.err))
 			signed.reading, signed.err = false, err
 			if p.hub != nil {
 				p.hub.Over(signed.note)
@@ -445,7 +454,7 @@ func (p *providers) readSigned(name string) tea.Cmd {
 			p.views.Refresh()
 			var cmds []tea.Cmd
 			if fresh && p.hub != nil {
-				cmds = append(cmds, p.hub.Fail("The sign-in could not be read. "+strs.Sentence(tui.Reason(err))))
+				cmds = append(cmds, p.hub.Fail("The sign-in could not be read. "+strs.Sentence(lang.Reason(err))))
 			}
 			if signed.again {
 				signed.again = false
@@ -456,7 +465,7 @@ func (p *providers) readSigned(name string) tea.Cmd {
 	})
 }
 
-// Reads the sign-in of every provider whose page the hub holds again, the providers having been read again
+// rereadSigned reads the sign-in again for every provider with a page in the hub, after the providers were read again
 func (p *providers) rereadSigned() tea.Cmd {
 	var cmds []tea.Cmd
 	for _, view := range p.views.Lists() {
@@ -467,7 +476,7 @@ func (p *providers) rereadSigned() tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// Keymap context of the accounts on a provider's page
+// loginsContext is the keymap context for the account rows on a provider page
 const loginsContext = "providers.logins"
 
 // loginKeys are the keys for an account row on a provider's page, besides enter, which opens the account's page.
@@ -478,10 +487,12 @@ var loginKeys = []keys.Action{
 	{ID: "providers.check", Context: loginsContext, Label: "check", Doc: "Verify the sign-in with the provider", Default: []string{"c"}},
 }
 
-// Columns of a page's rows, those Settings draws its options in: the name, the mark, the value or state
+// pageColumns are the page row columns, the same columns that the Settings screen uses for its options: the name, the mark, and the
+// value or state
 var pageColumns = []render.Column{{}, {}, {Flex: 1}}
 
-// Cells of a row of a provider's page: its name, the mark of a changed value or of a row that opens, and its state or value
+// cells returns the cells for a provider page row: the row name, the mark for a changed value or for a row that opens, and the row state
+// or value
 func (p *providers) cells(entry *providerv1.Provider, row pageRow) []string {
 	t := p.kit.Env.Theme
 	opens := render.Dim(t.Glyphs.Forward, t)
@@ -522,9 +533,9 @@ func (p *providers) cells(entry *providerv1.Provider, row pageRow) []string {
 	return []string{row.option, "", ""}
 }
 
-// offeredWords names the models picked, and says nothing while none are picked.
+// offeredWords returns the picked model or the picked model count in words, or an empty string while no model is picked.
 func offeredWords(entry *providerv1.Provider) string {
-	// A hidden provider offers none, which its Listed row says
+	// A hidden provider has no offered models, and its Listed row shows that state
 	if slices.Contains(entry.GetModels(), providerconfig.NoModels) {
 		return ""
 	}
@@ -538,7 +549,7 @@ func offeredWords(entry *providerv1.Provider) string {
 	}
 }
 
-// State of an account as its row says it, by the one function of the server, warm while it can't be used
+// accountWords returns the account state that the server reports, in a warm color while the account is not ready
 func (p *providers) accountWords(account *providerv1.Account) string {
 	t := p.kit.Env.Theme
 	if account.GetStatus() == "ready" {
@@ -572,7 +583,7 @@ func (p *providers) entryDetail(entry *providerv1.Provider, row pageRow) []strin
 		return nil
 	}
 	lines := p.options.Detail(setting)
-	// The other way out than the one the first line of the page names, under what the option is
+	// The provider's alternative fix for this option, which differs from the fix in the first page line, goes under the option description
 	if instead := entry.GetInstead(); instead != "" && optionKeys[row.option] == entry.GetInsteadOf() && len(lines) > 0 {
 		lines = slices.Insert(lines, 1, render.Warm(instead, p.kit.Env.Theme))
 	}
@@ -644,7 +655,7 @@ func (p *providers) entryHints(entry *providerv1.Provider, row pageRow) []wm.Hin
 	return hints
 }
 
-// Does what enter does on a row of a provider's page
+// use runs the enter action for a provider page row
 func (p *providers) use(l *cards.List, entry *providerv1.Provider, row pageRow) tea.Cmd {
 	switch {
 	case row.account != nil:
@@ -698,13 +709,14 @@ func (p *providers) turnOutside(entry *providerv1.Provider, source string, on bo
 	})
 }
 
-// Asks the name the provider is shown by, which the key it is kept under follows. The page opens again under its new key
+// renameProvider asks for a new provider display name. The provider key follows the display name, so the page opens again under the new
+// key
 func (p *providers) renameProvider(entry *providerv1.Provider) tea.Cmd {
 	field := cards.Field{Label: "Name", Value: entry.GetDisplayName(), Select: true}
 	return p.kit.Ask(p.hub, "Rename", field, "Rename", func(title string) tea.Cmd { return p.rename(entry, title) })
 }
 
-// Gives the provider the name it is shown by, the name of its kind for none, and opens its page again under the key that followed it
+// rename sets the provider display name, or the provider kind name when title is empty, and opens the page again under the new key
 func (p *providers) rename(entry *providerv1.Provider, title string) tea.Cmd {
 	p.hub.Busy("Renaming...")
 	return tui.Call(p.hub, func() (*providerv1.RenameResponse, error) {
@@ -737,7 +749,7 @@ func (p *providers) pickDefault(entry *providerv1.Provider) tea.Cmd {
 	return cmd
 }
 
-// Saves one setting of the provider, as YAML, through the one function the server has for it, and says what it is now
+// save stores one provider setting as YAML through the server settings service, and shows the new value
 func (p *providers) save(entry *providerv1.Provider, key, value string) tea.Cmd {
 	p.hub.Busy("Saving...")
 	return tui.Call(p.hub, func() (*configv1.SetResponse, error) {
@@ -753,7 +765,7 @@ func (p *providers) save(entry *providerv1.Provider, key, value string) tea.Cmd 
 	})
 }
 
-// Saves one value under a key of the provider, as YAML, through the server, and says what came of it in the words given
+// store saves one YAML value under a provider key through the server, and shows the said message
 func (p *providers) store(entry *providerv1.Provider, key, value, said string) tea.Cmd {
 	p.hub.Busy("Saving...")
 	return tui.Call(p.hub, func() (*configv1.SetResponse, error) {
@@ -763,7 +775,7 @@ func (p *providers) store(entry *providerv1.Provider, key, value, said string) t
 	})
 }
 
-// Asks the address of the provider's server
+// address asks for the provider server address
 func (p *providers) address(entry *providerv1.Provider) tea.Cmd {
 	field := cards.Field{Label: "Address", Value: entry.GetBaseUrl(), Select: true, Check: checkAddress}
 	return p.kit.Ask(p.hub, "Address", field, "Save", func(address string) tea.Cmd {
@@ -797,7 +809,7 @@ func (p *providers) pickUsed(entry *providerv1.Provider) tea.Cmd {
 	})
 }
 
-// Picks one of the values of a choice of the provider, saved through the server
+// pickChoice picks a value for a provider choice setting and saves it through the server
 func (p *providers) pickChoice(entry *providerv1.Provider, setting *configv1.Setting) tea.Cmd {
 	if setting == nil {
 		return nil
@@ -840,7 +852,7 @@ func (p *providers) closeView(key string) tea.Cmd {
 	return nil
 }
 
-// Name an account of a listed provider is shown by
+// accountTitle returns the display title for an account on a listed provider, or name when no account matches
 func accountTitle(entry *providerv1.Provider, name string) string {
 	for _, account := range entry.GetAccounts() {
 		if account.GetName() == name {

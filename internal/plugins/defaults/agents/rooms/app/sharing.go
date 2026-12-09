@@ -17,20 +17,20 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 )
 
-// How the room reaches a member of another icebath when it does not, as the service names it
+// Link states the service sends for a member on another icebath that the room cannot reach
 const (
 	linkUnavailable = "unavailable"
 	linkReauthorize = "reauthorize"
 )
 
-// Words of the changes queued on a copy for its home, by the names the service gives them
+// Plain words for the change kinds queued on a copy for its home, keyed by the service operation name
 var queuedOps = map[string]string{"send": "a message", "rename": "a new name", "stop": "a stop", "continue": "continuing the discussion",
 	"approve": "an answer to an approval", "retry": "a retry", "discard": "a discarded reply", "disband": "disbanding it",
 	"fetch": "a file asked for"}
 
-// Rows of a room shared with peers or kept as a copy of a room of another icebath: each peer it is shared with, unshared on enter, and
-// sharing with one more, for a room hosted here. For a copy, its home and how it syncs, and continuing it here. Then who hosted the room
-// and what each was doing in it
+// Builds the sharing rows. For a room hosted here: a row for each peer that has the room, which enter unshares, and while the room is
+// live a row to share with another peer. For a copy of a room on another icebath: its home and sync state, and while the room is live a
+// row to continue the room here. Then a row for the room hosts and their work
 func (s *sheet) sharing() []entry {
 	r := s.r
 	t := r.d.kit.Env.Theme
@@ -38,7 +38,7 @@ func (s *sheet) sharing() []entry {
 	var entries []entry
 	found := r.found
 	if found.GetReplica() {
-		home := cmp.Or(found.GetHome(), found.GetAuthority())
+		home := cmp.Or(plain(found.GetHome()), plain(found.GetAuthority()))
 		about := "Not synced yet"
 		if since := ago(found.GetSynced()); since != "" {
 			about = "Synced " + since + " ago"
@@ -74,34 +74,35 @@ func (s *sheet) sharing() []entry {
 	return entries
 }
 
-// Row of a peer the room is shared with: how its last sync went, unshared on enter
+// Builds the row for a peer that has the room: the state of its last sync, and unshare on enter
 func (s *sheet) share(share *roomsv1.Share) entry {
 	r := s.r
 	t := r.d.kit.Env.Theme
 	g := t.Glyphs
 	about := "Keeps " + strs.Count(int(share.GetPushed()), "event")
 	mark := render.Cool(g.Live, t)
-	detail := []string{render.Heading(share.GetPeer(), t) + render.Dim(" · shared by the profile "+share.GetProfile(), t)}
+	peer := plain(share.GetPeer())
+	detail := []string{render.Heading(peer, t) + render.Dim(" · shared by the profile "+plain(share.GetProfile()), t)}
 	switch {
 	case share.GetRemoving():
 		about, mark = "Dropping its copy", render.Dim(g.Hollow, t)
 		detail = append(detail, render.Dim("The peer drops its copy at the next sync, and the share goes with it.", t))
 	case share.GetError() != "":
 		about, mark = "Not synced", render.Warm(g.Warn, t)
-		detail = append(detail, render.Warm(strs.Full(share.GetError()), t))
+		detail = append(detail, render.Warm(strs.Full(plain(share.GetError())), t))
 	}
-	if when := render.Relative(timeOf(share.GetSynced())); when != "" {
+	if when := strs.Relative(timeOf(share.GetSynced())); when != "" {
 		detail = append(detail, render.Dim("Last synced "+when, t))
 	}
 	e := entry{key: "share:" + share.GetProfile() + ":" + share.GetPeer(), group: groupSharing, cells: []string{mark,
-		"Shared with " + share.GetPeer(), render.Dim(about, t)}, detail: detail}
+		"Shared with " + peer, render.Dim(about, t)}, detail: detail}
 	if !share.GetRemoving() && r.live() {
 		e.verb, e.use = "unshare", func() tea.Cmd { return s.unshare(share) }
 	}
 	return e
 }
 
-// Asks which peer of the profile to share the room with, among those it is not shared with, and shares it
+// Asks the user to pick a profile peer that does not have the room yet, then shares the room with that peer
 func (s *sheet) shareWith() tea.Cmd {
 	r := s.r
 	hub := s.hub
@@ -111,7 +112,7 @@ func (s *sheet) shareWith() tea.Cmd {
 	}, func(known *roomsv1.PeersResponse) tea.Cmd {
 		hub.Quiet()
 		var choices []tui.Choice
-		// Peers that keep no key, which a room can't sync with
+		// Peers without a key, since a room cannot sync with such a peer
 		keyless := map[string]bool{}
 		for _, peer := range known.GetPeers() {
 			if slices.ContainsFunc(known.GetShares(), func(share *roomsv1.Share) bool {
@@ -120,11 +121,12 @@ func (s *sheet) shareWith() tea.Cmd {
 				continue
 			}
 			keyless[peer.GetName()] = !peer.GetKeyed()
-			detail := "The icebath at " + peer.GetUrl()
+			detail := "The icebath at " + plain(peer.GetUrl())
 			if !peer.GetKeyed() {
-				detail = "Has no key, so the room can't sync with it. Add a key with /peers set " + peer.GetName() + " --key."
+				detail = "Has no key, so the room can't sync with it. Add a key with /peers set " + plain(peer.GetName()) + " --key."
 			}
-			choices = append(choices, tui.Choice{ID: peer.GetName(), Title: peer.GetName(), Detail: detail, Group: "Peers", Verb: "Share"})
+			choices = append(choices, tui.Choice{ID: peer.GetName(), Title: plain(peer.GetName()), Detail: detail, Group: "Peers",
+				Verb: "Share"})
 		}
 		if len(choices) == 0 {
 			if len(known.GetPeers()) == 0 {
@@ -151,14 +153,14 @@ func (s *sheet) shareWith() tea.Cmd {
 // Stops sharing the room with the peer after the question along the bottom of the page
 func (s *sheet) unshare(share *roomsv1.Share) tea.Cmd {
 	r := s.r
-	name, peer := r.Title(), share.GetPeer()
-	question := cards.Question{Text: "Stop sharing " + name + " with " + peer + "? It drops its copy at the next sync.", Verb: "Unshare",
+	name, peer, shown := r.Title(), share.GetPeer(), plain(share.GetPeer())
+	question := cards.Question{Text: "Stop sharing " + name + " with " + shown + "? It drops its copy at the next sync.", Verb: "Unshare",
 		Deletes: true}
 	s.list.Confirm(question, func() tea.Cmd {
 		return act(r.d, s.hub, "Unsharing...", func(ctx context.Context) (*roomsv1.UnshareResponse, error) {
 			return r.d.service.Unshare(ctx, &roomsv1.UnshareRequest{Room: r.id, Peer: peer, Profile: share.GetProfile()})
 		}, func(*roomsv1.UnshareResponse) string {
-			return "Stopped sharing " + name + " with " + peer + "."
+			return "Stopped sharing " + name + " with " + shown + "."
 		}, r.load)
 	})
 	return s.hub.PopTo(s.list)
@@ -171,7 +173,7 @@ func (s *sheet) promote() tea.Cmd {
 		return s.hub.Fail(r.shut())
 	}
 	name := r.Title()
-	home := cmp.Or(r.found.GetHome(), r.found.GetAuthority())
+	home := cmp.Or(plain(r.found.GetHome()), plain(r.found.GetAuthority()))
 	field := cards.Field{Label: "Why", Help: "The room's log keeps it."}
 	return r.d.kit.Ask(s.hub, "Continue "+name+" here", field, "Next", func(text string) tea.Cmd {
 		reason := strings.TrimSpace(text)
@@ -205,33 +207,41 @@ func (s *sheet) replica() tea.Cmd {
 		return r.d.service.ReplicaState(r.d.kit.Env.Ctx, &roomsv1.ReplicaStateRequest{Room: r.id})
 	}, func(got *roomsv1.ReplicaStateResponse) tea.Cmd {
 		hub.Quiet()
-		t := r.d.kit.Env.Theme
-		field := func(name, value string) string { return render.Dim(name+": ", t) + value }
-		lines := append(append([]string{render.Heading("A copy of "+r.Title(), t)}, make([]string, space.Gap)...),
-			field("Home", cmp.Or(got.GetHome(), got.GetAuthority())+render.Dim(" "+got.GetAuthority(), t)),
-			field("Reached at", cmp.Or(got.GetUrl(), "an address not told yet")),
-			field("Shared through", "the profile "+got.GetThrough()),
-			field("Kept", strs.Count(int(got.GetKept()), "event")+" of "+strs.Count(int(got.GetKnown()), "event")),
-			field("Synced", cmp.Or(render.Relative(timeOf(got.GetSynced())), "never")))
-		if queued := got.GetQueued(); len(queued) > 0 {
-			lines = append(append(lines, make([]string, space.Gap)...), render.Heading("Queued for the home", t))
-			for _, op := range queued {
-				what := cmp.Or(queuedOps[op.GetOp()], op.GetOp())
-				line := strs.Sentence(what) + render.Dim(" · "+cmp.Or(ago(op.GetQueued()), "now"), t)
-				if op.GetError() != "" {
-					line += " · " + render.Bad("refused: "+strs.Line(op.GetError()), t)
-				}
-				lines = append(lines, line)
-			}
-		}
-		if work := got.GetWork(); work != nil {
-			lines = append(lines, make([]string, space.Gap)...)
-			lines = append(lines, r.evidence(work)...)
-		}
+		lines := r.copyRows(got)
 		page := cards.NewPage(r.d.kit.Env, cards.PageSpec{Title: "Copy of " + r.Title(), Key: "rooms.copy",
 			Lines: func(int) []string { return lines }})
 		return hub.Push(page)
 	})
+}
+
+// copyRows returns the lines of the page about the copy: its home and its address, its saved events, the changes queued for the home and
+// the home's last reported work in the room. The home and its peer told every name and reason in them, so each is made safe to draw.
+func (r *room) copyRows(got *roomsv1.ReplicaStateResponse) []string {
+	t := r.d.kit.Env.Theme
+	field := func(name, value string) string { return render.Dim(name+": ", t) + value }
+	authority := plain(got.GetAuthority())
+	lines := append(append([]string{render.Heading("A copy of "+r.Title(), t)}, make([]string, space.Gap)...),
+		field("Home", cmp.Or(plain(got.GetHome()), authority)+render.Dim(" "+authority, t)),
+		field("Reached at", cmp.Or(plain(got.GetUrl()), "an address not told yet")),
+		field("Shared through", "the profile "+plain(got.GetThrough())),
+		field("Kept", strs.Count(int(got.GetKept()), "event")+" of "+strs.Count(int(got.GetKnown()), "event")),
+		field("Synced", cmp.Or(strs.Relative(timeOf(got.GetSynced())), "never")))
+	if queued := got.GetQueued(); len(queued) > 0 {
+		lines = append(append(lines, make([]string, space.Gap)...), render.Heading("Queued for the home", t))
+		for _, op := range queued {
+			what := cmp.Or(queuedOps[op.GetOp()], plain(op.GetOp()))
+			line := strs.Sentence(what) + render.Dim(" · "+cmp.Or(ago(op.GetQueued()), "now"), t)
+			if refused := plain(op.GetError()); refused != "" {
+				line += " · " + render.Bad("refused: "+refused, t)
+			}
+			lines = append(lines, line)
+		}
+	}
+	if work := got.GetWork(); work != nil {
+		lines = append(lines, make([]string, space.Gap)...)
+		lines = append(lines, r.evidence(work)...)
+	}
+	return lines
 }
 
 // work opens a page with the room's hosts from its start and each host's last reported work in the room, the current host first.
@@ -243,35 +253,42 @@ func (s *sheet) work() tea.Cmd {
 		return r.d.service.Work(r.d.kit.Env.Ctx, &roomsv1.WorkRequest{Room: r.id})
 	}, func(got *roomsv1.WorkResponse) tea.Cmd {
 		hub.Quiet()
-		t := r.d.kit.Env.Theme
-		lines := []string{render.Heading("Hosts of "+r.Title(), t)}
-		for _, span := range got.GetSpans() {
-			from := "from its start"
-			if span.GetFrom() > 1 {
-				from = "from event " + strconv.FormatInt(span.GetFrom(), 10)
-			}
-			lines = append(lines, span.GetAuthority()+render.Dim(" · epoch "+strconv.FormatInt(span.GetEpoch(), 10)+" · "+from, t))
-		}
-		for _, record := range got.GetRecords() {
-			lines = append(lines, make([]string, space.Gap)...)
-			lines = append(lines, r.evidence(record)...)
-		}
-		if len(got.GetRecords()) == 0 {
-			lines = append(append(lines, make([]string, space.Gap)...), render.Dim("No host told what it was doing in the room yet.", t))
-		}
+		lines := r.hostRows(got)
 		page := cards.NewPage(r.d.kit.Env, cards.PageSpec{Title: "Hosts of " + r.Title(), Key: "rooms.work",
 			Lines: func(int) []string { return lines }})
 		return hub.Push(page)
 	})
 }
 
-// Lines of what a host was doing in the room under one epoch: the replies not over with who answers each, the runs of members of other
-// icebaths, the stop asked last and what the record does not tell
+// hostRows returns the lines of the page with the room's hosts from its start and each host's last reported work in the room, the
+// current host first. Each host name is made safe to draw, since another icebath can host the room.
+func (r *room) hostRows(got *roomsv1.WorkResponse) []string {
+	t := r.d.kit.Env.Theme
+	lines := []string{render.Heading("Hosts of "+r.Title(), t)}
+	for _, span := range got.GetSpans() {
+		from := "from its start"
+		if span.GetFrom() > 1 {
+			from = "from event " + strconv.FormatInt(span.GetFrom(), 10)
+		}
+		lines = append(lines, plain(span.GetAuthority())+render.Dim(" · epoch "+strconv.FormatInt(span.GetEpoch(), 10)+" · "+from, t))
+	}
+	for _, record := range got.GetRecords() {
+		lines = append(lines, make([]string, space.Gap)...)
+		lines = append(lines, r.evidence(record)...)
+	}
+	if len(got.GetRecords()) == 0 {
+		lines = append(append(lines, make([]string, space.Gap)...), render.Dim("No host told what it was doing in the room yet.", t))
+	}
+	return lines
+}
+
+// Describes the work a host reported in the room for one epoch: the unfinished replies and the profile answering each, the member runs on
+// other icebaths, the last stop request and notes on what the record does not cover
 func (r *room) evidence(record *roomsv1.Evidence) []string {
 	t := r.d.kit.Env.Theme
-	head := "Work by " + record.GetAuthority() + " at epoch " + strconv.FormatInt(record.GetEpoch(), 10)
+	head := "Work by " + plain(record.GetAuthority()) + " at epoch " + strconv.FormatInt(record.GetEpoch(), 10)
 	lines := []string{render.Heading(head, t)}
-	told := "Told " + cmp.Or(render.Relative(timeOf(record.GetCaptured())), "at no known time") + ", through event " +
+	told := "Told " + cmp.Or(strs.Relative(timeOf(record.GetCaptured())), "at no known time") + ", through event " +
 		strconv.FormatInt(record.GetThrough(), 10)
 	lines = append(lines, render.Dim(told, t))
 	if partial := record.GetPartial(); partial != "" {
@@ -280,9 +297,9 @@ func (r *room) evidence(record *roomsv1.Evidence) []string {
 	for _, task := range record.GetTasks() {
 		line := doing(task.GetStatus(), r.who(task.GetMember()))
 		if line == "" {
-			line = r.who(task.GetMember()) + " " + task.GetStatus()
+			line = r.who(task.GetMember()) + " " + plain(task.GetStatus())
 		}
-		if answers := task.GetAnswers(); answers != "" {
+		if answers := plain(task.GetAnswers()); answers != "" {
 			line += render.Dim(" · answers as "+answers, t)
 		}
 		if task.GetGeneration() > 1 {
@@ -291,8 +308,8 @@ func (r *room) evidence(record *roomsv1.Evidence) []string {
 		lines = append(lines, line)
 	}
 	for _, run := range record.GetRuns() {
-		lines = append(lines, r.who(run.GetMember())+render.Dim(" runs at "+run.GetInstallation()+" as "+run.GetProfile()+", run "+
-			run.GetRun(), t))
+		lines = append(lines, r.who(run.GetMember())+render.Dim(" runs at "+plain(run.GetInstallation())+" as "+plain(run.GetProfile())+
+			", run "+plain(run.GetRun()), t))
 	}
 	if len(record.GetTasks()) == 0 && len(record.GetRuns()) == 0 && record.GetPartial() == "" {
 		lines = append(lines, "No reply was in progress.")
@@ -301,12 +318,12 @@ func (r *room) evidence(record *roomsv1.Evidence) []string {
 		lines = append(lines, render.Dim("Asked to stop at event "+strconv.FormatInt(record.GetStopSeq(), 10), t))
 	}
 	for _, limit := range record.GetLimits() {
-		lines = append(lines, render.Dim(strs.Full(limit), t))
+		lines = append(lines, render.Dim(strs.Full(plain(limit)), t))
 	}
 	return lines
 }
 
-// What the room says of how it reaches a member of another icebath, empty for one it reaches
+// Link problem words for a member on another icebath, empty when the room reaches the member
 func linked(member *roomsv1.Member) string {
 	switch member.GetLink() {
 	case linkUnavailable:

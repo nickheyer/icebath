@@ -12,31 +12,35 @@ import (
 	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
 	"github.com/nickheyer/icebath/v2/internal/slash"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
-// What the service and /peers do with the peers of each profile
+// Verbs runs the /peers commands and the peer service calls for the peers in each profile. Every text another icebath sends goes
+// through term.SanitizeDisplay before a verb shows it, so a peer can never clear the screen, retitle the window or restyle the lines
+// around its answer.
 type Verbs struct {
 	config *config.Config
 	peers  *peers.Peers
 }
 
-// Who runs words of /peers: the settings of the profile they are for, a person a chat app limits to commands that read, and words typed
-// in a session, where a key would stay in the transcript
+// From describes who runs /peers words: the profile settings for those words, whether a chat app limits the user to the commands that
+// read, and whether the words were typed in a session, where a key would stay in the transcript
 type From struct {
 	Config        *config.Config
 	Limited, Chat bool
 }
 
-// The peers of the profile, and the address other icebaths reach this one at, empty when none is set
+// List returns the peers in the profile, and the address that other icebaths use to reach this icebath. The address is empty when no
+// public address is set
 func (v *Verbs) List(cfg *config.Config) ([]peers.Peer, string, error) {
 	listed, err := v.peers.List(cfg)
 	return listed, strings.TrimSpace(cfg.GetString(serverconfig.PublicURL)), err
 }
 
-// Verbs of /peers as a usage error names them
+// overview is the verb list that a usage error for /peers shows
 const overview = "[list|add|set|remove|check|run|status|stop|help] ..."
 
-// The commands of /peers, each with what it does, and how to learn what one takes
+// guide is the /peers help text: every command with its purpose, and how to see the syntax for a command
 const guide = "**/peers** — connect this profile to other icebath instances.\n" +
 	"\n" +
 	"  `list`                            List peers, addresses and saved key status\n" +
@@ -50,21 +54,22 @@ const guide = "**/peers** — connect this profile to other icebath instances.\n
 	"\n" +
 	"Add keys on the Peers screen or in the profile's .env file as ICEBATH_PEER_ followed by the peer name in uppercase. Use /peers help <command> for syntax."
 
-// A verb of /peers: its name and the names it also answers to, what it takes as /peers help shows it, and what it does
+// verb is one /peers command: its name and aliases, the usage line for /peers help, and the function that runs it
 type verb struct {
 	name    string
 	aliases []string
 	usage   string
 	// Names of the options that take a value, separated by spaces
 	values string
-	// Words of its own after which the rest of the line is its text as typed. None for zero
+	// raw counts the words the verb takes before the rest of the line, which is its text exactly as typed. Zero means the verb has no
+	// such text
 	raw int
-	// It only reads, so a person a chat app limits to some of its commands runs it too
+	// It only reads, so a user that a chat app limits to some of its commands runs it too
 	reads bool
 	run   func(c *call) (string, error)
 }
 
-// One run of a verb: the context, who runs it, the verb, and what it was given in the line as typed
+// call is one verb run: the context, who runs it, the verb, and the words given in the line as typed
 type call struct {
 	ctx  context.Context
 	from From
@@ -72,7 +77,7 @@ type call struct {
 	slash.Given
 }
 
-// Verbs of /peers, each with what it takes and does, in the order /peers help names them
+// catalog returns the /peers commands in help order, each with its usage and its function
 func (v *Verbs) catalog() []verb {
 	return []verb{
 		{name: "list", aliases: []string{"ls"}, usage: "list", reads: true, run: v.listed},
@@ -84,12 +89,13 @@ func (v *Verbs) catalog() []verb {
 		{name: "check", usage: "check <peer>[/profile]", reads: true, run: v.checked},
 		{name: "run", usage: "run [--key <key>] [--session <session there>] <peer>[/profile] <text>", values: "key session", raw: 1,
 			run: v.started},
-		{name: "status", usage: "status <peer>[/profile] <run>", reads: true, run: v.stood},
+		{name: "status", usage: "status <peer>[/profile] <run>", reads: true, run: v.polled},
 		{name: "stop", usage: "stop <peer>[/profile] <run>", run: v.stopped},
 	}
 }
 
-// Runs the words that follow /peers: what they answered, or ok false with what the verb takes when they are not understood
+// Run runs the words after /peers and returns the answer. When the words are not understood, it returns false and the usage line for the
+// verb
 func (v *Verbs) Run(ctx context.Context, from From, line string) (string, bool, error) {
 	words, err := strs.Chat(line)
 	if err != nil {
@@ -136,12 +142,12 @@ func wrong(usage, why string) (string, bool, error) {
 	return slash.Wrong("peers", usage, why).Error(), false, nil
 }
 
-// Words that name no verb of /peers
+// unknown answers a word that is not a /peers command
 func unknown(word string) (string, bool, error) {
 	return wrong(overview, fmt.Sprintf("/peers has no command %s. /peers help lists the commands.", strs.Typed(word)))
 }
 
-// Verb the word names, by its name or one it also answers to
+// find returns the verb for the word, matched by its name or by an alias
 func (v *Verbs) find(word string) (verb, bool) {
 	word = strings.ToLower(word)
 	for _, found := range v.catalog() {
@@ -152,7 +158,7 @@ func (v *Verbs) find(word string) (verb, bool) {
 	return verb{}, false
 }
 
-// Names of the verbs that only read, in the order /peers help names them
+// readers returns the names for the verbs that only read, in help order
 func (v *Verbs) readers() []string {
 	var names []string
 	for _, found := range v.catalog() {
@@ -163,7 +169,7 @@ func (v *Verbs) readers() []string {
 	return append(names, "help")
 }
 
-// The key given with --key, refused when it was typed in a session, whose transcript would keep it
+// key returns the key given with --key. It refuses a key typed in a session, because the session transcript would keep it
 func (c *call) key() (string, error) {
 	if !c.Has("key") {
 		return "", nil
@@ -179,7 +185,8 @@ func (c *call) key() (string, error) {
 	return key, nil
 }
 
-// Lists the peers with where each is, the profile there and whether its key is kept, then the address others reach this icebath at
+// listed lists the peers with the address, the profile there and the key state for each. Then it gives the address that other icebaths
+// use to reach this icebath.
 func (v *Verbs) listed(c *call) (string, error) {
 	if len(c.Words) > 0 {
 		return "", c.Wrong("/peers list has no arguments.")
@@ -216,7 +223,7 @@ func (v *Verbs) listed(c *call) (string, error) {
 	return strings.Join(lines, "\n"), nil
 }
 
-// Adds the peer of the name at the address
+// added adds the named peer at the address
 func (v *Verbs) added(c *call) (string, error) {
 	if len(c.Words) != 2 {
 		return "", c.Wrong("Give the peer, then its server address, such as /peers add spark http://spark.lan:7433.")
@@ -236,7 +243,7 @@ func (v *Verbs) added(c *call) (string, error) {
 	return kept("Added", saved), nil
 }
 
-// What a save says of the peer: where it is, and how to give it its key when none is kept
+// kept returns the sentence about a saved peer: its address, and how to give it a key when the peer has no key
 func kept(what string, peer peers.Peer) string {
 	said := fmt.Sprintf("%s the peer %s at %s.", what, peer.Name, peer.URL)
 	if !peer.Keyed {
@@ -246,7 +253,7 @@ func kept(what string, peer peers.Peer) string {
 	return said
 }
 
-// Changes what the options name of the peer, the rest kept
+// changed changes the peer fields that the options set and keeps the other fields
 func (v *Verbs) changed(c *call) (string, error) {
 	if len(c.Words) != 1 {
 		return "", c.Wrong("Give the peer to change, then the options to change.")
@@ -303,8 +310,9 @@ func (v *Verbs) checked(c *call) (string, error) {
 	if health.Problem != "" {
 		return health.Problem, nil
 	}
+	// The peer sends its version and its profile name
 	said := fmt.Sprintf("%s answers in %s and takes its key: icebath %s, profile %s.", health.Peer, strs.Span(health.Took),
-		strs.Filled(health.Version, "of an unknown version"), strs.Filled(health.Profile, "unnamed"))
+		strs.Filled(shownLine(health.Version), "of an unknown version"), strs.Filled(shownLine(health.Profile), "unnamed"))
 	if len(health.Serves) > 0 {
 		said += " It can " + strs.And(health.Serves) + "."
 	}
@@ -314,7 +322,7 @@ func (v *Verbs) checked(c *call) (string, error) {
 	return said, nil
 }
 
-// Starts a run at the peer that answers the text after it, and tells how to follow it
+// started starts a run at the peer that answers the text after the peer name, and returns the command that follows the run
 func (v *Verbs) started(c *call) (string, error) {
 	if len(c.Words) < 2 {
 		return "", c.Wrong("Give the peer, then the prompt.")
@@ -323,11 +331,13 @@ func (v *Verbs) started(c *call) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	said := fmt.Sprintf("Started the run %s on %s, under the key %s. /peers status %s %s shows its status.", started.Run,
-		started.Target, started.Key, started.Target, started.Run)
+	// The peer sends the run id
+	run := shownLine(started.Run)
+	said := fmt.Sprintf("Started the run %s on %s, under the key %s. /peers status %s %s shows its status.", run, started.Target,
+		started.Key, started.Target, run)
 	if started.Replayed {
-		said = fmt.Sprintf("The key %s already started the run %s on %s. /peers status %s %s shows its status.", started.Key,
-			started.Run, started.Target, started.Target, started.Run)
+		said = fmt.Sprintf("The key %s already started the run %s on %s. /peers status %s %s shows its status.", started.Key, run,
+			started.Target, started.Target, run)
 	}
 	if !started.Durable {
 		said += " The peer does not keep the run's key across a restart, so save the run id rather than starting it again."
@@ -343,8 +353,8 @@ func (c *call) run() (string, string, error) {
 	return c.Words[0], c.Words[1], nil
 }
 
-// Tells how a run at the peer stands
-func (v *Verbs) stood(c *call) (string, error) {
+// polled reports the state of a run at the peer
+func (v *Verbs) polled(c *call) (string, error) {
 	target, run, err := c.run()
 	if err != nil {
 		return "", err
@@ -369,17 +379,25 @@ func (v *Verbs) stopped(c *call) (string, error) {
 	return standingSaid(standing), nil
 }
 
-// A standing of a run as a user reads it: the run and its status, what it waits on, and what it answered or why it failed
+// standingSaid returns the run state for the user: the run and its status, the approvals it waits for, and its answer or the reason it
+// failed. The peer sends the run id, the status, the answer and the reason, so each goes through term.SanitizeDisplay, and the id and the
+// status stay on the first line.
 func standingSaid(standing peers.Standing) string {
-	lines := []string{fmt.Sprintf("%s of %s: %s", standing.Run, standing.Target, strings.ReplaceAll(standing.Status, "_", " "))}
+	status := strings.ReplaceAll(shownLine(standing.Status), "_", " ")
+	lines := []string{fmt.Sprintf("%s of %s: %s", shownLine(standing.Run), standing.Target, status)}
 	if standing.Waiting > 0 {
 		lines = append(lines, fmt.Sprintf("It waits on %s there.", strs.Count(standing.Waiting, "approval")))
 	}
-	if standing.Output != "" {
-		lines = append(lines, standing.Output)
+	if output := term.SanitizeDisplay(standing.Output); output != "" {
+		lines = append(lines, output)
 	}
-	if standing.Error != "" {
-		lines = append(lines, strs.Full(standing.Error))
+	if failure := term.SanitizeDisplay(standing.Error); failure != "" {
+		lines = append(lines, strs.Full(failure))
 	}
 	return strings.Join(lines, "\n")
+}
+
+// shownLine returns one line of text that another icebath sent, safe to show in a terminal
+func shownLine(text string) string {
+	return strs.Line(term.SanitizeDisplay(text))
 }

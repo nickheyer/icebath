@@ -78,6 +78,11 @@ func (r *Registry) bridges(description string, limit int) []Def {
 		Handler: r.describeTool,
 	}, {
 		Name: CallTool, Toolset: SearchTool, Title: "Tool call", About: "Run tools found by search", Search: Listed,
+		// A tool_call of several tools is stored under its own name with the result of each in it, so it stays whole. One of a single tool is
+		// stored under that tool's name and is cut as that tool's results are
+		Preview: Preview{Whole: true},
+		// A person sees each tool it runs with the arguments that tool shows, so what a tool hides stays hidden behind tool search
+		Shown: r.shownCalls,
 		Schema: Schema("Invoke deferred tools: `calls` is an array of {name, arguments}, one entry per "+
 			"invocation (batch independent calls, and results come back in order). Arguments match "+
 			fmt.Sprintf("the schema from `%s`. Approvals and hooks apply as usual.", DescribeTool), []string{"calls"}, map[string]any{
@@ -370,13 +375,22 @@ func Called(name, arguments string) (string, string) {
 	return calls[0].Name, calls[0].Arguments
 }
 
-// The call as a user is shown it and hears of it: a tool_call of one tool as a call of that tool under the same id, any other as it is
+// The call as a user is shown it and hears of it: a tool_call of one tool as a call of that tool under the same id and uid, whose Shown
+// is what the tool_call's own Shown gives that tool, any other as it is
 func Shown(call *sessionsv1.ToolCall) *sessionsv1.ToolCall {
 	name, arguments := Called(call.GetName(), call.GetArguments())
 	if name == call.GetName() {
 		return call
 	}
-	return &sessionsv1.ToolCall{Id: call.GetId(), Name: name, Arguments: arguments}
+	bridged := &sessionsv1.ToolCall{Id: call.GetId(), Name: name, Arguments: arguments, Uid: call.GetUid()}
+	if shown := call.GetShown(); shown != "" {
+		// The shown calls keep the form of the written ones and name the same tool; were they ever not to, nothing of the arguments shows
+		bridged.Shown = "{}"
+		if inner, args := Called(call.GetName(), shown); inner == name {
+			bridged.Shown = args
+		}
+	}
+	return bridged
 }
 
 // Why the session can't call the tool of the name directly, as the model reads it: one tool search finds, a tool of the search while it

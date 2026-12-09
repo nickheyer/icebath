@@ -12,11 +12,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Bundle of the name as last read, nil for none
+// Bundle with the given name as last read, nil when there is none
 func (s *screen) bundle(name string) *skillsv1.Bundle {
 	for _, b := range s.bundled {
 		if b.GetName() == name {
@@ -26,7 +27,7 @@ func (s *screen) bundle(name string) *skillsv1.Bundle {
 	return nil
 }
 
-// Opens the bundles: each by its slash command with how many skills it loads, enter opening its page, and the row that adds one
+// Opens the bundles: each by its slash command with the count of skills it loads, enter opening its page, and the row that adds one
 func (s *screen) bundles() tea.Cmd {
 	t := s.kit.Env.Theme
 	var list *cards.List
@@ -41,13 +42,13 @@ func (s *screen) bundles() tea.Cmd {
 			if s.bundleDir == "" {
 				return ""
 			}
-			return "Kept in " + s.bundleDir
+			return "Kept in " + plain(s.bundleDir)
 		},
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			rows := make([][]string, 0, len(s.bundled)+1)
 			for _, b := range s.bundled {
-				rows = append(rows, []string{"/" + b.GetSlug(), "", strs.Count(len(b.GetSkills()), "skill")})
+				rows = append(rows, bundleRow(b))
 			}
 			return append(rows, []string{"Add a bundle", render.Dim(t.Glyphs.Forward, t), ""})
 		},
@@ -55,12 +56,7 @@ func (s *screen) bundles() tea.Cmd {
 			if i >= len(s.bundled) {
 				return []string{"A slash command that loads the skills you tick."}
 			}
-			b := s.bundled[i]
-			lines := []string{"Loads " + strs.And(b.GetSkills()) + "."}
-			if b.GetDescription() != "" {
-				lines = append(lines, described(b.GetDescription()))
-			}
-			return lines
+			return bundleLines(s.bundled[i])
 		},
 		Free: map[string]bool{"hub.add": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -93,8 +89,31 @@ func (s *screen) bundles() tea.Cmd {
 	return s.hub.Push(list)
 }
 
+// bundleRow returns a bundle's row: its slash command and how many skills it loads, safe to draw
+func bundleRow(b *skillsv1.Bundle) []string {
+	return []string{"/" + plain(b.GetSlug()), "", strs.Count(len(b.GetSkills()), "skill")}
+}
+
+// bundleLines returns the lines under the bundles about a bundle: the skills it loads and its description, safe to draw
+func bundleLines(b *skillsv1.Bundle) []string {
+	lines := []string{"Loads " + strs.And(plainAll(b.GetSkills())) + "."}
+	if b.GetDescription() != "" {
+		lines = append(lines, described(b.GetDescription()))
+	}
+	return lines
+}
+
+// kept returns the text a typed field of a stored text sends: the stored text, trimmed, when the field holds what it opened with, safe to
+// draw, and the typed text otherwise, so a field the user left as it opened changes nothing
+func kept(typed, shown, stored string) string {
+	if typed == strings.TrimSpace(shown) {
+		return strings.TrimSpace(stored)
+	}
+	return typed
+}
+
 // Adds a bundle in two steps: its name, then the skills it loads, ticked from your skills under their categories. Nothing is kept until the
-// last step succeeds. The note then says what was made and the new bundle is in hand on the list
+// last step succeeds. The note then says what was made and the list selects the new bundle
 func (s *screen) addBundle(list *cards.List) tea.Cmd {
 	f := s.kit.Flow(s.hub, "Add a bundle")
 	name := cards.Field{ID: "name", Label: "Name", Check: func(typed string) string { return s.bundleName(typed, nil) },
@@ -114,8 +133,8 @@ func (s *screen) addBundle(list *cards.List) tea.Cmd {
 	})
 }
 
-// What is wrong with a name typed for a bundle, empty when it can be kept: none, one that makes no slash command, or one whose slash command
-// another bundle than the one renamed has
+// Problem with a name typed for a bundle, empty when the name can be kept: an empty name, a name that yields an empty slash command, or
+// a name another bundle already uses for its slash command, unless that bundle is the one being renamed
 func (s *screen) bundleName(typed string, renamed *skillsv1.Bundle) string {
 	typed = strings.TrimSpace(typed)
 	switch {
@@ -126,19 +145,19 @@ func (s *screen) bundleName(typed string, renamed *skillsv1.Bundle) string {
 	}
 	for _, b := range s.bundled {
 		if b.GetSlug() == slug(typed) && (renamed == nil || b.GetName() != renamed.GetName()) {
-			return "The bundle " + b.GetName() + " has the slash command /" + b.GetSlug() + " already."
+			return "The bundle " + plain(b.GetName()) + " has the slash command /" + plain(b.GetSlug()) + " already."
 		}
 	}
 	return ""
 }
 
-// Slash command of a bundle name, as the skills make it
+// Slash command for a bundle name, made by the same rule as skill slash commands
 func slug(name string) string {
 	return skills.Slug(strings.TrimSpace(name))
 }
 
-// Saves a bundle whole, then runs then and says what was done once the bundles are read again and show it. After then puts what was made
-// in hand
+// Saves a bundle whole, then runs then and says what was done once the bundles are read again and show it. The after callback then selects
+// what was made
 func (s *screen) saveBundle(request *skillsv1.SaveBundleRequest, told string, then func() tea.Cmd, after func()) tea.Cmd {
 	request.Scope = s.scope()
 	s.hub.Busy("Saving...")
@@ -154,12 +173,12 @@ func (s *screen) saveBundle(request *skillsv1.SaveBundleRequest, told string, th
 	})
 }
 
-// A list that ticks skills under their categories, enter ticking the one in hand, its last row doing the act on what is ticked, as alt+n does
-// from any row. On a page each tick may be kept at once instead, with no last row
+// A list for ticking skills under their categories. Enter ticks or unticks the selected skill, and the last row runs the act on the ticked
+// skills, which alt+n also does from any row. On a page with no act, each tick is saved at once instead and there is no last row
 func (s *screen) skillTicks(title, intro, act string, ticked map[string]bool, done func(names []string) tea.Cmd) *cards.List {
 	t := s.kit.Env.Theme
-	// Every skill under its category with its description as a sentence, and the cells as last made, for the reading of the skills and
-	// the theme they were made for. A tick makes its own row and the last row again, the others kept
+	// Every skill under its category with its description as a sentence, and the cells as last made, with the reading generation and the
+	// theme they were made for. A tick rebuilds its own row and the last row and keeps the other rows
 	var shown []*skillsv1.Skill
 	var abouts []string
 	var made cached
@@ -174,9 +193,9 @@ func (s *screen) skillTicks(title, intro, act string, ticked map[string]bool, do
 	}
 	box := func(skill *skillsv1.Skill) []string {
 		if ticked[skill.GetName()] {
-			return []string{"[x]", skill.GetName(), ""}
+			return []string{"[x]", plain(skill.GetName()), ""}
 		}
-		return []string{"[ ]", skill.GetName(), ""}
+		return []string{"[ ]", plain(skill.GetName()), ""}
 	}
 	last := func() []string { return []string{"", act, render.Dim(strs.Count(len(chosen()), "skill")+" ticked", t)} }
 	var list *cards.List
@@ -206,7 +225,7 @@ func (s *screen) skillTicks(title, intro, act string, ticked map[string]bool, do
 		},
 		Group: func(i int) string {
 			if i < len(shown) {
-				return shown[i].GetCategoryTitle()
+				return plain(shown[i].GetCategoryTitle())
 			}
 			return ""
 		},
@@ -245,7 +264,7 @@ func (s *screen) skillTicks(title, intro, act string, ticked map[string]bool, do
 					return done(chosen())
 				}
 				ticked[shown[i].GetName()] = !ticked[shown[i].GetName()]
-				// The rows are handed on again with the row ticked and the count of the last row made again, every other row as it was
+				// The cached rows are copied with the ticked row and the last row's count made again, and every other row stays unchanged
 				if made.ok {
 					rows := slices.Clone(made.cells)
 					rows[i] = box(shown[i])
@@ -272,24 +291,24 @@ func (s *screen) skillTicks(title, intro, act string, ticked map[string]bool, do
 	return list
 }
 
-// Row of a bundle's page: one of its fields, or something done to it
+// Bundle page row: one of its fields, or something done to it
 type part struct {
 	field string
 	act   *act
 }
 
-// Opens the page of a bundle: what it loads as its first line, then its skills, description and instruction, renaming and removing it
+// Opens a bundle's page: its skills, description and instruction, then renaming and removing it
 func (s *screen) bundlePage(name string) tea.Cmd {
 	return s.hub.Push(s.bundleView(name))
 }
 
-// The page of a bundle, to show over the bundles
+// A bundle's page, to show over the bundles
 func (s *screen) bundleView(name string) *cards.List {
 	t := s.kit.Env.Theme
 	at := &name
-	title := name
+	title := plain(name)
 	if b := s.bundle(name); b != nil {
-		title = "/" + b.GetSlug()
+		title = "/" + plain(b.GetSlug())
 	}
 	parts := []part{{field: "skills"}, {field: "description"}, {field: "instruction"},
 		{act: &act{title: "Rename", about: "Gives it another name, and so another slash command.", verb: "rename",
@@ -304,7 +323,7 @@ func (s *screen) bundleView(name string) *cards.List {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		// The frame's trailer shows the bundle's file.
-		Status:  func() string { return s.bundle(*at).GetPath() },
+		Status:  func() string { return plain(s.bundle(*at).GetPath()) },
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			b := s.bundle(*at)
@@ -330,7 +349,7 @@ func (s *screen) bundleView(name string) *cards.List {
 			}
 			return []string{bundleAbout[parts[i].field]}
 		},
-		Empty: func() string { return "Bundle not found: " + *at },
+		Empty: func() string { return "Bundle not found: " + plain(*at) },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(parts) {
 				return nil
@@ -354,26 +373,26 @@ func (s *screen) bundleView(name string) *cards.List {
 	return view
 }
 
-// What each field of a bundle holds, under the rows
+// Notes shown under the rows for each bundle field
 var bundleAbout = map[string]string{
 	"skills":      "The skills its slash command loads.",
 	"description": "Shown beside its slash command.",
 	"instruction": "Instructions that come with the skills for the agent.",
 }
 
-// Cells of a field of a bundle: its name and its value
+// Cells for a bundle field: its name and its value
 func (s *screen) bundleCells(b *skillsv1.Bundle, field string) []string {
 	t := s.kit.Env.Theme
 	switch field {
 	case "skills":
-		return []string{"Skills", render.Dim(t.Glyphs.Forward, t), strs.And(b.GetSkills())}
+		return []string{"Skills", render.Dim(t.Glyphs.Forward, t), strs.And(plainAll(b.GetSkills()))}
 	case "description":
-		return []string{"Description", "", strs.Line(b.GetDescription())}
+		return []string{"Description", "", plain(b.GetDescription())}
 	}
-	return []string{"Instruction", "", strs.Line(b.GetInstruction())}
+	return []string{"Instruction", "", plain(b.GetInstruction())}
 }
 
-// Changes a field of a bundle: its skills ticked, each tick kept at once. Its description or instruction typed
+// Changes a bundle field. Skills are ticked, with each tick saved at once. The description or instruction is typed
 func (s *screen) changeBundle(name, field string) tea.Cmd {
 	b := s.bundle(name)
 	if b == nil {
@@ -392,27 +411,31 @@ func (s *screen) changeBundle(name, field string) tea.Cmd {
 		for _, skill := range b.GetSkills() {
 			ticked[skill] = true
 		}
-		return s.hub.Push(s.skillTicks("Skills", "The skills /"+b.GetSlug()+" loads.", "", ticked, func(names []string) tea.Cmd {
+		return s.hub.Push(s.skillTicks("Skills", "The skills /"+plain(b.GetSlug())+" loads.", "", ticked, func(names []string) tea.Cmd {
 			if len(names) == 0 {
 				return s.hub.Fail("A bundle loads one skill at least. Remove it instead.")
 			}
 			return keep(func(r *skillsv1.SaveBundleRequest) { r.Skills = names }, "/"+b.GetSlug()+" now loads "+strs.Count(len(names), "skill")+".", nil)
 		}))
 	case "description":
-		input := cards.Field{ID: "text", Label: "Description", Value: b.GetDescription(), Select: true,
+		shown := drawable(b.GetDescription())
+		input := cards.Field{ID: "text", Label: "Description", Value: shown, Select: true,
 			Help: "Shown beside its slash command."}
 		return s.typedField("Description", input, func(text string) tea.Cmd {
+			text = kept(text, shown, b.GetDescription())
 			return keep(func(r *skillsv1.SaveBundleRequest) { r.Description = text }, "Saved the description of /"+b.GetSlug()+".", nil)
 		})
 	}
-	input := cards.Field{ID: "text", Label: "Instruction", Value: b.GetInstruction(), Select: true,
+	shown := drawable(b.GetInstruction())
+	input := cards.Field{ID: "text", Label: "Instruction", Value: shown, Select: true,
 		Help: "Instructions that come with the skills for the agent."}
 	return s.typedField("Instruction", input, func(text string) tea.Cmd {
+		text = kept(text, shown, b.GetInstruction())
 		return keep(func(r *skillsv1.SaveBundleRequest) { r.Instruction = text }, "Saved the instruction of /"+b.GetSlug()+".", nil)
 	})
 }
 
-// Form of one typed field that may be left empty, closed once its answer is handed on
+// Form with one typed field that may be left empty. Saving closes it and gives its answer to done
 func (s *screen) typedField(title string, field cards.Field, done func(text string) tea.Cmd) tea.Cmd {
 	var form *cards.Form
 	form = cards.NewForm(s.kit.Env, cards.FormSpec{Title: title, Fields: []cards.Field{field}, Submit: "Save",
@@ -429,10 +452,12 @@ func (s *screen) renameBundle(page *cards.List, at *string) tea.Cmd {
 	if b == nil {
 		return nil
 	}
-	field := cards.Field{Label: "Name", Value: b.GetName(), Select: true, Check: func(typed string) string { return s.bundleName(typed, b) },
+	shown := plain(b.GetName())
+	field := cards.Field{Label: "Name", Value: shown, Select: true, Check: func(typed string) string { return s.bundleName(typed, b) },
 		Help: "Its slash command is the name in lower case with dashes."}
-	return s.kit.Ask(s.hub, "Rename /"+b.GetSlug(), field, "Rename", func(name string) tea.Cmd {
-		if name == b.GetName() {
+	return s.kit.Ask(s.hub, "Rename /"+plain(b.GetSlug()), field, "Rename", func(name string) tea.Cmd {
+		// A name left as it opened, safe to draw, renames nothing
+		if name == shown || name == b.GetName() {
 			return nil
 		}
 		// A name of the same slash command is the same file, so it is written over and nothing is taken away
@@ -450,20 +475,20 @@ func (s *screen) renameBundle(page *cards.List, at *string) tea.Cmd {
 			}
 			return func() tea.Cmd {
 				if err != nil {
-					return s.hub.Fail(tui.Reason(err))
+					return s.hub.Fail(lang.Reason(err))
 				}
 				*at = saved.GetBundle().GetName()
 				note := func() tea.Cmd {
 					switch {
 					case left != nil:
-						return s.hub.Fail("Saved /" + saved.GetBundle().GetSlug() + ", but /" + b.GetSlug() + " is still there. " + tui.Reason(left))
+						return s.hub.Fail("Saved /" + saved.GetBundle().GetSlug() + ", but /" + b.GetSlug() + " is still there. " + lang.Reason(left))
 					case same:
 						return s.hub.Done("/" + b.GetSlug() + " is now called " + saved.GetBundle().GetName() + ".")
 					}
 					return s.hub.Done("/" + b.GetSlug() + " is now /" + saved.GetBundle().GetSlug() + ".")
 				}
-				// The bundles are read again first, so the page made under the new name finds its bundle, and what was done is said once
-				// it shows, the note of the work in flight kept until then
+				// The bundles are read again first, so the page made under the new name finds its bundle. The result note appears once the
+				// page shows, and the busy note stays until then
 				return s.read(func() tea.Cmd {
 					if s.hub.Top() != wm.Card(page) {
 						return tea.Batch(s.hub.Close(page), note())
@@ -475,14 +500,19 @@ func (s *screen) renameBundle(page *cards.List, at *string) tea.Cmd {
 	})
 }
 
+// removingBundle is the question asked before a bundle and its slash command go
+func removingBundle(b *skillsv1.Bundle) cards.Question {
+	return cards.Question{Text: "Remove /" + plain(b.GetSlug()) + "? Its slash command goes away, and its skills stay.", Verb: "Remove", Deletes: true}
+}
+
 // Removes a bundle after the question, back on the bundles
 func (s *screen) removeBundle(l *cards.List, b *skillsv1.Bundle) tea.Cmd {
 	if b == nil {
 		return nil
 	}
-	l.Confirm(cards.Question{Text: "Remove /" + b.GetSlug() + "? Its slash command goes away, and its skills stay.", Verb: "Remove", Deletes: true},
+	l.Confirm(removingBundle(b),
 		func() tea.Cmd {
-			s.hub.Busy("Removing /" + b.GetSlug() + "...")
+			s.hub.Busy("Removing /" + plain(b.GetSlug()) + "...")
 			request := &skillsv1.DeleteBundleRequest{Scope: s.scope(), Name: b.GetName()}
 			return tui.Call(s.hub, func() (*skillsv1.DeleteBundleResponse, error) {
 				return s.service.DeleteBundle(s.kit.Env.Ctx, request)

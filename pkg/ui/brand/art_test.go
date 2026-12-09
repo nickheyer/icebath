@@ -8,8 +8,9 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// Banner art in text is cells of one width in the colors its tags name, #rrggbb or a part of the style and the ground after on, the text
-// outside tags in the style's text color, a tag that names no color written as text, blank edge rows left out, a wide glyph two cells
+// Text turns banner art markup into rows of cells with one width, in the colors that its tags give as #rrggbb or as a style part, with the
+// ground color after the word "on". Text outside tags takes the style text color, a tag with no color word stays as text, blank edge rows
+// are dropped, a wide glyph takes two cells and blank art returns nil
 func TestBannerArtInTextIsCellsInTheColorsItsTagsName(t *testing.T) {
 	look := theme.Taro()
 	text, accent, surface := opaque(look.Text), opaque(look.Accent), opaque(look.Surface)

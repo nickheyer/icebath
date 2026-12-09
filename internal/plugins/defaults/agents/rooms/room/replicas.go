@@ -9,24 +9,26 @@ import (
 	"errors"
 	"strconv"
 	"time"
+	"unicode/utf8"
 
+	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What the copies of rooms other icebaths share with this one keep at most
+// Local copies of rooms that other icebaths share with this one stay within these limits
 const (
-	// Copies kept at once
+	// maxReplicas caps the copies kept at once
 	maxReplicas = 256
-	// How long the copy of a room disbanded at its home stays readable
+	// ReplicaDisbandedKept is how long a copy stays readable after its home disbanded the room
 	ReplicaDisbandedKept = 24 * time.Hour
-	// How long a change queued for the home that it refused stays listed
+	// refusedKept is how long a queued change that the home refused stays listed
 	refusedKept = time.Hour
-	// Changes queued for the homes of the copies at once
+	// maxQueued caps the changes queued for every copy home at once
 	maxQueued = 1000
 )
 
-// Kinds of the changes a person here queues on a copy for the icebath that hosts the room
+// The change kinds that a user here queues on a copy for the icebath that hosts the room
 const (
 	OpSend     = "send"
 	OpRename   = "rename"
@@ -39,7 +41,7 @@ const (
 	OpFetch    = "fetch"
 )
 
-// What a payload of a kind of event the text holds, refused when it is not well formed
+// Decode parses payload text into the payload type for the event kind, and refuses a malformed payload
 func Decode(kind, raw string) (Payload, error) {
 	payload, err := decode(kind, raw)
 	if err != nil {
@@ -55,46 +57,48 @@ func Decode(kind, raw string) (Payload, error) {
 	return payload, nil
 }
 
-// One sync of a room shared with this installation, as the icebath that hosts it sent it
+// Pushed is one room sync that the hosting icebath sends for a room shared with this installation
 type Pushed struct {
 	Room, Name string
 	Members    []Member
-	// Icebath that hosts it at its epoch, and the seq of the newest event of its log
+	// Authority hosts the room at Epoch, and Latest is the seq for the newest event in its log
 	Authority string
 	Epoch     int64
 	Latest    int64
-	// Events after those the copy keeps, oldest first and in a row
+	// Events follow the events that the copy keeps, oldest first and without gaps
 	Events []Event
-	// Icebath it was shared from, what it calls itself, the address it is reached at, and the profile of this installation its peer is
+	// Home shared the room. Label is the name the home gives itself, URL is the home address, and Profile is the local profile with
+	// the peer for the home
 	Home, Label, URL, Profile string
-	// How the work of the room stands as the home tells it, as its JSON. Empty for a disbanded room
+	// Status is the room work status that the home reports, in JSON. A disbanded room has an empty status
 	Status string
-	// What the home was doing in the room, nil when it told nothing
+	// Work is the work record that the home sent. It stays nil when the home did not send a record
 	Work *Evidence
-	// When it was disbanded, zero while it lives
+	// Disbanded is when the home disbanded the room, and stays zero while the room lives
 	Disbanded time.Time
 }
 
-// A copy of a room another icebath hosts, as this installation keeps it
+// Replica is the local copy of a room that another icebath hosts
 type Replica struct {
-	// The room as the copy holds it, its Latest the newest event kept
+	// Room is the room in the copy, with Latest at the newest kept event
 	Room Room
-	// Seq of the newest event of the log at the home
+	// Known is the seq for the newest event in the home log
 	Known int64
-	// Icebath it was shared from, what it calls itself, the address it is reached at, and the profile of this installation its peer is
+	// Home shared the room. Label is the name the home gives itself, URL is the home address, and Profile is the local profile with
+	// the peer for the home
 	Home, Label, URL, Profile string
-	// How the work of the room stands as the home last told it, as its JSON
+	// Status is the room work status that the home last reported, in JSON
 	Status string
-	// What the home was doing in the room as it last told it, nil when it told nothing
+	// Work is the work record that the home last sent. It stays nil when the home did not send a record
 	Work *Evidence
-	// When the home last synced it
+	// Synced is when the home last synced the copy
 	Synced time.Time
 }
 
 const replicaColumns = "room_id, name, members, authority, epoch, last_seq, latest_seq, event_bytes, home, label, url, profile, status, " +
 	"work, disbanded_at, synced_at, created_at, updated_at"
 
-// The copy a row holds
+// scanReplica reads the copy in a row
 func scanReplica(row scanner) (Replica, error) {
 	var copied Replica
 	var members, work string
@@ -120,9 +124,12 @@ func scanReplica(row scanner) (Replica, error) {
 	return copied, nil
 }
 
-// Keeps a sync of a room shared with this installation: its events after those kept, its roster, its standing and what its home was
-// doing. Refused with ErrGap for events that do not follow those kept, ErrRegression for a sync at an epoch older than the one kept,
-// ErrRoomTaken for a room this installation keeps as one of its own or as a copy of another home's. The seq of the newest event kept
+// Ingest stores one room sync for a room shared with this installation: the events after the kept events, the roster, the standing
+// and the home work record. It refuses ErrRegression for a sync at an epoch older than the kept epoch, and ErrRoomTaken for a room that
+// this installation keeps as its own room or as a copy from another home, and then keeps nothing of the sync. Every event is checked
+// the way a hosted room checks what it writes (see copyable). The first event that fails a check ends the sync at that event: the
+// events before it are kept together with the rest of the sync, and the refusal comes back beside the seq for the newest kept event, so
+// the home is told why and sends the rest again from there. It returns the seq for the newest kept event
 func (s *Store) Ingest(ctx context.Context, pushed Pushed) (int64, error) {
 	id, err := ident(pushed.Room, "room id")
 	if err != nil {
@@ -158,8 +165,9 @@ func (s *Store) Ingest(ctx context.Context, pushed Pushed) (int64, error) {
 	}
 	label := strs.Clip(strs.Filled(pushed.Label, pushed.Home), MaxName)
 	var stored int64
+	var refused error
 	err = s.write(ctx, func(t *tx) error {
-		stored = 0
+		stored, refused = 0, nil
 		if own, ok, err := roomOf(ctx, t, id); err != nil {
 			return err
 		} else if ok && own.Authority == s.self() {
@@ -185,42 +193,34 @@ func (s *Store) Ingest(ctx context.Context, pushed Pushed) (int64, error) {
 		case pushed.Epoch < copied.Room.Epoch:
 			return refuse(causeRegression, "The room %s is kept here at epoch %d, past the %d sent.", id, copied.Room.Epoch, pushed.Epoch)
 		}
-		last, size := copied.Room.Latest, copied.Room.Bytes
+		size := copied.Room.Bytes
+		before, err := t.copyEnd(ctx, id, copied.Room.Latest)
+		if err != nil {
+			return err
+		}
+		held, err := t.copiedIDs(ctx, id, before.seq, pushed.Events)
+		if err != nil {
+			return err
+		}
 		for _, event := range pushed.Events {
-			if event.Seq <= last {
+			if event.Seq <= before.seq {
 				continue
 			}
-			if event.Seq != last+1 {
-				return refuse(causeGap, "The events sent for the room %s start at %d, but this icebath only has %d.", id, event.Seq, last)
-			}
-			if event.Epoch < 1 || event.Epoch > pushed.Epoch || event.Payload == nil {
-				return refuse(causeInvalid, "The event %d sent for the room %s has no epoch.", event.Seq, id)
-			}
-			if err := event.Payload.check(); err != nil {
-				return err
-			}
-			if err := exact(event.ID, "event id"); err != nil {
-				return err
-			}
-			who, err := json.Marshal(event.Actor)
+			kept, err := copyable(id, pushed, event, before, size, held)
 			if err != nil {
-				return err
-			}
-			what, err := json.Marshal(event.Payload)
-			if err != nil {
-				return err
-			}
-			kind := event.Payload.Kind()
-			grown := int64(len(event.ID) + len(kind) + len(who) + len(what))
-			if size+grown > maxRoomBytes+reserveBytes {
-				return refuse(causeFull, "The copy of the room %s keeps no more events.", id)
+				refused = err
+				break
 			}
 			if _, err := t.ExecContext(ctx, `INSERT INTO replica_events (room_id, seq, id, kind, actor, epoch, payload, created_at) VALUES `+
-				`(?, ?, ?, ?, ?, ?, ?, ?)`, id, event.Seq, event.ID, kind, string(who), event.Epoch, string(what), event.At.UnixMilli()); err != nil {
+				`(?, ?, ?, ?, ?, ?, ?, ?)`, id, event.Seq, event.ID, kept.kind, string(kept.actor), event.Epoch, string(kept.payload),
+				event.At.UnixMilli()); err != nil {
 				return err
 			}
-			last, size = event.Seq, size+grown
+			held[event.ID] = true
+			before = copyTail{seq: event.Seq, epoch: event.Epoch, kind: kept.kind, known: true}
+			size += kept.size
 		}
+		last := before.seq
 		now := t.stamp()
 		var disbanded any
 		if !pushed.Disbanded.IsZero() {
@@ -248,10 +248,210 @@ func (s *Store) Ingest(ctx context.Context, pushed Pushed) (int64, error) {
 		stored = last
 		return err
 	})
-	return stored, err
+	if err != nil {
+		return 0, err
+	}
+	return stored, refused
 }
 
-// The copy of the room kept here. ErrNoRoom when there is none, or it was disbanded at its home and that is not asked for
+// copyTail is the newest event that a copy keeps: its seq, epoch and kind. known is false when the copy keeps no event, or when the
+// row for that event can't be found
+type copyTail struct {
+	seq, epoch int64
+	kind       string
+	known      bool
+}
+
+// copyEnd reads the newest event that the copy of the room keeps, at the seq given, in the current write
+func (t *tx) copyEnd(ctx context.Context, room string, seq int64) (copyTail, error) {
+	end := copyTail{seq: seq}
+	if seq < 1 {
+		return end, nil
+	}
+	err := t.QueryRowContext(ctx, `SELECT kind, epoch FROM replica_events WHERE room_id = ? AND seq = ?`, room, seq).Scan(&end.kind,
+		&end.epoch)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return end, nil
+	case err != nil:
+		return copyTail{}, err
+	}
+	end.known = true
+	return end, nil
+}
+
+// copiedIDs returns the ids that the copy of the room already keeps among the ids of the sent events after the seq given, in the
+// current write
+func (t *tx) copiedIDs(ctx context.Context, room string, after int64, sent []Event) (map[string]bool, error) {
+	held := map[string]bool{}
+	args := []any{room}
+	for _, event := range sent {
+		if event.Seq > after {
+			args = append(args, event.ID)
+		}
+	}
+	if len(args) == 1 {
+		return held, nil
+	}
+	ids, err := texts(ctx, t, `SELECT id FROM replica_events WHERE room_id = ? AND id IN (`+marks(len(args)-1)+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		held[id] = true
+	}
+	return held, nil
+}
+
+// copyRow is one sent event in the form that the copy keeps it: its kind, its author and payload as JSON, and the bytes it takes
+type copyRow struct {
+	kind           string
+	actor, payload []byte
+	size           int64
+}
+
+// copyable checks one event that the home sends for its copy of the room, the way a hosted room checks what it writes, and returns it
+// in the form that the copy keeps it. The event comes right after the newest kept event, names this room when it names one, and holds a
+// payload. Its id is well formed and no other event in the copy has it, because a room log never has one id twice and a copy that holds
+// it twice could not be continued here. Its author and payload stay within the byte limits that every hosted event stays within, so
+// one log read always takes the event, and its payload reads back through Decode. Its author is the one that writes its kind: the user
+// or a member with a well formed id, a name with no spaces around it and a well formed profile, the member that owns a reply, the host
+// with nothing but its id, and the host of the room at the epoch sent for events at that epoch, or the room itself for its own changes.
+// The log starts with the creation of the room at epoch 1 and has it once, ends with its disbanding, and never holds the loss of the
+// room, which only the icebath that gave the room up writes and which a home never sends. Every event keeps the epoch of the event
+// before it, but a takeover, which starts the epoch after it and names the host of the epoch sent when it starts that epoch. And the
+// copy keeps no more events and bytes than its home may write: the event that disbands the room passes every limit, the host and its
+// takeovers may use the reserve, and every other event stays within the limits
+func copyable(room string, pushed Pushed, event Event, before copyTail, size int64, held map[string]bool) (copyRow, error) {
+	if event.Seq != before.seq+1 {
+		return copyRow{}, refuse(causeGap, "The events sent for the room %s start at %d, but this icebath only has %d.", room, event.Seq,
+			before.seq)
+	}
+	if event.Room != "" && event.Room != room {
+		return copyRow{}, refuse(causeInvalid, "The event %d sent for the room %s belongs to the room %s.", event.Seq, room, event.Room)
+	}
+	if event.Payload == nil {
+		return copyRow{}, refuse(causeInvalid, "The event %d sent for the room %s holds nothing.", event.Seq, room)
+	}
+	if err := exact(event.ID, "event id"); err != nil {
+		return copyRow{}, err
+	}
+	if held[event.ID] {
+		return copyRow{}, refuse(causeInvalid, "The event %d sent for the room %s has the id %s, which an earlier event in the copy has.",
+			event.Seq, room, event.ID)
+	}
+	who, err := json.Marshal(event.Actor)
+	if err != nil {
+		return copyRow{}, err
+	}
+	what, err := json.Marshal(event.Payload)
+	if err != nil {
+		return copyRow{}, err
+	}
+	if len(who) > maxActorBytes || len(what) > MaxEventBytes {
+		return copyRow{}, refuse(causeInvalid, "The event %d sent for the room %s is over the size limit for a room event.", event.Seq, room)
+	}
+	kind := event.Payload.Kind()
+	payload, err := Decode(kind, string(what))
+	if err != nil {
+		return copyRow{}, refuse(causeInvalid, "The event %d sent for the room %s is not valid. %s", event.Seq, room, err.Error())
+	}
+	if err := copiedAuthor(room, pushed, event, payload); err != nil {
+		return copyRow{}, err
+	}
+	switch {
+	case kind == KindLoss:
+		return copyRow{}, refuse(causeInvalid, "The event %d sent for the room %s says that the room's home gave the room up, which a home "+
+			"never sends to a copy.", event.Seq, room)
+	case before.kind == KindDisbanding:
+		return copyRow{}, refuse(causeInvalid, "The room %s was disbanded at the event %d, so its log has no event %d.", room, before.seq,
+			event.Seq)
+	case (event.Seq == 1) != (kind == KindCreation):
+		return copyRow{}, refuse(causeInvalid, "A room log starts with the room's creation and has it only once, so the event %d sent for "+
+			"the room %s is not valid.", event.Seq, room)
+	case event.Epoch < 1 || event.Epoch > pushed.Epoch:
+		return copyRow{}, refuse(causeInvalid, "The event %d sent for the room %s is at the epoch %d, outside 1 to the room's epoch %d.",
+			event.Seq, room, event.Epoch, pushed.Epoch)
+	case event.Seq == 1 && event.Epoch != 1:
+		return copyRow{}, refuse(causeInvalid, "The room %s was made at the epoch 1, but its creation was sent at the epoch %d.", room,
+			event.Epoch)
+	}
+	if claim, ok := payload.(Claim); ok {
+		switch {
+		case claim.Epoch != event.Epoch || before.known && event.Epoch != before.epoch+1:
+			return copyRow{}, refuse(causeInvalid, "The event %d sent for the room %s takes the room over at an epoch that does not come "+
+				"right after the epoch of the event before it.", event.Seq, room)
+		case claim.Epoch == pushed.Epoch && claim.Authority != pushed.Authority:
+			return copyRow{}, refuse(causeInvalid, "The event %d sent for the room %s hands the room to %s, but %s hosts it at the epoch "+
+				"%d.", event.Seq, room, claim.Authority, pushed.Authority, pushed.Epoch)
+		}
+	} else if before.known && event.Epoch != before.epoch {
+		return copyRow{}, refuse(causeInvalid, "The event %d sent for the room %s is at the epoch %d, but the event before it is at the "+
+			"epoch %d, and only a takeover starts a new epoch.", event.Seq, room, event.Epoch, before.epoch)
+	}
+	grown := int64(len(event.ID) + len(kind) + len(who) + len(what))
+	if kind != KindDisbanding {
+		events, bytes := int64(MaxEvents), int64(maxRoomBytes)
+		if authors[kind] == ActorHost || kind == KindClaim {
+			events, bytes = events+reserveEvents, bytes+reserveBytes
+		}
+		if event.Seq > events || size+grown > bytes {
+			return copyRow{}, refuse(causeFull, "The copy of the room %s keeps no more events.", room)
+		}
+	}
+	return copyRow{kind: kind, actor: who, payload: what, size: grown}, nil
+}
+
+// copiedAuthor refuses an author that does not write the kind of the event sent for the copy of the room, as author refuses it for
+// an event that a hosted room writes
+func copiedAuthor(room string, pushed Pushed, event Event, payload Payload) error {
+	actor, kind := event.Actor, payload.Kind()
+	writer := authors[kind]
+	if actor.Kind != writer {
+		return refuse(causeInvalid, "A %s event is written by the %s, so the event %d sent for the room %s is not valid.", kind, writer,
+			event.Seq, room)
+	}
+	if err := exact(actor.ID, "event author id"); err != nil {
+		return err
+	}
+	switch writer {
+	case ActorSystem:
+		itself := system()
+		if kind == KindClaim || kind == KindLoss {
+			itself = handover()
+		}
+		if actor != itself {
+			return refuse(causeInvalid, "The event %d sent for the room %s changes the room, but the room itself did not write it.",
+				event.Seq, room)
+		}
+	case ActorHost:
+		if actor.Name != "" || actor.Profile != "" {
+			return refuse(causeInvalid, "The event %d sent for the room %s names its host with more than the host's id.", event.Seq, room)
+		}
+		if event.Epoch == pushed.Epoch && actor.ID != pushed.Authority {
+			return refuse(causeInvalid, "The event %d sent for the room %s is written by %s, but %s hosts the room at the epoch %d.",
+				event.Seq, room, actor.ID, pushed.Authority, pushed.Epoch)
+		}
+	default:
+		if actor.Name != jsonx.PyStrip(actor.Name) || utf8.RuneCountInString(actor.Name) > MaxName {
+			return refuse(causeInvalid, "An event author's name has %d characters at most and no spaces around it, so the event %d sent "+
+				"for the room %s is not valid.", MaxName, event.Seq, room)
+		}
+		if actor.Profile != "" {
+			if err := exact(actor.Profile, "event author profile"); err != nil {
+				return err
+			}
+		}
+		if reply, ok := payload.(Reply); ok && actor.ID != reply.Member {
+			return refuse(causeInvalid, "A reply must be written by its own member, so the event %d sent for the room %s is not valid.",
+				event.Seq, room)
+		}
+	}
+	return nil
+}
+
+// Replica returns the local copy of the room. It refuses ErrNoRoom when there is no copy, or when the home disbanded the room and the
+// call does not ask for disbanded copies
 func (s *Store) Replica(ctx context.Context, room string, disbanded bool) (Replica, error) {
 	var copied Replica
 	err := s.read(ctx, func(q sqlitex.Querier) error {
@@ -266,7 +466,7 @@ func (s *Store) Replica(ctx context.Context, room string, disbanded bool) (Repli
 	return copied, err
 }
 
-// The copies of rooms kept here, the one changed last first, those disbanded at their home too when asked
+// Replicas returns the local room copies, the most recently changed first, including copies that the home disbanded when asked
 func (s *Store) Replicas(ctx context.Context, disbanded bool) ([]Replica, error) {
 	var out []Replica
 	err := s.read(ctx, func(q sqlitex.Querier) error {
@@ -289,7 +489,10 @@ func (s *Store) Replicas(ctx context.Context, disbanded bool) ([]Replica, error)
 	return out, err
 }
 
-// Events of the copy of the room after the seq given, oldest first, as many as asked and no more than one read takes in bytes
+// ReplicaEvents reads the copy events after the given seq, oldest first, up to limit events and within the read byte budget. Ingest keeps
+// every event within that budget, so a read always takes at least one event while the copy has more. A copy that holds a larger event
+// all the same gets a refusal that names the event and how to read past it, never an empty page that a caller reading on would ask for
+// again and again
 func (s *Store) ReplicaEvents(ctx context.Context, room string, after int64, limit int) (Page, error) {
 	if limit < 1 || limit > PageLimit {
 		return Page{}, refuse(causeInvalid, "A log read returns between 1 and %d events.", PageLimit)
@@ -318,18 +521,34 @@ func (s *Store) ReplicaEvents(ctx context.Context, room string, after int64, lim
 			page.Cursor = page.Events[n-1].Seq
 		}
 		page.More = page.Cursor < page.Latest
-		return nil
+		if len(page.Events) > 0 || !page.More {
+			return nil
+		}
+		var next int64
+		if err := q.QueryRowContext(ctx, `SELECT COALESCE(MIN(seq), 0) FROM replica_events WHERE room_id = ? AND seq > ?`, room,
+			after).Scan(&next); err != nil {
+			return err
+		}
+		if next == 0 {
+			return refuse(causeInvalid, "The copy of the room %s is missing its events after the event %d.", copied.Room.Name, after)
+		}
+		return refuse(causeInvalid, "The event %d in the copy of the room %s is too large to read. A read after the event %d goes on "+
+			"past it.", next, copied.Room.Name, next)
 	})
-	return page, err
+	if err != nil {
+		return Page{}, err
+	}
+	return page, nil
 }
 
-// Drops the copy of the room shared by the home, with everything kept beside it. Nothing for a copy another home shared
+// DropReplica drops the copy that the home shared, with every row stored beside it. A copy from another home stays, and the call
+// reports false
 func (s *Store) DropReplica(ctx context.Context, room, home string) (bool, error) {
 	var dropped bool
 	err := s.write(ctx, func(t *tx) error {
-		var kept string
-		err := t.QueryRowContext(ctx, `SELECT home FROM replicas WHERE room_id = ?`, room).Scan(&kept)
-		if errors.Is(err, sql.ErrNoRows) || err == nil && kept != home {
+		var stored string
+		err := t.QueryRowContext(ctx, `SELECT home FROM replicas WHERE room_id = ?`, room).Scan(&stored)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && stored != home {
 			dropped = false
 			return nil
 		}
@@ -342,8 +561,9 @@ func (s *Store) DropReplica(ctx context.Context, room, home string) (bool, error
 	return dropped, err
 }
 
-// Removes a room this installation gave up to the icebath that took it over, with everything kept of it, its id free to come back as
-// the copy its new host shares. Nothing for a room this installation hosts
+// Shed removes a room that this installation gave up to the icebath that took it over, with every row it has, so the id is free to
+// return as the copy that the new host shares. A room that this installation hosts stays. The work records for the past epochs here
+// never change while the room lives, so the work tables follow the rooms row through the cascade on their links instead of a delete
 func (s *Store) Shed(ctx context.Context, room string) error {
 	return s.write(ctx, func(t *tx) error {
 		found, ok, err := roomOf(ctx, t, room)
@@ -353,7 +573,15 @@ func (s *Store) Shed(ctx context.Context, room string) error {
 		if err := t.forsake(ctx, room); err != nil {
 			return err
 		}
+		// The transport bindings of the sessions the room noted go with those sessions
+		if _, err := t.ExecContext(ctx, `DELETE FROM transports WHERE session IN (SELECT session FROM sessions WHERE room_id = ?)`,
+			room); err != nil {
+			return err
+		}
 		for _, table := range dependents {
+			if table[0] == "work" || table[0] == "work_sends" {
+				continue
+			}
 			if _, err := t.ExecContext(ctx, `DELETE FROM `+table[0]+` WHERE `+table[1]+` = ?`, room); err != nil {
 				return err
 			}
@@ -362,7 +590,7 @@ func (s *Store) Shed(ctx context.Context, room string) error {
 	})
 }
 
-// Removes the copy of the room and what is kept beside it, in the write at hand
+// uncopy removes the room copy and every row stored beside it, in the current write
 func (t *tx) uncopy(ctx context.Context, room string) error {
 	for _, table := range []string{"replica_events", "replica_files", "replica_uploads", "outbox", "replicas"} {
 		if _, err := t.ExecContext(ctx, `DELETE FROM `+table+` WHERE room_id = ?`, room); err != nil {
@@ -372,8 +600,8 @@ func (t *tx) uncopy(ctx context.Context, room string) error {
 	return nil
 }
 
-// Removes the copies of rooms disbanded at their home longer ago than they are kept, and the refused changes listed long enough; how
-// many copies went
+// PruneReplicas removes the copies of rooms that their home disbanded longer ago than ReplicaDisbandedKept, and the refused changes
+// listed for long enough. It returns how many copies it removed
 func (s *Store) PruneReplicas(ctx context.Context) (int, error) {
 	var gone int
 	err := s.write(ctx, func(t *tx) error {
@@ -395,18 +623,19 @@ func (s *Store) PruneReplicas(ctx context.Context) (int, error) {
 	return gone, err
 }
 
-// A change a person here queued on a copy for the icebath that hosts the room
+// Op is a change that a user here queued on a copy for the icebath that hosts the room
 type Op struct {
 	ID, Room, Op string
-	// What the change takes, as its JSON
+	// Params is the change input, in JSON
 	Params json.RawMessage
-	// When it was queued, whether the home answered it, and why it refused it, empty when it made it
+	// Queued is when the change was queued, Acked reports whether the home answered it, and Error is the home refusal, empty when the
+	// home made the change
 	Queued time.Time
 	Acked  bool
 	Error  string
 }
 
-// Queues the change on the copy of the room for its home, which makes it at the next sync. Its id
+// Queue queues the change on the room copy for its home, which makes the change at the next sync. It returns the change id
 func (s *Store) Queue(ctx context.Context, room, op string, params any) (string, error) {
 	encoded, err := json.Marshal(params)
 	if err != nil {
@@ -436,18 +665,18 @@ func (s *Store) Queue(ctx context.Context, room, op string, params any) (string,
 	return id, err
 }
 
-// The changes queued for the home on its rooms that it did not answer yet, the oldest first
+// Queued returns the unanswered changes queued for the home on its rooms, the oldest first
 func (s *Store) Queued(ctx context.Context, home string) ([]Op, error) {
 	return s.ops(ctx, `SELECT o.id, o.room_id, o.op, o.params, o.created_at, o.acked, o.error FROM outbox o JOIN replicas r ON `+
 		`r.room_id = o.room_id WHERE r.home = ? AND o.acked = 0 ORDER BY o.ordinal`, home)
 }
 
-// The changes queued on the copy of the room: those that wait for the home, and those it refused, each the oldest first
+// Outbox returns the changes queued on the room copy: the changes that wait for the home and the changes it refused, the oldest first
 func (s *Store) Outbox(ctx context.Context, room string) ([]Op, error) {
 	return s.ops(ctx, `SELECT id, room_id, op, params, created_at, acked, error FROM outbox WHERE room_id = ? ORDER BY ordinal`, room)
 }
 
-// The changes a query gives, in its order
+// ops returns the changes that a query reads, in query order
 func (s *Store) ops(ctx context.Context, query string, args ...any) ([]Op, error) {
 	var out []Op
 	err := s.read(ctx, func(q sqlitex.Querier) error {
@@ -473,7 +702,8 @@ func (s *Store) ops(ctx context.Context, query string, args ...any) ([]Op, error
 	return out, err
 }
 
-// Takes the answer of the home to a change queued for it: a change made goes, one refused stays listed with why for a while
+// Answered takes the home answer to a queued change: a change the home made leaves the queue, and a refused change stays listed with
+// the reason for a while
 func (s *Store) Answered(ctx context.Context, home, id, refused string) error {
 	return s.write(ctx, func(t *tx) error {
 		if refused == "" {
@@ -486,7 +716,7 @@ func (s *Store) Answered(ctx context.Context, home, id, refused string) error {
 	})
 }
 
-// Lets go of every change queued on the room, as a copy continued here no longer has a home to take them
+// ClearOutbox drops every change queued on the room, because a copy continued here no longer has a home to take them
 func (s *Store) ClearOutbox(ctx context.Context, room string) error {
 	return s.write(ctx, func(t *tx) error {
 		_, err := t.ExecContext(ctx, `DELETE FROM outbox WHERE room_id = ?`, room)
@@ -494,15 +724,15 @@ func (s *Store) ClearOutbox(ctx context.Context, room string) error {
 	})
 }
 
-// A file a person here uploaded to a copy for a message queued for its home, with its bytes
+// Uploaded is a file, with its bytes, that a user here uploaded to a copy for a message queued for the home
 type Uploaded struct {
 	File
 	Room, Upload, SHA256 string
 	Data                 []byte
 }
 
-// Keeps a file a user uploads to the copy of the room until the home takes it with the message that lists it. The file kept the first
-// time for the same upload id
+// KeepUpload keeps a file that a user uploads to the room copy until the home takes the message that lists the file. The same upload
+// id returns the file kept the first time
 func (s *Store) KeepUpload(ctx context.Context, upload Upload) (File, error) {
 	if err := exact(upload.ID, "upload id"); err != nil {
 		return File{}, err
@@ -518,7 +748,7 @@ func (s *Store) KeepUpload(ctx context.Context, upload Upload) (File, error) {
 	if err := file.Check(); err != nil {
 		return File{}, err
 	}
-	var kept File
+	var stored File
 	err := s.write(ctx, func(t *tx) error {
 		var live bool
 		if err := t.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM replicas WHERE room_id = ? AND disbanded_at IS NULL)`, upload.Room).
@@ -541,16 +771,17 @@ func (s *Store) KeepUpload(ctx context.Context, upload Upload) (File, error) {
 			return err
 		}
 		err := t.QueryRowContext(ctx, `SELECT file_id, kind, name, size, mime FROM replica_uploads WHERE room_id = ? AND file_id = ?`,
-			upload.Room, file.ID).Scan(&kept.ID, &kept.Kind, &kept.Name, &kept.Size, &kept.Mime)
+			upload.Room, file.ID).Scan(&stored.ID, &stored.Kind, &stored.Name, &stored.Size, &stored.Mime)
 		if errors.Is(err, sql.ErrNoRows) {
 			return refuse(causeQuota, "The room keeps no more files for messages not sent yet. Send the message, then upload more.")
 		}
 		return err
 	})
-	return kept, err
+	return stored, err
 }
 
-// The files uploaded to the copy of the room with the ids given, with their bytes. ErrNoFile for one that is not there
+// Uploads returns the files with the given ids that were uploaded to the room copy, with their bytes. It refuses ErrNoFile for an id
+// with no upload
 func (s *Store) Uploads(ctx context.Context, room string, ids []string) ([]Uploaded, error) {
 	var out []Uploaded
 	err := s.read(ctx, func(q sqlitex.Querier) error {
@@ -574,7 +805,7 @@ func (s *Store) Uploads(ctx context.Context, room string, ids []string) ([]Uploa
 	return out, err
 }
 
-// Lets go of the files uploaded to the copy of the room that its home took with a message
+// Taken drops the files uploaded to the room copy that the home took with a message
 func (s *Store) Taken(ctx context.Context, room string, ids []string) error {
 	if len(ids) == 0 {
 		return nil
@@ -589,7 +820,7 @@ func (s *Store) Taken(ctx context.Context, room string, ids []string) error {
 	})
 }
 
-// The bytes of a file of the copy of the room that its home sent whole. false when they did not all come yet
+// Fetched returns the bytes for a room copy file that the home sent in full. It returns false while some of the bytes are missing
 func (s *Store) Fetched(ctx context.Context, room, file string) (File, []byte, bool, error) {
 	var found File
 	var data []byte
@@ -613,7 +844,7 @@ func (s *Store) Fetched(ctx context.Context, room, file string) (File, []byte, b
 	return found, data, ok, err
 }
 
-// One piece of a file of a shared room its home sends, at the offset given
+// Chunk is one piece of a shared room file that the room home sends, at the given offset
 type Chunk struct {
 	Room, Event string
 	File        File
@@ -622,16 +853,16 @@ type Chunk struct {
 	Data        []byte
 }
 
-// Adds a piece of a file the home of the copy sends, in the order the file is sent: a piece already taken changes nothing, and a file
-// that comes out longer or with another digest is dropped, to be asked for again
+// TakeChunk adds a piece of a file that the copy home sends, in the order the home sends the file. A piece already taken changes
+// nothing, and the store drops a file that comes out longer or with another digest, so the file gets requested again
 func (s *Store) TakeChunk(ctx context.Context, home string, chunk Chunk) error {
 	if chunk.File.Size <= 0 || chunk.File.Size > MaxFileBytes || len(chunk.Data) == 0 {
 		return nil
 	}
 	return s.write(ctx, func(t *tx) error {
-		var kept string
-		err := t.QueryRowContext(ctx, `SELECT home FROM replicas WHERE room_id = ?`, chunk.Room).Scan(&kept)
-		if errors.Is(err, sql.ErrNoRows) || err == nil && kept != home {
+		var stored string
+		err := t.QueryRowContext(ctx, `SELECT home FROM replicas WHERE room_id = ?`, chunk.Room).Scan(&stored)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && stored != home {
 			return nil
 		}
 		if err != nil {
@@ -666,12 +897,20 @@ func (s *Store) TakeChunk(ctx context.Context, home string, chunk Chunk) error {
 	})
 }
 
-// Continues the room of the copy kept here as a room this installation hosts, at the epoch after the one it was hosted at: its log as
-// kept, then the event that says so. A member that is a profile of this computer is seated as one, a member of the home as a member of
-// another icebath reached at the home's address, and every other as it was. What the home was doing is kept as the record of the epoch
-// before. The room as it stands after
-func (s *Store) Promote(ctx context.Context, room, reason string) (Room, error) {
+// Promote continues the local room copy as a room this installation hosts, at the epoch after the copy epoch: the kept log, then the
+// claim event. A member that is a profile on this computer gets seated as a local member, a member on the home gets seated as a remote
+// member reached at the home address, and every other member keeps its seat. The home work record stays as the record for the epoch
+// before, marked as a past host record. Liveness state never moves with a room, so the store drops any router call claim for the room
+// id, and the runner takes a fresh lease. A non-empty owner becomes the room owner unless the room already has an owner. It refuses
+// ErrRoomTaken for a room id that the store knows as a live, disbanded or retired room, so a move never grafts a log under an existing
+// log. It returns the promoted room
+func (s *Store) Promote(ctx context.Context, room, reason, owner string) (Room, error) {
 	reason = strs.Clip(strs.Line(reason), MaxName)
+	if owner != "" {
+		if err := checkOwner(owner); err != nil {
+			return Room{}, err
+		}
+	}
 	var promoted Room
 	err := s.write(ctx, func(t *tx) error {
 		promoted = Room{}
@@ -725,12 +964,15 @@ func (s *Store) Promote(ctx context.Context, room, reason string) (Room, error) 
 			copied.Room.Bytes, copied.Room.Created.UnixMilli(), now); err != nil {
 			return err
 		}
-		kept, err := events(ctx, t, `SELECT room_id, seq, id, kind, actor, epoch, payload, created_at FROM replica_events WHERE room_id = ? `+
-			`ORDER BY seq`, room)
+		if _, err := t.ExecContext(ctx, `DELETE FROM router_claims WHERE room_id = ?`, room); err != nil {
+			return err
+		}
+		copiedEvents, err := events(ctx, t, `SELECT room_id, seq, id, kind, actor, epoch, payload, created_at FROM replica_events WHERE `+
+			`room_id = ? ORDER BY seq`, room)
 		if err != nil {
 			return err
 		}
-		for _, event := range kept {
+		for _, event := range copiedEvents {
 			who, err := json.Marshal(event.Actor)
 			if err != nil {
 				return err
@@ -748,6 +990,15 @@ func (s *Store) Promote(ctx context.Context, room, reason string) (Room, error) 
 		}
 		if copied.Work != nil {
 			if err := t.keepEvidence(ctx, *copied.Work); err != nil {
+				return err
+			}
+			if _, err := t.ExecContext(ctx, `UPDATE work SET disposition = 'historical' WHERE room_id = ? AND disposition = 'current' AND `+
+				`(authority != ? OR epoch != ?)`, room, self, epoch); err != nil {
+				return err
+			}
+		}
+		if owner != "" {
+			if _, err := t.ExecContext(ctx, `INSERT OR IGNORE INTO owners (room_id, owner) VALUES (?, ?)`, room, owner); err != nil {
 				return err
 			}
 		}
@@ -772,19 +1023,19 @@ func (s *Store) Promote(ctx context.Context, room, reason string) (Room, error) 
 	return promoted, err
 }
 
-// Id of the event that says this icebath took a room over at the epoch
+// claimID returns the id for the event that records this icebath taking a room over at the epoch
 func claimID(epoch int64) string {
 	return "system:authority-claimed:" + strconv.FormatInt(epoch, 10)
 }
 
-// Id of the event that says another icebath took a room over at the epoch
+// lossID returns the id for the event that records another icebath taking a room over at the epoch
 func lossID(epoch int64) string {
 	return "system:authority-lost:" + strconv.FormatInt(epoch, 10)
 }
 
-// Gives up the room this installation hosts to the icebath that took it over at a later epoch, the log ending its span here with the
-// event that says so. The shares of the room go, as only its host shares it. The room as it stands after, the same again for the same
-// host and epoch. ErrRegression for an epoch not past the one the room is at
+// Demote gives a room this installation hosts up to the icebath that took the room over at a later epoch, and the loss event ends the
+// span here in the log. The room shares go, because only the room host shares the room. It returns the room after the change, and the
+// same room again for the same host and epoch. It refuses ErrRegression for an epoch that does not come after the room epoch
 func (s *Store) Demote(ctx context.Context, room, authority string, epoch int64) (Room, error) {
 	if err := exact(authority, "host icebath"); err != nil {
 		return Room{}, err

@@ -10,20 +10,17 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-
-	"github.com/nickheyer/icebath/v2/pkg/ui/render"
-	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 )
 
-// Addresses the weather asks: Open-Meteo's search of places and its forecast, as alpha's weather asks them, and ipwho.is, which says where
-// this computer is by its address, asked only once the user turned that on. The ticker's are those of its sources (quotes.go)
+// Addresses for the weather: Open-Meteo's place search and forecast, asked the way alpha's weather asks them, and ipwho.is, which locates
+// this computer by its address and is asked only after the user turns that on. The ticker's addresses belong to its sources (quotes.go)
 const (
 	Geocoding = "https://geocoding-api.open-meteo.com/v1/search"
 	Forecast  = "https://api.open-meteo.com/v1/forecast"
 	Locate    = "https://ipwho.is/?fields=success,city,country,latitude,longitude,timezone"
 )
 
-// A place or a symbol the service knows nothing of, told from a service that failed to answer or refused to
+// A place or a symbol the service does not know, kept apart from a service that failed to answer or refused to answer
 type Unknown struct{ Said string }
 
 func (u Unknown) Error() string { return u.Said }
@@ -39,19 +36,20 @@ type BadKey struct{ Said string }
 
 func (b BadKey) Error() string { return b.Said }
 
-// A symbol no source switched on covers: a stock where no source with a key has one set, and those whose terms forbid programs are off
+// A symbol no source switched on covers: a stock where no source with a key has one set, while the sources with terms that forbid programs
+// are off
 type Uncovered struct{ Said string }
 
 func (u Uncovered) Error() string { return u.Said }
 
-// What a service answered: its status and its body
+// A service's answer: its status and its body
 type Answer struct {
 	Status int
 	Body   []byte
 }
 
-// Why a service answered nothing to read by its status, nil for an answer to read, a refusal or a question it could not make out among
-// them: a refusal for 401, 403 and 429, the service's own failure from 500, said with what helps
+// The error for a status that leaves nothing to read: a refusal for 401, 403 and 429, the service's own failure from 500 up, each worded
+// with the step that helps. Any other status gives nil: an answer to read, or a refusal or a question the caller makes out itself
 func Turned(service string, status int) error {
 	said := strconv.Itoa(status) + " " + http.StatusText(status)
 	switch {
@@ -67,7 +65,7 @@ func Turned(service string, status int) error {
 	return nil
 }
 
-// One run of text of a widget's line in a role of the theme: primary, accent, text, muted, label, ok, error or warn
+// One run of text in a widget's line, drawn in a theme role: primary, accent, text, muted, label, ok, error or warn
 type Span struct {
 	Text, Role string
 	Bold       bool
@@ -86,12 +84,12 @@ type Place struct {
 	Zone                string
 }
 
-// Query of Open-Meteo's search for the place by its name, alpha's: the first match, in English
+// The query alpha sends Open-Meteo's place search for a place by name: the first match, in English
 func PlaceQuery(name string) url.Values {
 	return url.Values{"count": {"1"}, "format": {"json"}, "language": {"en"}, "name": {name}}
 }
 
-// Place Open-Meteo's search answered, the first it found. An error that says none is called so
+// The first place Open-Meteo's search found. A search that found nothing gives an Unknown error
 func ParsePlace(data []byte, asked string) (Place, error) {
 	var found struct {
 		Results []struct {
@@ -147,7 +145,7 @@ func either(text, fallback string) string {
 	return fallback
 }
 
-// Query of Open-Meteo's forecast of the place now, alpha's, in Fahrenheit and miles an hour for imperial units
+// The query alpha sends Open-Meteo's forecast for the weather at a place now, in Fahrenheit and miles an hour for imperial units
 func ForecastQuery(place Place, imperial bool) url.Values {
 	query := url.Values{"latitude": {strconv.FormatFloat(place.Latitude, 'f', 4, 64)},
 		"longitude": {strconv.FormatFloat(place.Longitude, 'f', 4, 64)}, "timezone": {either(place.Zone, "auto")},
@@ -159,8 +157,8 @@ func ForecastQuery(place Place, imperial bool) url.Values {
 	return query
 }
 
-// An address of Open-Meteo as a customer with a key asks it, the address itself with none: its documentation says "the server URL uses
-// the prefix customer-" (https://open-meteo.com/en/docs) and "requests include &apikey=abc123" (https://open-meteo.com/en/pricing)
+// The address for Open-Meteo's paid plans when a key is set, otherwise the address unchanged. Open-Meteo's documentation says "the server
+// URL uses the prefix customer-" (https://open-meteo.com/en/docs) and "requests include &apikey=abc123" (https://open-meteo.com/en/pricing)
 func Customer(address, key string) string {
 	parsed, err := url.Parse(address)
 	if key == "" || err != nil {
@@ -173,7 +171,7 @@ func Customer(address, key string) string {
 	return parsed.String()
 }
 
-// The weather of a place now, as Open-Meteo gives it
+// The weather at a place now, from Open-Meteo's forecast
 type Weather struct {
 	Place                        string
 	Code                         int
@@ -205,14 +203,14 @@ func ParseWeather(data []byte, place string, imperial bool) (Weather, error) {
 		Imperial: imperial}, nil
 }
 
-// Words of each WMO weather code Open-Meteo gives, as alpha names them
+// Words for each WMO weather code that Open-Meteo gives, taken from alpha
 var conditions = map[int]string{0: "Clear sky", 1: "Mainly clear", 2: "Partly cloudy", 3: "Overcast", 45: "Fog", 48: "Rime fog",
 	51: "Light drizzle", 53: "Drizzle", 55: "Heavy drizzle", 56: "Light freezing drizzle", 57: "Freezing drizzle", 61: "Light rain",
 	63: "Rain", 65: "Heavy rain", 66: "Light freezing rain", 67: "Freezing rain", 71: "Light snow", 73: "Snow", 75: "Heavy snow",
 	77: "Snow grains", 80: "Light rain showers", 81: "Rain showers", 82: "Heavy rain showers", 85: "Light snow showers",
 	86: "Heavy snow showers", 95: "Thunderstorm", 96: "Thunderstorm with hail", 99: "Severe thunderstorm with hail"}
 
-// Drawings of the sky in text, alpha's, each row 13 columns, and the role each is drawn in
+// Sky drawings in text from alpha, each row 13 columns wide
 var art = map[string][]string{
 	"sun":     {`    \   /    `, `     .-.     `, `  ― (   ) ―  `, "     `-'     ", `    /   \    `},
 	"cloud":   {`             `, `     .--.    `, `  .-(    ).  `, ` (___.__)__) `, `             `},
@@ -222,19 +220,22 @@ var art = map[string][]string{
 	"thunder": {`     .-.     `, `    (   ).   `, `   (___(__)  `, `  ⚡‚ʻ⚡‚ʻ   `, `  ‚ʻ⚡‚ʻ⚡   `},
 }
 
+// Theme role for each sky drawing
 var artRole = map[string]string{"cloud": "muted", "fog": "muted", "rain": "accent", "snow": "text", "sun": "primary", "thunder": "warn"}
 
-// artCols is a drawing's width in columns, and drawn is that width plus the gap before the facts beside the drawing, the gap between two
-// cells on a row.
 const (
+	// Width of a sky drawing in columns
 	artCols = 13
-	drawn   = artCols + render.ColumnGap
+	// Blank columns between a sky drawing and the facts beside it
+	artGap = 3
+	// Columns a sky drawing takes with the gap after it
+	drawn = artCols + artGap
 )
 
-// Fewest columns the facts beside a drawing get: below, the facts show alone
+// Width in columns the facts need beside a drawing. A narrower widget shows the facts without the drawing
 const beside = 20
 
-// Which of alpha's drawings of the sky a weather code is shown with
+// The sky drawing for a weather code, grouped the way alpha groups the codes
 func drawing(code int) string {
 	switch {
 	case code == 0:
@@ -251,7 +252,7 @@ func drawing(code int) string {
 	return "cloud"
 }
 
-// Words of the weather code, the code itself for one alpha has no words for
+// Words for the weather code, or the code itself when alpha has no words for it
 func (w Weather) Condition() string {
 	if words := conditions[w.Code]; words != "" {
 		return words
@@ -277,26 +278,26 @@ func (w Weather) Lines(width int) []Line {
 		}
 		row := Line{{Text: fact, Role: role, Bold: i == 0}}
 		if width >= drawn+beside {
-			row = append(Line{{Text: art[kind][i] + strings.Repeat(" ", render.ColumnGap), Role: artRole[kind]}}, row...)
+			row = append(Line{{Text: art[kind][i] + strings.Repeat(" ", artGap), Role: artRole[kind]}}, row...)
 		}
 		out = append(out, row)
 	}
 	return out
 }
 
-// The price of a symbol as a source of the ticker gave it (quotes.go): the source, the currency, the price now and the one the change is
-// counted from, the last close or, for a market that never closes, the price a day ago, and the prices of the day, oldest first
+// A symbol's price as one of the ticker's sources gave it (quotes.go): the source, the currency, the price now, the earlier price the change
+// counts from (the last close, or for a market that never closes, the price a day ago), and the day's prices, oldest first
 type Quote struct {
 	Symbol, Source, Currency string
 	Price, Previous          float64
 	Series                   []float64
 }
 
-// Blocks of a sparkline from the lowest to the highest, alpha's
+// Sparkline blocks from alpha, lowest to highest
 var sparks = []rune("▁▂▃▄▅▆▇█")
 
-// The series as one row of blocks scaled between its lowest and highest value, at most the width: a longer series is shown whole, each
-// block the last value of its share of the series
+// The series as one row of blocks scaled between its lowest and highest value, at most the width wide. A longer series is sampled: each
+// block shows the last value in its share of the series
 func Sparkline(series []float64, width int) string {
 	if width <= 0 || len(series) == 0 {
 		return ""
@@ -323,7 +324,10 @@ func Sparkline(series []float64, width int) string {
 	return string(out)
 }
 
-// Apart returns the blocks of lines one after the other, space.Gap blank lines apart, leaving out an empty block.
+// Blank lines between two blocks in a widget
+const blockGap = 1
+
+// Apart returns the blocks of lines one after the other, blockGap blank lines apart, and leaves out an empty block.
 func Apart(blocks ...[]Line) []Line {
 	var out []Line
 	for _, block := range blocks {
@@ -331,7 +335,7 @@ func Apart(blocks ...[]Line) []Line {
 			continue
 		}
 		if len(out) > 0 {
-			out = append(out, make([]Line, space.Gap)...)
+			out = append(out, make([]Line, blockGap)...)
 		}
 		out = append(out, block...)
 	}
@@ -339,8 +343,8 @@ func Apart(blocks ...[]Line) []Line {
 }
 
 // Lines returns a quote in alpha's ticker layout, for a widget the width wide: the symbol, the price and its change since the last
-// close, up green and down red, then the day's prices as a sparkline space.Gap lines under them, so the sparkline's blocks never touch
-// the words. The sparkline is left out where spark is false.
+// close, up green and down red, then the day's prices as a sparkline blockGap blank lines under them, so the sparkline's blocks never
+// touch the words. The sparkline is left out where spark is false.
 func (q Quote) Lines(width int, spark bool) []Line {
 	change := q.Price - q.Previous
 	role, arrow := "ok", "▲"
@@ -363,21 +367,22 @@ func (q Quote) Lines(width int, spark bool) []Line {
 	return []Line{head}
 }
 
-// Line a widget shows in place of what it could not fetch, a mark and the reason
+// The line a widget shows in place of what it could not fetch: a warning mark and the reason
 func Failed(reason string) []Line { return []Line{line("error", "⚠ "+reason)} }
 
-// Line a widget shows under what it fetched before, which a fetch since could not bring again
+// The line a widget shows under what it fetched earlier when a later fetch failed to refresh it
 func Stale(reason string) []Line { return []Line{line("warn", "⚠ Not refreshed. "+reason)} }
 
-// Row of a symbol the ticker has no price of, in its place among the others: the symbol, and why, such as the key prices of stocks need
+// The row for a symbol without a price, in its place among the others: the symbol and the reason, for example the key that stock prices
+// need
 func Missing(symbol, why string) []Line {
 	return []Line{{{Text: symbol + " ", Role: "label", Bold: true}, {Text: why, Role: "warn"}}}
 }
 
-// Line under the weather that credits Open-Meteo, whose terms give its data under CC BY 4.0
+// The line under the weather that credits Open-Meteo, since its data comes under the CC BY 4.0 license
 func Credit() []Line { return []Line{line("muted", "Weather data by Open-Meteo.com, CC BY 4.0")} }
 
-// Line under the quotes that names the sources they came from, each once in the order first met
+// The line under the quotes that names their sources, each once, in the order first met
 func From(quotes []Quote) []Line {
 	var titles []string
 	for _, quote := range quotes {

@@ -9,8 +9,9 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
-// Pages inside Language servers that a search of Settings finds: the page of each server. Reading how the servers stand looks for each
-// server's program on this computer, which takes time, so they come as last read while they are read again
+// serverPages returns the pages inside Language servers that a Settings search finds, with one page for each server. The status request
+// looks for each server program on this computer, which takes time, so the search gets the pages from the last read while icebath reads
+// the status again.
 func serverPages(kit *tui.Kit, service lspv1connect.LspServiceClient, name string) []tui.Page {
 	return tui.Remembered(Screen+":"+name, func() []tui.Page {
 		response, err := service.Status(kit.Env.Ctx, &lspv1.StatusRequest{Profile: name})

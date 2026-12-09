@@ -13,7 +13,7 @@ func Register(cfg *config.Config) {
 		About:  "Search through your own SearXNG server",
 		Order:  70,
 		Settings: []config.Setting{
-			{Key: URL, Title: "Address", About: "SearXNG server URL.", Default: "", Env: []string{"SEARXNG_URL"}},
+			{Key: URL, Title: "Address", About: "SearXNG server URL.", Default: "", Env: []string{"SEARXNG_URL"}, Private: true},
 		},
 	}})
 }

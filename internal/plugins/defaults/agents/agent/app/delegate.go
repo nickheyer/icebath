@@ -71,23 +71,24 @@ func delegateResult(call toolsapp.Call, _ int, t theme.Theme) *toolsapp.Shown {
 		return nil
 	}
 	if result.Status == "dispatched" {
+		// The result is stored with the session and quotes the model's goals, so every text in it goes through safeLine
 		started := strs.Count(cmp.Or(result.Count, len(result.Goals)), "subagent") + " started in the background"
-		if result.ID != "" {
-			started += " · " + result.ID
+		if id := safeLine(result.ID); id != "" {
+			started += " · " + id
 		}
 		shown := &toolsapp.Shown{Head: render.Cool(started, t)}
 		for i, goal := range result.Goals {
-			shown.Rows = append(shown.Rows, markCell(render.Dim(t.Glyphs.Hollow, t))+fmt.Sprintf("%d. %s", i+1, strs.Line(goal)))
+			shown.Rows = append(shown.Rows, markCell(render.Dim(t.Glyphs.Hollow, t))+fmt.Sprintf("%d. %s", i+1, safeLine(goal)))
 		}
 		for _, unit := range result.Units {
 			tasks := make([]string, len(unit.Indexes))
 			for i, index := range unit.Indexes {
 				tasks[i] = strconv.Itoa(index + 1)
 			}
-			shown.Rows = append(shown.Rows, render.Dim(fmt.Sprintf("Subagents %s run together as %s", strings.Join(tasks, ", "), unit.ID), t))
+			shown.Rows = append(shown.Rows, render.Dim(fmt.Sprintf("Subagents %s run together as %s", strings.Join(tasks, ", "), safeLine(unit.ID)), t))
 		}
-		if result.Note != "" {
-			shown.Rows = append(shown.Rows, render.Dim(strs.Line(result.Note), t))
+		if note := safeLine(result.Note); note != "" {
+			shown.Rows = append(shown.Rows, render.Dim(note, t))
 		}
 		return shown
 	}
@@ -108,13 +109,13 @@ func delegateResult(call toolsapp.Call, _ int, t theme.Theme) *toolsapp.Shown {
 			meta = append(meta, word)
 		}
 		if r.Duration > 0 {
-			meta = append(meta, render.Elapsed(time.Duration(r.Duration*float64(time.Second))))
+			meta = append(meta, strs.Elapsed(time.Duration(r.Duration*float64(time.Second))))
 		}
 		if r.Calls > 0 {
 			meta = append(meta, strs.Count(r.Calls, "step"))
 		}
-		if r.Model != "" {
-			meta = append(meta, r.Model)
+		if model := safeLine(r.Model); model != "" {
+			meta = append(meta, model)
 		}
 		text := cmp.Or(firstLine(r.Summary), firstLine(r.Error))
 		rows = append(rows, markCell(statusGlyph(status, t))+fmt.Sprintf("%d. %s", r.Index+1, render.Dim(strings.Join(meta, " · "), t))+apart+text)
@@ -124,7 +125,7 @@ func delegateResult(call toolsapp.Call, _ int, t theme.Theme) *toolsapp.Shown {
 		head += fmt.Sprintf(" · %d did not finish", failed)
 	}
 	if result.Total > 0 {
-		head += " · " + render.Elapsed(time.Duration(result.Total*float64(time.Second)))
+		head += " · " + strs.Elapsed(time.Duration(result.Total*float64(time.Second)))
 	}
 	if failed > 0 {
 		head = render.Warm(head, t)
@@ -134,7 +135,8 @@ func delegateResult(call toolsapp.Call, _ int, t theme.Theme) *toolsapp.Shown {
 	return &toolsapp.Shown{Head: head, Rows: rows}
 }
 
+// firstLine returns the first line of a subagent's report or error, a model's words, so it goes through safe first
 func firstLine(text string) string {
-	line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
-	return line
+	line, _, _ := strings.Cut(strings.TrimSpace(safe(text)), "\n")
+	return strings.TrimSpace(line)
 }

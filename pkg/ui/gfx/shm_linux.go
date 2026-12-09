@@ -9,27 +9,29 @@ import (
 	"time"
 )
 
-// Directory POSIX shared memory objects live in
+// shmDir is the folder that contains POSIX shared memory objects
 const shmDir = "/dev/shm/"
 
-// Writes the bytes into a shared memory object of the name, which the terminal unlinks once it read them
+// shmPut writes data to the shared memory object with the given name. The terminal unlinks the object after it reads the data.
 func shmPut(name string, data []byte) error {
 	return os.WriteFile(shmDir+name, data, 0o600)
 }
 
-// Gives a shared memory object a second name, the terminal unlinking that one while the first stays
+// shmLink hard links the shared memory object from under the extra name to. The terminal unlinks the extra name, and the object
+// stays reachable under the first name.
 func shmLink(from, to string) error {
 	return os.Link(shmDir+from, shmDir+to)
 }
 
-// Removes a shared memory object, ignoring one already gone
+// shmRemove removes the shared memory object with the given name. It does nothing when the name is empty or the object is
+// already gone.
 func shmRemove(name string) {
 	if name != "" {
 		os.Remove(shmDir + name)
 	}
 }
 
-// Reports whether shared memory objects can be made here, making and removing one
+// shmWorks reports whether this system can create shared memory objects. It writes and removes a probe object to find out.
 func shmWorks() bool {
 	name := fmt.Sprintf("icebath-%d-probe", os.Getpid())
 	if err := shmPut(name, []byte{0}); err != nil {
@@ -39,7 +41,7 @@ func shmWorks() bool {
 	return true
 }
 
-// Removes every shared memory object whose name starts with the prefix
+// shmSweep removes every shared memory object with a name that starts with prefix
 func shmSweep(prefix string) {
 	matches, _ := filepath.Glob(shmDir + prefix + "*")
 	for _, m := range matches {
@@ -47,7 +49,7 @@ func shmSweep(prefix string) {
 	}
 }
 
-// Removes objects over a minute old left by icebath processes that no longer run
+// shmReap removes icebath shared memory objects that are older than a minute when the process that created them has exited
 func shmReap() {
 	entries, _ := os.ReadDir(shmDir)
 	for _, e := range entries {

@@ -39,9 +39,10 @@ func (r Row) shown(form Form) Row {
 	return r
 }
 
-// Text of a report with the secrets it quotes masked by their ends, such as a key in an address a failure names
+// Text of a report with every secret it quotes masked whatever the profile says, such as a key in an address a failure names, the value
+// of a secret assignment, or a value any profile keeps as a secret, as a report is shown and pasted where others read it
 func masked(text string) string {
-	return redact.Text(text, false, redact.Ends)
+	return redact.Text("", text, redact.Mode{Force: true})
 }
 
 // Sign of the mark in text, empty for a plain fact

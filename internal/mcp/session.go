@@ -126,7 +126,8 @@ func (s *Session) read() {
 	closed := &RPCError{Code: CodeConnectionClosed, Message: "Connection closed"}
 	s.mu.Lock()
 	if err := s.t.Err(); err != nil {
-		s.err = fmt.Errorf("%w: %v", closed, err)
+		// The transport failure can quote an address or a text that the server chose, and every pending and later request returns it
+		s.err = fmt.Errorf("%w: %s", closed, Redact(err.Error()))
 	} else {
 		s.err = closed
 	}
@@ -165,7 +166,7 @@ func (s *Session) answer(ctx context.Context, msg *Message) {
 		return
 	}
 	if err := s.t.Send(s.ctx, reply); err != nil {
-		log.Debug().Str("server", s.opts.Name).Str("method", msg.Method).Err(err).Msg("MCP answer to the server failed")
+		log.Debug().Str("server", s.opts.Name).Str("method", Redact(msg.Method)).Str("error", Redact(err.Error())).Msg("MCP answer to the server failed")
 	}
 }
 
@@ -271,12 +272,14 @@ func (s *Session) logged(raw json.RawMessage) {
 	if json.Unmarshal(p.Data, &data) != nil {
 		data = string(p.Data)
 	}
+	// Redact runs before the cut, so a cut never leaves part of a secret that the whole secret would have matched
+	data = Redact(data)
 	if head := strs.Head(data, logCap); len(head) < len(data) {
 		data = head + "... [truncated]"
 	}
 	origin := s.opts.Name
 	if p.Logger != "" {
-		origin += "/" + p.Logger
+		origin += "/" + Redact(p.Logger)
 	}
 	log.WithLevel(level).Msg("MCP server log [" + origin + "]: " + data)
 }
@@ -375,8 +378,10 @@ type UnsupportedVersionError struct {
 	Version string
 }
 
+// Error shows the version that the server sent as an excerpt, on one line and through Redact, because the server chose it and nothing
+// bounds its size. Version keeps the exact text
 func (e *UnsupportedVersionError) Error() string {
-	return "Unsupported protocol version from the server: " + e.Version
+	return "Unsupported protocol version from the server: " + excerpt(e.Version)
 }
 
 // Adopts a negotiated answer and pins later requests to the revision
@@ -499,7 +504,7 @@ func (s *Session) Negotiate(ctx context.Context, mode string, connectTimeout tim
 		if Timeout(err) || !fall(err) {
 			return nil, err
 		}
-		log.Info().Str("server", s.opts.Name).Err(err).Msg(note)
+		log.Info().Str("server", s.opts.Name).Str("error", Redact(err.Error())).Msg(note)
 		result, fallbackErr := call(fallback)
 		if fallbackErr == nil {
 			return result, nil
@@ -507,7 +512,7 @@ func (s *Session) Negotiate(ctx context.Context, mode string, connectTimeout tim
 		if _, unsupported := errors.AsType[*UnsupportedVersionError](err); Timeout(fallbackErr) || !handshakeFirst || !unsupported {
 			return nil, fallbackErr
 		}
-		log.Info().Str("server", s.opts.Name).Err(fallbackErr).Str("version", HandshakeVersion).
+		log.Info().Str("server", s.opts.Name).Str("error", Redact(fallbackErr.Error())).Str("version", HandshakeVersion).
 			Msg("MCP server/discover also failed, so the handshake completes at the version this client offered")
 		return call(s.handshakeAtOffered)
 	}

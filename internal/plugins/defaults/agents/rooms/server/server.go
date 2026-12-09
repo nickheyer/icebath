@@ -16,14 +16,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/rooms/v1/roomsv1connect"
 )
 
-// The rooms as the screens reach them: each request one verb, its answer in the shape of the proto
+// service serves the rooms to the app screens. Each request runs one verb and answers with the proto message for that verb
 type service struct {
 	config *config.Config
 	store  *room.Store
 	verbs  *Verbs
 }
 
-// Serves the rooms to the screens and gives back the verbs for /rooms and the HTTP API, with the syncs of the rooms shared with peers
+// Register serves the rooms to the app screens and returns the verbs for /rooms and the HTTP API, with the sync pump for rooms shared
+// with peers
 func Register(registry *server.Registry, cfg *config.Config, store *room.Store, runtime *turns.Runtime, host *runner.Runner,
 	pe *peers.Peers) *Verbs {
 	verbs := &Verbs{config: cfg, store: store, runtime: runtime, host: host, peers: pe}
@@ -33,7 +34,7 @@ func Register(registry *server.Registry, cfg *config.Config, store *room.Store, 
 	return verbs
 }
 
-// The syncs of the rooms shared with peers, which run while the server does
+// Pump returns the sync pump for rooms shared with peers, which runs while the server runs
 func (v *Verbs) Pump() *Pump {
 	return v.pump
 }
@@ -42,17 +43,21 @@ func (s *service) Mount(services *connect.Server) {
 	roomsv1connect.RegisterRoomsServiceHandler(services, s)
 }
 
-// Closes the file of the rooms as the server stops
+// Close closes the rooms file when the server stops
 func (s *service) Close() error {
 	return s.store.Close()
 }
 
-// Code the service answers each kind of refusal with, a narrower kind before the wider one it is part of
+// codes maps each rooms store refusal, and the busy store error, to the Connect code for the answer. Each narrower refusal comes before
+// its wider refusal, because failure takes the first match
 var codes = []struct {
-	kind *room.Refusal
+	kind error
 	code connect.Code
 }{
+	{room.ErrBusy, connect.CodeUnavailable},
 	{room.ErrClosed, connect.CodeUnavailable},
+	{room.ErrProbe, connect.CodeUnavailable},
+	{room.ErrOwner, connect.CodePermissionDenied},
 	{room.ErrReauthorize, connect.CodePermissionDenied},
 	{room.ErrGrant, connect.CodePermissionDenied},
 	{room.ErrGap, connect.CodeAborted},
@@ -62,24 +67,35 @@ var codes = []struct {
 	{room.ErrNoFile, connect.CodeNotFound},
 	{room.ErrFileTaken, connect.CodeAlreadyExists},
 	{room.ErrQuota, connect.CodeResourceExhausted},
+	{room.ErrDamaged, connect.CodeDataLoss},
+	{room.ErrExpired, connect.CodeNotFound},
 	{room.ErrNoRoom, connect.CodeNotFound},
 	{room.ErrNoTask, connect.CodeNotFound},
 	{room.ErrNoAsk, connect.CodeNotFound},
 	{room.ErrRoomTaken, connect.CodeAlreadyExists},
 	{room.ErrEventTaken, connect.CodeAlreadyExists},
 	{room.ErrTaskTaken, connect.CodeAlreadyExists},
+	{room.ErrFiles, connect.CodeAborted},
+	{room.ErrMembersChanged, connect.CodeAborted},
 	{room.ErrChanged, connect.CodeAborted},
 	{room.ErrStaleTask, connect.CodeAborted},
 	{room.ErrTransition, connect.CodeAborted},
+	{room.ErrHeldGrants, connect.CodeAborted},
+	{room.ErrMembersBusy, connect.CodeFailedPrecondition},
+	{room.ErrMemberLead, connect.CodeFailedPrecondition},
 	{room.ErrAuthority, connect.CodeFailedPrecondition},
 	{room.ErrLeaseHeld, connect.CodeFailedPrecondition},
 	{room.ErrStaleLease, connect.CodeFailedPrecondition},
+	{room.ErrOwedFull, connect.CodeResourceExhausted},
 	{room.ErrFull, connect.CodeResourceExhausted},
+	{room.ErrMemberIdentity, connect.CodeInvalidArgument},
+	{room.ErrMemberPeer, connect.CodeInvalidArgument},
 	{room.ErrInvalid, connect.CodeInvalidArgument},
 	{room.ErrFile, connect.CodeInvalidArgument},
 }
 
-// The error as the service answers it: a refusal of the rooms under the code of its kind, in its own words. Anything else as it is
+// failure turns a rooms refusal into a Connect error with the code from codes and the refusal words. The refusal stays the cause, which
+// the server reads to put the words in the request language. failure returns any other error unchanged
 func failure(err error) error {
 	if err == nil {
 		return nil
@@ -95,7 +111,8 @@ func failure(err error) error {
 	return err
 }
 
-// Who asks as the request names them: the profile it names, otherwise the one its window works on, otherwise the one in use
+// from returns the caller for a request: the profile that the request sets, otherwise the profile for its window, otherwise the profile
+// in use
 func (s *service) from(ctx context.Context, profile string) (From, error) {
 	cfg, err := server.Profile(ctx, s.config, profile)
 	if err != nil {
@@ -104,7 +121,7 @@ func (s *service) from(ctx context.Context, profile string) (From, error) {
 	return From{Profile: cfg.Profile()}, nil
 }
 
-// The room as a list gives it, how its work stands at a glance with it, a disbanded one too
+// glanced returns the room in list form with its work summary. A disbanded room is included
 func (s *service) glanced(ctx context.Context, from From, id string) (*roomsv1.Room, error) {
 	state, err := s.verbs.State(ctx, from, id, true)
 	if err != nil {
@@ -282,7 +299,7 @@ func (s *service) Retry(ctx context.Context, request *roomsv1.RetryRequest) (*ro
 	if err != nil {
 		return nil, failure(err)
 	}
-	// The preparation of a room is no task, so nothing stands in its place
+	// A retried room preparation has no task, so the response has no task
 	if task == nil {
 		return &roomsv1.RetryResponse{}, nil
 	}
@@ -314,7 +331,8 @@ func (s *service) Approve(ctx context.Context, request *roomsv1.ApproveRequest) 
 	return &roomsv1.ApproveResponse{Approval: toApproval(ask)}, nil
 }
 
-// Runs the words of /rooms as the screen sends them: what they answered, or why they did not run, never an error of the call
+// Command runs the /rooms words from the screen and returns their output, or the reason they did not run. A refusal goes into the
+// output and never fails the call
 func (s *service) Command(ctx context.Context, request *roomsv1.CommandRequest) (*roomsv1.CommandResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {

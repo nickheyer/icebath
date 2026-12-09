@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// unique fails the test for every key that two actions of one context have.
+// unique fails the test for every key that two actions in the same context share.
 func unique(t *testing.T, m *Map) {
 	t.Helper()
 	held := map[string]string{}
@@ -46,14 +46,14 @@ func TestAContextHasAKeyOnOneActionOnly(t *testing.T) {
 	}
 	m.Register(Action{ID: "test.third", Context: Leader, Label: "third", Default: []string{"f8"}})
 	if got := m.Keys("test.third"); len(got) != 0 {
-		t.Errorf("an action took the key %v that another action was bound to", got)
+		t.Errorf("an action took the key %v that another action binds", got)
 	}
 	unique(t, m)
 	if err := m.Set("test.third", []string{"f9"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.Set("test.second", []string{"f9"}); err == nil {
-		t.Error("a bind put one key on two actions of a context")
+		t.Error("a bind put one key on two actions in the same context")
 	}
 	m.ResetAll()
 	unique(t, m)
@@ -94,7 +94,7 @@ func TestNumberKeysBelongToButtons(t *testing.T) {
 		t.Fatalf("a number key by default was refused as %+v and left the keys %v", left, m.Keys("test.number"))
 	}
 	if err := m.Set("test.number", []string{"7"}); err == nil {
-		t.Error("an action of a window took a number key")
+		t.Error("a window action took a number key")
 	}
 	if why := m.Refuses("test.number", "7"); why == "" {
 		t.Error("a number key is not refused with a reason")
@@ -113,7 +113,7 @@ func TestAButtonShowsEnterEscYOrNFromItsAction(t *testing.T) {
 	for id, want := range map[string]string{"confirm.yes": "y", "confirm.no": "n", "palette.close": "esc", "palette.pick": "enter",
 		"palette": "", "list.down": ""} {
 		if got := m.Pressed(id); got != want {
-			t.Errorf("the button of %s shows %q, want %q", id, got, want)
+			t.Errorf("the button for %s shows %q, want %q", id, got, want)
 		}
 	}
 }

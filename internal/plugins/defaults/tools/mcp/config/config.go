@@ -36,6 +36,8 @@ const (
 	ToolTimeout = Key + ".tool_call_timeout"
 	// Whether /reload-mcp asks before reconnecting the servers
 	ReloadConfirm = Key + ".reload_confirm"
+	// Whether a change of the servers settings reconnects the servers it touches at once, rather than waiting for Reconnect or /reload-mcp
+	AutoReload = Key + ".auto_reload"
 )
 
 // Helper task that answers the sampling requests of servers

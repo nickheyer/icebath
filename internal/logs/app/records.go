@@ -16,24 +16,26 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/clip"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Most records a view keeps, the oldest dropped as newer ones come
+// recordsKept is the maximum number of records a view keeps. The view drops the oldest records when newer records arrive
 const recordsKept = 5000
 
 // Levels the level key steps through, every record first
 var stepped = []string{"", "info", "warn", "error"}
 
-// Pause before a follow whose stream broke starts again, such as when the server restarts, doubled each time to the most
+// followPause is the first wait before a broken follow stream starts again, for example after a server restart. Each retry doubles the
+// wait, up to followPauseMost
 const (
 	followPause     = time.Second
 	followPauseMost = 30 * time.Second
 )
 
-// The records of one log, the newest last, read again as the filter changes and followed as the log grows
+// records shows the records from one log, oldest first. It reads the log again when the filter changes and follows the log while it grows
 type records struct {
 	kit     *tui.Kit
 	service logsv1connect.LogsServiceClient
@@ -41,23 +43,24 @@ type records struct {
 	hub     *cards.Hub
 	list    *cards.List
 	while   func() context.Context
-	// The log read, the filter, how many records and whether its older files are read too, as the last read came to them
+	// The last read response sets the log file, the filter, the record count and whether older files are read too
 	file   *logsv1.File
 	filter *logsv1.Filter
 	count  int32
 	older  bool
-	// Records shown, the newest last, whether more pass before them, and where the follow is in each file of the log
+	// The shown records, oldest first, whether more matching records come before them, and the follow offset in each log file
 	rows    []*logsv1.Record
 	cut     bool
 	offsets []int64
-	// Stops the follow going on, and whether the user paused it
+	// stop cancels the active follow, and paused reports whether the user paused the follow
 	stop   context.CancelFunc
 	paused bool
-	// Count of the reads asked, so one a later one replaced is dropped, and the read going on
+	// asks counts read requests so that a read replaced by a later read is dropped. reading reports whether a read is active, and err is
+	// the last read error
 	asks    int
 	reading bool
 	err     error
-	// Cells as last made, and the count of the changes of the rows they were made for
+	// gen counts row changes, made records the gen value at the last cell build, and cells caches the cells from that build
 	gen   int
 	made  int
 	cells [][]string
@@ -140,7 +143,7 @@ func (r *records) open(request *logsv1.ReadRequest) tea.Cmd {
 			},
 			"logs.search": func(*cards.List, int) tea.Cmd {
 				field := cards.Field{Label: "Words", Value: r.filter.GetSearch(), Select: true,
-					Help: "Records that hold every word, in any case, read from the whole log. Nothing for every record."}
+					Help: "Shows the records that have every word, in any case. The search reads the whole log. Leave it empty to show every record."}
 				return r.kit.AskAny(r.hub, "Search the log", field, "Search", func(words string) tea.Cmd {
 					filter := r.filtered()
 					filter.Search = strings.TrimSpace(words)
@@ -181,12 +184,12 @@ func (r *records) open(request *logsv1.ReadRequest) tea.Cmd {
 	return tea.Batch(r.hub.Push(r.list), r.read(request))
 }
 
-// Reads the log again under the filter, as many records as the last read and its older files as the view says
+// again reads the log once more with filter, the record count from the last read and the older files switch from the view
 func (r *records) again(filter *logsv1.Filter) tea.Cmd {
 	return r.read(&logsv1.ReadRequest{Profile: r.profile, File: r.file.GetName(), Filter: filter, Count: r.count, Older: r.older})
 }
 
-// The filter of the last read, to change for the next
+// filtered returns a copy of the last read's filter for the next read to change
 func (r *records) filtered() *logsv1.Filter {
 	return &logsv1.Filter{Level: r.filter.GetLevel(), Component: r.filter.GetComponent(), Session: r.filter.GetSession(),
 		Since: r.filter.GetSince(), Search: r.filter.GetSearch()}
@@ -212,7 +215,7 @@ func (r *records) read(request *logsv1.ReadRequest) tea.Cmd {
 			if err != nil {
 				r.err = err
 				r.list.Refresh()
-				return r.hub.Fail(tui.Reason(err))
+				return r.hub.Fail(lang.Reason(err))
 			}
 			r.err = nil
 			r.file, r.filter, r.count, r.older = read.GetFile(), read.GetFilter(), read.GetCount(), read.GetOlder()
@@ -231,8 +234,8 @@ func (r *records) read(request *logsv1.ReadRequest) tea.Cmd {
 	})
 }
 
-// Follows the log from where the last read left it, the records written that pass the filter added as they come, the oldest dropped past
-// what a view keeps. A stream that breaks starts again from where it was after a pause. The follow ends with the view or the next read
+// follow follows the log from the last read's offsets. It adds each new record that passes the filter and drops the oldest records beyond
+// recordsKept. A broken stream starts again from its offsets after a pause. The follow ends with the view or the next read
 func (r *records) follow() {
 	r.halt()
 	ctx, stop := context.WithCancel(r.while())
@@ -274,7 +277,7 @@ func (r *records) follow() {
 	}()
 }
 
-// Stops the follow going on
+// halt stops the active follow
 func (r *records) halt() {
 	if r.stop != nil {
 		r.stop()
@@ -282,7 +285,7 @@ func (r *records) halt() {
 	}
 }
 
-// Adds records written since, the oldest dropped past what a view keeps
+// add appends newly written records and drops the oldest records beyond recordsKept
 func (r *records) add(more []*logsv1.Record) {
 	if len(more) == 0 {
 		return
@@ -370,8 +373,8 @@ func (r *records) whole(record *logsv1.Record) tea.Cmd {
 	return r.hub.Push(page)
 }
 
-// Lets the user pick one of the values the records shown hold, and reads the log again for it. While one is picked the empty key takes
-// it off
+// pick lets the user pick a value from the shown records and reads the log again with that value. While a value is picked, the empty key
+// clears it
 func (r *records) pick(title, current string, of func(record *logsv1.Record) string, set func(filter *logsv1.Filter, value string)) tea.Cmd {
 	var choices []tui.Choice
 	var seen []string

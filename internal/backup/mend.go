@@ -26,7 +26,7 @@ type Damage struct {
 	Restored, Failure string
 }
 
-// Size past which a check of a database leaves out its indexes, which a full check of a file this big takes too long for
+// Size past which a check of a database reads its header and its schema in place of the full integrity check, which a file this big takes too long for
 const checkLimit = 2 << 30
 
 // Every database the features of this installation keep, of every profile and what they share
@@ -90,8 +90,13 @@ func (b *Backup) Check(ctx context.Context) ([]Damage, error) {
 
 // Why the database in use can't be used, empty when it can
 func (b *Backup) health(ctx context.Context, db member) string {
-	if err := sqlitex.Verify(ctx, db.path, checkLimit); err != nil {
-		return strs.Sentence(err.Error())
+	switch verdict := sqlitex.Check(ctx, db.path, true, true, checkLimit); verdict.Valid {
+	case sqlitex.Bad:
+		return strs.Sentence(verdict.Message)
+	case sqlitex.Unknown:
+		// A database SQLite could not read at the moment says nothing of its bytes, so nothing is restored over it and the next check looks again
+		log.Warn().Str("database", db.path).Str("reason", verdict.Message).Msg("A database could not be checked at the moment, so it was left as it is")
+		return ""
 	}
 	cfg, at := b.placed(Entry{Name: db.name, Kind: db.kind.String(), Database: true, Title: db.title})
 	for _, checker := range capable[Checker](&b.Registry) {
@@ -205,7 +210,7 @@ func (b *Backup) mendOne(ctx context.Context, db member, snapshots []Snapshot, d
 				b.restored(scope)
 				b.markRestored(scope)
 			}()
-			return sqlitex.Restore(ctx, folder{dir: s.Dir}.path(e.Name), db.path, 30*time.Second)
+			return b.restoreCopy(ctx, e, folder{dir: s.Dir}.path(e.Name), db.path, nil)
 		})
 		if err == nil {
 			d.Restored = s.ID

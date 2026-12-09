@@ -126,7 +126,7 @@ func (r *Jobs) receiptList(cfg *config.Config, session, prefix string) []*Job {
 		if err := json.Unmarshal(data, &record); err != nil || record.ID != id || record.Session != session {
 			continue
 		}
-		j := newJob(id, record.Command)
+		j := newJob(id, record.Command, cfg.Profile())
 		j.Cwd, j.Session, j.Config, j.StartedAt = record.Cwd, record.Session, cfg, record.Started
 		j.exited, j.exitedAt, j.code, j.reason, j.source = true, record.Ended, record.ExitCode, record.Reason, record.Source
 		j.notify, j.output = record.Notify, record.Output
@@ -301,7 +301,7 @@ func (r *Jobs) adopt(cfg *config.Config, path string) {
 			}
 			continue
 		}
-		j := newJob(entry.ID, command)
+		j := newJob(entry.ID, command, cfg.Profile())
 		j.Pid, j.hostPid, j.start, j.Cwd, j.StartedAt, j.unit = entry.Pid, true, entry.Start, entry.Cwd, entry.Started, entry.Unit
 		j.Session, j.Config, j.Detached, j.Persist = entry.Session, cfg, true, entry.Persist
 		j.notify, j.completionChars, j.patterns, j.heartbeat = entry.Notify, entry.Chars, entry.Patterns, entry.Heartbeat

@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// A screen of one row that shows the cells, its cursor at the start of the row, its pen plain and its charset known
+// showing returns a one-row screen that shows the cells, with the cursor at the start of the row, a plain pen and a known charset
 func showing(row []Cell) *screen {
 	s := newScreen(len(row), 1, newLinkTable())
 	copy(s.cells, row)
@@ -98,7 +98,8 @@ func TestPlanWritesOnlyWhatChanged(t *testing.T) {
 	}
 }
 
-// The least any plan of the row costs, found by covering every chunk every way it allows, for the chunks the planner last cut the row into
+// cheapest returns the lowest cost among all plans for the row. It covers every chunk in every way the chunk allows, using the chunks in pl
+// from the last planRow call
 func cheapest(pl *planner, s *screen, y int, row []want, in rowState) int {
 	best := -1
 	var walk func(i int, st rowState)

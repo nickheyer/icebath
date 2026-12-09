@@ -20,7 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Groups the root's help lists its commands under, most used first. A command that names none is listed under More
+// Groups under which the root's help lists its commands, most used first. A command with no group is listed under More
 const (
 	GroupSessions  = "sessions"
 	GroupModels    = "models"
@@ -31,7 +31,7 @@ const (
 	GroupMore      = "more"
 )
 
-// Headings of the groups, in the order the root's help shows them
+// Group headings, in the order the root's help shows them
 var groups = []*cobra.Group{
 	{ID: GroupSessions, Title: "Sessions:"},
 	{ID: GroupModels, Title: "Models:"},
@@ -55,12 +55,12 @@ const about = `icebath runs AI agents in your terminal. Each session is a window
 
 Put -p NAME before any command to use that profile, and --yolo to run commands without asking. With -c or -r, add --no-restore-cwd to stay in this folder.`
 
-// Help of a command: its description wrapped to the terminal, then its usage
+// Help for a command: its description wrapped to the terminal, then its usage
 const helpTemplate = `{{with (or .Long .Short)}}{{wrapped . | trimTrailingWhitespaces}}
 
 {{end}}{{if or .Runnable .HasSubCommands}}{{.UsageString}}{{end}}`
 
-// Usage of a command as cobra prints it, its flags wrapped to the terminal
+// Usage for a command in cobra's layout, with its flags wrapped to the terminal
 const usageTemplate = `Usage:{{if .Runnable}}
   {{.UseLine}}{{end}}{{if .HasAvailableSubCommands}}
   {{.CommandPath}} [command]{{end}}{{if gt (len .Aliases) 0}}
@@ -119,35 +119,40 @@ func (r *Registry) Commands(conn *connect.Client) []*cobra.Command {
 
 type CLI struct {
 	Registry
-	// Flags of a launch of the app, which the root's help lists, and those taken ahead of the command, which it runs the work around it with
+	// Launch flags for the app, which the root's help lists, and the flags given ahead of the command, which the command uses for the work
+	// around it
 	launch []launch.Flag
 	given  launch.Given
 	// Serves this process's own services until the context ends, for icebath server
 	serve func(ctx context.Context) error
+	// The frontend's drawing of markdown for the commands, nil without a frontend
+	markdown Markdown
 }
 
 func New() *CLI {
 	return &CLI{}
 }
 
-// Has the root's help list the flags a launch of the app takes, and hands the command those given ahead of it, by their first spelling
+// Launch makes the root's help list the flags a launch takes, and gives the command the flags given ahead of it, by their first spelling
 func (c *CLI) Launch(flags []launch.Flag, given launch.Given) {
 	c.launch, c.given = flags, given
 }
 
-// Has icebath server run the server, and the root's help list it
+// Serve makes icebath server run the server, and makes the root's help list that command
 func (c *CLI) Serve(serve func(ctx context.Context) error) {
 	c.serve = serve
 }
 
 type ownServerKey struct{}
 
-// Context of a command that runs against the server of its own process, which ends with the command, rather than one icebath connect set
+// WithOwnServer returns the context for a command that runs against its own process's server, which ends with the command, instead of a
+// server that icebath connect set
 func WithOwnServer(ctx context.Context) context.Context {
 	return context.WithValue(ctx, ownServerKey{}, true)
 }
 
-// Whether the command runs against the server of its own process, so nothing it leaves in that server's memory outlives the command
+// OwnServer reports whether the command runs against its own process's server, so no data it leaves in that server's memory outlives the
+// command
 func OwnServer(ctx context.Context) bool {
 	own, _ := ctx.Value(ownServerKey{}).(bool)
 	return own
@@ -171,8 +176,8 @@ func Completing(words []string) bool {
 	return len(words) > 0 && (words[0] == cobra.ShellCompRequestCmd || words[0] == cobra.ShellCompNoDescRequestCmd)
 }
 
-// Script that lets a shell complete icebath's commands, flags and arguments as the user presses tab, asking icebath for them, as the
-// completion command prints it: for bash (through bash-completion), zsh, fish or powershell
+// Completion returns the script that lets a shell complete icebath's commands, flags and arguments when the user presses tab. The script
+// asks icebath for them. It is the text the completion command prints, for bash (through bash-completion), zsh, fish or powershell
 func Completion(shell string) ([]byte, error) {
 	root := &cobra.Command{Use: "icebath"}
 	var b bytes.Buffer
@@ -235,15 +240,15 @@ func (c *CLI) Run(ctx context.Context, conn *connect.Client, args []string) erro
 	}
 	builtins(root)
 	help(root)
-	// The help of every command in the language the run speaks
+	// Every command's help is worded in the language the run speaks
 	spoken(root, lang.Of(ctx))
 	root.SetFlagErrorFunc(flagRefusal)
 	root.SetArgs(args)
-	command, err := root.ExecuteContextC(launch.WithGiven(ctx, c.given))
+	command, err := root.ExecuteContextC(launch.WithGiven(WithMarkdown(ctx, c.markdown), c.given))
 	return refusal(command, err)
 }
 
-// Words of a command as its Use names them, after the path of the command: icebath sessions export <id>
+// Words for a command from its Use text, after the command's path: icebath sessions export <id>
 func usage(command *cobra.Command) string {
 	line := command.CommandPath()
 	if _, rest, ok := strings.Cut(command.Use, " "); ok {
@@ -268,7 +273,8 @@ func gave(n int) string {
 	return strs.Number(float64(n))
 }
 
-// Sentence for a refusal of cobra's own, which counts with "arg(s)" and starts in lower case. Any other error as it came
+// Returns a sentence for one of cobra's own refusals, which count with "arg(s)" and start in lower case. Any other error is returned
+// unchanged
 func refusal(command *cobra.Command, err error) error {
 	if err == nil || command == nil {
 		return err
@@ -390,7 +396,7 @@ func (c *CLI) server() *cobra.Command {
 	}
 }
 
-// Puts cobra's help and completion commands under This app, in the words of the rest
+// Puts cobra's help and completion commands under This app, worded the same way as the other commands
 func builtins(root *cobra.Command) {
 	root.SetHelpCommandGroupID(GroupApp)
 	root.SetCompletionCommandGroupID(GroupApp)
@@ -426,7 +432,7 @@ func builtins(root *cobra.Command) {
 	}
 }
 
-// Gives every command a help flag in the words of the rest, where cobra's own would say "help for name"
+// Gives every command a help flag worded the same way as the other flags, because cobra's default says "help for name"
 func help(command *cobra.Command) {
 	if command.Flags().Lookup("help") == nil {
 		command.Flags().BoolP("help", "h", false, "Show this help")

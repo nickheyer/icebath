@@ -13,7 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
-// Settings service that answers each key with the value it holds for use, as JSON, and keeps what it was asked
+// values is a settings service that answers each key with its stored value in use, as JSON, and records every request it receives
 type values struct {
 	configv1connect.ConfigServiceClient
 	held  map[string]string
@@ -26,8 +26,8 @@ func (v *values) Value(_ context.Context, request *configv1.ValueRequest) (*conf
 	return &configv1.ValueResponse{Found: ok, Json: json}, nil
 }
 
-// The app starts with each setting as it is read for use, asked for raw rather than as the settings service shows it, and reads the JSON
-// of every kind of value it takes, a toggle whose text named a variable among them
+// The app starts with each setting value in use. It asks for the raw value instead of the value that the settings service shows, and it
+// reads the JSON for every value kind that it takes, including a toggle as text, the form a toggle takes when it refers to a variable
 func TestTheAppStartsWithValuesInUse(t *testing.T) {
 	settings := &values{held: map[string]string{appconfig.Style: `"midnight"`, appconfig.Keys: `{"palette":["ctrl+k","ctrl+p"]}`,
 		appconfig.FrameRate: "true", appconfig.FrameLog: `"true"`, appconfig.FrameLogFloor: "5",
@@ -40,7 +40,7 @@ func TestTheAppStartsWithValuesInUse(t *testing.T) {
 		t.Fatalf("the settings service was asked %v", asked)
 	}
 	if used, err := Used(t.Context(), settings, "app.nothing", ""); err != nil || used != "null" {
-		t.Fatalf("a key that holds nothing reads %q: %v", used, err)
+		t.Fatalf("a key without a value reads %q: %v", used, err)
 	}
 	var options tui.Options
 	if err := started(func(key string) (string, error) { return Used(t.Context(), settings, key, "") }, &options); err != nil {
@@ -53,20 +53,21 @@ func TestTheAppStartsWithValuesInUse(t *testing.T) {
 	}
 	for _, asked := range settings.asked {
 		if !asked.GetRaw() {
-			t.Fatalf("%s was read as the settings service shows it", asked.GetKey())
+			t.Fatalf("%s was read in the form that the settings service shows", asked.GetKey())
 		}
 	}
-	// A toggle written as ${NAME} reads for use as the text its variable holds, which is on or off as the server reads it
+	// A toggle written as ${NAME} arrives from Used as the variable text, and On turns the text into on or off the same way the server does
 	for value, on := range map[string]bool{"true": true, `"true"`: true, "false": false, `"false"`: false, `"1"`: true, "null": false} {
 		if On(value) != on {
 			t.Errorf("%s reads as on: %v", value, !on)
 		}
 	}
-	// What the settings service shows rather than the value in use is told apart, so a change told with it is read again for use
+	// Shown picks out a value that the settings service shows in place of the value in use, so a change that arrives with that value is read
+	// again with Used
 	for value, shown := range map[string]bool{`"${SHELL}"`: true, `"run ${env:TOOL} now"`: true, `"` + config.Hidden + `"`: true,
 		`"/bin/zsh"`: false, "5": false, `"$HOME"`: false} {
 		if Shown(value) != shown {
-			t.Errorf("%s is told as shown: %v", value, !shown)
+			t.Errorf("%s is reported as shown: %v", value, !shown)
 		}
 	}
 }

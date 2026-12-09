@@ -11,11 +11,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/clip"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Page of the variables that let other programs run the installed programs of the names, every one when none are named, read as it opens,
-// with a key that copies them
+// variables opens the page with the variables that other programs need to run the installed programs in names, or every installed program
+// when names is empty. It reads the variables when the page opens and has a key that copies them
 func (p *page) variables(title string, names []string) tea.Cmd {
 	var lines []string
 	loaded := false
@@ -57,7 +58,7 @@ func (p *page) variables(title string, names []string) tea.Cmd {
 			loaded = true
 			if err != nil {
 				failure = err
-				return p.hub.Fail("The variables could not be read: " + strings.TrimSuffix(tui.Reason(err), ".") + ".")
+				return p.hub.Fail("The variables could not be read: " + strings.TrimSuffix(lang.Reason(err), ".") + ".")
 			}
 			env := response.GetEnv()
 			lines = nil

@@ -13,15 +13,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/slashmatch"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 )
 
-// Pause after the last key before the server is asked what the argument of a slash line takes, so a word typed fast asks once
+// Pause after the last key before asking the server what a slash line argument takes, so a word typed fast asks once
 const completeWait = 60 * time.Millisecond
 
-// Offers what the slash line being typed completes to. Its name is found here at once among every command the window lists, anywhere in a
-// name, an alias or what the command does, ranked as the slash list ranks them. After the name the server is asked, off the UI loop once
-// the keys rest, for the skills a skill's line stacks and the words and live values the argument takes at the place typed. An answer a
-// later key outran is dropped, and a server that can't be asked says so in a row with why
+// Offers completions for the slash line being typed. While the name is typed, it is matched here at once against every command the window
+// lists, anywhere in a name, an alias or what the command does, and ranked the same way the slash list ranks them. After the name, the
+// server is asked off the UI loop once the keys rest, for the skills a skill line stacks and the words and live values the argument takes
+// at the typed place. An answer that a later key outran is dropped, and when the server can't be asked a row says completion is
+// unavailable and gives the reason
 func (c *chat) complete() tea.Cmd {
 	asked := c.slashed.Add(1)
 	value := c.composer.Value()
@@ -37,9 +39,9 @@ func (c *chat) complete() tea.Cmd {
 	command, known := c.command(value)
 	request := &slashv1.CompleteRequest{Profile: c.on(), Line: value, Session: c.id, Folder: cmp.Or(c.folder, c.kit.Env.WorkDir()),
 		Surface: "tui"}
-	// A command the app answers itself, one of its own or a screen's, completes by its usage, with the values the server's command of its
-	// name takes, so a line typed with an alias goes as one of the name and the place the offers replace from moves back by the difference;
-	// one whose usage takes nothing is offered nothing
+	// A command the app answers itself, from its own list or a screen, completes by its usage with the values that the server command with the
+	// same name takes. A line typed with an alias goes to the server under the command name, and the offset where the offers start replacing
+	// moves back by the length difference. A command with an empty usage is offered nothing
 	shift := 0
 	var fill func(kit *tui.Kit, hole string, words []string) []cards.Offer
 	if known && c.answers(command.GetName()) {
@@ -67,16 +69,16 @@ func (c *chat) complete() tea.Cmd {
 		if c.slashed.Load() != asked {
 			return nil
 		}
-		// What the screen fills its holes with itself comes first, then what the server offers that it did not
+		// The screen's own values for its holes come first, then the offers from the server that the screen did not already give
 		own := screenValues(still, fill, request.Usage, done, typing)
 		response, err := c.desk.slash.Complete(ctx, request)
-		offers, from := append(own, cards.Offer{Display: "Completion is unavailable", Meta: tui.Reason(err)}), utf8.RuneCountInString(value)-
+		offers, from := append(own, cards.Offer{Display: "Completion is unavailable", Meta: safeLine(lang.Reason(err))}), utf8.RuneCountInString(value)-
 			utf8.RuneCountInString(typing)
 		if err == nil {
 			offers, from = own, int(response.GetFrom())-shift
 			for _, offer := range response.GetOffers() {
-				// A row that only tells what a hole takes says what the command does where the server knows it not, and goes where the
-				// screen offered values of its own
+				// A row that only says what a hole takes shows what the command does when the server has no description for it, and is
+				// skipped when the screen offered its own values
 				about := offer.GetAbout()
 				if offer.GetText() == "" && about == "" {
 					about = help
@@ -84,7 +86,10 @@ func (c *chat) complete() tea.Cmd {
 				if offer.GetText() == "" && len(own) > 0 || slices.ContainsFunc(own, func(o cards.Offer) bool { return o.Text == offer.GetText() }) {
 					continue
 				}
-				offers = append(offers, cards.Offer{Text: offer.GetText(), Display: offer.GetShown(), Meta: about, Group: offer.GetGroup()})
+				// An offer can quote a stored title, a skill's description or a value from the workspace, so what the menu draws of it goes
+				// through offerLabel and safeLine, and the text that goes into the prompt is the text the server sent
+				offers = append(offers, cards.Offer{Text: offer.GetText(), Display: offerLabel(offer.GetShown(), offer.GetText()), Meta: safeLine(about),
+					Group: safeLine(offer.GetGroup())})
 			}
 		}
 		return func() bool {
@@ -97,7 +102,7 @@ func (c *chat) complete() tea.Cmd {
 	})
 }
 
-// Offers again the commands the name being typed finds once the commands of the server were read again, while the popup is open on a name
+// Offers the commands matching the typed name again after the server commands were read again, while the popup is open on a name
 func (c *chat) renamed() bool {
 	value := c.composer.Value()
 	typed, slashed := strings.CutPrefix(value, "/")
@@ -108,9 +113,10 @@ func (c *chat) renamed() bool {
 	return true
 }
 
-// Rows of the commands the name being typed finds anywhere in a name, an alias or what it does, ranked: icebath's own and those a person,
-// an extension or a project brings, then the skills by how much they were used, each under the heading of what brought it, and an alias
-// found said with the command it stands for. A name a screen answers that no list shows is offered nothing, so enter runs it as typed
+// Rows for the commands matching the typed name anywhere in a name, an alias or what the command does, ranked: icebath's own commands and
+// those a user, an extension or a project brings, then the skills by how much they were used. Each row sits under the heading for what
+// brought its command, and an alias match says which command it stands for. A name a screen answers that no list shows is offered
+// nothing, so enter runs it as typed
 func (c *chat) names(typed string) []cards.Offer {
 	if slices.ContainsFunc(c.kit.Screens(), func(screen tui.Screen) bool { return slices.Contains(screen.Aliases, typed) }) {
 		return nil
@@ -129,12 +135,13 @@ func (c *chat) names(typed string) []cards.Offer {
 		if hit.Alias != "" {
 			name, about = hit.Alias, strings.TrimSpace("Same as /"+command.GetName()+". "+about)
 		}
-		offers = append(offers, cards.Offer{Text: "/" + name + " ", Display: "/" + name, Meta: about, Group: heading(command)})
+		// A skill's name and description come from its own files, so the menu draws them through safeLine
+		offers = append(offers, cards.Offer{Text: "/" + name + " ", Display: "/" + safeLine(name), Meta: safeLine(about), Group: heading(command)})
 	}
 	return offers
 }
 
-// The command as the ranking of the slash list sees it
+// The command in the form the slash list ranking uses
 func rankedAs(command *slashv1.Command) slashmatch.Item {
 	item := slashmatch.Item{Name: command.GetName(), Aliases: command.GetAliases(), About: command.GetHelp(), Bundled: command.GetBundled(),
 		Uses: command.GetUses()}
@@ -147,7 +154,7 @@ func rankedAs(command *slashv1.Command) slashmatch.Item {
 	return item
 }
 
-// What the screen of the command fills the holes of its usage with itself, nil for a command no screen fills
+// Returns the function a command's screen uses to fill its usage holes, nil when no screen fills them for the command
 func (c *chat) fills(name string) func(kit *tui.Kit, hole string, words []string) []cards.Offer {
 	for _, screen := range c.kit.Screens() {
 		if screen.Values != nil && (slices.Contains(screen.Slash, name) || slices.Contains(screen.Aliases, name)) {
@@ -157,8 +164,8 @@ func (c *chat) fills(name string) func(kit *tui.Kit, hole string, words []string
 	return nil
 }
 
-// Rows of the values a screen fills the holes at the place typed with, found by the word being typed and ranked as the server ranks its
-// own. A value that is a folder takes no space after it, so its entries come next. Read off the UI loop on a still kit
+// Rows for the values a screen offers for the holes at the typed place, matched against the word being typed and ranked the same way the
+// server ranks its offers. A folder value ends without a trailing space, so its entries come next. Read off the UI loop on a still kit
 func screenValues(kit *tui.Kit, fill func(kit *tui.Kit, hole string, words []string) []cards.Offer, usage string, done []string,
 	typing string) []cards.Offer {
 	if fill == nil {
@@ -180,7 +187,8 @@ func screenValues(kit *tui.Kit, fill func(kit *tui.Kit, hole string, words []str
 	var out []cards.Offer
 	for _, hit := range slashmatch.Rank(items, typing) {
 		offer := byText[hit.Name]
-		offer.Display = cmp.Or(offer.Display, hit.Name)
+		// A screen's value can be a stored title or a path, drawn through offerLabel and safeLine
+		offer.Display, offer.Meta = offerLabel(offer.Display, hit.Name), safeLine(offer.Meta)
 		if !strings.HasSuffix(offer.Text, "/") {
 			offer.Text += " "
 		}
@@ -189,7 +197,7 @@ func screenValues(kit *tui.Kit, fill func(kit *tui.Kit, hole string, words []str
 	return out
 }
 
-// Whether the app answers the command of the name itself, as one of the window's own or a screen's, rather than the server
+// Whether the app answers the named command itself, from the window's own commands or a screen, rather than the server
 func (c *chat) answers(name string) bool {
 	if slices.ContainsFunc(locals(), func(local command) bool { return local.name == name || slices.Contains(local.aliases, name) }) {
 		return true

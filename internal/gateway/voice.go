@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -23,74 +24,80 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How a chat has its replies read aloud
+// The voice modes for a chat decide which replies icebath reads aloud in that chat
 const (
+	// voiceOff sends every reply as text only
 	voiceOff = "off"
-	// The reply to what a user said aloud
+	// voiceSpoken reads aloud only the replies to what a user said aloud
 	voiceSpoken = "voice"
-	// Every reply
+	// voiceAll reads every reply aloud
 	voiceAll = "all"
 )
 
-// How long what a user said in a room is remembered so the same words heard twice are answered once, and how many of each person
+// repeatWindow is how long icebath remembers what a user said in a room, so icebath answers the same words heard twice only once.
+// repeatKept is the number of recent utterances that icebath keeps for each user
 const (
 	repeatWindow = 12 * time.Second
 	repeatKept   = 5
 )
 
-// A reply being read aloud while it is written
+// Reading reads a reply aloud while the agent writes it
 type Reading interface {
-	// Takes what the reply grew by, and reads each sentence once it is whole
+	// Feed adds delta, the new text at the end of the reply, and reads aloud each sentence that is complete
 	Feed(delta string)
-	// Drops what was taken of a message and not read yet, the message being written again
+	// Restart drops the unread text from the current message because the agent writes that message again
 	Restart()
-	// Reads what is left of a message that is whole now
+	// Flush reads aloud the rest of a message that is complete
 	Flush()
-	// Ends the reading once what was taken was read, or at once when cut
+	// Close ends the reading after all the fed text is read aloud, or at once when cut is true
 	Close(cut bool)
 }
 
-// What plays speech aloud to a chat, such as a room people talk in: each clip begins with its format, pcm at a rate for 16 bit mono
-// samples or the kind of a whole file such as mp3, then its bytes. The speech plays behind what writes it, and writing waits only
-// while more is held than is worth making ahead of what plays
+// Talk plays speech aloud to a chat, for example in a voice room. Each clip starts with a Clip call that gives the clip format: pcm at a
+// sample rate for 16-bit mono samples, or a file format such as mp3. Write calls then pass the clip bytes. Playback runs behind the
+// writes, and a write waits only while the buffered speech is further ahead of playback than is useful
 type Talk interface {
+	// Clip starts a new clip in format, with rate as the sample rate for pcm
 	Clip(format string, rate int) error
-	// Takes the bytes of the clip, ErrTalkCut once someone talked over the reply, which ends the reading quietly
+	// Write passes clip bytes to the player. It returns ErrTalkCut after someone in the room talks over the reply, and the reading then
+	// ends quietly
 	Write(data []byte) error
-	// Ends the speech once it played, or at once when cut: what is written after a cut is dropped, and a write that waits ends with it
+	// Close ends the speech after it finishes playing, or at once when cut is true. After a cut, Talk drops every later write, and a write
+	// that is waiting returns
 	Close(cut bool) error
 }
 
-// What a write to a Talk gives back once someone in the room talked over the reply it plays: no failure of the voice, so the reading ends
-// without a word of warning
+// ErrTalkCut is the error that a Talk write returns after someone in the room talks over the reply. It is not a voice failure, so the
+// reading ends without a warning
 var ErrTalkCut = errors.New("Someone talked over the reply, so the rest of it was not read aloud.")
 
-// A room people talk in aloud, as far as the app tells
+// Room describes a voice room in a chat app, where people talk aloud. The app supplies every field
 type Room struct {
 	Name string
-	// Who is there, and who of them speaks now
+	// People lists everyone in the room and marks who is speaking
 	People []RoomPerson
-	// The chat what is said there goes to
+	// Chat is the chat that receives the speech from the room
 	Chat Chat
 }
 
-// One person in a room, and whether they speak now
+// RoomPerson is someone in a room. Speaking reports whether they are speaking at the moment
 type RoomPerson struct {
 	Name     string
 	Speaking bool
 }
 
-// How far the work on a reply got, as a connection that speaks aloud is told it
+// WorkBegan, WorkLong and WorkEnded are the work stages for a reply, which the host reports to a connection that speaks aloud
 const (
-	// The bot began a reply the chat hears
+	// WorkBegan means the bot started a reply that the chat hears
 	WorkBegan = iota
-	// The reply takes more than writing, such as running a tool
+	// WorkLong means the reply needs more than writing, for example a tool call
 	WorkLong
-	// The reply ended
+	// WorkEnded means the reply ended
 	WorkEnded
 )
 
-// The connection as one with rooms people talk in, false for one without
+// rooms returns the connection as a Caller with voice rooms. It returns false when the connection does not implement Caller, or when
+// Roomless reports that the connection has no rooms
 func rooms(conn Connection) (Caller, bool) {
 	caller, ok := conn.(Caller)
 	if without, says := conn.(Roomless); ok && says && without.Roomless() {
@@ -99,17 +106,18 @@ func rooms(conn Connection) (Caller, bool) {
 	return caller, ok
 }
 
-// Scope the profile's sessions keep how each chat of an app has its replies read aloud under
+// voiceScope returns the session store scope that keeps the chat voice modes for the app
 func voiceScope(platform string) string {
 	return platform + "/voice"
 }
 
-// Key of a chat among the choices of how replies are read aloud, which every thread of the chat and everyone in it shares
+// voiceKey returns the key for the chat voice mode. Every thread in the chat and every user in the chat share the key
 func voiceKey(link *Link, chat Chat) string {
 	return sessions.ChatKey(link.Profile(), link.Platform.Name, chat.ID)
 }
 
-// The choices the chats of a connection's app made of how replies are read aloud, read from the profile's sessions the first time
+// voices returns the voice modes that chats on the link app chose, by chat key. It reads the modes from the profile session store on
+// first use and keeps them in memory after that. It skips entries for other profiles and entries that are not JSON strings
 func (g *Gateway) voices(ctx context.Context, link *Link) map[string]string {
 	at := linkKey{link.Profile(), link.Platform.Name}
 	g.mu.Lock()
@@ -122,8 +130,9 @@ func (g *Gateway) voices(ctx context.Context, link *Link) map[string]string {
 	if store, err := g.store(link.Config); err == nil {
 		if found, err := store.Routes(ctx, voiceScope(link.Platform.Name)); err == nil {
 			own := sessions.ChatNamespace(link.Profile())
-			for key, mode := range found {
-				if strings.HasPrefix(key, own) {
+			for key, entry := range found {
+				var mode string
+				if strings.HasPrefix(key, own) && json.Unmarshal([]byte(entry), &mode) == nil {
 					kept[key] = mode
 				}
 			}
@@ -141,8 +150,8 @@ func (g *Gateway) voices(ctx context.Context, link *Link) map[string]string {
 	return kept
 }
 
-// How the chat has its replies read aloud: never on an app nobody hears a recording on, otherwise its own choice once /voice was used
-// there, otherwise every reply where the profile has replies spoken, otherwise none
+// voiceMode returns the chat voice mode. An app without an audience for recordings always gets voiceOff. When the chat set a mode with
+// /voice, that mode applies. When it did not, the chat gets voiceAll if the profile speaks replies, and voiceOff if the profile does not
 func (g *Gateway) voiceMode(ctx context.Context, link *Link, chat Chat) string {
 	if link.Platform.Soundless {
 		return voiceOff
@@ -160,7 +169,7 @@ func (g *Gateway) voiceMode(ctx context.Context, link *Link, chat Chat) string {
 	return voiceOff
 }
 
-// Keeps the chat's choice of how its replies are read aloud
+// setVoiceMode stores the chat voice mode in memory and in the profile session store
 func (g *Gateway) setVoiceMode(ctx context.Context, link *Link, chat Chat, mode string) {
 	voices := g.voices(ctx, link)
 	key := voiceKey(link, chat)
@@ -169,20 +178,23 @@ func (g *Gateway) setVoiceMode(ctx context.Context, link *Link, chat Chat, mode 
 	g.mu.Unlock()
 	store, err := g.store(link.Config)
 	if err == nil {
-		err = store.SetRoute(context.WithoutCancel(ctx), voiceScope(link.Platform.Name), key, mode)
+		// The store accepts only JSON entries, so the entry is the mode encoded as a JSON string
+		entry, _ := json.Marshal(mode)
+		err = store.SetRoute(context.WithoutCancel(ctx), voiceScope(link.Platform.Name), key, string(entry))
 	}
 	if err != nil {
-		link.Log().Warn().Str("chat", chat.ID).Err(err).Msg("How a chat has its replies read aloud could not be kept")
+		link.Log().Warn().Str("chat", chat.ID).Err(err).Msg("The chat voice mode could not be saved")
 	}
 }
 
-// What each choice of /voice is called when the chat is told how it stands
+// voiceLabels describes each voice mode in the /voice status answer
 var voiceLabels = map[string]string{voiceOff: "off, so replies come as text alone", voiceSpoken: "on, so a voice message is answered with one",
 	voiceAll: "on for every reply"}
 
-// Answers /voice typed in the chat a session of the profile talks to, in that chat: on has a voice message answered with one, tts has
-// every reply read aloud, off none, status says how the chat stands, join has the bot come into the room the user talks in and leave
-// has it go. With nothing after it, the choice flips between on and off
+// Voice answers /voice for the chat linked to the profile session and posts the answer in that chat. The argument on makes the bot
+// answer voice messages with voice, tts reads every reply aloud, off sends replies as text only, status shows the chat voice mode, join
+// brings the bot into the voice room with the user, and leave makes the bot leave that room. With no argument, the mode switches between
+// on and off. Voice returns ErrNoChat when no chat is linked to the session
 func (g *Gateway) Voice(ctx context.Context, cfg *config.Config, session, argument string) error {
 	link, r, ok := g.chatting(cfg.Profile(), session)
 	if !ok {
@@ -194,7 +206,8 @@ func (g *Gateway) Voice(ctx context.Context, cfg *config.Config, session, argume
 	return g.voice(ctx, link, r, from, argument)
 }
 
-// How the chat has its replies read aloud from now on, or the room the bot talks in, as the user who wrote asked
+// voice applies the /voice argument from the user who sent it: it sets the chat voice mode or moves the bot into or out of a voice room,
+// and then sends the chat the answer
 func (g *Gateway) voice(ctx context.Context, link *Link, r *route, from Person, argument string) error {
 	chat := r.chat()
 	conn, err := link.connection()
@@ -202,7 +215,7 @@ func (g *Gateway) voice(ctx context.Context, link *Link, r *route, from Person, 
 		return err
 	}
 	caller, calls := rooms(conn)
-	// Said is what the chat is told, and on that replies are read aloud from now on
+	// said is the answer for the chat, and on reports whether the new mode reads replies aloud
 	said, on := "", false
 	if link.Platform.Soundless {
 		g.tell(ctx, link, r, link.Platform.Title+" can't play recordings, so replies are sent as text only.")
@@ -246,7 +259,7 @@ func (g *Gateway) voice(ctx context.Context, link *Link, r *route, from Person, 
 			said = strs.Full(err.Error())
 			break
 		}
-		// What is said in the room is answered aloud there, and in this chat as text
+		// The bot answers speech from the room aloud in the room and as text in this chat
 		g.setVoiceMode(ctx, link, chat, voiceAll)
 		said, on = "Joined the room **"+room.Name+"**. Speech there is answered aloud and transcribed here. Send /voice leave to make "+
 			"the bot leave.", true
@@ -284,16 +297,16 @@ func (g *Gateway) voice(ctx context.Context, link *Link, r *route, from Person, 
 			said = "There is no /voice " + word + ". Send /voice on, off, tts, status, join or leave."
 		}
 	}
-	// Replies asked to be read aloud come as text alone while the voice of the profile can't read, which the chat is told
+	// When the new mode reads replies aloud but the profile has no working text to speech, the answer warns that replies stay text only
 	if speech, able := g.speech(); on && (!able || !speech.Speaks(link.Config)) {
-		said += "\n\nText to speech is not working for this profile, so replies are text only for now. Set it up in /settings " +
+		said += "\n\nText to speech is not working for this profile, so replies stay text only until it works. Set it up in /settings " +
 			"text to speech."
 	}
 	g.tell(ctx, link, r, said)
 	return nil
 }
 
-// How many people are in a room, in words
+// crowd returns how many people are in a room, in words
 func crowd(people int) string {
 	switch people {
 	case 0:
@@ -304,8 +317,9 @@ func crowd(people int) string {
 	return fmt.Sprintf("%d people", people)
 }
 
-// What the session is told of the room the bot talks in for the chat, when that changed since it was last told: the room and who is
-// there, or that the bot is in none any more. Who speaks at the moment is said and is no change of its own
+// roomed returns the room notice for the session when the bot voice room for the chat changed since the last notice, and an empty string
+// otherwise. The notice gives the room name and lists the people there, or reports that the bot left the room. The list marks who is
+// speaking, but a change in who is speaking does not trigger a new notice. roomed saves the new room state with the route
 func (g *Gateway) roomed(ctx context.Context, link *Link, r *route) string {
 	conn, err := link.connection()
 	if err != nil {
@@ -349,27 +363,29 @@ func (g *Gateway) roomed(ctx context.Context, link *Link, r *route) string {
 	return note
 }
 
-// A room the bot sat in closed by itself, such as after nobody spoke for long, so the chat it was joined from goes back to text alone
+// Hung sets the chat back to text replies after the bot leaves a voice room that the chat did not leave with /voice leave, for example
+// after a long silence in the room, a dropped call or a move to a room for another chat
 func (l *Link) Hung(chat Chat) {
 	if l.host != nil {
 		l.host.setVoiceMode(l.ctx, l, chat, voiceOff)
 	}
 }
 
-// What was made of one voice message a user sent
+// hearing is the transcription result for one voice message from a user
 type hearing struct {
-	// What was said, empty when no words were heard or nothing could be made of it
+	// text is the transcript. It is empty when the recording has no words or transcription failed
 	text string
-	// Why nothing could be made of it, empty when something was
+	// failed explains why transcription failed. It is empty when transcription worked
 	failed string
-	// How long it lasts, zero when that is not known
+	// length is the recording length. It is zero when the length is unknown
 	length time.Duration
-	// Whether turning it into text was tried at all
+	// tried reports whether icebath tried to transcribe the recording
 	tried bool
 }
 
-// Turns the voice messages among the files into text, where the profile has recordings turned into text and something registered does
-// that, and posts the words back into the chat where the profile shows them. What was made of each is given by where its file is kept
+// listen transcribes the voice messages among the files when the profile has speech to text on and a speech engine is registered, and
+// posts each transcript back to the chat when the profile echoes transcripts. It also finds the length of each recording. The result maps
+// each voice file path to its hearing
 func (g *Gateway) listen(ctx context.Context, link *Link, message Message, files []File) map[string]hearing {
 	var out map[string]hearing
 	speech, able := g.speech()
@@ -386,7 +402,7 @@ func (g *Gateway) listen(ctx context.Context, link *Link, message Message, files
 		}
 		if able && link.Config.GetBool(speechconfig.STTEnabled) {
 			made.tried = true
-			// Hearing a recording takes a moment, through which the chat is shown that something is under way
+			// Transcription takes a moment, so the chat shows a typing indicator while it runs
 			if conn, err := link.connection(); err == nil && link.shows(gatewayconfig.LeafTyping, true) {
 				if typer, ok := conn.(Typer); ok {
 					typer.Typing(ctx, message.Chat)
@@ -409,7 +425,8 @@ func (g *Gateway) listen(ctx context.Context, link *Link, message Message, files
 	return out
 }
 
-// The line the agent reads for a voice message, by what was made of it
+// line returns the text that the agent reads for a voice message: who sent it, its length, the local path, and the transcript or the
+// reason it is missing
 func (h hearing) line(who, path string) string {
 	sent := who + " sent a voice message"
 	if h.length > 0 {
@@ -427,8 +444,8 @@ func (h hearing) line(who, path string) string {
 	return "[" + sent + "]"
 }
 
-// overheard returns what a user said aloud in a room as their message's text: the transcript of the recording the connection passed on,
-// with the recording itself removed. Silence, inaudible speech and the same words twice in a row give nothing.
+// overheard turns a recording from a voice room into the text of the user message and removes the recording files. It returns false when
+// speech to text is off or missing, and for silence, inaudible speech and words that the user repeated moments ago
 func (g *Gateway) overheard(ctx context.Context, link *Link, message Message) (Message, bool) {
 	defer func() {
 		for _, file := range message.Files {
@@ -462,7 +479,7 @@ func (g *Gateway) overheard(ctx context.Context, link *Link, message Message) (M
 	said := message
 	said.Text, said.Files = text, nil
 	if link.Config.GetBool(speechconfig.EchoTranscripts) {
-		// A name that would call everyone in the server calls nobody when it is only what was heard
+		// A zero-width space after each @ keeps a transcript from mentioning everyone in the server
 		shown := strings.NewReplacer("@everyone", "@​everyone", "@here", "@​here").Replace(text)
 		if _, err := g.post(ctx, link, message.Chat, "🎙️ **"+strs.Filled(message.From.Name, "Someone")+":** "+shown, "", true); err != nil {
 			link.Log().Debug().Str("chat", message.Chat.ID).Err(err).Msg("A room transcript could not be posted in the chat")
@@ -471,32 +488,32 @@ func (g *Gateway) overheard(ctx context.Context, link *Link, message Message) (M
 	return said, true
 }
 
-// How long a voice message left in a chat without calling the bot waits for its sender to call the bot, and how many of each sender's
-// wait at once
+// claimWindow is how long a voice message that does not mention the bot waits for its sender to call the bot. parkedKept is the maximum
+// number of waiting voice messages for each sender
 const (
 	claimWindow = 2 * time.Minute
 	parkedKept  = 4
 )
 
-// A voice message someone let in left in a chat without calling the bot, with its files as they were taken, and when it arrived
+// parkedVoice is a voice message that an allowed user sent without mentioning the bot, with its downloaded files and its arrival time
 type parkedVoice struct {
 	at      time.Time
 	message Message
 }
 
-// Key of what a person left in a chat of the connection's app without calling the bot
+// parkedKey returns the key for the voice messages that a user left in a chat without mentioning the bot
 func parkedKey(link *Link, chat Chat, from Person) string {
 	return sessions.ChatKey(link.Profile(), link.Platform.Name, chat.ID, chat.Thread, "by", from.ID)
 }
 
-// The voice messages still waiting to be taken up at the time
+// waitingSince returns a copy of kept without the voice messages that are older than claimWindow at the given time
 func waitingSince(kept []parkedVoice, now time.Time) []parkedVoice {
 	return slices.DeleteFunc(slices.Clone(kept), func(parked parkedVoice) bool { return now.Sub(parked.at) > claimWindow })
 }
 
-// Keeps a voice message someone let in sent in a chat without calling the bot, its files as they were taken, until that person calls the
-// bot by name alone: a few of each user's at most, the oldest giving way, each for as long as it may be taken up. What waited too long
-// for anyone goes as one more is kept, so nothing stays for a user who never calls the bot
+// park keeps a voice message that an allowed user sent without mentioning the bot, with its downloaded files, until that user calls the
+// bot with only its name. Each user keeps up to parkedKept messages, and a new message pushes out the oldest message. A message waits up
+// to claimWindow. Each call to park also removes every expired message, so no message stays behind for a user who never calls the bot
 func (g *Gateway) park(link *Link, message Message, files []File) {
 	message.Files = files
 	key, now := parkedKey(link, message.Chat, message.From), time.Now()
@@ -517,8 +534,9 @@ func (g *Gateway) park(link *Link, message Message, files []File) {
 	g.parked[key] = kept
 }
 
-// The voice message the user left in the chat without calling the bot, taken up as what they said once their next message calls the
-// bot by name and says nothing else: the newest of theirs that still waits, the older ones going with it. False for any other message
+// claimed returns the parked voice message as the user message when the new message mentions the bot and has no other content. It takes
+// the voice message that arrived last and discards the earlier voice messages. It returns false when the new message has anything else
+// or when no voice message waits
 func (g *Gateway) claimed(link *Link, message Message) (Message, bool) {
 	if !message.Mentioned || message.Press != nil || message.Reaction != nil || message.Stop || message.Spoken || len(message.Files) > 0 ||
 		!nameOnly(link, message.Text) {
@@ -537,8 +555,8 @@ func (g *Gateway) claimed(link *Link, message Message) (Message, bool) {
 	return voice, true
 }
 
-// Whether a message that calls the bot says nothing else, once every way of the text to call the account is cut out of it: an at sign and
-// its name, a handle or its id, and the forms apps write a call of an account in, such as <@id>
+// nameOnly reports whether text has no letters or digits after nameOnly removes each bot mention from it: an at sign with a name or a
+// handle for the bot account, and the account ID forms that apps use, such as <@id> and <@!id>
 func nameOnly(link *Link, text string) bool {
 	if conn, err := link.connection(); err == nil {
 		if identified, ok := conn.(Identified); ok {
@@ -554,14 +572,15 @@ func nameOnly(link *Link, text string) bool {
 	return !strings.ContainsFunc(text, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) })
 }
 
-// What a user said lately in a room, for telling the same words heard twice
+// utterance records what a user said in a room and when, so repeated can catch the same words heard twice
 type utterance struct {
 	at   time.Time
 	text string
 }
 
-// Whether the user said the same in the room moments ago, as a recognizer that hears one sentence in two recordings gives it twice:
-// the words alone are compared, and long ones may differ by a little
+// repeated reports whether the user said the same words in the room within repeatWindow, because a recognizer that hears one sentence in
+// two recordings returns it twice. It compares only letters, digits and spaces in lower case, and lets texts of 16 or more characters
+// differ by up to 5 percent. When the words are new, repeated records them and keeps up to repeatKept recent utterances for the user
 func (g *Gateway) repeated(link *Link, message Message, text string) bool {
 	plain := strings.Map(func(r rune) rune {
 		if unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.IsSpace(r) {
@@ -599,8 +618,8 @@ func (g *Gateway) repeated(link *Link, message Message, text string) bool {
 	return false
 }
 
-// How alike two texts are, from 0 to 1: twice the characters of the longest run of matches they share, found again on both sides of
-// each run, over the characters of both
+// alike returns how similar a and b are, from 0 to 1: twice the matching character count from matching, divided by the combined length
+// of a and b
 func alike(a, b string) float64 {
 	x, y := []rune(a), []rune(b)
 	if len(x)+len(y) == 0 {
@@ -609,12 +628,14 @@ func alike(a, b string) float64 {
 	return 2 * float64(matching(x, y)) / float64(len(x)+len(y))
 }
 
-// Characters two texts share in the same order, counted by their longest common run and the same of what lies on each side of it
+// matching counts the characters that a and b share in the same order. It finds the longest common substring, then counts the parts
+// before and after that substring the same way
 func matching(a, b []rune) int {
 	if len(a) == 0 || len(b) == 0 {
 		return 0
 	}
-	// Longest run of b ending at each place, for the row of a before and the one being filled
+	// before and row keep the run length that ends at each position in b: before for the previous position in a, and row for the current
+	// position in a
 	before, row := make([]int, len(b)+1), make([]int, len(b)+1)
 	best, endA, endB := 0, 0, 0
 	for i := 1; i <= len(a); i++ {
@@ -634,9 +655,9 @@ func matching(a, b []rune) int {
 	return best + matching(a[:endA-best], b[:endB-best]) + matching(a[endA:], b[endB:])
 }
 
-// The reply read aloud into files for the chat, none when it is not read aloud: the chat has replies read only to what was said aloud
-// and this one answers what was written, the reply was read while it was written, it carries a recording of its own, or the voice of the
-// profile can't speak now
+// aloud reads the reply aloud into files for the chat. It returns nil when the reply is interim, when the host already read the reply
+// aloud while the agent wrote it, when the chat voice mode skips this reply, when the profile voice cannot speak, when the reply carries
+// its own audio or voice file, and when the reply has no text
 func (g *Gateway) aloud(ctx context.Context, link *Link, r *route, chat Chat, markdown string, interim bool) []File {
 	if interim {
 		return nil
@@ -678,14 +699,14 @@ func (g *Gateway) aloud(ctx context.Context, link *Link, r *route, chat Chat, ma
 	return spoken
 }
 
-// Most bytes of a recording kept at an address that is read to be made into a voice message
+// voiceLimit is the maximum size in bytes for a recording that icebath downloads from a URL to convert into a voice message
 const voiceLimit = 50 << 20
 
-// Media types of the kinds of voice message, by how the names of their files end
+// voiceTypes maps each voice message file extension to its media type
 var voiceTypes = map[string]string{"ogg": "audio/ogg", "m4a": "audio/mp4", "amr": "audio/amr"}
 
-// The kind of voice message a word names, as an app's VoiceFormat has it: how the names of its files end, in small letters and without
-// the dot. Empty for a word that names none of the kinds a voice message is made into
+// VoiceFormat returns the voice message format that word identifies, in the same form as Platform.VoiceFormat: the file extension in lower
+// case, without the dot. It returns an empty string when word is not a known voice message format
 func VoiceFormat(word string) string {
 	format := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(word), "."))
 	if voiceTypes[format] == "" {
@@ -694,10 +715,12 @@ func VoiceFormat(word string) string {
 	return format
 }
 
-// Has the voice messages among the files be of the kind the app plays as one: each of another kind is made into it where the profile's
-// speech can, and goes as it is where it can't, which the app then shows as it shows other sound. Every recording counts as a voice
-// message when all is set, as the files a reply was read aloud into do. What was made is let go of by the func returned, once the files
-// were sent
+// voiceNotes converts the voice messages among the files to the voice message format that the app plays. When all is true, every audio
+// file counts as a voice message, which is how the host sends a reply read aloud into files. The profile speech converts a file in
+// another format when possible, and otherwise the file goes unchanged, so the app shows it like any other sound file. A recording at a
+// URL is downloaded first, and a recording longer than Platform.VoiceLongest keeps its format. When the app has no voice message format
+// or no speech engine is registered, voiceNotes returns the files unchanged. The returned func removes the files that voiceNotes made,
+// and the caller calls it after the files were sent
 func (g *Gateway) voiceNotes(ctx context.Context, link *Link, files []File, all bool) ([]File, func()) {
 	format := VoiceFormat(link.Platform.VoiceFormat)
 	speech, able := g.speech()
@@ -712,13 +735,14 @@ func (g *Gateway) voiceNotes(ctx context.Context, link *Link, files []File, all 
 		}
 		path := file.Path
 		if path == "" {
-			// A recording kept at an address is read first, as nothing makes a voice message of an address
+			// A recording at a URL is downloaded first because the conversion needs a local file
 			if path = g.borrowed(ctx, link, file); path == "" {
 				continue
 			}
 			made = append(made, path)
 		}
-		// How long it lasts is told with it, as some apps ask, and decides whether the app plays it as a voice message at all
+		// The length goes with the file because some apps require it, and the length decides whether the app plays the file as a voice
+		// message
 		if file.Seconds <= 0 {
 			if length, known := speech.Length(ctx, link.Config, path); known {
 				file.Seconds = length.Seconds()
@@ -751,7 +775,8 @@ func (g *Gateway) voiceNotes(ctx context.Context, link *Link, files []File, all 
 	}
 }
 
-// The bytes of a file kept at an address in a passing file of the profile, whose path it gives. Empty when they could not be read
+// borrowed downloads the file at file.URL into a scratch file in the profile and returns the scratch file path. It returns an empty
+// string when the file has no URL, the download fails or the download is larger than voiceLimit
 func (g *Gateway) borrowed(ctx context.Context, link *Link, file File) string {
 	if file.URL == "" {
 		return ""
@@ -778,7 +803,7 @@ func (g *Gateway) borrowed(ctx context.Context, link *Link, file File) string {
 	return scratch.Name()
 }
 
-// Lets go of the files a reply was read aloud into, once they were posted or given up
+// discard deletes every local file in files
 func discard(files []File) {
 	for _, file := range files {
 		if file.Path != "" {
@@ -787,16 +812,44 @@ func discard(files []File) {
 	}
 }
 
-// A reply read aloud while it is written, where the connection plays speech for the chat now and the chat has this reply read aloud
+// reading is the Reading for a reply that the connection plays aloud in the chat while the agent writes it. mu guards the reading
 type reading struct {
 	mu sync.Mutex
 	Reading
-	// Something of the message being written was taken, so the whole message is not taken again once it is kept
+	// fed reports whether Feed took part of the current message, so readOut does not feed the full message again
 	fed bool
+	// The message so far, its settled start with every secret in it masked as the chat hears it, then what the agent wrote after that; that
+	// start; and how much of it Feed took
+	text     strings.Builder
+	scrubbed string
+	said     int
 }
 
-// Takes what a reply grew by to be read aloud, opening what plays it when the chat has the reply read and the connection plays speech
-// for it now, such as in a room the bot sits in
+// feed has the reading read what settled of the message since it last read, every secret in it masked, and the rest of the message
+// once done: text past the settled start may yet be or complete a secret, so it waits until it settles. What was read is never read
+// again, so where a last pass masks anew what was read, the reading goes on from the start of the word that changed. Called with mu held
+func (r *reading) feed(cfg *config.Config, done bool) {
+	written := r.text.String()
+	text, end := terminal.ChatSettled(cfg, written, r.scrubbed, done)
+	r.text.Reset()
+	r.text.WriteString(text)
+	r.scrubbed = text[:end]
+	from := 0
+	for from < r.said && from < end && written[from] == text[from] {
+		from++
+	}
+	if from < r.said {
+		from = strings.LastIndexAny(text[:from], " \t\r\n") + 1
+	}
+	if end > from {
+		r.Feed(text[from:end])
+		r.fed = true
+	}
+	r.said = end
+}
+
+// read passes a reply event to the reading: a restart drops the unread text, and a delta feeds new text. It opens a reading first when
+// the chat voice mode covers the reply and the connection plays speech for the chat, for example in a voice room with the bot
 func (g *Gateway) read(ctx context.Context, f *follow, event Event) {
 	if f.reading == nil && !g.reads(ctx, f) {
 		return
@@ -805,15 +858,17 @@ func (g *Gateway) read(ctx context.Context, f *follow, event Event) {
 	defer f.reading.mu.Unlock()
 	if event.Restart {
 		f.reading.Restart()
-		f.reading.fed = false
+		f.reading.text.Reset()
+		f.reading.scrubbed, f.reading.said, f.reading.fed = "", 0, false
 	}
 	if event.Delta != "" {
-		f.reading.Feed(event.Delta)
-		f.reading.fed = true
+		f.reading.text.WriteString(event.Delta)
+		f.reading.feed(f.link.Config, false)
 	}
 }
 
-// Whether the chat has the reply under way read aloud: every reply, or the reply to what a user said aloud
+// heardAloud reports whether the chat voice mode reads the active reply aloud: voiceAll reads every reply, and voiceSpoken reads a reply
+// to what a user said aloud
 func (g *Gateway) heardAloud(ctx context.Context, link *Link, r *route) bool {
 	r.mu.Lock()
 	spoke := r.Spoke
@@ -822,7 +877,8 @@ func (g *Gateway) heardAloud(ctx context.Context, link *Link, r *route) bool {
 	return mode == voiceAll || mode == voiceSpoken && spoke
 }
 
-// Tells a connection that speaks aloud how far the work on the reply got, each stage once and only for a reply the chat hears
+// labour reports a work stage for the reply to a connection that speaks aloud. It reports each stage once, and only for a reply that the
+// chat hears aloud
 func (g *Gateway) labour(ctx context.Context, f *follow, stage int) {
 	switch {
 	case stage == WorkBegan && f.labouring, stage == WorkLong && (!f.labouring || f.long), stage == WorkEnded && !f.labouring:
@@ -840,7 +896,8 @@ func (g *Gateway) labour(ctx context.Context, f *follow, stage int) {
 	worker.Working(ctx, f.route.chat(), stage)
 }
 
-// Opens what reads the reply under way aloud, false when nothing does
+// reads opens a reading for the active reply and returns true. It returns false when no speech engine is registered, the connection
+// cannot play speech for the chat, the chat voice mode skips the reply or the profile voice cannot speak
 func (g *Gateway) reads(ctx context.Context, f *follow) bool {
 	link, r := f.link, f.route
 	speech, able := g.speech()
@@ -867,19 +924,24 @@ func (g *Gateway) reads(ctx context.Context, f *follow) bool {
 	return true
 }
 
-// A message of the reply is whole: what is left of it is read aloud, all of it when none of it was taken while it was written. A reply
-// read so is not read into files as well
+// readOut reads aloud the rest of a complete reply message, and feeds the full message first when fed is false. Unless the message is
+// interim, the route then records that the host read the reply aloud, so aloud does not also read the reply into files
 func (g *Gateway) readOut(ctx context.Context, f *follow, markdown string, interim bool) {
 	text := g.draft(f.link.Config, f.route.voiced(markdown, interim))
 	if strings.TrimSpace(text) == "" || f.reading == nil && !g.reads(ctx, f) {
 		return
 	}
 	f.reading.mu.Lock()
-	if !f.reading.fed {
-		f.reading.Feed(text)
+	if f.reading.fed {
+		// The message is whole, so what its pieces held back as it may yet have been a secret is read now, masked
+		f.reading.feed(f.link.Config, true)
+	} else {
+		f.reading.Feed(terminal.RedactChat(f.link.Config, text))
 	}
 	f.reading.Flush()
 	f.reading.fed = false
+	f.reading.text.Reset()
+	f.reading.scrubbed, f.reading.said = "", 0
 	f.reading.mu.Unlock()
 	if !interim {
 		f.route.mu.Lock()
@@ -888,7 +950,7 @@ func (g *Gateway) readOut(ctx context.Context, f *follow, markdown string, inter
 	}
 }
 
-// Ends the reading of a reply that ended, at once when the reply was cut
+// readEnd ends the reading for a finished reply, at once when cut is true
 func (g *Gateway) readEnd(f *follow, cut bool) {
 	if f.reading == nil {
 		return

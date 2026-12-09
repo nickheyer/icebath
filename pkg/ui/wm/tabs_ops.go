@@ -50,7 +50,7 @@ func besideTile(ws *Workspace, e *entry) *entry {
 	return nil
 }
 
-// Moves the focused window into the tile beside it as its shown tab, the tile becoming a tab group
+// JoinTab moves the focused window into the tile beside it as the shown tab, and turns that tile into a tab group.
 func (m *Model) JoinTab() tea.Cmd {
 	ws, e := m.Active(), m.focused()
 	if ws == nil || e == nil || e.floating {
@@ -79,7 +79,7 @@ func (m *Model) JoinTab() tea.Cmd {
 	return tea.Batch(append(cmds, m.focusEntry(target))...)
 }
 
-// Takes the shown tab of the focused group out into a tile of its own, a group left with one tab dissolving
+// SplitTab moves the shown tab in the focused group out into its own tile. A group left with one tab dissolves.
 func (m *Model) SplitTab() tea.Cmd {
 	ws, e := m.Active(), m.focused()
 	if ws == nil || e == nil {
@@ -102,7 +102,7 @@ func (m *Model) SplitTab() tea.Cmd {
 	return tea.Batch(append(cmds, m.focusEntry(ne), m.trimFloats(ws), m.wake())...)
 }
 
-// Shows the next tab of the focused group, or the one before it
+// CycleTab shows the next tab in the focused group, or the previous tab when d is negative.
 func (m *Model) CycleTab(d int) tea.Cmd {
 	e := m.focused()
 	if e == nil {
@@ -117,7 +117,7 @@ func (m *Model) CycleTab(d int) tea.Cmd {
 	return tea.Batch(g.cycle(d), m.wake())
 }
 
-// Opens a card as a new shown tab of the focused tile, on its own when no tile has the focus
+// OpenTab opens a card as a new shown tab in the focused tile, or as its own window when no tile has the focus.
 func (m *Model) OpenTab(c Card) tea.Cmd {
 	ws, e := m.Active(), m.focused()
 	if ws == nil || c == nil {
@@ -140,7 +140,7 @@ func (m *Model) OpenTab(c Card) tea.Cmd {
 	return tea.Batch(cmd, c.Init(), m.send(e, FocusMsg{Focused: ws.focus == e}), m.wake())
 }
 
-// Closes one tab of a group, the group dissolving into its last tab and closing with none left
+// closeTab closes one tab in a group. A group left with one tab dissolves into that tab, and a group left without tabs closes.
 func (m *Model) closeTab(e *entry, g *Tabs, c Card) tea.Cmd {
 	_, focusCmd := c.Update(FocusMsg{})
 	_, closeCmd := c.Update(ClosedMsg{})

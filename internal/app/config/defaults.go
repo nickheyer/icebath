@@ -4,9 +4,8 @@ import (
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
-	"github.com/nickheyer/icebath/v2/pkg/ui/toggle"
-	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
+	"github.com/nickheyer/icebath/v2/pkg/display"
+	"github.com/nickheyer/icebath/v2/pkg/stylefile"
 )
 
 func Register(cfg *config.Config) {
@@ -18,7 +17,7 @@ func Register(cfg *config.Config) {
 		Group:  config.GroupApp,
 		Order:  25,
 		Settings: []config.Setting{
-			{Key: Style, Title: "Style", About: "App colors and borders.", Default: theme.DefaultName,
+			{Key: Style, Title: "Style", About: "App colors and borders.", Default: stylefile.DefaultName,
 				Picks: PickStyle, Slash: "style"},
 			{Key: Direction, Title: "Direction", About: "Use a right-to-left layout for supported languages.",
 				Help: "Use left-to-right if your terminal already reorders right-to-left text.", Default: DirectionAuto,
@@ -27,10 +26,10 @@ func Register(cfg *config.Config) {
 					config.Option{Value: LeftToRight, Title: "Left to right", About: "Use for every language"},
 				)},
 			{Key: Indicator, Title: "Busy indicator", About: "Spinner symbols shown during activity.",
-				Default: toggle.IndicatorUnicode, Slash: "indicator", Options: config.Options(
-					config.Option{Value: toggle.IndicatorUnicode, Title: "Unicode", About: "Current style's spinner"},
-					config.Option{Value: toggle.IndicatorEmoji, Title: "Emoji", About: "The phases of the moon"},
-					config.Option{Value: toggle.IndicatorASCII, Title: "ASCII", About: "Plain strokes, for any terminal"},
+				Default: display.IndicatorUnicode, Slash: "indicator", Options: config.Options(
+					config.Option{Value: display.IndicatorUnicode, Title: "Unicode", About: "Current style's spinner"},
+					config.Option{Value: display.IndicatorEmoji, Title: "Emoji", About: "The phases of the moon"},
+					config.Option{Value: display.IndicatorASCII, Title: "ASCII", About: "Plain strokes, for any terminal"},
 				)},
 			{Key: Mode, Title: "Color mode", About: "Use a light or dark theme.", Default: ModeAuto,
 				Help: "Automatic checks the terminal background at startup and whenever it regains " +
@@ -57,6 +56,9 @@ func Register(cfg *config.Config) {
 		Settings: []config.Setting{
 			{Key: Option, Title: "Option as Alt", About: "Use the Mac Option key as Alt for shortcuts.",
 				Help: "Enable if Alt shortcuts do not work in your Mac terminal.", Default: false, Slash: "keys"},
+			{Key: Vim, Title: "Vi keys", About: "Edit the message box with vi keys.",
+				Help: "Esc goes to normal mode and i goes back to typing. The mode shows above the message box.", Default: false,
+				Slash: "keys"},
 			{Key: LeaderWait, Title: "Leader timeout", About: "Time allowed to complete a leader shortcut.",
 				Help:    "The default leader is ctrl+x. Change it in Shortcuts. Esc closes the shortcut menu.",
 				Default: time.Duration(0), Empty: true, Min: config.Bound(0), Max: config.Bound(time.Minute), Unit: time.Millisecond,
@@ -96,12 +98,12 @@ func Register(cfg *config.Config) {
 		Into:   config.GeneralKey,
 		Settings: []config.Setting{
 			{Key: Tracking, Title: "Tracking", About: "Mouse events handled by the app.",
-				Help: "Disable to use your terminal's mouse selection and copying.", Default: wm.MouseClicks,
+				Help: "Disable to use your terminal's mouse selection and copying.", Default: display.MouseClicks,
 				Options: func() []config.Option {
 					return []config.Option{
-						{Value: wm.MouseAll, Title: "All events", About: "Hover, clicks, drags and the wheel"},
-						{Value: wm.MouseClicks, Title: "Clicks and wheel", About: "Clicks, drags and the wheel, no hover"},
-						{Value: wm.MouseOff, Title: "Off", About: "Let the terminal handle mouse input"},
+						{Value: display.MouseAll, Title: "All events", About: "Hover, clicks, drags and the wheel"},
+						{Value: display.MouseClicks, Title: "Clicks and wheel", About: "Clicks, drags and the wheel, no hover"},
+						{Value: display.MouseOff, Title: "Off", About: "Let the terminal handle mouse input"},
 					}
 				},
 				Env: []string{"ICEBATH_TUI_MOUSE"}, Slash: "mouse"},

@@ -1,0 +1,18 @@
+# Arabic words of the agent server: refused messages, the answers of /continue and the notice of a filtered message
+"A reply in this session was cut off when icebath stopped, so the session waits for you. Send /continue to pick the reply up where it stopped, or /discard to drop it.": "انقطع رد في هذه الدردشة عندما توقف icebath، لذا تنتظرك الدردشة. أرسل /continue لاستئناف الرد من حيث توقف، أو /discard للتخلي عنه."
+"%s Send it again once the session catches up.": "%s أرسلها مرة أخرى عندما تنتهي الدردشة مما تراكم فيها."
+"This session already has %d message waiting for its turn, so this one was not queued. ⟨plural⟩ This session already has %d messages waiting for their turns, so this one was not queued.":
+  zero: "في هذه الدردشة %d رسالة تنتظر دورها بالفعل، لذا لم تُضف هذه الرسالة إلى قائمة الانتظار."
+  one: "في هذه الدردشة رسالة واحدة تنتظر دورها بالفعل، لذا لم تُضف هذه الرسالة إلى قائمة الانتظار."
+  two: "في هذه الدردشة رسالتان تنتظران دورهما بالفعل، لذا لم تُضف هذه الرسالة إلى قائمة الانتظار."
+  few: "في هذه الدردشة %d رسائل تنتظر دورها بالفعل، لذا لم تُضف هذه الرسالة إلى قائمة الانتظار."
+  many: "في هذه الدردشة %d رسالة تنتظر دورها بالفعل، لذا لم تُضف هذه الرسالة إلى قائمة الانتظار."
+  other: "في هذه الدردشة %d رسالة تنتظر دورها بالفعل، لذا لم تُضف هذه الرسالة إلى قائمة الانتظار."
+"The session is busy with another turn or a summary, so this message did not run. Send it again once that finishes.": "الدردشة مشغولة برد آخر أو بتلخيص، لذا لم تُعالَج هذه الرسالة. أرسلها مرة أخرى عندما ينتهي ذلك."
+"Couldn't resume the interrupted reply: %w": "تعذر استئناف الرد المنقطع: %w"
+"The interrupted reply is already resuming.": "الرد المنقطع قيد الاستئناف بالفعل."
+"This session has no interrupted reply to resume.": "لا يوجد في هذه الدردشة رد منقطع لاستئنافه."
+"Resuming the interrupted reply.": "جارٍ استئناف الرد المنقطع."
+"The room refused this message: %s.": "رفضت الغرفة هذه الرسالة: %s."
+"The room could not check that its member may still answer, so the message did not run. %s": "تعذر على الغرفة التحقق من أن عضوها ما زال يحق له الرد، لذا لم تُعالَج الرسالة. %s"
+"notice:content_refused:text": "رفض مرشح الأمان لدى المزوّد هذه الرسالة، لذا لم يعد النموذج يراها. جرّب طلبًا مختلفًا."

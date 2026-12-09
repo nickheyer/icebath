@@ -276,6 +276,25 @@ func (a *Agent) Deny(id string, answer approvals.Answer) (int, error) {
 	return count, nil
 }
 
+// ApproveCard answers the approval prompt with the card's choice when may allows the answer under the prompt's authority.
+func (a *Agent) ApproveCard(id string, answer approvals.Answer, may func(approvals.Authority) bool) (int, error) {
+	if _, err := a.run(id); err != nil {
+		return 0, err
+	}
+	if approvals.Canonical(answer.Choice) == approvals.Deny {
+		answer.Choice = approvals.Deny
+		answer.Reason = strings.TrimSpace(answer.Reason)
+	}
+	count := a.approvals.ResolveCard(id, answer, may)
+	if count == 0 {
+		if answer.Choice == approvals.Deny {
+			return 0, errors.New("No command is waiting for your answer.")
+		}
+		return 0, errors.New("No command is waiting for your approval.")
+	}
+	return count, nil
+}
+
 // Flips Skip approvals in this session for the session, through the one function of that switch, with the note it gives
 func (a *Agent) Yolo(id string) (string, error) {
 	if _, err := a.run(id); err != nil {
@@ -308,7 +327,11 @@ func (a *Agent) Confirm(ctx context.Context, id, command, detail string) (bool, 
 	if err != nil {
 		return false, "", err
 	}
-	ok, note := a.approvals.Confirm(ctx, approvals.Context{Session: id, Config: a.settings(r), Source: surfaceOf(session)}, command, detail)
+	r.mu.Lock()
+	asker, viewer := r.asker, r.viewer
+	r.mu.Unlock()
+	ok, note := a.approvals.Confirm(ctx, approvals.Context{Session: id, Config: a.settings(r), Source: surfaceOf(session), Asker: asker,
+		Viewer: viewer}, command, detail)
 	return ok, note, nil
 }
 

@@ -7,7 +7,8 @@ import (
 	"hash/crc32"
 )
 
-// PNG writer for three byte pixels, or four with straight alpha, rows filtered against the row above and packed at the fastest zlib level
+// pngEncoder writes PNGs from three-byte pixels, or four-byte pixels with straight alpha. It filters each row against the row above and
+// compresses at the fastest zlib level
 type pngEncoder struct {
 	zw   *zlib.Writer
 	idat bytes.Buffer
@@ -15,13 +16,14 @@ type pngEncoder struct {
 	line []byte
 }
 
-// PNG of the w by h pixels of three bytes, valid until the next encode
+// encode returns a PNG for w by h pixels with three bytes each. The result is valid until the next encode
 func (e *pngEncoder) encode(raw []byte, w, h int) []byte { return e.write(raw, w, h, 3) }
 
-// PNG of the w by h pixels of four bytes, the fourth their straight alpha, valid until the next encode
+// encodeAlpha returns a PNG for w by h pixels with four bytes each, where the fourth byte is straight alpha. The result is valid until the
+// next encode
 func (e *pngEncoder) encodeAlpha(raw []byte, w, h int) []byte { return e.write(raw, w, h, 4) }
 
-// PNG of the w by h pixels of so many bytes each, three for RGB and four for RGBA
+// write returns a PNG for w by h pixels with channels bytes each: three for RGB and four for RGBA
 func (e *pngEncoder) write(raw []byte, w, h, channels int) []byte {
 	e.idat.Reset()
 	if e.zw == nil {
@@ -63,7 +65,7 @@ func (e *pngEncoder) write(raw []byte, w, h, channels int) []byte {
 	return e.out.Bytes()
 }
 
-// Appends a PNG chunk with its length and checksum
+// chunk appends a PNG chunk with its length and checksum
 func (e *pngEncoder) chunk(kind string, data []byte) {
 	var n [4]byte
 	binary.BigEndian.PutUint32(n[:], uint32(len(data)))

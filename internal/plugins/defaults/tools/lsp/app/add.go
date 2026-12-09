@@ -12,8 +12,9 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 )
 
-// Adds a server of your own in three steps, each one question: its name, the command that starts it, the file types it checks. Nothing is
-// kept until the last step succeeds. The new server is then in hand and the note says what was made
+// add adds a user-defined server in three steps with one question each: the server name, the command that starts the server, and the
+// file types it checks. icebath saves nothing until the last step succeeds. The page then selects the new server and shows a note with
+// the server name and file types.
 func (p *page) add() tea.Cmd {
 	f := p.kit.Flow(p.hub, "Add")
 	name := cards.Field{ID: "name", Label: "Name", Help: "A name for this server.", Check: p.free}
@@ -37,7 +38,7 @@ func (p *page) add() tea.Cmd {
 	})
 }
 
-// What is wrong with a name typed for a new server, empty when it can be one
+// free returns what is wrong with a name typed for a new server, or an empty string when the name is free to use.
 func (p *page) free(typed string) string {
 	typed = strings.TrimSpace(typed)
 	switch {
@@ -51,7 +52,7 @@ func (p *page) free(typed string) string {
 	return ""
 }
 
-// What is wrong with a command line typed for a server, empty when it splits into words
+// commandLine returns what is wrong with a command line typed for a server, or an empty string when the line splits into words.
 func commandLine(typed string) string {
 	words, err := strs.Shell(typed)
 	switch {
@@ -63,7 +64,7 @@ func commandLine(typed string) string {
 	return ""
 }
 
-// What is wrong with file types typed for a server, empty when there is at least one
+// endings returns what is wrong with the file types typed for a server, or an empty string when the text has at least one type.
 func endings(typed string) string {
 	if len(split(typed)) == 0 {
 		return "Enter at least one extension, such as .go."
@@ -71,7 +72,7 @@ func endings(typed string) string {
 	return ""
 }
 
-// File types typed, separated by commas or spaces
+// split returns the typed file types, separated by commas, spaces or tabs.
 func split(typed string) []string {
 	return strings.FieldsFunc(typed, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' })
 }

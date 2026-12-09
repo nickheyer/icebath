@@ -22,6 +22,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
@@ -120,7 +121,7 @@ func command(kit *tui.Kit, service approvalsv1connect.ApprovalsServiceClient, ar
 	}
 	say := func(note string, err error) tea.Cmd {
 		if err != nil {
-			return kit.WM.Toast(tui.Reason(err), wm.Error, wm.DefaultToastTTL)
+			return kit.WM.Toast(lang.Reason(err), wm.Error, wm.DefaultToastTTL)
 		}
 		return kit.WM.Toast(note, wm.Success, wm.DefaultToastTTL)
 	}
@@ -478,7 +479,7 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 				switch {
 				case err != nil && p.options.Err() == nil:
 					// One toast says why the read failed, and the failed option rows already raised it when they failed too
-					return p.hub.Fail(tui.Reason(err))
+					return p.hub.Fail(lang.Reason(err))
 				case then == nil || err != nil:
 					return nil
 				}

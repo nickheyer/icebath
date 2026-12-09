@@ -40,12 +40,16 @@ func (a *Agent) Ask(ctx context.Context, id, from string, questions []tools.Ques
 		return tools.Reply{}, err
 	}
 	settings := a.settings(r)
+	r.mu.Lock()
+	started := r.started
+	r.mu.Unlock()
 	switch {
 	case r.oneshot:
 		return tools.Reply{}, Unanswerable("The session runs one query and ends, so nobody answers questions in it.")
 	case r.subagent() != nil:
 		return tools.Reply{}, Unanswerable("The session belongs to a subagent, and questions can't be answered in a subagent session.")
-	case !a.approvals.Answerable(approvals.Context{Session: id, Config: settings, Source: surfaceOf(session), Finite: r.finite.Load()}):
+	case !a.approvals.Answerable(approvals.Context{Session: id, Config: settings, Source: surfaceOf(session), Finite: r.finite.Load(),
+		Started: started, Fork: forkContext(ctx)}):
 		return tools.Reply{}, Unanswerable("The session runs with nobody to answer it, such as a scheduled job, so nobody answers questions in it.")
 	}
 	// The chat app the session talks to follows it, so the questions reach it outside a reply too
@@ -80,7 +84,7 @@ func (a *Agent) Tool(ctx context.Context, cfg *config.Config, id, cwd, from, nam
 func (a *Agent) Bind(ctx context.Context, cfg *config.Config, id, cwd, from string) (*tools.Env, func(), error) {
 	if strings.TrimSpace(id) == "" {
 		env := &tools.Env{Cwd: cwd, Config: cfg}
-		a.approvals.Bind(env, approvals.Context{Config: cfg})
+		a.approvals.Bind(env, approvals.Context{Config: cfg, Fork: forkContext(ctx)})
 		return env, func() { a.tools.Ended(env, "") }, nil
 	}
 	store, err := a.store()
@@ -101,7 +105,11 @@ func (a *Agent) Bind(ctx context.Context, cfg *config.Config, id, cwd, from stri
 	if a.terminal != nil {
 		env.Visible = func(host string) string { return a.terminal.Visible(settings, host) }
 	}
-	asking := approvals.Context{Session: id, Config: settings, Source: surfaceOf(session), Finite: r.finite.Load()}
+	r.mu.Lock()
+	started := r.started
+	r.mu.Unlock()
+	asking := approvals.Context{Session: id, Config: settings, Source: surfaceOf(session), Finite: r.finite.Load(), Started: started,
+		Fork: forkContext(ctx)}
 	env.Clarify = func(ctx context.Context, questions []tools.Question) (tools.Reply, error) {
 		return a.questioned(ctx, r, questions, from, 0)
 	}

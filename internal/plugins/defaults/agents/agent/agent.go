@@ -2,7 +2,6 @@ package agent
 
 import (
 	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/app"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/cli"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/doctor"
@@ -48,13 +47,17 @@ func Register(registries *plugins.Registries) {
 	)
 	agent.Hears(registries.Gateway)
 	agent.Attended(registries.Windows)
-	// A sudo password a session's command asks for is asked of the window that holds the session alone
+	// A sudo password that a session's command needs is asked only from the window with that session
 	registries.Terminal.Host().Holding(agent.HeldBy)
-	// No session of a profile is taken while an act moves or removes the profile's folder
+	// A profile's sessions are not started while an action moves or removes the profile's folder
 	agent.Halting(registries.Profile.Halted)
+	// A worktree an active goal works in stays until the goal stops
+	registries.Worktrees.Register(agent.GoalTrees())
 	registerHooks(registries.Hooks)
 	agent.Counts(registries.Tokenizers.Host())
 	agent.Refers(registries.References.Host())
+	// A request without a language is answered in the language the session's settings choose
+	agent.Speaking(registries.Languages.Host().For)
 	references.Register(registries.References, registries.Tools, registries.Gateway, registries.Web, registries.Terminal.Host())
 	hints := tools.Register(registries.Tools, registries.Sessions)
 	prompt.Register(registries.Prompt, agent, registries.Skills, registries.Terminal.Host(), registries.Gateway)
@@ -75,6 +78,7 @@ func Register(registries *plugins.Registries) {
 	registerAcp(registries.ACP, agent)
 	extensions.Register(registries.Extensions, agent)
 	asked := launch.Register(registries.Launch)
-	app.Register(registries.App, registries.Views, asked, registries.Speech.Host())
+	// Keeps the launch's flags for the screens a terminal app registers later
+	registries.Made.Keep(asked)
 	cli.Register(registries.CLI, registries.Launch, registries.SignIns, asked)
 }

@@ -73,15 +73,18 @@ func (o *ops) patch(c patchCall) string {
 		locked = append(locked, e)
 	}
 	unlock := o.r.memory.lockAll(locked)
-	out, early := o.patchLocked(c, paths, resolved, entry, values)
+	out, rawReply, early := o.patchLocked(c, paths, resolved, entry, values)
 	unlock()
 	if c.mode == "patch" {
 		switch {
-		case out.Error == "":
+		case rawReply != "" && !strings.HasPrefix(rawReply, `{"error":`), rawReply == "" && out.Error == "":
 			recordPatch(o.call.Env, true)
-		case strings.HasPrefix(out.Error, parseFailure):
+		case out != nil && strings.HasPrefix(out.Error, parseFailure):
 			recordPatch(o.call.Env, false)
 		}
+	}
+	if rawReply != "" {
+		return rawReply
 	}
 	if early {
 		return result(out)
@@ -102,8 +105,8 @@ func (o *ops) patch(c patchCall) string {
 	return result(out)
 }
 
-// The patch with its files locked. Early when it was refused before any file was touched
-func (o *ops) patchLocked(c patchCall, paths []string, resolved, entry map[string]string, values []string) (*patchResult, bool) {
+// The patch with its files locked. Early when it was refused before any file was touched, or rawReply when handled by notes or skills
+func (o *ops) patchLocked(c patchCall, paths []string, resolved, entry map[string]string, values []string) (*patchResult, string, bool) {
 	warnings := o.editWarnings(paths, resolved)
 	known := map[string]string{}
 	if o.host {
@@ -127,24 +130,35 @@ func (o *ops) patchLocked(c patchCall, paths []string, resolved, entry map[strin
 		}
 		return &patchResult{Error: "Unknown mode: " + c.mode}, true
 	}
-	if o.asking() {
+	hasNotes := o.hasNotes(values, entry)
+	if o.asking() || o.skillsApproving() || hasNotes {
 		// The patch runs once with nothing written, so the user is asked about exactly what it would change: what a patch that fails
 		// part of the way would still write is asked about too
 		planned := o.tried(func() { apply() })
-		if refusal := o.approveEdits(planned); refusal != "" {
-			return &patchResult{Error: refusal}, true
+		if o.asking() {
+			if refusal := o.approveEdits(o.outsidePlanned(planned)); refusal != "" {
+				return &patchResult{Error: refusal}, "", true
+			}
+		}
+		if o.skillsApproving() {
+			if reply, done := o.approveSkillPlanned(planned); done {
+				return nil, reply, true
+			}
+		}
+		if hasNotes && o.allNotes(planned) {
+			return nil, o.patchNotes(planned), true
 		}
 	}
 	out, early := apply()
 	if early {
-		return out, true
+		return out, "", true
 	}
 	out.Error = tools.BoundError(out.Error)
 	if len(warnings) > 0 {
 		out.Warning = strings.Join(warnings, " | ")
 	}
 	if out.Error != "" {
-		return out, false
+		return out, "", false
 	}
 	modified := make([]string, len(paths))
 	for i, p := range paths {
@@ -166,5 +180,5 @@ func (o *ops) patchLocked(c patchCall, paths []string, resolved, entry map[strin
 		o.r.memory.carry(o.track, known, out.writes, resolved)
 		o.r.memory.succeeded(o.track, values)
 	}
-	return out, false
+	return out, "", false
 }

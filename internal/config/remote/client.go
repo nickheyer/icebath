@@ -27,6 +27,10 @@ const (
 	InstanceEnv = "ICEBATH_CONFIG_INSTANCE_ID"
 )
 
+// Variables that make the deployment, the plane and the instance it knows this agent as. Like the choice of Remote Config they hold for
+// every profile of the instance, so they are read as that choice is and never from a profile's own .env
+var DeploymentEnv = []string{URLEnv, InstanceEnv}
+
 // Longest one request to the plane may take
 const requestTimeout = 15 * time.Second
 

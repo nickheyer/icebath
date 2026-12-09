@@ -13,7 +13,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/slash"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 )
 
 type commands struct {
@@ -25,7 +24,7 @@ func Register(registry *slash.Registry, stores *sessions.Registry, host *termina
 	registry.Register(commands{sessions: stores, terminal: host})
 }
 
-// Usage of /rollback, as its help and its refusals name it
+// usage is the /rollback argument syntax shown in the command help and in its refusals
 const usage = "[list | diff [N] | <N> [file] [--all]]"
 
 func (c commands) Commands(*config.Config) []slash.Command {
@@ -33,9 +32,9 @@ func (c commands) Commands(*config.Config) []slash.Command {
 		Run: c.rollback}}
 }
 
-// Lists the checkpoints of the session's project, shows what changed since one, or restores the project or one file of it to one: the
-// files the user changed since kept unless --all is given. The session is read with its own settings, so the store and snapshots are those of
-// its profile
+// rollback lists the checkpoints for the session project, shows the changes since a checkpoint, or restores the project or a single file in
+// it to a checkpoint. Without a file, a restore keeps the files that the user changed since the checkpoint unless --all or --force is given.
+// The command reads the session with its own settings, so the checkpoint store and the snapshots belong to the session profile
 func (c commands) rollback(ctx context.Context, call *slash.Call) (string, error) {
 	scope, err := server.Scope(ctx, call.Config, c.sessions, c.terminal, call.SessionID)
 	if err != nil {
@@ -74,7 +73,7 @@ func (c commands) rollback(ctx context.Context, call *slash.Call) (string, error
 	if scope.Refusal != "" {
 		return scope.Refusal, nil
 	}
-	// A restore asked for is carried out whole however the call fares, the lookup of its snapshot among them
+	// The snapshot lookup and the restore both run in full even after the call is cancelled
 	hashes := scope.Snapshots(context.WithoutCancel(ctx), scope.Directory)
 	if len(hashes) == 0 {
 		return none(scope.Directory), nil
@@ -91,7 +90,8 @@ func (c commands) rollback(ctx context.Context, call *slash.Call) (string, error
 	return strings.Join(server.Report(server.Restored(restored)), "\n"), nil
 }
 
-// What changed in the project since the checkpoint, or since the oldest kept for none, its stat and a diff cut to a chat message
+// diff reports the changes in the project since the referenced checkpoint, or since the oldest saved checkpoint when the reference is
+// empty, as a stat block and the full diff
 func (c commands) diff(ctx context.Context, scope *checkpoints.Scope, reference string) (string, error) {
 	if scope.Refusal != "" {
 		return scope.Refusal, nil
@@ -117,7 +117,7 @@ func (c commands) diff(ctx context.Context, scope *checkpoints.Scope, reference 
 	return strings.Join(parts, "\n\n"), nil
 }
 
-// What /rollback says when the folder has no checkpoint yet
+// none returns the /rollback reply for a folder that has no checkpoints
 func none(directory string) string {
 	return "There are no checkpoints for " + directory + " yet."
 }
@@ -130,7 +130,7 @@ func list(entries []checkpoints.Entry, directory string) string {
 	}
 	lines := []string{"Checkpoints for " + directory + ":", ""}
 	for i, entry := range entries {
-		parts := []string{"`" + entry.Short + "`", render.When(entry.When), entry.Reason}
+		parts := []string{"`" + entry.Short + "`", strs.When(entry.When), entry.Reason}
 		if entry.Files != 0 {
 			parts = append(parts, strs.Count(entry.Files, "file")+" changed, "+strs.Count(entry.Insertions, "line")+" added, "+
 				strs.Number(float64(entry.Deletions))+" removed")

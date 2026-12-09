@@ -1,5 +1,6 @@
-// Page of Updates in the settings menu: the build that runs and how it came here, the channel it follows, what the last look for a newer
-// version found, the update itself step by step, the updates kept, and the settings of updates
+// Package app draws the Updates page in the settings menu. The page shows the running build and how it was installed, the channel it
+// follows, the result of the last check for a newer version, every update step while the update runs, the update history and the update
+// settings
 package app
 
 import (
@@ -21,21 +22,24 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 	updatev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/update/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/update/v1/updatev1connect"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen of Updates, and the screen with no page that tells the window what befalls the updates
+// Screen identifies the Updates screen. notices identifies a screen without a page that shows update notices in the window
 const (
 	Screen  = "update"
 	notices = "update.notices"
 )
 
 type screens struct {
-	// Connection to this process's own server, which tells this window what an update of another process asks of it
+	// local connects to the server in this process. That server relays requests from an update in another process to this window, such as
+	// a request to close once its work is done
 	local *connect.Client
 }
 
@@ -74,7 +78,7 @@ type page struct {
 	kit      *tui.Kit
 	service  updatev1connect.UpdateServiceClient
 	settings configv1connect.ConfigServiceClient
-	// Profile whose settings rows show, the one in use when empty
+	// profile selects the profile for the settings rows. Empty selects the profile in use
 	profile string
 	hub     *cards.Hub
 	list    *cards.List
@@ -84,12 +88,12 @@ type page struct {
 	loaded  bool
 	err     error
 	rows    []row
-	// Lines of the update going on from this page, and whether one goes on
+	// lines has the output lines from the update this page started, and updating reports whether that update is running
 	lines    []string
 	updating bool
 }
 
-// Row of the page: a fact or an act of the updates, an update kept, or a setting
+// row is one page row: an update fact or action, a past update from the history, or a setting
 type row struct {
 	kind    string
 	receipt *updatev1.Receipt
@@ -226,14 +230,14 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 			history, err = p.service.History(ctx, &updatev1.HistoryRequest{})
 		}
 		return func() tea.Cmd {
-			fresh := err != nil && (p.err == nil || tui.Reason(err) != tui.Reason(p.err))
+			fresh := err != nil && (p.err == nil || lang.Reason(err) != lang.Reason(p.err))
 			p.loaded, p.err = true, err
 			if err == nil {
 				p.status, p.history = status, history.GetReceipts()
 			}
 			p.list.Refresh()
 			if fresh {
-				return tea.Batch(p.hub.Fail(tui.Reason(err)), then())
+				return tea.Batch(p.hub.Fail(lang.Reason(err)), then())
 			}
 			return then()
 		}
@@ -350,7 +354,7 @@ func (p *page) detail(r row) []string {
 	case rowChannel:
 		return render.Blocks(
 			[]string{"Update channel: " + st.GetChannel() + chosen(st.GetFrom()) + "."},
-			[]string{render.Dim("Stable follows releases; main follows main-branch builds.", t)},
+			[]string{render.Dim("Stable follows releases, and main follows main-branch builds.", t)},
 		)
 	case rowNewest:
 		o := st.GetOffer()
@@ -401,7 +405,7 @@ func (p *page) facts(r row) []render.Fact {
 		return facts
 	case rowNewest:
 		if o := st.GetOffer(); o != nil {
-			return []render.Fact{{Label: "Changes", Value: o.GetPage()}, {Label: "Checked", Value: render.Relative(o.GetChecked().AsTime())}}
+			return []render.Fact{{Label: "Changes", Value: o.GetPage()}, {Label: "Checked", Value: strs.Relative(o.GetChecked().AsTime())}}
 		}
 	}
 	return nil
@@ -444,7 +448,7 @@ func receiptLines(r *updatev1.Receipt, t theme.Theme) []string {
 	return lines
 }
 
-// Picks the channel this install follows among stable, main and those of the channel archive
+// pickChannel lets the user pick the channel that this install follows: stable, main or a channel from the channel archive
 func (p *page) pickChannel() tea.Cmd {
 	p.hub.Busy("Reading the channels...")
 	return tui.Call(p.hub, func() (*updatev1.ChannelsResponse, error) {
@@ -492,7 +496,7 @@ func (p *page) look() tea.Cmd {
 	})
 }
 
-// Shows what an update would do and asks before it goes ahead; agreed, the update runs
+// plan shows what an update would do and asks before it goes ahead. When the user agrees, the update runs
 func (p *page) plan(l *cards.List, yes bool) tea.Cmd {
 	if p.updating {
 		return nil
@@ -516,7 +520,8 @@ func (p *page) plan(l *cards.List, yes bool) tea.Cmd {
 	})
 }
 
-// Runs the update, each step shown under its row as it comes. Asked to agree to more on the way, asks and runs it again agreed
+// apply runs the update and shows each step under its row when the step arrives. When the update needs more agreement on the way, apply
+// asks the user and runs the update again with that agreement
 func (p *page) apply(l *cards.List, yes bool) tea.Cmd {
 	p.updating, p.lines = true, nil
 	p.list.Refresh()
@@ -558,7 +563,7 @@ func (p *page) apply(l *cards.List, yes bool) tea.Cmd {
 				l.Confirm(cards.Question{Text: question, Verb: "Continue"}, func() tea.Cmd { return p.apply(l, true) })
 				return p.reload()
 			case err != nil && !isEnd(err):
-				return tea.Batch(p.hub.Fail(tui.Reason(err)), p.reload())
+				return tea.Batch(p.hub.Fail(lang.Reason(err)), p.reload())
 			case done != nil:
 				return tea.Batch(p.hub.Done(cmp.Or(done.GetReason(), "Update complete: "+done.GetOutcome()+".")), p.reload())
 			}

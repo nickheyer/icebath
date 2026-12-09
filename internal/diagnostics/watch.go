@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog/log"
+	"github.com/spf13/cast"
 
 	diagnosticsconfig "github.com/nickheyer/icebath/v2/internal/diagnostics/config"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
@@ -40,6 +41,8 @@ type Levels struct {
 	// Fast growth is warned of from Warn up, when the heap grew by Step or more since the look before. Caches go and a dump is written at
 	// High, and the process ends at Last
 	Warn, Step, High, Last int64
+	// High is the Cache limit a user set rather than a share of Budget
+	Set bool
 	// What the live heap may come to, and what says so, as a user reads it
 	Budget int64
 	From   string
@@ -51,7 +54,9 @@ type Levels struct {
 
 // The levels of this process now: the budget is the memory limit of the Go runtime where one is set within what the computer has, as the
 // collector then holds the whole process under it, otherwise the memory of the computer or of its control group divided by the growth the
-// collector allows between two collections, as that bounds what the process holds rather than what is live
+// collector allows between two collections, as that bounds what the process holds rather than what is live. A Cache limit that is set
+// is the high level, and the warning level follows it. The process still ends no lower than the system's last level, and stays the usual
+// ratio above a Cache limit set higher than the system's high level
 func (d *Diagnostics) Levels() Levels {
 	l := Levels{Percent: 100}
 	if limit := debug.SetMemoryLimit(-1); limit > 0 && limit < math.MaxInt64 {
@@ -82,16 +87,28 @@ func (d *Diagnostics) Levels() Levels {
 		l.Budget, l.From = int64(float64(hard)/growth), from
 	}
 	l.High, l.Last = int64(float64(l.Budget)*highShare), int64(float64(l.Budget)*lastShare)
+	if set := cast.ToInt64(d.config.Get(diagnosticsconfig.MemoryHigh)); set > 0 {
+		l.High, l.Set = set, true
+		l.Last = max(l.Last, int64(float64(set)*lastShare/highShare))
+	}
 	l.Warn = min(int64(warnFloor), l.High/2)
 	l.Step = max(l.Warn/4, 1)
 	return l
+}
+
+// The high level as a user reads it after "at" or "above": the share of the limit, or the Cache limit that was set
+func (l Levels) Reached() string {
+	if l.Set {
+		return "the Cache limit of " + strs.Size(float64(l.High))
+	}
+	return strs.Number(highShare*100) + "% of the limit"
 }
 
 // Memory of the process at one moment, in bytes
 type snapshot struct {
 	// Heap the last collection found live, what is allocated before the first one ran
 	heap int64
-	// Heap allocated and not yet swept, and what the Go runtime holds of the system
+	// Heap allocated, dead objects counted until they are swept, and what the Go runtime holds of the system
 	used, held int64
 	// Resident, or what the runtime holds where the system says nothing of it
 	resident int64
@@ -143,7 +160,7 @@ type watching struct {
 	inUse bool
 }
 
-// watch looks after each garbage collection while the context runs and Memory watch is on, acting on the level the heap is at. The live
+// watch looks after each garbage collection while the context runs and Memory monitor is on, acting on the level the heap is at. The live
 // heap it reads changes at a collection alone, and an idle process collects only now and then.
 func (d *Diagnostics) watch(ctx context.Context) {
 	w := watching{last: -1, acted: map[Trigger]bool{}}
@@ -252,9 +269,9 @@ func (d *Diagnostics) look(w *watching, s snapshot, now time.Time, inUse bool) {
 		d.quit(s, l, dump)
 		return
 	}
-	log.Warn().Int64("heap", s.heap).Int64("budget", l.Budget).Str("dump", dump.Main()).
+	log.Warn().Int64("heap", s.heap).Int64("high", l.High).Bool("set", l.Set).Int64("budget", l.Budget).Str("dump", dump.Main()).
 		Msg("Memory use reached the memory watch's high level, so caches were cleared and a dump was written")
-	d.say("Memory use reached " + strs.Size(float64(s.heap)) + " of live heap, 70% of the limit, so caches were cleared. " +
+	d.say("Memory use reached " + strs.Size(float64(s.heap)) + " of live heap, " + l.Reached() + ", so caches were cleared. " +
 		dumped(dump))
 }
 

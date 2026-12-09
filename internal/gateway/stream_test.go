@@ -3,12 +3,16 @@ package gateway
 import (
 	"context"
 	"errors"
+	"math/rand/v2"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/nickheyer/icebath/v2/internal/config"
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
+	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 )
 
 // A connection whose messages can be changed and taken back, which keeps what was done through it
@@ -365,5 +369,272 @@ func TestAppsThatShowMarkdownThemselves(t *testing.T) {
 	said(Event{Message: last + 4, Text: "More\n| b |"})
 	if want := []string{"post p5 More ▉", "edit p5 More\n| b |"}; !slices.Equal(conn.did, want) {
 		t.Fatalf("did %q", conn.did)
+	}
+}
+
+// Characters of base64, which a long credential value is made of
+const base64Chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+// A credential value of so many base64 characters, the same for the same seed
+func scrambled(length int, seed uint64) string {
+	rnd := rand.New(rand.NewPCG(seed, seed))
+	out := make([]byte, length)
+	for i := range out {
+		out[i] = base64Chars[rnd.IntN(len(base64Chars))]
+	}
+	return string(out)
+}
+
+// The text in the pieces of one to four characters an agent writes a reply in, the same for the same seed
+func dribbled(text string, seed uint64) []string {
+	rnd := rand.New(rand.NewPCG(seed, seed))
+	runes := []rune(text)
+	var out []string
+	for len(runes) > 0 {
+		size := min(rnd.IntN(4)+1, len(runes))
+		out = append(out, string(runes[:size]))
+		runes = runes[size:]
+	}
+	return out
+}
+
+// What the chat was shown by each post and each change of a message the board did
+func framesOf(did []string) []string {
+	var out []string
+	for _, done := range did {
+		verb, rest, _ := strings.Cut(done, " ")
+		if verb != "post" && verb != "edit" {
+			continue
+		}
+		_, text, _ := strings.Cut(rest, " ")
+		out = append(out, text)
+	}
+	return out
+}
+
+// The runs of eight characters of the secret that any of the texts holds
+func rawRuns(texts []string, secret string) []string {
+	var out []string
+	for i := 0; i+8 <= len(secret); i++ {
+		run := secret[i : i+8]
+		for _, text := range texts {
+			if strings.Contains(text, run) && !slices.Contains(out, run) {
+				out = append(out, run)
+			}
+		}
+	}
+	return out
+}
+
+func TestASecretAReplyHoldsNeverShowsBeforeItIsMasked(t *testing.T) {
+	conn := &board{}
+	g, f, now := streamed(t, conn)
+	cfg := f.link.Config
+	if err := cfg.Set(gatewayconfig.BufferThreshold, 1); err != nil {
+		t.Fatal(err)
+	}
+	// Temporary credentials as a tool prints them, the labelled value far longer than any stretch a scrub looks back over
+	credentials := func(label, value string) string {
+		return "Temporary credentials:\n```json\n{\n  \"Credentials\": {\n    \"" + label + "\": \"" + value +
+			"\",\n    \"Expiration\": \"2026-11-12T12:00:00Z\"\n  }\n}\n```\nDone."
+	}
+	for _, label := range []string{"Session" + "Token", "api_" + "key"} {
+		for _, length := range []int{1000, 2000} {
+			value := scrambled(length, uint64(length))
+			text := credentials(label, value)
+			if raw := rawRuns([]string{terminal.RedactChat(cfg, text)}, value); len(raw) > 0 {
+				t.Fatalf("%s of %d: the reply sent whole shows %q of the value", label, length, raw)
+			}
+			conn.did = nil
+			kept := ""
+			for _, piece := range dribbled(text, uint64(length)) {
+				g.heard(g.ctx, f, Event{Delta: piece})
+				*now = now.Add(2 * time.Second)
+				// The masked start of the reply only grows, and the reply goes on from it
+				s := f.stream
+				if s == nil {
+					t.Fatalf("%s of %d: the reply stopped showing as it grew", label, length)
+				}
+				if !strings.HasPrefix(s.scrubbed, kept) || !strings.HasPrefix(s.text.String(), s.scrubbed) {
+					t.Fatalf("%s of %d: the masked start %q does not go on from %q", label, length, s.scrubbed, kept)
+				}
+				kept = s.scrubbed
+			}
+			g.heard(g.ctx, f, Event{Message: f.route.Sent + 1, Text: text})
+			frames := framesOf(conn.did)
+			if len(frames) < 2 {
+				t.Fatalf("%s of %d: the reply did not grow in the chat: %q", label, length, conn.did)
+			}
+			if raw := rawRuns(append(frames, kept), value); len(raw) > 0 {
+				t.Fatalf("%s of %d: the chat was shown %q of the value", label, length, raw)
+			}
+		}
+	}
+	// A reply that ends without being kept takes its last form whole, with every secret in it masked and without the mark of a reply
+	// still being written
+	conn.did = nil
+	key := "sk-" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8s9T0"
+	for _, piece := range dribbled("Here is the key: "+key+" and keep it safe.", 5) {
+		g.heard(g.ctx, f, Event{Delta: piece})
+		*now = now.Add(2 * time.Second)
+	}
+	g.heard(g.ctx, f, Event{Idle: true})
+	frames := framesOf(conn.did)
+	if len(frames) == 0 || strings.HasSuffix(frames[len(frames)-1], "▉") || !strings.HasSuffix(frames[len(frames)-1], "keep it safe.") {
+		t.Fatalf("the reply that ended unkept shows %q", frames)
+	}
+	if raw := rawRuns(frames, key[len("sk-"):]); len(raw) > 0 {
+		t.Fatalf("the chat was shown %q of the key", raw)
+	}
+}
+
+func TestStreamedRepliesMaskPhoneNumbersUnlessTheProfileShowsThem(t *testing.T) {
+	conn := &board{}
+	g, f, now := streamed(t, conn)
+	cfg := f.link.Config
+	none := func() []config.Option { return nil }
+	toolsconfig.Register(cfg, none, func(*config.Config) []config.Option { return nil }, none)
+	if err := cfg.Set(gatewayconfig.BufferThreshold, 1); err != nil {
+		t.Fatal(err)
+	}
+	// What the chat is shown of a reply as it grows and once it was kept
+	watched := func(text string, seed uint64) []string {
+		conn.did = nil
+		for _, piece := range dribbled(text, seed) {
+			g.heard(g.ctx, f, Event{Delta: piece})
+			*now = now.Add(2 * time.Second)
+		}
+		g.heard(g.ctx, f, Event{Message: f.route.Sent + 1, Text: text})
+		return framesOf(conn.did)
+	}
+	phone := "+12345678912"
+	masked := phone[:4] + "****" + phone[len(phone)-4:]
+	// A phone number is masked where the profile leaves the setting alone, and where it says to mask them
+	for _, shown := range []any{nil, true} {
+		if shown != nil {
+			if err := cfg.Set(toolsconfig.RedactPhones, shown); err != nil {
+				t.Fatal(err)
+			}
+		}
+		frames := watched("Call "+phone+" now.", 1)
+		if len(frames) == 0 || !strings.Contains(frames[len(frames)-1], masked) {
+			t.Fatalf("%v: the chat was shown %q", shown, frames)
+		}
+		for _, frame := range frames {
+			if strings.Contains(frame, phone) {
+				t.Fatalf("%v: the chat was shown the phone number in %q", shown, frame)
+			}
+		}
+	}
+	// A profile that shows phone numbers in replies still has every other secret masked, whether it masks secrets in tool output or not
+	secrets := []struct{ name, secret, body string }{
+		{"key", "sk-" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8s9T0", "a1B2c3D4e5F6g7H8i9J0"},
+		{"access token", "ghp_" + "Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx", "Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx"},
+		{"bot token", "bot1234567890:" + strings.Repeat("AAH", 13) + "x", "1234567890:" + strings.Repeat("AAH", 13) + "x"},
+		{"bearer", "Bearer " + "Zq8Xw7Vu6Ts5Rq4Po3Nm2Lk1Ji0Hg9Fe8Dc7", "Zq8Xw7Vu6Ts5Rq4Po3Nm"},
+		{"web token", "eyJhbGciOiJIUzI1NiJ9." + "eyJzdWIiOiIxMjM0NTY3ODkwIn0." + strings.Repeat("Sfl", 12),
+			"eyJzdWIiOiIxMjM0NTY3ODkwIn0." + strings.Repeat("Sfl", 12)},
+		{"database address", "postgres://admin:" + strings.Repeat("Hunter2Pw", 3) + "@db.example.invalid:5432/app", "Hunter2PwHunter2Pw"},
+		{"assignment", "\nDB_PASS" + "WORD=" + strings.Repeat("Tr0ub4dor", 3) + "\n", "Tr0ub4dorTr0ub4dor"},
+		{"private key", "-----BEGIN RSA PRIVATE KEY-----\nMIIEow" + strings.Repeat("IBAAKCAQEA", 6) + "\n-----END RSA PRIVATE KEY-----",
+			"IBAAKCAQEAIBAAKCAQEA"},
+	}
+	if err := cfg.Set(toolsconfig.RedactPhones, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, hides := range []bool{true, false} {
+		if err := cfg.Set(toolsconfig.RedactSecrets, hides); err != nil {
+			t.Fatal(err)
+		}
+		for i, c := range secrets {
+			frames := watched("Call "+phone+" now. "+c.secret+" done.", uint64(i+2))
+			if len(frames) == 0 || !strings.Contains(frames[len(frames)-1], phone) {
+				t.Fatalf("%s, secrets hidden %v: the chat was shown %q", c.name, hides, frames)
+			}
+			for _, frame := range frames {
+				if strings.Contains(frame, c.body) {
+					t.Fatalf("%s, secrets hidden %v: the chat was shown the secret in %q", c.name, hides, frame)
+				}
+			}
+		}
+	}
+}
+
+// A connection whose messages can be changed and taken back, with a line that says what the bot does and threads it names, which keeps
+// what was done through it
+type namer struct {
+	board
+}
+
+func (n *namer) ShowStatus(_ context.Context, _ Chat, text string) error {
+	n.did = append(n.did, "status "+text)
+	return nil
+}
+
+func (n *namer) Thread(_ context.Context, chat Chat, _, name string) (Chat, error) {
+	n.did = append(n.did, "thread "+name)
+	chat.Thread = "t1"
+	return chat, nil
+}
+
+func (n *namer) Rename(_ context.Context, _ Chat, _, to string) error {
+	n.did = append(n.did, "rename "+to)
+	return nil
+}
+
+func (n *namer) Topic(_ context.Context, chat Chat, name string) (Chat, error) {
+	n.did = append(n.did, "topic "+name)
+	chat.Thread = "t2"
+	return chat, nil
+}
+
+func TestTextTheChatIsShownBesideAReplyHasItsSecretsMasked(t *testing.T) {
+	conn := &namer{}
+	g, f, _ := streamed(t, conn)
+	cfg := f.link.Config
+	token := "ghp_" + "Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx"
+	chat := f.route.chat()
+	// Lines of tool progress, built up in one message or each in its own
+	built := &trail{}
+	built.mu.Lock()
+	built.add(cfg, "💻 Terminal\n```\ngit push https://x:"+token+"@example.invalid/repo\n```")
+	built.mu.Unlock()
+	built.together(g.ctx, f.link, conn, chat, false)
+	each := &trail{apart: true}
+	each.mu.Lock()
+	each.add(cfg, "🔎 Search: \"export GITHUB_TOKEN="+token+"\"")
+	each.mu.Unlock()
+	each.alone(g.ctx, f.link, conn, chat, false)
+	if len(built.lines) != 1 || len(each.queued) != 0 || len(conn.did) != 2 {
+		t.Fatalf("lines %q, waiting %q, did %q", built.lines, each.queued, conn.did)
+	}
+	// The notice that a long reply still runs, and the line that says what the bot does
+	g.still(g.ctx, f.link, f.route, &work{}, "", "⏳ Working — 3 min — reading "+token)
+	f.work, f.replying = &work{began: time.Now()}, true
+	g.doing(g.ctx, f, []Call{{ID: "c1", Tool: "terminal", Arguments: `{"command": "echo ` + token + `"}`}})
+	// What a feature does in the chat: a message changed, a thread started, renamed and found by its name
+	if err := cfg.Set(gatewayconfig.Home("testapp"), chat.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{ErrandEdit, ErrandThread, ErrandRename, ErrandTopic} {
+		if _, err := g.Carry(g.ctx, "default", Errand{Aim: "testapp", Kind: kind, Message: "p1", Text: "deploy " + token}); err != nil {
+			t.Fatalf("%s: %v", kind, err)
+		}
+	}
+	var texts []string
+	for _, verb := range []string{"post", "status", "edit", "thread", "rename", "topic"} {
+		found := false
+		for _, done := range conn.did {
+			if rest, ok := strings.CutPrefix(done, verb+" "); ok {
+				found = true
+				texts = append(texts, rest)
+			}
+		}
+		if !found {
+			t.Fatalf("nothing was done as %s: %q", verb, conn.did)
+		}
+	}
+	if raw := rawRuns(texts, token[len("ghp_"):]); len(raw) > 0 {
+		t.Fatalf("the chat was shown %q of the token: %q", raw, conn.did)
 	}
 }

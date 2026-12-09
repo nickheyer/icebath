@@ -79,6 +79,8 @@ func (r *registrant) Tools() []tools.Def {
 			Parallel:  true,
 			Untrusted: true,
 			Search:    tools.Listed,
+			// The results draw a card of every page found, so they are never cut
+			Preview: tools.Preview{Whole: true},
 		},
 		{
 			Name:           Extract,
@@ -99,6 +101,8 @@ func (r *registrant) Tools() []tools.Def {
 			Untrusted: true,
 			Fallible:  true,
 			Search:    tools.Listed,
+			// The text of pages read is long, so a cut keeps its start
+			Preview: tools.Preview{Long: true},
 		},
 	}
 }
@@ -111,7 +115,7 @@ func extractSchema(env *tools.Env) map[string]any {
 	}
 	limit := strconv.Itoa(budget)
 	return tools.Schema(
-		"Extract content from web page URLs. Returns clean page content in markdown/text (no LLM summarization, so it is fast). Also works with PDF URLs (arxiv papers, documents): pass the PDF link directly. Pages within the char budget (default "+limit+") return whole, and larger pages return a head+tail window with a footer telling you the full text's saved file path and the read_file call to page through the omitted middle. Inline images appear as [IMAGE: alt] placeholders, and real image URLs are kept as links. If a URL fails, times out, or needs JS, login or clicks, use a browser tool instead.",
+		"Extract content from web page URLs. Returns clean page content in markdown/text (no LLM summarization, so it is fast). Also works with PDF URLs (arxiv papers, documents): pass the PDF link directly. Pages within the char budget (default "+limit+") return whole, and larger pages return a head+tail window with a footer telling you the full text's saved file path and the read_file call to page through the omitted middle. Inline images appear as [IMAGE: alt] markers, and real image URLs are kept as links. If a URL fails, times out, or needs JS, login or clicks, use a browser tool instead.",
 		[]string{"urls"},
 		map[string]any{
 			"urls":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "List of URLs to extract content from (max 5 URLs per call)", "maxItems": maxURLs},
@@ -169,7 +173,7 @@ func (r *registrant) extract(ctx context.Context, call *tools.Call) string {
 		return tools.JSON(map[string]any{"success": false, "error": fmt.Sprintf("None of the URLs were read because this call gave %d, over the "+
 			"limit of %d per call. Split them over several calls.", len(items), maxURLs)})
 	}
-	asked, blocked := validate(items)
+	asked, blocked := validate(cfg, items)
 	if blocked {
 		return tools.JSON(map[string]any{"success": false, "error": "Blocked: URL contains what appears to be an API key or token. Secrets must not be sent in URLs."})
 	}
@@ -225,8 +229,8 @@ type wanted struct {
 	invalid   map[int]*web.Page
 }
 
-// Reads the items as URLs, refusing the whole call when one carries what looks like a secret
-func validate(items []any) (wanted, bool) {
+// Reads the items as URLs, refusing the whole call when one carries what looks like a secret, as written or as a request sends it
+func validate(cfg *config.Config, items []any) (wanted, bool) {
 	out := wanted{invalid: map[int]*web.Page{}}
 	for i, item := range items {
 		url := itemURL(item)
@@ -235,10 +239,8 @@ func validate(items []any) (wanted, bool) {
 			continue
 		}
 		normalized := web.NormalizeURL(url)
-		for _, candidate := range []string{url, unescape(url), normalized, unescape(normalized)} {
-			if web.CarriesSecret(candidate) {
-				return wanted{}, true
-			}
+		if web.CarriesSecret(cfg, url) || web.CarriesSecret(cfg, normalized) {
+			return wanted{}, true
 		}
 		out.urls = append(out.urls, normalized)
 		out.positions = append(out.positions, i)
@@ -359,34 +361,6 @@ func indented(value any) string {
 		return tools.ErrorResult(err)
 	}
 	return strings.TrimSuffix(out.String(), "\n")
-}
-
-// Percent escapes decoded, a malformed one left as written
-func unescape(s string) string {
-	var b strings.Builder
-	for i := 0; i < len(s); i++ {
-		if s[i] == '%' && i+2 < len(s) && hexDigit(s[i+1]) && hexDigit(s[i+2]) {
-			b.WriteByte(unhex(s[i+1])<<4 | unhex(s[i+2]))
-			i += 2
-			continue
-		}
-		b.WriteByte(s[i])
-	}
-	return b.String()
-}
-
-func hexDigit(c byte) bool {
-	return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F'
-}
-
-func unhex(c byte) byte {
-	switch {
-	case c <= '9':
-		return c - '0'
-	case c <= 'F':
-		return c - 'A' + 10
-	}
-	return c - 'a' + 10
 }
 
 // What the web tools lack to run

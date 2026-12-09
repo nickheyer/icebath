@@ -40,6 +40,10 @@ const (
 	RunnerServiceWaitProcedure = "/icebath.runner.v1.RunnerService/Wait"
 	// RunnerServiceAttemptsProcedure is the procedure name of the RunnerService's Attempts RPC.
 	RunnerServiceAttemptsProcedure = "/icebath.runner.v1.RunnerService/Attempts"
+	// RunnerServiceRunOfProcedure is the procedure name of the RunnerService's RunOf RPC.
+	RunnerServiceRunOfProcedure = "/icebath.runner.v1.RunnerService/RunOf"
+	// RunnerServiceRunsProcedure is the procedure name of the RunnerService's Runs RPC.
+	RunnerServiceRunsProcedure = "/icebath.runner.v1.RunnerService/Runs"
 	// RunnerServiceDeliveriesProcedure is the procedure name of the RunnerService's Deliveries RPC.
 	RunnerServiceDeliveriesProcedure = "/icebath.runner.v1.RunnerService/Deliveries"
 	// RunnerServiceResendProcedure is the procedure name of the RunnerService's Resend RPC.
@@ -105,6 +109,20 @@ var (
 			Procedure:  RunnerServiceAttemptsProcedure,
 		}
 	})
+	runnerServiceRunOfSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_runner_v1_runner_proto.Services().ByName("RunnerService").Methods().ByName("RunOf"),
+			Procedure:  RunnerServiceRunOfProcedure,
+		}
+	})
+	runnerServiceRunsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_runner_v1_runner_proto.Services().ByName("RunnerService").Methods().ByName("Runs"),
+			Procedure:  RunnerServiceRunsProcedure,
+		}
+	})
 	runnerServiceDeliveriesSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
@@ -130,27 +148,34 @@ var (
 
 // RunnerServiceClient is a client for the icebath.runner.v1.RunnerService service.
 type RunnerServiceClient interface {
-	// Runs nobody types into going on now in every icebath, oldest first, and those that ended last, newest first
+	// List returns the active unattended runs in every icebath, oldest first, and the runs that ended last, newest first
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Stops a run going on, in this icebath or another
+	// Cancel stops an active run in this icebath or another
 	Cancel(context.Context, *v1.CancelRequest) (*v1.CancelResponse, error)
-	// Places results can be delivered to
+	// Targets lists the places that can receive results
 	Targets(context.Context, *v1.TargetsRequest) (*v1.TargetsResponse, error)
-	// Says what is wrong with a comma list of delivery addresses
+	// Check says what is wrong with a comma list of delivery addresses
 	Check(context.Context, *v1.CheckRequest) (*v1.CheckResponse, error)
-	// The services of this icebath and of every other icebath of this computer that uses the same settings folder, how each stands
+	// Services lists the services in this icebath and in every other icebath on this computer that uses the same settings folder, with the
+	// state for each service
 	Services(context.Context, *v1.ServicesRequest) (*v1.ServicesResponse, error)
-	// Brings a service up, takes it down, runs it once or starts it again
+	// Control brings a service up, takes it down, runs it once or restarts it
 	Control(context.Context, *v1.ControlRequest) (*v1.ControlResponse, error)
-	// Waits until services are up, ready or down, or the time given passed
+	// Wait waits until services are up, ready or down, or until the given time passed
 	Wait(context.Context, *v1.WaitRequest) (*v1.WaitResponse, error)
-	// The ledger: every attempt of the runs and every try of the deliveries of a profile, of one run or one origin, newest first
+	// Attempts reads the ledger: every run attempt and every delivery try for a profile, filtered by run, origin, session, status or kind,
+	// newest first
 	Attempts(context.Context, *v1.AttemptsRequest) (*v1.AttemptsResponse, error)
-	// Results of a profile waiting to be delivered, given up, or of unknown arrival, newest first
+	// RunOf returns the run attempt behind a session: the attempt that made the session or ran earlier in its conversation
+	RunOf(context.Context, *v1.RunOfRequest) (*v1.RunOfResponse, error)
+	// Runs lists the runs for one source and origin, for example one scheduled job, each with its live session, newest first
+	Runs(context.Context, *v1.RunsRequest) (*v1.RunsResponse, error)
+	// Deliveries lists the results for a profile that wait for delivery, were given up, or have an unknown arrival, newest first
 	Deliveries(context.Context, *v1.DeliveriesRequest) (*v1.DeliveriesResponse, error)
-	// Sends again a result given up or of unknown arrival, a place that does not refuse it a second time perhaps getting it twice
+	// Resend sends a result again after it was given up or its arrival is unknown. A place that does not refuse a second copy may get the
+	// result twice
 	Resend(context.Context, *v1.ResendRequest) (*v1.ResendResponse, error)
-	// Gives up a result waiting to be delivered, so it is never sent
+	// Drop gives up a result that waits for delivery, so it is never sent
 	Drop(context.Context, *v1.DropRequest) (*v1.DropResponse, error)
 }
 
@@ -162,27 +187,34 @@ func NewRunnerServiceClient(client *connect.Client) RunnerServiceClient {
 
 // RunnerServiceHandler is an implementation of the icebath.runner.v1.RunnerService service.
 type RunnerServiceHandler interface {
-	// Runs nobody types into going on now in every icebath, oldest first, and those that ended last, newest first
+	// List returns the active unattended runs in every icebath, oldest first, and the runs that ended last, newest first
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Stops a run going on, in this icebath or another
+	// Cancel stops an active run in this icebath or another
 	Cancel(context.Context, *v1.CancelRequest) (*v1.CancelResponse, error)
-	// Places results can be delivered to
+	// Targets lists the places that can receive results
 	Targets(context.Context, *v1.TargetsRequest) (*v1.TargetsResponse, error)
-	// Says what is wrong with a comma list of delivery addresses
+	// Check says what is wrong with a comma list of delivery addresses
 	Check(context.Context, *v1.CheckRequest) (*v1.CheckResponse, error)
-	// The services of this icebath and of every other icebath of this computer that uses the same settings folder, how each stands
+	// Services lists the services in this icebath and in every other icebath on this computer that uses the same settings folder, with the
+	// state for each service
 	Services(context.Context, *v1.ServicesRequest) (*v1.ServicesResponse, error)
-	// Brings a service up, takes it down, runs it once or starts it again
+	// Control brings a service up, takes it down, runs it once or restarts it
 	Control(context.Context, *v1.ControlRequest) (*v1.ControlResponse, error)
-	// Waits until services are up, ready or down, or the time given passed
+	// Wait waits until services are up, ready or down, or until the given time passed
 	Wait(context.Context, *v1.WaitRequest) (*v1.WaitResponse, error)
-	// The ledger: every attempt of the runs and every try of the deliveries of a profile, of one run or one origin, newest first
+	// Attempts reads the ledger: every run attempt and every delivery try for a profile, filtered by run, origin, session, status or kind,
+	// newest first
 	Attempts(context.Context, *v1.AttemptsRequest) (*v1.AttemptsResponse, error)
-	// Results of a profile waiting to be delivered, given up, or of unknown arrival, newest first
+	// RunOf returns the run attempt behind a session: the attempt that made the session or ran earlier in its conversation
+	RunOf(context.Context, *v1.RunOfRequest) (*v1.RunOfResponse, error)
+	// Runs lists the runs for one source and origin, for example one scheduled job, each with its live session, newest first
+	Runs(context.Context, *v1.RunsRequest) (*v1.RunsResponse, error)
+	// Deliveries lists the results for a profile that wait for delivery, were given up, or have an unknown arrival, newest first
 	Deliveries(context.Context, *v1.DeliveriesRequest) (*v1.DeliveriesResponse, error)
-	// Sends again a result given up or of unknown arrival, a place that does not refuse it a second time perhaps getting it twice
+	// Resend sends a result again after it was given up or its arrival is unknown. A place that does not refuse a second copy may get the
+	// result twice
 	Resend(context.Context, *v1.ResendRequest) (*v1.ResendResponse, error)
-	// Gives up a result waiting to be delivered, so it is never sent
+	// Drop gives up a result that waits for delivery, so it is never sent
 	Drop(context.Context, *v1.DropRequest) (*v1.DropResponse, error)
 }
 
@@ -199,6 +231,8 @@ func RegisterRunnerServiceHandler(server *connect.Server, svc RunnerServiceHandl
 		connect.Method{Spec: runnerServiceControlSpec(), Handler: adapter.control},
 		connect.Method{Spec: runnerServiceWaitSpec(), Handler: adapter.wait},
 		connect.Method{Spec: runnerServiceAttemptsSpec(), Handler: adapter.attempts},
+		connect.Method{Spec: runnerServiceRunOfSpec(), Handler: adapter.runOf},
+		connect.Method{Spec: runnerServiceRunsSpec(), Handler: adapter.runs},
 		connect.Method{Spec: runnerServiceDeliveriesSpec(), Handler: adapter.deliveries},
 		connect.Method{Spec: runnerServiceResendSpec(), Handler: adapter.resend},
 		connect.Method{Spec: runnerServiceDropSpec(), Handler: adapter.drop},
@@ -238,6 +272,14 @@ func (UnimplementedRunnerServiceHandler) Wait(context.Context, *v1.WaitRequest) 
 
 func (UnimplementedRunnerServiceHandler) Attempts(context.Context, *v1.AttemptsRequest) (*v1.AttemptsResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.runner.v1.RunnerService.Attempts is not implemented")
+}
+
+func (UnimplementedRunnerServiceHandler) RunOf(context.Context, *v1.RunOfRequest) (*v1.RunOfResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.runner.v1.RunnerService.RunOf is not implemented")
+}
+
+func (UnimplementedRunnerServiceHandler) Runs(context.Context, *v1.RunsRequest) (*v1.RunsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.runner.v1.RunnerService.Runs is not implemented")
 }
 
 func (UnimplementedRunnerServiceHandler) Deliveries(context.Context, *v1.DeliveriesRequest) (*v1.DeliveriesResponse, error) {
@@ -315,6 +357,22 @@ func (c *runnerServiceClient) Wait(ctx context.Context, req *v1.WaitRequest) (*v
 func (c *runnerServiceClient) Attempts(ctx context.Context, req *v1.AttemptsRequest) (*v1.AttemptsResponse, error) {
 	var res v1.AttemptsResponse
 	if err := c.client.CallUnary(ctx, runnerServiceAttemptsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *runnerServiceClient) RunOf(ctx context.Context, req *v1.RunOfRequest) (*v1.RunOfResponse, error) {
+	var res v1.RunOfResponse
+	if err := c.client.CallUnary(ctx, runnerServiceRunOfSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *runnerServiceClient) Runs(ctx context.Context, req *v1.RunsRequest) (*v1.RunsResponse, error) {
+	var res v1.RunsResponse
+	if err := c.client.CallUnary(ctx, runnerServiceRunsSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -436,6 +494,30 @@ func (h runnerServiceHandler) attempts(ctx context.Context, _ connect.Spec, stre
 		return err
 	}
 	res, err := h.svc.Attempts(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h runnerServiceHandler) runOf(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RunOfRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RunOf(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h runnerServiceHandler) runs(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RunsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Runs(ctx, &req)
 	if err != nil {
 		return err
 	}

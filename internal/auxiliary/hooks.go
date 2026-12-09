@@ -68,8 +68,8 @@ func (c *Client) preCall(ctx context.Context, task Task, route provider.Route, c
 		if call.MaxTokens > 0 {
 			limit = &call.MaxTokens
 		}
-		h.Fire(ctx, c.Config, hooks.AuxRequest{Auxiliary: w.base, Sent: hooks.Messages(call.Messages), System: hooks.System(call.Messages), Tokens: chars / 4,
-			Chars: chars, MaxTokens: limit, Body: hooks.RequestView(c.Config, call)})
+		h.Fire(ctx, c.Config, hooks.AuxRequest{Auxiliary: w.base, Sent: hooks.Messages(call.Messages), System: hooks.System(call.Messages),
+			Tools: len(call.Tools), Tokens: chars / 4, Chars: chars, MaxTokens: limit, Body: hooks.RequestView(c.Config, call)})
 	}
 	return w
 }

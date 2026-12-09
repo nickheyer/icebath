@@ -12,12 +12,13 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/encoding/protowire"
+
 	antigravityconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/antigravity/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/antigravity/release"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
-
-	"google.golang.org/protobuf/encoding/protowire"
+	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
 func TestAgysTokenIsReadNestedOrFlat(t *testing.T) {
@@ -80,7 +81,11 @@ func database(t *testing.T, path string, rows map[string]string) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path))
+	uri, err := sqlitex.URI(path, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", uri)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,6 +126,19 @@ func TestTheIDEsStateIsReadWithoutChangingIt(t *testing.T) {
 	}
 	if _, ok := ideState(filepath.Join(dir, "none.vscdb")); ok {
 		t.Error("a missing state was read")
+	}
+	// A state kept in a folder whose name holds ?, # or an escape is read there, and not from a file cut short at the first of them
+	name := "a#b%20c"
+	if runtime.GOOS != "windows" {
+		name += "?d"
+	}
+	odd := filepath.Join(dir, name, "state.vscdb")
+	database(t, odd, map[string]string{unifiedKey: unifiedState("ya29.odd", "1//odd", expiry)})
+	if imported, ok := ideState(odd); !ok || imported.Access != "ya29.odd" || imported.Refresh != "1//odd" {
+		t.Errorf("the sign-in of an IDE whose state is in %s is %+v, %v", filepath.Dir(odd), imported, ok)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "a")); err == nil {
+		t.Error("SQLite made a file named as the folder cut short at #")
 	}
 }
 

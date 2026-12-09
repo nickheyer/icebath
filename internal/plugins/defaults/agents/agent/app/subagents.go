@@ -39,9 +39,9 @@ type spawnState struct {
 	// closing marks a turn that ended while subagents kept working in the background: they stay live in agents until all finish, then
 	// archive as a finished tree.
 	closing bool
-	// Count that moves with every change of the subagents, so what is drawn of them is drawn again only then
+	// version counts every change to the subagents, so the rows that show them are drawn again only after a change
 	version int
-	// Dock rows of the subagents working now as last drawn, which the dock asks for on every frame
+	// dock caches the last drawn dock rows for the working subagents, because the dock asks for its rows on every frame
 	dock spawnDock
 }
 
@@ -62,8 +62,8 @@ type spawnDock struct {
 // again only when this second moves.
 func spawnTick(now time.Time) int64 { return now.Unix() }
 
-// Moves one subagent by its lifecycle event. The tree finished, when the event completes a subagent of a tree already kept, so it is saved
-// again
+// apply updates one subagent from its lifecycle event. When the event completes a subagent in a finished tree that the window already
+// keeps, apply returns that tree so the caller saves it again
 func (s *spawnState) apply(event *agentv1.Subagent) *agentv1.SpawnTree {
 	id := cmp.Or(event.GetId(), fmt.Sprintf("%s:%d", event.GetDelegationId(), event.GetTaskIndex()))
 	i := slices.IndexFunc(s.agents, func(a *agentProgress) bool { return a.GetId() == id })
@@ -90,21 +90,23 @@ func (s *spawnState) apply(event *agentv1.Subagent) *agentv1.SpawnTree {
 	next := merged(base.Subagent, event)
 	next.Id = id
 	text := strings.TrimSpace(event.GetText())
+	// The thoughts and notes the rows show are a subagent's words, so they are kept the way safe draws them
+	shown := strings.TrimSpace(safe(text))
 	switch kind {
 	case "spawn_requested", "start":
 		if !finalStatus(base.GetStatus()) {
 			next.Status = map[bool]string{true: "running", false: "queued"}[kind == "start"]
 		}
 	case "thinking", "progress":
-		if text == "" {
+		if shown == "" {
 			return nil
 		}
 		next.Status = keptStatus(base.GetStatus())
 		if kind == "thinking" {
-			base.thinking = pushed(base.thinking, text)
+			base.thinking = pushed(base.thinking, shown)
 		} else {
-			base.notes = pushed(base.notes, text)
-			base.latest = text
+			base.notes = pushed(base.notes, shown)
+			base.latest = shown
 		}
 	case "tool":
 		next.Status = keptStatus(base.GetStatus())
@@ -139,7 +141,8 @@ func (s *spawnState) apply(event *agentv1.Subagent) *agentv1.SpawnTree {
 	return nil
 }
 
-// The fields of the event over what was known, a field the event leaves at its zero kept as it was
+// merged returns a copy of base updated with every field that the event sets. A field that the event leaves at its zero value keeps the
+// base value, Started keeps the first known start, and Kind always comes from the event
 func merged(base, event *agentv1.Subagent) *agentv1.Subagent {
 	next := proto.Clone(base).(*agentv1.Subagent)
 	if event.GetDelegationId() != "" {
@@ -218,8 +221,9 @@ func (s *spawnState) anyInFlight() bool {
 	return slices.ContainsFunc(s.agents, func(a *agentProgress) bool { return inFlight(a.GetStatus()) })
 }
 
-// The fan-out of the turn that ended kept as a finished tree, newest first. Returns nil when it started no subagent, or when background
-// subagents are still in flight (keeping them live in agents until every one finishes).
+// finish turns the fan-out from the turn that ended into a finished tree and puts the tree first in trees. It returns nil when the turn did
+// not start any subagent, or when background subagents are still in flight. The subagents then stay live in agents until every subagent
+// finishes.
 func (s *spawnState) finish(session string) *agentv1.SpawnTree {
 	if len(s.agents) == 0 {
 		s.closing = false
@@ -262,7 +266,7 @@ func spawnLabel(agents []*agentProgress) string {
 	var top []string
 	for _, a := range agents {
 		if a.GetParentId() == "" || !known[a.GetParentId()] {
-			top = append(top, cmp.Or(strs.Line(a.GetGoal()), "Subagent"))
+			top = append(top, cmp.Or(safeLine(a.GetGoal()), "Subagent"))
 		}
 	}
 	if len(top) > 0 {
@@ -271,7 +275,7 @@ func spawnLabel(agents []*agentProgress) string {
 	return strs.Count(len(agents), "subagent")
 }
 
-// pushed returns the list with the text after its last line, which the text already is when it repeats that line.
+// pushed returns the list with text appended, or the list unchanged when text repeats its last line.
 func pushed(list []string, text string) []string {
 	if len(list) > 0 && list[len(list)-1] == text {
 		return list
@@ -279,9 +283,10 @@ func pushed(list []string, text string) []string {
 	return append(list, text)
 }
 
-// toolLine returns a subagent's tool step line: the tool and its arguments.
+// toolLine returns a subagent's tool step line: the tool and its arguments. The preview can quote a tool's output, so both go through
+// safeLine.
 func toolLine(tool, preview string) string {
-	tool, preview = strs.Line(tool), strs.Line(preview)
+	tool, preview = safeLine(tool), safeLine(preview)
 	switch {
 	case tool == "":
 		return preview
@@ -313,7 +318,7 @@ func keptStatus(status string) string {
 
 func inFlight(status string) bool { return status == "running" || status == "queued" }
 
-// Status of a subagent in words
+// statusWord returns the word that the rows show for a subagent status
 func statusWord(status string) string {
 	switch status {
 	case "running":
@@ -329,17 +334,18 @@ func statusWord(status string) string {
 	case "interrupted":
 		return "stopped"
 	}
-	return status
+	// A status of another kind is shown as a saved tree or the server wrote it
+	return safeLine(status)
 }
 
-// One subagent with the subagents it started and the counts of its subtree
+// spawnNode is one subagent with the child subagents that it started and the counts for its subtree
 type spawnNode struct {
 	agent    *agentv1.Subagent
 	children []*spawnNode
 	agg      spawnAggregate
 }
 
-// Counts rolled up over a subtree
+// spawnAggregate has the counts rolled up over a subtree
 type spawnAggregate struct {
 	active, descendants, depth, tools int
 	input, output                     int64
@@ -356,7 +362,8 @@ func (a *spawnAggregate) add(child spawnAggregate) {
 	a.output += child.output
 }
 
-// Tree of the subagents by the parent each names, those whose parent is not among them at the top
+// spawnTree builds the subagent tree from the parent ID on each subagent and sorts siblings by depth and task index. A subagent with a
+// parent outside the list sits at the top level, and a child that is already among its own ancestors is skipped
 func spawnTree(agents []*agentv1.Subagent) []*spawnNode {
 	known := map[string]bool{}
 	for _, a := range agents {
@@ -410,7 +417,7 @@ func spawnTotals(tree []*spawnNode) spawnAggregate {
 	return totals
 }
 
-// Nodes in the order the tree shows them, each after its parent
+// flatten lists the nodes in tree order, each node after its parent
 func flatten(tree []*spawnNode) []*spawnNode {
 	var out []*spawnNode
 	var walk func(nodes []*spawnNode)
@@ -424,7 +431,7 @@ func flatten(tree []*spawnNode) []*spawnNode {
 	return out
 }
 
-// Agents at each level of the tree, the top level first
+// widths counts the subagents at each tree level, top level first
 func widths(tree []*spawnNode) []int {
 	var out []int
 	var walk func(nodes []*spawnNode, depth int)
@@ -444,7 +451,7 @@ func widths(tree []*spawnNode) []int {
 	return out
 }
 
-// Bars of the counts, one per level
+// sparkline draws one bar per level, scaled to the largest count. It returns an empty string when there are fewer than two levels
 func sparkline(values []int) string {
 	if len(values) < 2 {
 		return ""
@@ -458,7 +465,7 @@ func sparkline(values []int) string {
 	return out.String()
 }
 
-// How long the agent ran: its final duration, or the time since it started while it runs
+// elapsed returns how long the agent ran: its final duration, or the time since it started while it runs
 func elapsed(a *agentv1.Subagent, now time.Time) (time.Duration, bool) {
 	if seconds := a.GetDurationSeconds(); seconds > 0 {
 		return time.Duration(seconds * float64(time.Second)), true
@@ -490,9 +497,10 @@ func activeWidths(tree []*spawnNode) ([]int, int) {
 	return out, deepest
 }
 
-// Read-out of the subagents for the status line: whether new ones are held back, how deep they go against the most allowed when nesting is
-// enabled, and how many work at once at the widest active level against the most allowed with any working beyond it, led by "at the limit"
-// only once an active cap is actually reached; empty with no subagent and nothing held back
+// spawnHUD returns the subagent readout for the status line. It reports whether new subagents are held back, the nesting depth (against
+// the depth cap when nesting is on), and the subagent count at the widest active level against the concurrency cap, and how many more
+// subagents work outside that level. Without depth or concurrency figures it reports the subagent count. The readout starts with "at the
+// limit" only when the active subagents reach a cap. It is empty when the session has no subagent and nothing is held back
 func spawnHUD(agents []*agentv1.Subagent, limits *agentv1.SubagentsResponse) string {
 	paused := limits.GetPaused()
 	tree := spawnTree(agents)
@@ -552,7 +560,7 @@ func spawnHUD(agents []*agentv1.Subagent, limits *agentv1.SubagentsResponse) str
 	return text
 }
 
-// Reads the session's delegation caps and pause for the status line, as a fan-out starts
+// delegationLimits reads the session delegation caps and pause state for the status line when a fan-out starts
 func (c *chat) delegationLimits() tea.Cmd {
 	if c.id == "" || c.limiting {
 		return nil
@@ -704,7 +712,7 @@ func (c *chat) agentsWorking() bool {
 	return slices.ContainsFunc(c.subagents(), func(a *agentv1.Subagent) bool { return inFlight(a.GetStatus()) })
 }
 
-// Totals as one line: how deep, how many subagents, tool calls, time, tokens and how many work now
+// spawnSummary writes the totals on one line: the subagent count, how deep they go, tool calls, time, tokens and how many work now
 func spawnSummary(totals spawnAggregate) string {
 	pieces := []string{strs.Count(totals.descendants, "subagent"), strs.Count(max(0, totals.depth), "level") + " deep"}
 	if totals.tools > 0 {
@@ -722,7 +730,7 @@ func spawnSummary(totals spawnAggregate) string {
 	return strings.Join(pieces, " · ")
 }
 
-// Mark of a status and the words it is shown with
+// statusGlyph returns the colored mark for a subagent status, which the rows show beside the status word
 func statusGlyph(status string, t theme.Theme) string {
 	switch status {
 	case "running":
@@ -747,12 +755,14 @@ func (s *spawnState) live() []*agentv1.Subagent {
 	return out
 }
 
-// The one list of the session's subagents every view reads: those its stream told of, then those the server runs under it that the stream
-// did not name, such as subagents still at work after their turn ended
+// subagents returns the single subagent list that every view reads: first the subagents from the session stream, then the subagent
+// sessions that the server runs under this session and the stream did not report, for example subagents that keep working after their
+// turn ended
 func (c *chat) subagents() []*agentv1.Subagent {
 	agents := c.spawn.live()
 	sessions := c.desk.registry.subagentsOf(c)
-	// Id of the subagent that runs in each session, which a subagent under it names as its parent
+	// ran maps each session ID to the ID for the subagent that runs in that session, so a subagent in a child session gets its parent
+	// subagent ID
 	ran := map[string]string{}
 	for _, a := range agents {
 		if a.GetSessionId() != "" {
@@ -789,7 +799,8 @@ func (c *chat) subagents() []*agentv1.Subagent {
 	return agents
 }
 
-// Count that moves whenever the subagents of the session may have changed, which what is drawn of them is kept by
+// agentsVersion returns a count that moves whenever the session subagents may have changed. The cached subagent rows compare it to know
+// when to draw again
 func (c *chat) agentsVersion() int { return c.spawn.version + int(c.desk.registry.version) }
 
 // spawnDrawing has the running fan-out's last drawn rows and their inputs: the subagents, the width, the look, the fold, the density and,
@@ -802,7 +813,7 @@ type spawnDrawing struct {
 	rows           []row
 }
 
-// Read-out of the subagents for the status line as last worked out, with the subagents and the caps it was worked out for
+// spawnReadout caches the last status line readout for the subagents, with the subagent version and the caps that produced it
 type spawnReadout struct {
 	version     int
 	paused      bool
@@ -811,7 +822,7 @@ type spawnReadout struct {
 	read        bool
 }
 
-// What the status line says of the subagents, worked out again only once they or the caps changed
+// hudText returns the subagent readout for the status line, and works it out again only after the subagents or the caps change
 func (c *chat) hudText() string {
 	limits := c.limits
 	now := spawnReadout{version: c.agentsVersion(), paused: limits.GetPaused(), depth: limits.GetMaxSpawnDepth(), wide: limits.GetMaxConcurrentChildren(),
@@ -884,7 +895,8 @@ func (c *chat) spawnDrawn(agents []*agentv1.Subagent, w int, open, roomy bool) [
 		if word := statusWord(a.GetStatus()); word != "" {
 			meta = append(meta, word)
 		}
-		if model := a.GetModel(); model != "" {
+		// The goal and the model are a model's words, stored with the subagent
+		if model := safeLine(a.GetModel()); model != "" {
 			meta = append(meta, model)
 		}
 		if a.GetToolCount() > 0 {
@@ -893,7 +905,7 @@ func (c *chat) spawnDrawn(agents []*agentv1.Subagent, w int, open, roomy bool) [
 		if took, ok := elapsed(a, now); ok {
 			meta = append(meta, render.Clock(took))
 		}
-		line := cmp.Or(strs.Opening(a.GetGoal()), "Subagent") + dim(apart+strings.Join(meta, " · "))
+		line := cmp.Or(strs.Opening(safe(a.GetGoal())), "Subagent") + dim(apart+strings.Join(meta, " · "))
 		for _, text := range hanging(nest+markCell(statusGlyph(a.GetStatus(), t)), line, w, nil) {
 			rows = append(rows, row{text: text})
 		}
@@ -906,7 +918,8 @@ func (c *chat) spawnDrawn(agents []*agentv1.Subagent, w int, open, roomy bool) [
 	return rows
 }
 
-// latest returns what the subagent did last: its newest note, output or tool step, empty before its first.
+// latest returns what the subagent did last: its newest note, output or tool step, empty before its first. The notes and steps are kept
+// safe to draw (apply, toolLine), and an output's preview quotes a tool's output, so it goes through safe.
 func (s *spawnState) latest(id string) string {
 	for _, a := range s.agents {
 		if a.GetId() != id {
@@ -918,8 +931,8 @@ func (s *spawnState) latest(id string) string {
 		switch tail := a.GetOutputTail(); {
 		case len(a.notes) > 0:
 			return a.notes[len(a.notes)-1]
-		case len(tail) > 0 && tail[len(tail)-1].GetPreview() != "":
-			return tail[len(tail)-1].GetPreview()
+		case len(tail) > 0 && strings.TrimSpace(safe(tail[len(tail)-1].GetPreview())) != "":
+			return strings.TrimSpace(safe(tail[len(tail)-1].GetPreview()))
 		case len(a.tools) > 0:
 			return a.tools[len(a.tools)-1]
 		}
@@ -940,7 +953,7 @@ func (c *chat) agentDock(w, room int, line bool) (head, items []string) {
 	t := c.kit.Env.Theme
 	now := time.Now()
 	key := spawnDock{ok: true, version: c.agentsVersion(), width: w, line: line, look: t.ID(), keys: c.kit.Env.Keys.Version()}
-	// Folded, the dock counts no time
+	// A folded dock does not count running time
 	if !c.folded {
 		key.tick = spawnTick(now)
 	}
@@ -973,24 +986,24 @@ func (c *chat) agentDrawn(agents []*agentv1.Subagent, w, room int, line bool, no
 	count := strs.Count(len(working), "subagent") + " working"
 	if line {
 		// The first subagent's newest step joins the line while the line still fits in the dock's rows
-		if detail := cmp.Or(c.spawn.latest(working[0].GetId()), toolLine(working[0].GetTool(), working[0].GetPreview())); detail != "" {
+		if detail := strs.Line(cmp.Or(c.spawn.latest(working[0].GetId()), toolLine(working[0].GetTool(), working[0].GetPreview()))); detail != "" {
 			if rows := atLead(cool(t.Glyphs.Bullet), count+" · "+detail, w, cool); len(rows) <= room {
 				return rows, nil
 			}
 		}
 		return atLead(cool(t.Glyphs.Bullet), count, w, cool), nil
 	}
-	// Each subagent under the head takes its goal, its state, its model and its running time, then its newest step, one nest step in: its
-	// mark where the head's text starts. Every row wraps whole, so no detail of it is cut as its texts grow
+	// Each subagent under the head gets a row with its goal, state, model and running time, then a row with its newest step. Both rows sit
+	// one nest step in, with the mark where the head text starts. Every row wraps in full, so no detail is cut when the texts grow
 	for _, a := range working {
 		meta := []string{statusWord(a.GetStatus())}
-		if model := a.GetModel(); model != "" {
+		if model := safeLine(a.GetModel()); model != "" {
 			meta = append(meta, model)
 		}
 		if ran, ok := elapsed(a, now); ok {
 			meta = append(meta, render.Clock(ran))
 		}
-		goal := cmp.Or(strs.Opening(a.GetGoal()), "Subagent")
+		goal := cmp.Or(strs.Opening(safe(a.GetGoal())), "Subagent")
 		step := cmp.Or(c.spawn.latest(a.GetId()), toolLine(a.GetTool(), a.GetPreview()), "No step yet")
 		items = append(items, atDepth(1, statusGlyph(a.GetStatus(), t), goal+dim(apart+strings.Join(meta, " · ")),
 			w, nil)...)

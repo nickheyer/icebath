@@ -15,6 +15,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
@@ -40,8 +41,9 @@ type Scope struct {
 	Remote string
 	// A view only reads how a skill stands, as the page of a skill does: one turned off is read too, and nothing it needs is installed
 	Peek bool
-	// Asks the user to allow an action, an error when they don't. nil where no one can be asked
-	Approve func(ctx context.Context, action, reason string) error
+	// The call's approval gate, which asks the user every time a write of skills needs approval, showing the file edits, with no answer
+	// that lasts. nil where nobody can be asked
+	Gate func(ctx context.Context, gate tools.Gate) error
 }
 
 // Scope over the profile of the settings and the folder a session works in, with the backend its commands run on when that is off this

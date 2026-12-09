@@ -133,6 +133,68 @@ func TestTalksGetThreadsNamedAfterTheirSessions(t *testing.T) {
 	}
 }
 
+// The name of a thread is text the chat is shown, so every secret in it is masked: the name of the thread a message starts, the title
+// of its session it is renamed after, the thread a result is sent to by name, and the thread a session moved to the chat starts in
+func TestThreadNamesHaveTheirSecretsMasked(t *testing.T) {
+	g, link, _, _, cfg := routed(t)
+	conn := &forum{direct: true}
+	link.conn = conn
+	store, _ := g.store(cfg)
+	// The message is known by an id of its own, as an app knows it, rather than by its text
+	asked := wrote(Chat{ID: "u1", Kind: Direct}, "u1", "rotate "+postedToken+" today")
+	asked.ID = "m1"
+	if err := g.converse(g.ctx, link, asked, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(conn.started) != 1 || !strings.HasPrefix(conn.started[0], "u1 m1 rotate ") || !strings.HasSuffix(conn.started[0], " today") {
+		t.Fatalf("started %q", conn.started)
+	}
+	g.mu.Lock()
+	r := g.routes[g.key(link, Chat{ID: "u1", Kind: Direct, Thread: "t1"}, Person{ID: "u1"})]
+	g.mu.Unlock()
+	if r == nil {
+		t.Fatal("the message started no thread")
+	}
+	if _, err := store.SetTitle(g.ctx, r.Session, "Rotating "+postedToken, sessions.TitleLLM); err != nil {
+		t.Fatal(err)
+	}
+	g.changed(link, store, []string{r.Session})
+	if len(conn.renamed) != 1 || !strings.Contains(conn.renamed[0], " > Rotating ") {
+		t.Fatalf("renamed %q", conn.renamed)
+	}
+	topics := &namer{}
+	link.conn = topics
+	if _, err := g.named(g.ctx, link, Chat{ID: "c1", Thread: "Report on " + postedToken}); err != nil {
+		t.Fatal(err)
+	}
+	link.conn = conn
+	desk, err := store.Create(g.ctx, &sessionsv1.Session{Profile: "default", Source: "tui", Directory: t.TempDir(), Title: "Desk " + postedToken})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Set(gatewayconfig.Home("testapp"), "h1"); err != nil {
+		t.Fatal(err)
+	}
+	conn.kind = Group
+	if _, err := g.Handoff(g.ctx, cfg, desk.GetId(), "testapp"); err != nil {
+		t.Fatal(err)
+	}
+	g.handed(g.ctx, link)
+	if len(conn.started) != 2 || !strings.HasPrefix(conn.started[1], "h1  Desk ") {
+		t.Fatalf("started %q", conn.started)
+	}
+	names := slices.Concat(conn.started, conn.renamed, topics.did)
+	if len(topics.did) != 1 || !strings.HasPrefix(topics.did[0], "topic Report on ") {
+		t.Fatalf("the thread a result goes to was looked for as %q", topics.did)
+	}
+	conn.mu.Lock()
+	posted := slices.Clone(conn.posted)
+	conn.mu.Unlock()
+	if raw := rawRuns(append(names, posted...), postedToken[len("ghp_"):]); len(raw) > 0 {
+		t.Fatalf("the chat was shown %q of the token: names %q, posts %q", raw, names, posted)
+	}
+}
+
 func TestResultsReachThreadsByName(t *testing.T) {
 	g, link, _, _, cfg := routed(t)
 	conn := &forum{}

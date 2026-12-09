@@ -18,6 +18,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/pkg/logx"
@@ -181,7 +182,7 @@ func (g *Gateway) trailed(ctx context.Context, f *follow, calls []Call) {
 			delete(t.begun, call.ID)
 			if ok && !t.stopped && t.mode == gatewayconfig.ProgressAll && time.Since(begun) >= longCall &&
 				cfg.GetBool(gatewayconfig.ProgressCommand) && !cfg.GetBool(gatewayconfig.ProgressTipped) && !tip {
-				t.add(progressTip)
+				t.add(cfg, progressTip)
 				tip = true
 			}
 			continue
@@ -194,7 +195,7 @@ func (g *Gateway) trailed(ctx context.Context, f *follow, calls []Call) {
 			continue
 		}
 		t.tool = call.Tool
-		t.add(t.line(def, call.Arguments))
+		t.add(cfg, t.line(def, call.Arguments))
 	}
 	t.mu.Unlock()
 	if tip {
@@ -309,8 +310,12 @@ func repeated(line string, times int) string {
 	return line + " " + count
 }
 
-// Adds a line, one the same as the line that came last counting it again rather than coming twice. Called with the trail held
-func (t *trail) add(line string) {
+// Adds a line with every secret in it masked, as all text a chat is sent has, one the same as the line that came last counting it again
+// rather than coming twice. The line is masked whole as it comes, before the app's markup is written and before a line too long for one
+// message is cut, so no secret is cut in two halves a mask would each miss. The messages of lines send what the lines hold. Called with
+// the trail held
+func (t *trail) add(cfg *config.Config, line string) {
+	line = terminal.RedactChat(cfg, line)
 	if line == t.last && (t.apart || len(t.lines) > 0) {
 		t.count++
 		counted := repeated(line, t.count+1)

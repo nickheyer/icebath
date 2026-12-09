@@ -13,7 +13,8 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// How long the first paint waits for the terminal to answer the handshake before painting with what it knows
+// handshakeLimit is how long the first paint waits for the terminal to answer the handshake before it paints with the capabilities known
+// so far
 const handshakeLimit = time.Second
 
 // Shortest wait for a width probe before its cells are painted provisionally, raised to four round trips once measured
@@ -27,7 +28,7 @@ type probe struct {
 	sentAt time.Time
 }
 
-// What a cursor report answers
+// probeWidth, probeREP, probeSized and probeForeign identify the question that a cursor report answers
 const (
 	probeWidth = iota
 	probeREP
@@ -50,12 +51,14 @@ type Renderer struct {
 	frame  Frame
 	tgt    []want
 	prev   []want
-	// Rows whose target was built whole from the frame row as it is, every width known and none written blind. Every row is built again
-	// once a width is learned or forgotten. Synced holds while the terminal shows every row as its target wants it after the last paint
+	// settled marks each row with a complete target built from the current frame row, with every width known and no cell written blind.
+	// retarget makes the next frame build every row again, and tty sets it after it learns or forgets a width. synced reports whether the
+	// terminal shows every row the way its target wants after the last paint
 	settled  []bool
 	retarget bool
 	synced   bool
-	// Bytes that undo the session as it stands, built each frame to see whether the guard must hear of them
+	// undone is the byte sequence that undoes the current session. Flush builds it after each frame and passes a copy to the guard when it
+	// changes
 	undone []byte
 
 	view       *tea.View
@@ -70,7 +73,8 @@ type Renderer struct {
 	entered    bool
 	repaint    bool
 	visibleCur bool
-	// The screen was erased whole since the last frame the terminal took, which that frame's listener hears
+	// erased reports whether tty erased the whole screen since the last frame that the terminal accepted. The FrameStat for the next
+	// accepted frame reports it in Erased
 	erased bool
 
 	shaking        bool
@@ -98,9 +102,9 @@ type Renderer struct {
 	fails int
 	// Told once when the writes failed often enough in a row for the terminal to count as gone
 	onDead func(error)
-	// Told the timing of every frame written, nil when nobody measures
+	// onFrame receives the timing for every frame written. It is nil when no listener measures frames
 	onFrame func(FrameStat)
-	// Time the model took for the view waiting to be written
+	// viewTook is the time that the model took to build the view that waits for the next write
 	viewTook time.Duration
 
 	// pics are the pictures the view shows by screen position. next stores the pictures given for the view being composed, which take
@@ -158,7 +162,7 @@ func (r *Renderer) poke() {
 	}
 }
 
-// Takes the view to show next, the latest one winning
+// Render takes the view to show next. A later view replaces any earlier view that the renderer has not drawn
 func (r *Renderer) Render(v tea.View) { r.render(v, 0) }
 
 // render takes the view to show next with the time the model took to build it.
@@ -199,8 +203,8 @@ func (r *Renderer) renderCells(v tea.View, lines []uv.Line, seq uint64, took tim
 	r.poke()
 }
 
-// Reports whether the renderer holds no view it may draw, as after a resize, so the next view is wanted at once. Read without the lock,
-// which a write to a slow terminal may hold for a while
+// awaiting reports whether the renderer has no view that it may draw, for example after a resize, so the host composes the next view at
+// once. It reads an atomic copy without the lock, because a write to a slow terminal may keep the lock for a while
 func (r *Renderer) awaiting() bool { return r.waiting.Load() }
 
 // Takes bytes another writer meant for the terminal, written ahead of the next frame, noting the queries among them
@@ -236,7 +240,7 @@ func (r *Renderer) noteQueries(p []byte) {
 	}
 }
 
-// Sets the color profile cells are mapped into
+// SetProfile sets the color profile for mapping cell colors
 func (r *Renderer) SetProfile(p colorprofile.Profile) {
 	r.mu.Lock()
 	if p != r.profile {
@@ -268,8 +272,8 @@ func (r *Renderer) Resize(w, h int) {
 	r.poke()
 }
 
-// Stops writing frames until Unhold, the terminal belonging to someone else meanwhile. A frame on its way to the terminal is written
-// whole first, so nothing of it follows once the hold is in force
+// Hold stops writing frames until Unhold, while another program uses the terminal. Hold waits until a frame on its way to the terminal is
+// written in full, so no part of that frame follows after the hold starts
 func (r *Renderer) Hold() {
 	r.writing.Lock()
 	defer r.writing.Unlock()
@@ -295,7 +299,8 @@ func (r *Renderer) Clear() {
 	r.poke()
 }
 
-// Takes a terminal answer, reporting whether it was one tty asked for and so is no business of the program
+// Reply takes a terminal answer and reports whether the answer belongs to a query that tty sent. The filter keeps such answers from the
+// model
 func (r *Renderer) Reply(msg tea.Msg) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -382,10 +387,11 @@ func (r *Renderer) handshake(b []byte, now time.Time) []byte {
 	b = append(b, ansi.RequestModeSynchronizedOutput...)
 	b = append(b, ansi.RequestModeUnicodeCore...)
 	b = append(b, ansi.SetModeUnicodeCore...)
-	// A terminal that tells of its light or dark look as it changes does so from now on, and says the one it has now
+	// The light and dark mode setting makes a supporting terminal report every later switch between light and dark, and the request asks
+	// for the current mode
 	b = append(b, ansi.SetModeLightDark...)
 	b = append(b, ansi.RequestLightDarkReport...)
-	// The terminal's name and version, by which one built on xterm.js is told, whose mouse wheel comes at another pace
+	// The name and version query identifies a terminal built on xterm.js, which paces mouse wheel steps differently
 	b = append(b, ansi.RequestNameVersion...)
 	y := r.scratchRow()
 	x := r.scratchCol()
@@ -404,10 +410,10 @@ func (r *Renderer) handshake(b []byte, now time.Time) []byte {
 	return b
 }
 
-// Row probes are written in, the last so a report never reads as a modified F3 key
+// scratchRow returns the row for writing probes: the last row, so a report never looks like a modified F3 key
 func (r *Renderer) scratchRow() int { return max(r.h-1, 0) }
 
-// Column probes start at, past the F3 ambiguity when the screen has a single row
+// scratchCol returns the column where probes start. On a single-row screen the column moves past the F3 ambiguity
 func (r *Renderer) scratchCol() int {
 	if r.h > 1 {
 		return 0

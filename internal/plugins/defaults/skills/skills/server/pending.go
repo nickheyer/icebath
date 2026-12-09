@@ -48,7 +48,7 @@ func (s *service) Waiting(ctx context.Context, request *skillsv1.WaitingRequest)
 	if err != nil {
 		return nil, answered(err)
 	}
-	out := &skillsv1.WaitingResponse{Approval: scope.Config.GetBool(skillsconfig.WriteApproval)}
+	out := &skillsv1.WaitingResponse{Approval: skillsconfig.Approval(scope.Config)}
 	for _, w := range writes {
 		out.Writes = append(out.Writes, waitingOf(w))
 	}

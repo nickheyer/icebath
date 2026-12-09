@@ -11,11 +11,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Advanced settings a page shows in place, last, while they are fewer than this, otherwise behind one row
+// apart is the advanced settings count at which a group page moves the first section's advanced settings behind an Advanced row. With
+// fewer, or when the section has no other settings, the page lists them last among the options.
 const apart = 3
 
-// Row of a group's page: a tool's switch, one of the group's options, the row of the advanced options of its first section, a row that
-// opens another section of its options, or the row that opens the area of its options
+// line is one row on a group page: a tool switch, a group option, the advanced options row for the first section, a row that opens
+// another option section, or the row that opens the group's settings area.
 type line struct {
 	tool     *toolsv1.Tool
 	setting  *configv1.Setting
@@ -24,8 +25,9 @@ type line struct {
 	area     string
 }
 
-// Opens the page of a group: how many of its tools are on as its first line, a switch for each tool, the options of its first section with
-// their advanced ones, a row for each other section, and the row that opens the area of its options
+// enter opens the page for a group: a switch for each tool, the options from the first section, a row for each other section, the
+// advanced options row for the first section, and the row that opens the group's settings area. A section with a single setting shows
+// that setting in place of a section row. When tool is set, the page selects that tool row.
 func (c *catalog) enter(group *toolsv1.Group, tool string) tea.Cmd {
 	t := c.kit.Env.Theme
 	title := group.GetTitle()
@@ -89,7 +91,7 @@ func (c *catalog) enter(group *toolsv1.Group, tool string) tea.Cmd {
 	c.options.Watch(view)
 	c.views.Add(view)
 	cmd := c.hub.Push(view)
-	// The tool named in hand, as a search of Settings that found it opens its group
+	// A Settings search that found a tool opens its group with the tool name, and the page selects that tool row
 	if tool != "" {
 		view.Refresh()
 		for i, l := range lines {
@@ -101,7 +103,7 @@ func (c *catalog) enter(group *toolsv1.Group, tool string) tea.Cmd {
 	return cmd
 }
 
-// Rows of a group's page as it stands now
+// lines returns the current rows on a group page, or nil when the group is missing.
 func (c *catalog) lines(title string) []line {
 	group := c.group(title)
 	if group == nil {
@@ -148,7 +150,7 @@ func (c *catalog) lines(title string) []line {
 	return out
 }
 
-// Cells of a row of a group's page
+// lineCells returns the cells for a row on a group page.
 func (c *catalog) lineCells(l line) []string {
 	t := c.kit.Env.Theme
 	opens := render.Dim(t.Glyphs.Forward, t)
@@ -166,7 +168,7 @@ func (c *catalog) lineCells(l line) []string {
 	return []string{c.options.Info(l.area).GetTitle(), opens, ""}
 }
 
-// Lines under a group's page about the row in hand
+// lineDetail returns the detail lines for the current row on a group page. Section, advanced and area rows have no detail.
 func (c *catalog) lineDetail(l line) []string {
 	switch {
 	case l.tool != nil:
@@ -179,7 +181,8 @@ func (c *catalog) lineDetail(l line) []string {
 	return nil
 }
 
-// What enter does on a row of a group's page
+// useLine runs the Enter action for a row on a group page: it flips a tool, changes a setting, or opens a section page, the advanced
+// options or the group's settings area.
 func (c *catalog) useLine(title string, l line) tea.Cmd {
 	switch {
 	case l.tool != nil:
@@ -198,8 +201,8 @@ func (c *catalog) useLine(title string, l line) tea.Cmd {
 	return nil
 }
 
-// Opens a section of a group's options over its page: the settings of the section, its advanced ones in place while few, otherwise behind a
-// row
+// sectionPage opens an option section over the group page: the section settings, with the advanced settings in place while they are few
+// and behind an Advanced row when they are many.
 func (c *catalog) sectionPage(key string) tea.Cmd {
 	t := c.kit.Env.Theme
 	info := c.options.Info(key)

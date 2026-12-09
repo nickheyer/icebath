@@ -2,7 +2,6 @@ package lsp
 
 import (
 	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/lsp/app"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/lsp/cli"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/lsp/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/lsp/server"
@@ -18,6 +17,5 @@ func Register(registries *plugins.Registries) {
 	status.Register(registries.Status, manager)
 	registerDoctor(registries.Doctor, manager)
 	cli.Register(registries.CLI)
-	app.Register(registries.App)
 	registerBackup(registries.Backup)
 }

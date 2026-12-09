@@ -1,0 +1,14 @@
+# Afrikaans words of the agent server: refused messages, the answers of /continue and the notice of a filtered message
+"A reply in this session was cut off when icebath stopped, so the session waits for you. Send /continue to pick the reply up where it stopped, or /discard to drop it.": "'n Antwoord in hierdie klets is afgesny toe icebath gestop het, dus wag die klets vir jou. Stuur /continue om die antwoord voort te sit waar dit opgehou het, of /discard om dit te laat vaar."
+"%s Send it again once the session catches up.": "%s Stuur dit weer sodra die klets ingehaal het."
+"This session already has %d message waiting for its turn, so this one was not queued. ⟨plural⟩ This session already has %d messages waiting for their turns, so this one was not queued.":
+  one: "Daar wag reeds %d boodskap in hierdie klets op sy beurt, dus is hierdie een nie in die tou geplaas nie."
+  other: "Daar wag reeds %d boodskappe in hierdie klets op hul beurt, dus is hierdie een nie in die tou geplaas nie."
+"The session is busy with another turn or a summary, so this message did not run. Send it again once that finishes.": "Die klets is besig met 'n ander antwoord of 'n opsomming, dus is hierdie boodskap nie verwerk nie. Stuur dit weer sodra dit klaar is."
+"Couldn't resume the interrupted reply: %w": "Kon nie die onderbroke antwoord voortsit nie: %w"
+"The interrupted reply is already resuming.": "Die onderbroke antwoord word reeds voortgesit."
+"This session has no interrupted reply to resume.": "Hierdie klets het geen onderbroke antwoord om voort te sit nie."
+"Resuming the interrupted reply.": "Die onderbroke antwoord word voortgesit."
+"The room refused this message: %s.": "Die kamer het hierdie boodskap geweier: %s."
+"The room could not check that its member may still answer, so the message did not run. %s": "Die kamer kon nie nagaan of sy lid nog mag antwoord nie, dus is die boodskap nie verwerk nie. %s"
+"notice:content_refused:text": "Die verskaffer se veiligheidsfilter het hierdie boodskap geweier, dus sien die model dit nie meer nie. Probeer 'n ander versoek."

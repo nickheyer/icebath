@@ -16,7 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// A page that read the chat apps of a profile, in the order the apps come
+// read returns a page loaded with the chat apps for a profile, in server order
 func read() *page {
 	now := time.Now()
 	return &page{kit: &tui.Kit{Env: &cards.Env{Theme: theme.Plain()}}, loaded: true, apps: []*gatewayv1.App{
@@ -32,10 +32,10 @@ func read() *page {
 	}}
 }
 
-// What colors a cell, which says nothing of what the cell says
+// colored matches the color escape sequences in a cell. Those sequences are not part of the cell text.
 var colored = regexp.MustCompile("\x1b\\[[0-9;]*m")
 
-// The cells of an app's row as they read
+// read returns the cells in the row for app a, with the color escape sequences removed
 func (p *page) read(a *gatewayv1.App) []string {
 	cells := p.cells(a)
 	for i := range cells {
@@ -83,26 +83,26 @@ func TestRowsOfTheChatApps(t *testing.T) {
 		t.Errorf("an app that failed shows as %q", cells)
 	}
 	if detail := p.detail(row("drum")); len(detail) != 2 || !strings.Contains(detail[0], "The token was refused.") {
-		t.Errorf("an app that failed is told of as %q", detail)
+		t.Errorf("an app that failed is described as %q", detail)
 	}
 	tried := &gatewayv1.App{Title: "Drum", State: gatewayv1.State_STATE_FAILED, Problem: "The token was refused",
 		Next: timestamppb.New(time.Now().Add(-time.Minute))}
 	if detail := p.detail(tried); len(detail) != 1 || !strings.Contains(detail[0], "The token was refused.") {
-		t.Errorf("an app that failed with no try ahead is told of as %q", detail)
+		t.Errorf("an app that failed with no retry ahead is described as %q", detail)
 	}
-	// What a connection waits on the user for stands first, and is all the row says
+	// The note about what the connection needs from the user fills the third cell and the first detail line
 	if cells := p.read(row("lantern")); cells[1] != "Waits for you" || cells[2] != "Enter the code 1234 on your phone." {
 		t.Errorf("an app that waits on the user shows as %q", cells)
 	}
 	if detail := p.detail(row("lantern")); detail[0] != "Enter the code 1234 on your phone." {
-		t.Errorf("an app that waits on the user is told of as %q", detail)
+		t.Errorf("an app that waits on the user is described as %q", detail)
 	}
-	// An app that is turned off says nothing of what its connection once said
+	// An app that is turned off hides the note from its last connection
 	if cells := p.read(row("flag")); cells[1] != "Off" || cells[2] != "Messages by flag" {
 		t.Errorf("an app that is off shows as %q", cells)
 	}
 	if detail := p.detail(row("flag")); detail[0] != "Messages by flag." || strings.Contains(strings.Join(detail, "\n"), "old note") {
-		t.Errorf("an app that is off is told of as %q", detail)
+		t.Errorf("an app that is off is described as %q", detail)
 	}
 	if cells := p.read(row("smoke")); cells[1] != "Not set up" {
 		t.Errorf("an app that lacks something shows as %q", cells)
@@ -113,7 +113,7 @@ func TestRowsOfTheChatApps(t *testing.T) {
 	if cells := p.read(row("bell")); cells[1] != "Connecting" {
 		t.Errorf("an app being connected shows as %q", cells)
 	}
-	// What can be done with each kind of app, and with none in hand
+	// Each kind of app offers its own actions. With no row selected, the page offers only the actions for the whole page
 	for name, want := range map[string][]string{
 		"pigeon": {"hub.use", "chatapps.connect", "chatapps.turn", "chatapps.people"},
 		"drum":   {"hub.use", "chatapps.connect", "chatapps.turn", "chatapps.people"},
@@ -131,7 +131,7 @@ func TestRowsOfTheChatApps(t *testing.T) {
 	if status := p.status(); status != "1 connected · 6 turned on" {
 		t.Errorf("status %q", status)
 	}
-	// A profile with every app turned off is told what to do, and nothing is listed before the first read
+	// A profile with every app turned off shows the status None turned on, and the page has no rows before the first read
 	for _, a := range p.apps {
 		a.State = gatewayv1.State_STATE_OFF
 	}

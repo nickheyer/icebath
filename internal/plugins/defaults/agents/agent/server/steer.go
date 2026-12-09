@@ -4,13 +4,14 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/rs/zerolog/log"
 
-	agentprompt "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/prompt"
+	"github.com/nickheyer/icebath/v2/internal/contexts"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
@@ -98,9 +99,9 @@ func (r *run) goes(q queued) bool {
 	return !q.late && (r.held == "" || r.heldOn == "" && !q.mine())
 }
 
-// Whether the session has a turn to run: the turn cut short going on, otherwise a message waiting that may go, r.mu held
+// Whether the session has a turn to run, by the rule work starts one by (runnable in agent.go), r.mu held
 func (r *run) ready() bool {
-	return r.again || slices.ContainsFunc(r.queue, r.goes)
+	return r.runnable()
 }
 
 // Whether what the hold keeps still waits: a message the user sent, or anything at all while an account ran out, r.mu held
@@ -196,6 +197,8 @@ func (a *Agent) steerAll(ctx context.Context, r *run, text string, voice bool, p
 	}
 	s := &steer{seq: r.next(), text: text, from: fromPerson, voice: voice, admission: a.admit(r, text), platform: platform}
 	r.steering = append(r.steering, s)
+	// A person's message joining the turn makes it the person's turn rather than an unattended one icebath started
+	r.started = ""
 	// A long tool hands its work to the background, so the agent reads the guidance sooner
 	r.yield.Store(true)
 	r.publishQueue()
@@ -339,6 +342,9 @@ func (a *Agent) deliverSteers(store sessions.Store, r *run) ([]*sessionsv1.Messa
 	var shared []*child
 	// The steers the message of what was typed delivers, the subagent's copies of the user's among them, and those of icebath's notes
 	var said, copies, quiet []*steer
+	// The keys of the admitted inputs of the user's steers that the message of what was typed delivers: the user's own at the session's
+	// own agent, and at a subagent the user's steer for it alone
+	var inputs []string
 	top := r
 	if c != nil {
 		top = c.root()
@@ -350,7 +356,7 @@ func (a *Agent) deliverSteers(store sessions.Store, r *run) ([]*sessionsv1.Messa
 		case s.of != nil:
 			// A copy of the user's guidance reads its text where the user keeps it, the last change of it with it
 			top.mu.Lock()
-			text, dropped, mine := s.of.text, s.of.dropped, s.of.to == c
+			text, dropped, mine, input := s.of.text, s.of.dropped, s.of.to == c, s.of.admission
 			for _, other := range s.of.sent {
 				if other != c && other.under(r) {
 					shared = append(shared, other)
@@ -362,6 +368,9 @@ func (a *Agent) deliverSteers(store sessions.Store, r *run) ([]*sessionsv1.Messa
 			}
 			said, copies = append(said, s), append(copies, s)
 			if mine {
+				if input != "" {
+					inputs = append(inputs, input)
+				}
 				typed = append(typed, "The user who started this session sent this to you:\n"+text)
 			} else {
 				typed = append(typed, "The user who started this session sent this to every agent working on it, the agent that delegated to "+
@@ -370,6 +379,9 @@ func (a *Agent) deliverSteers(store sessions.Store, r *run) ([]*sessionsv1.Messa
 		default:
 			typed, said = append(typed, s.text), append(said, s)
 			if c == nil {
+				if s.admission != "" {
+					inputs = append(inputs, s.admission)
+				}
 				top.mu.Lock()
 				shared = append(shared, s.sent...)
 				top.mu.Unlock()
@@ -428,21 +440,36 @@ func (a *Agent) deliverSteers(store sessions.Store, r *run) ([]*sessionsv1.Messa
 	if len(messages) == 0 {
 		return nil, nil
 	}
-	// What was typed is read: the user's own steers settled in the store, the subagent's copies told to the session as read
+	// The inputs pass to the claim of the running turn before the message that delivers them is written, so icebath stopping after the
+	// write never sends them again as messages of their own
+	claim, passed := a.passSteers(store, top, inputs)
+	// What was typed is read: the user's own steers settled with the running turn or withdrawn from the queue, the subagent's copies told
+	// to the session as read
 	read := func() {
+		if claim != nil {
+			deliveredSteers(claim, passed)
+		}
 		if c == nil {
 			for _, s := range said {
+				if passed[s.admission] != "" {
+					r.ledger.forget(s.admission)
+					continue
+				}
 				a.settleAdmission(r, s.admission)
 			}
 			return
 		}
 		for _, s := range copies {
-			c.reached(top, s.of)
+			c.reached(top, s.of, passed[s.of.admission] != "")
 		}
 	}
 	for i, message := range messages {
 		if err := a.append(store, r, message); err != nil {
-			// What could not be kept waits again, so the next step or the turn's end sends it on, and what was kept is not sent twice
+			// What could not be kept waits again, so the next step or the turn's end sends it on, and what was kept is not sent twice. The
+			// inputs of the steers whose message was not kept wait at their places in the queue again
+			if i == 0 && claim != nil {
+				a.revertSteers(store, top, claim, passed)
+			}
 			var back []*steer
 			for _, steers := range covers[i:] {
 				back = append(back, steers...)
@@ -462,11 +489,96 @@ func (a *Agent) deliverSteers(store sessions.Store, r *run) ([]*sessionsv1.Messa
 	log.Info().Str("session", r.sessionID()).Msgf("Delivered %s to the agent at its next step", strs.Count(len(due), "steer"))
 	if len(typed) > 0 {
 		read()
+		if c == nil {
+			r.mu.Lock()
+			r.started = ""
+			r.mu.Unlock()
+		}
 	}
 	if c == nil && len(shared) > 0 {
 		a.tell(r, "Also sent to "+strs.And(names)+".")
 	}
 	return messages, nil
+}
+
+// passSteers passes the admitted inputs of the user's steers with the keys, which an agent of the running turn of top is about to read,
+// to the claim of that turn in the admission ledger, before the message that delivers them is written: each row becomes terminal
+// steering under the claim's fence, so it never runs as a turn of its own, also when icebath stops before the turn settles, and the
+// settlement of the claim decides it. A turn without a claim, a steer whose input the store did not record and a row the ledger refuses
+// to pass, because the input left the queue or the run moved to another session since the claim, pass nothing, and such an input leaves
+// the queue once it is read. It returns the claim and the row of each key it passed. The caller holds none of the run's locks.
+func (a *Agent) passSteers(store sessions.Store, top *run, keys []string) (*turnClaim, map[string]string) {
+	top.mu.Lock()
+	c := top.claimed
+	top.mu.Unlock()
+	if c == nil || len(keys) == 0 {
+		return nil, nil
+	}
+	// The admission of each steer is written after the writes asked before it, so its row exists once they are made
+	if err := top.ledger.settled(a.ctx); err != nil {
+		return nil, nil
+	}
+	session := top.sessionID()
+	passed := map[string]string{}
+	for _, key := range keys {
+		row, failure := rowOf(a.ctx, store, &top.ledger, session, key)
+		if row == "" || failure != nil {
+			continue
+		}
+		if _, _, err := store.Ledger().Steer(a.ctx, c.fence, row); err != nil {
+			log.Debug().Str("session", session).Str("admission", row).Err(err).Msg("Could not pass a steer to the running turn")
+			continue
+		}
+		c.pass(row, false)
+		passed[key] = row
+	}
+	return c, passed
+}
+
+// revertSteers queues the inputs that passSteers passed to the claim again at their places, because the message that was to deliver
+// their text could not be written, so the steers wait to be read again. A row the ledger does not queue again stays a transfer whose
+// text was never read, which the settlement of the claim queues again.
+func (a *Agent) revertSteers(store sessions.Store, top *run, c *turnClaim, passed map[string]string) {
+	for _, row := range passed {
+		moved, err := store.Ledger().RevertSteer(a.ctx, c.fence, row)
+		if err != nil || !moved {
+			log.Debug().Str("session", top.sessionID()).Str("admission", row).Err(err).
+				Msg("Could not queue a steer whose message was not written again")
+			continue
+		}
+		c.unpass(row)
+	}
+}
+
+// deliveredSteers marks the transfers that passSteers passed to the claim as read by an agent of the turn.
+func deliveredSteers(c *turnClaim, passed map[string]string) {
+	for _, row := range passed {
+		c.pass(row, true)
+	}
+}
+
+// pass records the row as a transfer of the claim, with whether an agent of the turn read its text.
+func (c *turnClaim) pass(row string, delivered bool) {
+	c.passing.Lock()
+	defer c.passing.Unlock()
+	if c.transfers == nil {
+		c.transfers = map[string]bool{}
+	}
+	c.transfers[row] = delivered
+}
+
+// unpass drops the row from the transfers of the claim, once the ledger queued its input again.
+func (c *turnClaim) unpass(row string) {
+	c.passing.Lock()
+	defer c.passing.Unlock()
+	delete(c.transfers, row)
+}
+
+// passed returns the transfers of the claim for its settlement, nil when the turn holds none.
+func (c *turnClaim) passed() map[string]bool {
+	c.passing.Lock()
+	defer c.passing.Unlock()
+	return maps.Clone(c.transfers)
 }
 
 // Ids the chat apps know the user's own steers by, one to a line, which the message that delivers them is found by when one of them
@@ -493,8 +605,9 @@ func texts(steers []*steer) []string {
 }
 
 // Tells the session the subagent read the user's steer: among those that read it in its queue, and once it is the one the steer was
-// for, out of the queue with a note saying so
-func (c *child) reached(top *run, s *steer) {
+// for, out of the queue with a note saying so. Passed says the input of the steer passed to the claim of the running turn, whose
+// settlement decides it, and otherwise the input leaves the queue.
+func (c *child) reached(top *run, s *steer, passed bool) {
 	top.mu.Lock()
 	defer top.mu.Unlock()
 	s.reached = append(s.reached, c.named())
@@ -505,7 +618,11 @@ func (c *child) reached(top *run, s *steer) {
 		return
 	}
 	top.steering = slices.DeleteFunc(top.steering, func(other *steer) bool { return other == s })
-	c.a.settleAdmission(top, s.admission)
+	if passed {
+		top.ledger.forget(s.admission)
+	} else {
+		c.a.settleAdmission(top, s.admission)
+	}
 	top.publishQueue()
 	c.a.notify(top, "“"+c.named()+"” read your message: “"+strs.Line(s.text)+"”.")
 }
@@ -581,7 +698,7 @@ func (a *Agent) unsteered(r *run) {
 
 // Guidance as the model is sent it, inside the marks the prompt names as the only text mid turn that is the user's own
 func steerMarker(text string) string {
-	return agentprompt.SteerOpen + "\n" + text + "\n" + agentprompt.SteerClose
+	return contexts.SteerOpen + "\n" + text + "\n" + contexts.SteerClose
 }
 
 // waitingMessages returns the messages that the agent has not read yet, in queue order, with r.mu held: the user's messages that steer

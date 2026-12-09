@@ -18,6 +18,7 @@ import (
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waCompanionReg"
 	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/proto/waWa6"
 	"go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/store/sqlstore"
 	"go.mau.fi/whatsmeow/types"
@@ -30,6 +31,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/gateway/markup"
 	whatsappconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/whatsapp/config"
 	"github.com/nickheyer/icebath/v2/internal/speech"
+	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -57,7 +59,7 @@ const (
 	reconnectTries = 5
 )
 
-// How long the newest version of WhatsApp Web is asked for, the phone of the account is waited on to upload a file again and a moving
+// How long the newest build of WhatsApp Web is asked for, the phone of the account is waited on to upload a file again and a moving
 // picture or a video may take to be made into one WhatsApp plays, and how much sooner than WhatsApp's window for changing a message a
 // message is no longer changed
 const (
@@ -77,6 +79,7 @@ const hint = "You are on WhatsApp. Standard Markdown is rewritten to WhatsApp's 
 // Registers WhatsApp with the chat apps. The speech of the computer, when there is any, is what makes a moving picture or a video into
 // one WhatsApp plays
 func Register(registry *gateway.Registry, sounds *speech.Speech) {
+	looked := &builds{}
 	registry.Register(gateway.Platform{
 		Name:         whatsappconfig.Name,
 		Title:        "WhatsApp",
@@ -91,7 +94,7 @@ func Register(registry *gateway.Registry, sounds *speech.Speech) {
 		Access:       whatsappconfig.Shape,
 		Ready:        func(cfg *config.Config) bool { return digits(cfg.GetString(whatsappconfig.PhoneNumber)) != "" },
 		Connect: func(ctx context.Context, link *gateway.Link) (gateway.Connection, error) {
-			return connect(ctx, link, sounds)
+			return connect(ctx, link, sounds, looked)
 		},
 	})
 }
@@ -128,6 +131,9 @@ type device struct {
 	db     *sql.DB
 	// The speech of the computer, which makes a moving picture or a video into one WhatsApp plays, nil where it has none
 	speech *speech.Speech
+	// The build of WhatsApp Web the device presents, and whether the profile pins it in Web version
+	build  store.WAVersionContainer
+	pinned bool
 
 	mu sync.Mutex
 	// Messages of late, those that arrived and those the device sent, by their own ids, and those ids oldest first
@@ -169,30 +175,56 @@ func newDevice(link *gateway.Link, client *whatsmeow.Client, db *sql.DB, sounds 
 		ready: make(chan error, 1)}
 }
 
-// Opens the device's keys, connects to WhatsApp and, when the device is not linked yet, asks for the code that links it and tells the
-// person to type it on their phone
-func connect(ctx context.Context, link *gateway.Link, sounds *speech.Speech) (gateway.Connection, error) {
-	if err := os.MkdirAll(link.Folder(), 0o700); err != nil {
-		return nil, err
+// The database of the device's keys, whatsapp.db in the folder, with its tables made or brought up to date by WhatsApp's library. The path
+// is escaped, so a folder of any name opens the file in it
+func keyStore(ctx context.Context, folder string, notes waLog.Logger) (*sql.DB, *sqlstore.Container, error) {
+	uri, err := sqlitex.URI(filepath.Join(folder, "whatsapp.db"), "_pragma=foreign_keys(1)&_pragma=busy_timeout(10000)&"+
+		"_pragma=journal_mode(WAL)")
+	if err != nil {
+		return nil, nil, err
 	}
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(link.Folder(), "whatsapp.db")+
-		"?_pragma=foreign_keys(1)&_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)")
+	db, err := sql.Open("sqlite", uri)
+	if err != nil {
+		return nil, nil, err
+	}
+	container := sqlstore.NewWithDB(db, "sqlite", notes)
+	if err := container.Upgrade(ctx); err != nil {
+		db.Close()
+		return nil, nil, fmt.Errorf("The WhatsApp device's keys could not be opened: %w", err)
+	}
+	return db, container, nil
+}
+
+// Opens the device's keys, connects to WhatsApp with the build of WhatsApp Web that the profile pins or else the newest one and, when the
+// device is not linked yet, asks for the code that links it and tells the person to type it on their phone
+func connect(ctx context.Context, link *gateway.Link, sounds *speech.Speech, looked *builds) (gateway.Connection, error) {
+	// A pin that is no build, as in a settings file edited by hand, ends the try before anything is opened: WhatsApp refuses a guessed
+	// build again on every try
+	build, pinned, err := whatsappconfig.Version(link.Config.GetString(whatsappconfig.WebVersion))
 	if err != nil {
 		return nil, err
 	}
+	if err := os.MkdirAll(link.Folder(), 0o700); err != nil {
+		return nil, err
+	}
 	notes := logged{log: link.Log()}
-	container := sqlstore.NewWithDB(db, "sqlite", notes.Sub("store"))
-	if err := container.Upgrade(ctx); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("The WhatsApp device's keys could not be opened: %w", err)
+	db, container, err := keyStore(ctx, link.Folder(), notes.Sub("store"))
+	if err != nil {
+		return nil, err
 	}
 	keys, err := container.GetFirstDevice(ctx)
 	if err != nil {
 		db.Close()
 		return nil, fmt.Errorf("The WhatsApp device's keys could not be read: %w", err)
 	}
-	prepare(ctx, link)
+	prepare()
+	presented := store.WAVersionContainer(build)
+	if !pinned {
+		presented = looked.current(ctx, link)
+	}
 	d := newDevice(link, whatsmeow.NewClient(keys, notes.Sub("client")), db, sounds)
+	d.present(presented, pinned)
+	link.Log().Info().Str("build", presented.String()).Bool("pinned", pinned).Msg("The WhatsApp device presents this build of WhatsApp Web")
 	// WhatsApp is reached through the profile's proxy and authorities, and a message that could not be decrypted is asked of the phone
 	d.client.SetWebsocketHTTPClient(link.Client(0))
 	d.client.SetPreLoginHTTPClient(link.Client(0))
@@ -239,29 +271,88 @@ func connect(ctx context.Context, link *gateway.Link, sounds *speech.Speech) (ga
 var prepared sync.Once
 
 // Sets what every device of this icebath shows WhatsApp, before the first one connects: the name and the kind of browser that the list
-// of linked devices shows, and the newest version of WhatsApp Web, which WhatsApp asks a device to speak. The version the library knows
-// is kept where the newest can't be learned
-func prepare(ctx context.Context, link *gateway.Link) {
+// of linked devices shows. The build of WhatsApp Web is no part of it, as each device presents its own
+func prepare() {
 	prepared.Do(func() {
 		store.SetOSInfo("icebath", [3]uint32{1, 0, 0})
 		store.DeviceProps.PlatformType = waCompanionReg.DeviceProps_CHROME.Enum()
-		asking, cancel := context.WithTimeout(ctx, versionLimit)
-		defer cancel()
-		version, err := whatsmeow.GetLatestVersion(asking, link.Client(versionLimit))
-		if err != nil {
-			link.Log().Warn().Err(err).
-				Msg("The current WhatsApp Web version could not be found, so devices use the version icebath knows")
-			return
-		}
-		store.SetWAVersion(*version)
 	})
+}
+
+// The newest build of WhatsApp Web a lookup found, which the devices whose profile pins none present. WhatsApp refuses a build once it
+// raises the oldest one it takes, so the build is looked up again each time a device connects, and a device WhatsApp refused finds the
+// new build when it connects again
+type builds struct {
+	mu     sync.Mutex
+	newest store.WAVersionContainer
+}
+
+// The build a device whose profile pins none presents: the newest build WhatsApp Web offers now. Where WhatsApp can't be asked, the
+// newest one found before, and the build WhatsApp's library knows before any lookup found one
+func (b *builds) current(ctx context.Context, link *gateway.Link) store.WAVersionContainer {
+	asking, cancel := context.WithTimeout(ctx, versionLimit)
+	defer cancel()
+	// No build is found where the lookup fails
+	found, err := whatsmeow.GetLatestVersion(asking, link.Client(versionLimit))
+	build := b.learn(found)
+	if err != nil && ctx.Err() == nil {
+		link.Log().Warn().Err(err).Str("build", build.String()).
+			Msg("The current WhatsApp Web build could not be looked up, so the device presents the newest build icebath knows")
+	}
+	return build
+}
+
+// Keeps the build a lookup found, nil for none, where it is newer than the one kept, and returns the build to present: the one kept, and
+// the build WhatsApp's library knows while none is kept
+func (b *builds) learn(found *store.WAVersionContainer) store.WAVersionContainer {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if found != nil && b.newest.LessThan(*found) {
+		b.newest = *found
+	}
+	if b.newest.IsZero() {
+		return store.GetWAVersion()
+	}
+	return b.newest
+}
+
+// Has the device present the build to WhatsApp, as the version of the app it says it is and, while it registers as a new device, as the
+// hash of the build WhatsApp checks. The build goes on this device's own payload: WhatsApp's library keeps one build for the whole process,
+// and each profile of this icebath presents the build it pins or the newest one
+func (d *device) present(build store.WAVersionContainer, pinned bool) {
+	d.build, d.pinned = build, pinned
+	d.client.GetClientPayload = func() *waWa6.ClientPayload {
+		payload := d.client.Store.GetClientPayload()
+		payload.UserAgent.AppVersion = build.ProtoAppVersion()
+		if pairing := payload.GetDevicePairingData(); pairing != nil {
+			hash := build.Hash()
+			pairing.BuildHash = hash[:]
+		}
+		return payload
+	}
+}
+
+// What WhatsApp's refusal of the build the device presents comes to: a build the profile pins is the profile's to change, and the newest
+// build is looked up again with the next try, which finds a newer one once WhatsApp Web offers it
+func (d *device) outdated() error {
+	if d.pinned {
+		return fmt.Errorf("WhatsApp no longer takes the build %s set in Web version. Clear it or set a newer one.", d.build)
+	}
+	return fmt.Errorf("WhatsApp no longer takes the build %s. The newest build is looked up again with the next try. If WhatsApp keeps "+
+		"refusing it, update icebath or set a newer build in Web version.", d.build)
 }
 
 // Asks WhatsApp for the code that links the device to the account of the profile's number, and tells the user where to type it
 func (d *device) pair(ctx context.Context) error {
-	// WhatsApp takes the request for a code only once it has offered the device its own way of linking
+	// WhatsApp takes the request for a code only once it has offered the device its own way of linking. It may end the connection before
+	// that instead, as for a build it no longer takes, which is said at once
 	select {
 	case <-d.opened:
+	case err := <-d.ready:
+		if err == nil {
+			err = errors.New("WhatsApp did not get ready to link a device.")
+		}
+		return err
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-time.After(openLimit):
@@ -342,9 +433,9 @@ func (d *device) event(raw any) {
 	case *events.PairError:
 		d.lost(fmt.Errorf("WhatsApp linked the device, and its keys could not be kept: %w. A new code comes with the next try.", e.Error))
 	case *events.Disconnected:
-		// A linked device connects again on its own. One that is not linked was waiting for its code, which WhatsApp gives a few
-		// minutes to type
-		if d.client.Store.ID == nil {
+		// A linked device connects again on its own, and so does one that is not linked before WhatsApp offered it a way to link. One
+		// that is not linked once its code was told was waiting for the code, which WhatsApp gives a few minutes to type
+		if d.client.Store.ID == nil && d.up.Load() {
 			d.link.Tell("")
 			d.lost(errors.New("The code that links WhatsApp was not typed in time. A new one comes with the next try."))
 		}
@@ -364,7 +455,7 @@ func (d *device) event(raw any) {
 	case *events.TemporaryBan:
 		d.lost(banned(e))
 	case *events.ClientOutdated:
-		d.lost(errors.New("WhatsApp no longer takes this version of its protocol. Update icebath."))
+		d.lost(d.outdated())
 	case *events.Receipt:
 		d.receipt(e)
 	case *events.MediaRetry:

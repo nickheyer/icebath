@@ -174,8 +174,8 @@ func TestRenameKeepsTheVariable(t *testing.T) {
 	h.mu.Lock()
 	kept := h.scopes[cfg.Profile()]
 	h.mu.Unlock()
-	if kept != nil {
-		t.Fatal("what the stores supplied under the old name was kept")
+	if kept == nil || !kept.stale.Load() {
+		t.Fatal("what the stores supplied under the old name was kept without asking for a new fetch")
 	}
 	// A name no variable can have, a name another variable has, and anything of the stores but a variable are refused
 	for _, rename := range [][2]string{{"secrets.keeper.env.NEW_KEY", "1BAD"}, {"secrets.keeper.env.NEW_KEY", "OTHER"},
@@ -291,5 +291,18 @@ func TestSaveWritesWhatChanged(t *testing.T) {
 	}
 	if got := file(t, path); got != want {
 		t.Fatalf("ordered as written, the file reads\n%s", got)
+	}
+}
+
+// The variable a store's credential is read from, as the profile names it, is one no command gets
+func TestTheCredentialOfAStoreIsKeptFromCommands(t *testing.T) {
+	t.Setenv("KEEPER_TOKEN_NAME", "REAL_TOKEN")
+	h, cfg, _ := stores(t, keeping)
+	if got := h.CredentialEnv(cfg); !reflect.DeepEqual(got, []string{"REAL_TOKEN"}) {
+		t.Fatalf("the stores' credentials are read from %q, want REAL_TOKEN", got)
+	}
+	h, cfg, _ = stores(t, "")
+	if got := h.CredentialEnv(cfg); !reflect.DeepEqual(got, []string{"KEEPER_TOKEN"}) {
+		t.Fatalf("the stores' credentials are read from %q, want the store's own KEEPER_TOKEN", got)
 	}
 }

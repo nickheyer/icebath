@@ -244,7 +244,11 @@ func (l *Ledger) aside(profile, path, kind, told string) error {
 // Opens the ledger file: found to be of the schema's layout before anything of it changes, then reconciled with the schema and its tables
 // made in one transaction; a *sqlitex.Mismatch for a file of another layout
 func openLedger(ctx context.Context, path string, want *sqlitex.Schema) (*sql.DB, error) {
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)&_txlock=immediate")
+	uri, err := sqlitex.URI(path, "_pragma=busy_timeout(5000)&_txlock=immediate")
+	if err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", uri)
 	if err != nil {
 		return nil, err
 	}

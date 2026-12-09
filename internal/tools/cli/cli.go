@@ -12,6 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/cli"
 	toolsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1/toolsv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 // Exit status a command ends with, its lines already printed
@@ -20,6 +21,12 @@ type exit int
 func (e exit) Error() string { return "" }
 
 func (e exit) ExitCode() int { return int(e) }
+
+// What the server said, as a terminal shows it safely: without escape sequences, without control characters but tabs and line breaks,
+// and without Unicode TAG characters, which a terminal shows as nothing and which a tool's name or a server's reason can carry
+func safe(text string) string {
+	return term.StripTags(term.SanitizeDisplay(text))
+}
 
 type commands struct{}
 
@@ -51,7 +58,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 				if group.GetElsewhere() {
 					state = "With the server"
 				}
-				rows = append(rows, []string{group.GetTitle(), state, group.GetNote()})
+				rows = append(rows, []string{group.GetTitle(), state, safe(group.GetNote())})
 			}
 			cli.NewConsole(cmd).Table([]string{"Group", "State", "Can't run"}, rows)
 			return nil
@@ -80,7 +87,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 				if tool.GetDisabled() {
 					state = "Off"
 				}
-				rows = append(rows, []string{tool.GetGroup(), tool.GetTitle(), tool.GetName(), state, tool.GetLacks()})
+				rows = append(rows, []string{tool.GetGroup(), tool.GetTitle(), tool.GetName(), state, safe(tool.GetLacks())})
 			}
 			cli.NewConsole(cmd).Table([]string{"Group", "Tool", "Name", "State", "Missing"}, rows)
 			return nil
@@ -95,7 +102,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 			RunE: func(cmd *cobra.Command, args []string) error {
 				response, err := service.Turn(cmd.Context(), &toolsv1.TurnRequest{Words: args, On: on})
 				if failure, ok := errors.AsType[*connect.Error](err); ok && failure.Code() != connect.CodeUnavailable {
-					fmt.Fprintln(cmd.ErrOrStderr(), "✗ "+failure.Message())
+					fmt.Fprintln(cmd.ErrOrStderr(), "✗ "+safe(failure.Message()))
 					return exit(1)
 				}
 				if err != nil {
@@ -103,10 +110,10 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 				}
 				c := cli.NewConsole(cmd)
 				if len(response.GetTurned()) == 0 {
-					c.Failure(response.GetSaid())
+					c.Failure(safe(response.GetSaid()))
 					return exit(1)
 				}
-				c.Success(response.GetSaid())
+				c.Success(safe(response.GetSaid()))
 				return nil
 			}}
 	}

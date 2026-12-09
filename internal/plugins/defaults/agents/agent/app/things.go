@@ -18,11 +18,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// What the name of an entry of a table may hold: lower case letters, digits, - and _, a letter or digit first
+// Allowed table entry names: lower case letters, digits, - and _, starting with a letter or digit
 var entryName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
 // Why a name typed for a new entry can't be kept, empty when it can
@@ -40,7 +41,7 @@ func nameRefused(typed, noun string, held map[string]any) string {
 	return ""
 }
 
-// Indefinite article before a noun as it is said
+// Indefinite article that goes before a noun: an before a vowel, otherwise a
 func article(noun string) string {
 	if noun != "" && strings.ContainsRune("aeiou", rune(noun[0])) {
 		return "an"
@@ -48,8 +49,8 @@ func article(noun string) string {
 	return "a"
 }
 
-// Keeps one entry of a table under its own key through the settings service and its owner's checks, null removing it, then reads the
-// settings again and runs then. An entry whose name holds a dot, which a key can't name, is written with the whole table
+// Keeps one table entry under its own key through the settings service and its owner's checks, null removing it, then reads the
+// settings again and runs then. An entry with a dot in its name, which a key can't name, is written with the whole table
 func (p *agentPage) keepEntry(table, name, value string, then func() tea.Cmd) tea.Cmd {
 	key := table + "." + name
 	if strings.Contains(name, ".") {
@@ -77,7 +78,7 @@ func (p *agentPage) keepEntry(table, name, value string, then func() tea.Cmd) te
 		_, err := p.d.settings.Set(p.kit.Env.Ctx, &configv1.SetRequest{Profile: p.profile, Key: key, Value: value})
 		return func() tea.Cmd {
 			if err != nil {
-				return p.hub.Fail(tui.Reason(err))
+				return p.hub.Fail(lang.Reason(err))
 			}
 			p.hub.Quiet()
 			return p.options.Load(then)
@@ -85,13 +86,13 @@ func (p *agentPage) keepEntry(table, name, value string, then func() tea.Cmd) te
 	})
 }
 
-// Entries of a table setting by name, in the order of their names
+// A table setting's entries by name, and the sorted list of names
 func entriesOf(setting *configv1.Setting) (map[string]any, []string) {
 	held := groupOf(setting.GetValue())
 	return held, slices.Sorted(maps.Keys(held))
 }
 
-// Text of a field of an entry, empty for none
+// An entry field's text, trimmed, or an empty string when the entry has no text in that field
 func fieldText(entry any, field string) string {
 	group, ok := entry.(map[string]any)
 	if !ok {
@@ -103,8 +104,8 @@ func fieldText(entry any, field string) string {
 	return ""
 }
 
-// Page of the model shortcuts: each shortcut with the model it stands for, the last row adding one. The page of the shortcut named open
-// over it, none for no name
+// Model shortcuts page: each shortcut with the model it stands for, and a last row that adds a shortcut. When open is the name of a
+// stored shortcut, its page opens over the list
 func (p *agentPage) shortcuts(open string) tea.Cmd {
 	t := p.kit.Env.Theme
 	names := map[string]string{}
@@ -134,7 +135,7 @@ func (p *agentPage) shortcuts(open string) tea.Cmd {
 	})
 	p.options.Watch(list)
 	pushed := p.hub.Push(list)
-	// The page of one shortcut opens over the list when one there is is named
+	// When open is the name of a stored shortcut, its page opens over the list
 	var page tea.Cmd
 	if held, _ := entriesOf(setting()); held[open] != nil {
 		page = p.shortcut(open, names)
@@ -151,7 +152,7 @@ func (p *agentPage) shortcuts(open string) tea.Cmd {
 	}))
 }
 
-// The model a shortcut stands for, as a row says it: the model and its provider, each when the shortcut names it
+// Row text for the model a shortcut stands for: the model and its provider, each only when the shortcut sets it
 func shortcutWords(entry any, names map[string]string) string {
 	said := []string{fieldText(entry, "model")}
 	if name := fieldText(entry, "provider"); name != "" {
@@ -210,7 +211,7 @@ func (p *agentPage) closeView(key string) tea.Cmd {
 	return nil
 }
 
-// Page of one shortcut: what it stands for, its model, and under Advanced an address and key of its own. Then Remove
+// A shortcut's page: what it stands for, then all its fields on one page, including rare ones such as its own address and key. Then Remove
 func (p *agentPage) shortcut(name string, names map[string]string) tea.Cmd {
 	var list *cards.List
 	list = pageList(p.kit, pageSpec{
@@ -223,7 +224,7 @@ func (p *agentPage) shortcut(name string, names map[string]string) tea.Cmd {
 		},
 		made: p.made,
 		rows: func() []pageRow {
-			// A shortcut holds a model and its provider, every field of it on this page
+			// A shortcut sets a model and its provider, and this page shows all its fields
 			everyday, rare := p.options.Entry(agentconfig.Aliases, name)
 			rows := optionRows(p.options, "", append(everyday, rare...)...)
 			return append(rows, pageRow{cells: []string{"Remove", "", ""}, detail: []string{"Take the shortcut " + name + " out of icebath."},
@@ -248,8 +249,8 @@ func personalityWords(entry any) string {
 	return ""
 }
 
-// Page of your personalities: each with what it is, the last row adding one. The page of the personality named open over it, none for no
-// name
+// Your personalities page: each personality with a line describing it, and a last row that adds a personality. When open is the name of a
+// stored personality, its page opens over the list
 func (p *agentPage) personalities(open string) tea.Cmd {
 	t := p.kit.Env.Theme
 	setting := func() *configv1.Setting { return p.options.Setting(agentconfig.Personalities) }
@@ -277,15 +278,15 @@ func (p *agentPage) personalities(open string) tea.Cmd {
 		made: p.made,
 	})
 	p.options.Watch(list)
-	// The page of one personality opens over the list when one there is is named
+	// When open is the name of a stored personality, its page opens over the list
 	if held, _ := entriesOf(setting()); held[open] != nil {
 		return tea.Batch(p.hub.Push(list), p.personality(open))
 	}
 	return p.hub.Push(list)
 }
 
-// Personality new sessions use as the setting is written: a name, empty for none, or text that names a variable as ${NAME}, which is said
-// as it is written and never as the name the variable holds
+// Personality setting value for new sessions, exactly as written: a name, an empty string when no personality is set, or text that refers
+// to a variable as ${NAME}, which stays in that form and never turns into the variable's value
 func (p *agentPage) persona() string {
 	return plain(p.options.Setting(agentconfig.Personality).GetValue())
 }
@@ -293,7 +294,7 @@ func (p *agentPage) persona() string {
 // Whether new sessions use the personality, as a sentence
 func (p *agentPage) personalityState(name string) string { return personaState(p.persona(), name) }
 
-// Whether new sessions use the named personality, as a sentence. A setting that names a variable is said as written
+// Whether new sessions use the named personality, as a sentence. A setting that names a variable appears in the sentence as written
 func personaState(persona, name string) string {
 	switch {
 	case config.Referencing(persona):
@@ -304,8 +305,8 @@ func personaState(persona, name string) string {
 	return "New sessions don't use this personality."
 }
 
-// Question asked before the named personality is removed, and whether new sessions use it so the setting goes back to none with it; a
-// setting that names a variable is left as written
+// Question asked before the named personality is removed, and whether new sessions use it, in which case removing it also sets the
+// personality back to none. A setting that names a variable is left as written
 func personaRemoval(persona, name string) (string, bool) {
 	switch {
 	case persona == name:
@@ -358,22 +359,23 @@ func (p *agentPage) removePersonality(l *cards.List, name string) tea.Cmd {
 	return nil
 }
 
-// Sets the personality of new sessions, none for the agent's own tone, through the settings service, saying said once it is kept and telling
-// the screens that follow the setting
+// Sets the personality for new sessions through the settings service. An empty name sets the agent's own tone. Reports said as done once
+// the setting is kept, and tells the screens that follow the setting
 func (p *agentPage) keepPersonality(name, said string) tea.Cmd {
 	value := quoted(name)
 	return tui.Async(func() func() tea.Cmd {
 		_, err := p.d.settings.Set(p.kit.Env.Ctx, &configv1.SetRequest{Profile: p.profile, Key: agentconfig.Personality, Value: value})
 		return func() tea.Cmd {
 			if err != nil {
-				return p.hub.Fail(tui.Reason(err))
+				return p.hub.Fail(lang.Reason(err))
 			}
 			return tea.Batch(p.hub.Done(said), p.kit.Changed(agentconfig.Personality, value), p.options.Load(nil))
 		}
 	})
 }
 
-// Page of one personality: whether new sessions use it, the act that makes them, what it tells the agent, then Remove
+// A personality's page: whether new sessions use it, the row that makes them use it, what it tells the agent, its advanced settings, then
+// Remove
 func (p *agentPage) personality(name string) tea.Cmd {
 	var list *cards.List
 	list = pageList(p.kit, pageSpec{

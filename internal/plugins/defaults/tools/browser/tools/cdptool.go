@@ -19,6 +19,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/generation"
 	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -99,11 +100,6 @@ var (
 		"Network.getRequestPostData": {{"postData"}}}
 )
 
-const (
-	walkDepth  = 320
-	walkMarker = "[redacted: nesting limit]"
-)
-
 func leaf(paths [][]string, key string) bool {
 	return slices.ContainsFunc(paths, func(p []string) bool { return len(p) == 1 && p[0] == key })
 }
@@ -118,18 +114,18 @@ func descend(paths [][]string, key string) [][]string {
 	return out
 }
 
-// Text of a result the browser sent with its secrets masked, the declared binary paths left byte for byte
-func redactResult(value any, always, flagged [][]string, depth int) any {
-	if depth >= walkDepth {
-		return walkMarker
+// Text of a result the browser sent with the profile's secrets masked, the declared binary paths left byte for byte
+func redactResult(profile string, value any, always, flagged [][]string, depth int) any {
+	if depth >= redact.WalkDepth {
+		return redact.WalkMarker
 	}
 	switch v := value.(type) {
 	case string:
-		return pageText(v)
+		return pageText(profile, v)
 	case []any:
 		out := make([]any, len(v))
 		for i, item := range v {
-			out[i] = redactResult(item, nil, nil, depth+1)
+			out[i] = redactResult(profile, item, nil, nil, depth+1)
 		}
 		return out
 	case map[string]any:
@@ -138,10 +134,10 @@ func redactResult(value any, always, flagged [][]string, depth int) any {
 		for key, item := range v {
 			opaque := leaf(always, key) || leaf(flagged, key) && encoded
 			if s, ok := item.(string); ok && opaque {
-				out[pageText(key)] = s
+				out[pageText(profile, key)] = s
 				continue
 			}
-			out[pageText(key)] = redactResult(item, descend(always, key), descend(flagged, key), depth+1)
+			out[pageText(profile, key)] = redactResult(profile, item, descend(always, key), descend(flagged, key), depth+1)
 		}
 		return out
 	}
@@ -156,7 +152,7 @@ func Opaque(method string, result any, keep func(data string) any) any {
 
 func opaque(value any, always, flagged [][]string, keep func(string) any, depth int) any {
 	object, ok := value.(map[string]any)
-	if !ok || depth >= walkDepth || len(always) == 0 && len(flagged) == 0 {
+	if !ok || depth >= redact.WalkDepth || len(always) == 0 && len(flagged) == 0 {
 		return value
 	}
 	encoded := object["base64Encoded"] == true
@@ -259,7 +255,7 @@ func (r *registrant) privatePage(ctx context.Context, cfg *config.Config, endpoi
 	}
 	raw, err := freshCall(ctx, cfg.Getenv, endpoint, "Target.getTargets", map[string]any{}, "", 5*time.Second)
 	if err != nil {
-		log.Debug().Msgf("browser_cdp: page-URL probe failed: %s", err)
+		log.Debug().Msgf("browser_cdp: page-URL probe failed: %s", r.echo(cfg, err.Error()))
 		return unverified
 	}
 	var listed struct {
@@ -415,6 +411,36 @@ func freshCall(ctx context.Context, env httpx.Env, endpoint, method string, para
 	return raw, nil
 }
 
+// echo returns a text that repeats the endpoint or a failure to reach it in a form fit for a tool result or a log line. redactEndpoint
+// takes out the values held for the profile and the credential shapes its redaction masks, then each credential query parameter, each
+// long path token and the password in the user info, where a cloud browser may carry its key, and said gives the address of the user's
+// own browser in the form the settings write it
+func (r *registrant) echo(cfg *config.Config, text string) string {
+	return r.said(cfg, redactEndpoint(cfg, text))
+}
+
+// cdpFailed returns the browser_cdp error result for a call on a fresh connection that failed. Every text in it goes through echo: a dial
+// failure repeats the whole endpoint, and a browser may repeat an address in a protocol error
+func (r *registrant) cdpFailed(cfg *config.Config, endpoint, method string, limit float64, err error) string {
+	said := r.echo(cfg, err.Error())
+	var protocol *browser.ProtocolError
+	var socket *browser.SocketError
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return toolErr(fmt.Sprintf("CDP call timed out after %ss: %s", strconv.FormatFloat(limit, 'f', -1, 64), said), "method", method)
+	case errors.As(err, &protocol):
+		return toolErr(said, "method", method)
+	case errors.As(err, &socket), errors.Is(err, browser.ErrClosed):
+		return toolErr(fmt.Sprintf("WebSocket error talking to CDP at %s: %s. The browser may have disconnected, so try '/browser connect' again.",
+			r.echo(cfg, endpoint), said), "method", method)
+	case strings.HasPrefix(err.Error(), "Target.attachToTarget"):
+		return toolErr(said, "method", method)
+	default:
+		log.Error().Str("error", said).Msg("browser_cdp unexpected error")
+		return toolErr("Unexpected error: "+said, "method", method)
+	}
+}
+
 // A call through the supervisor's live session of an out of process frame, its reply masked as a fresh call's is
 func (r *registrant) viaSupervisor(call *tools.Call, task, frame, method string, params map[string]any, timeout time.Duration) string {
 	s := r.supervisors.get(task)
@@ -457,7 +483,7 @@ func (r *registrant) viaSupervisor(call *tools.Call, task, frame, method string,
 	}
 	raw, err := s.call(conn, method, params, session, timeout)
 	if err != nil {
-		return toolErr(fmt.Sprintf("CDP call via supervisor failed: %v", err), "cdp_docs", cdpDocs)
+		return toolErr("CDP call via supervisor failed: "+r.echo(call.Env.Config, err.Error()), "cdp_docs", cdpDocs)
 	}
 	var result any = map[string]any{}
 	if len(raw) > 0 {
@@ -465,7 +491,8 @@ func (r *registrant) viaSupervisor(call *tools.Call, task, frame, method string,
 	}
 	call.Display = thumbnail(method, result)
 	return orderedJSON(map[string]any{"success": true, "method": method, "frame_id": frame, "session_id": session,
-		"result": redactResult(result, alwaysBinary[method], flaggedBinary[method], 0)}, "success", "method", "frame_id", "session_id", "result")
+		"result": redactResult(call.Env.Config.Profile(), result, alwaysBinary[method], flaggedBinary[method], 0)}, "success", "method", "frame_id",
+		"session_id", "result")
 }
 
 // Seconds a timeout argument names, false for one that names none
@@ -525,7 +552,7 @@ func (r *registrant) cdp(ctx context.Context, call *tools.Call) string {
 	}
 	if !strings.HasPrefix(endpoint, "ws://") && !strings.HasPrefix(endpoint, "wss://") {
 		return toolErr(fmt.Sprintf("CDP endpoint is not a WebSocket URL: %s. Expected ws://... or wss://..., which the /browser connect resolver should "+
-			"have rewritten this. Check that a Chromium-family browser is actually listening on the debug port.", strconv.Quote(redactEndpoint(endpoint))))
+			"have rewritten this. Check that a Chromium-family browser is actually listening on the debug port.", strconv.Quote(r.echo(cfg, endpoint))))
 	}
 	if !isObject {
 		return toolErr(fmt.Sprintf("'params' must be an object/dict, got %T", rawParams))
@@ -542,22 +569,7 @@ func (r *registrant) cdp(ctx context.Context, call *tools.Call) string {
 	limit = max(min(limit, 300), 1)
 	raw, err := freshCall(ctx, cfg.Getenv, endpoint, method, params, target, time.Duration(limit*float64(time.Second)))
 	if err != nil {
-		var protocol *browser.ProtocolError
-		var socket *browser.SocketError
-		switch {
-		case errors.Is(err, context.DeadlineExceeded):
-			return toolErr(fmt.Sprintf("CDP call timed out after %ss: %s", strconv.FormatFloat(limit, 'f', -1, 64), err), "method", method)
-		case errors.As(err, &protocol):
-			return toolErr("CDP error: "+protocol.Error(), "method", method)
-		case errors.As(err, &socket), errors.Is(err, browser.ErrClosed):
-			return toolErr(fmt.Sprintf("WebSocket error talking to CDP at %s: %s. The browser may have disconnected, so try '/browser connect' again.",
-				redactEndpoint(endpoint), redactEndpoint(err.Error())), "method", method)
-		case strings.HasPrefix(err.Error(), "Target.attachToTarget"):
-			return toolErr(err.Error(), "method", method)
-		default:
-			log.Error().Err(err).Msg("browser_cdp unexpected error")
-			return toolErr("Unexpected error: "+err.Error(), "method", method)
-		}
+		return r.cdpFailed(cfg, endpoint, method, limit, err)
 	}
 	var result any = map[string]any{}
 	if len(raw) > 0 {
@@ -569,7 +581,8 @@ func (r *registrant) cdp(ctx context.Context, call *tools.Call) string {
 		return toolErr(fmt.Sprintf("Unexpected error: the browser answered %s with no object", method), "method", method)
 	}
 	call.Display = thumbnail(method, result)
-	payload := map[string]any{"success": true, "method": method, "result": redactResult(result, alwaysBinary[method], flaggedBinary[method], 0)}
+	payload := map[string]any{"success": true, "method": method, "result": redactResult(cfg.Profile(), result, alwaysBinary[method],
+		flaggedBinary[method], 0)}
 	if target != "" {
 		payload["target_id"] = target
 	}

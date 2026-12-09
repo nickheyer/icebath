@@ -22,10 +22,12 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/mcp"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 const (
@@ -38,12 +40,14 @@ const (
 	imageCap = 5 << 20
 )
 
-// Head and tail of a flood of text around a notice of what was cut
-func truncate(text string) string {
-	half := resultCap / 2
-	return strs.Middle(text, half, resultCap-half, func(omitted, _ int) string {
-		return fmt.Sprintf("\n\n[... MCP RESULT truncated: %d characters omitted ...]\n\n", omitted)
-	})
+// Text over resultCap characters with every value held for the profile masked, and when it is still over the cap, cut to its head and
+// tail around a notice counting what was cut, as every tool's output is cut. The values are masked first, because a cut through one
+// leaves a fragment that no later scrub matches. Text within the cap is returned as it is
+func (r *rendering) truncate(text string) string {
+	if utf8.RuneCountInString(text) <= resultCap {
+		return text
+	}
+	return terminal.Truncate(r.pool.profile, text, resultCap, "MCP RESULT")
 }
 
 // Whether a _meta key is one the protocol reserves: a label modelcontextprotocol or mcp followed by another
@@ -62,12 +66,12 @@ type rendering struct {
 	server string
 	images []*sessionsv1.Media
 	paths  []string
-	// File each picture block was saved to, which the user's copy of the result names
+	// File path for each saved picture block, which the user copy of the result shows in place of the picture
 	saved map[*mcp.ContentBlock]string
 }
 
-// Copy of the result the user is shown, as the JSON a call's Display carries for the MCP view: small enough to keep, each picture
-// naming the file it was saved to
+// shown returns the result copy for the user, as the JSON that a call Display carries for the MCP view. The copy is small enough to
+// keep, and each picture in it refers to the file with its saved bytes.
 func (r *rendering) shown(result *mcp.CallToolResult) string {
 	shown := result.Shown()
 	at := 0
@@ -109,7 +113,7 @@ func (r *rendering) save(data []byte, name string) (string, error) {
 	return file, fsx.Write(file, data, 0o600)
 }
 
-// Extension of a MIME type, the fallback when the system knows none
+// extension returns the file extension for a MIME type, and the fallback when the system has no extension for the type
 func extension(mimeType, fallback string) string {
 	base := mcp.BaseMime(mimeType)
 	switch base {
@@ -126,8 +130,8 @@ func extension(mimeType, fallback string) string {
 	return fallback
 }
 
-// Image or audio of a block saved, its MEDIA tag. An image also attached for a model that sees images. Empty when the block is not that
-// media or could not be saved
+// media saves the image or audio in a block and returns its MEDIA tag. An image is also attached for a model that sees images. The tag
+// is empty when the block has other media or the save failed.
 func (r *rendering) media(block *mcp.ContentBlock, kind string, attach bool) string {
 	base := mcp.BaseMime(block.MimeType)
 	if block.Type != kind && block.Data == "" || !strings.HasPrefix(base, kind+"/") {
@@ -159,8 +163,8 @@ func (r *rendering) media(block *mcp.ContentBlock, kind string, attach bool) str
 	return "MEDIA:" + file
 }
 
-// Name a resource is saved under: its URI's last part without control characters and at most 150 characters long, otherwise resource and
-// the extension of its type
+// resourceName returns the file name for a saved resource: the last part in its URI without control characters and at most 150
+// characters long, otherwise resource followed by the extension for its MIME type
 func resourceName(uri, mimeType string) string {
 	name := ""
 	if u, err := url.Parse(uri); err == nil {
@@ -184,40 +188,43 @@ func resourceName(uri, mimeType string) string {
 	return name
 }
 
-// Type, MIME type, URI, size and name of a block, for a notice about it
+// details returns the type, MIME type, URI, size and name that a notice gives for a block. The type, MIME type and name lose their
+// Unicode TAG characters, and the URI stays exact because the server matches it.
 func details(block *mcp.ContentBlock, kind string) string {
-	parts := []string{"type=" + kind}
+	parts := []string{"type=" + term.StripTags(kind)}
 	if block.MimeType != "" {
-		parts = append(parts, "mimeType="+block.MimeType)
+		parts = append(parts, "mimeType="+term.StripTags(block.MimeType))
 	}
 	uri := block.URI
 	if uri == "" && block.Resource != nil {
 		uri = block.Resource.URI
 	}
 	if uri != "" {
-		parts = append(parts, "uri="+uri)
+		parts = append(parts, "uri="+exact(uri, "resource uri"))
 	}
 	if block.Size != nil {
 		parts = append(parts, fmt.Sprintf("size=%d", *block.Size))
 	}
 	if block.Name != "" {
-		parts = append(parts, "name="+block.Name)
+		parts = append(parts, "name="+term.StripTags(block.Name))
 	}
 	return strings.Join(parts, ", ")
 }
 
-// A resource link as the text pointing at the tool that reads it, an embedded resource as its text or the file its bytes were saved to
+// resource returns a resource link as text that points at the tool that reads the link, and an embedded resource as its text or the
+// file path for its saved bytes. Every name, MIME type and text loses its Unicode TAG characters, and a link URI stays exact because
+// the server matches it.
 func (r *rendering) resource(block *mcp.ContentBlock) string {
 	if block.Type == "resource_link" || block.URI != "" && block.Resource == nil && block.Type != "text" {
 		if block.URI == "" {
 			return ""
 		}
-		detail := "uri=" + block.URI
-		if block.Name != "" {
-			detail += ", name=" + block.Name
+		detail := "uri=" + exact(block.URI, "resource uri")
+		if name := term.StripTags(block.Name); name != "" {
+			detail += ", name=" + name
 		}
-		if block.MimeType != "" {
-			detail += ", mimeType=" + block.MimeType
+		if mimeType := term.StripTags(block.MimeType); mimeType != "" {
+			detail += ", mimeType=" + mimeType
 		}
 		return fmt.Sprintf("[MCP resource link: %s. Fetch it with %s]", detail, ToolName(r.server, "read_resource"))
 	}
@@ -226,28 +233,30 @@ func (r *rendering) resource(block *mcp.ContentBlock) string {
 		return ""
 	}
 	if res.Text != nil {
-		return stripTags(*res.Text)
+		return term.StripTags(*res.Text)
 	}
 	if res.Blob == nil {
 		return ""
 	}
-	label := cmp.Or(res.MimeType, res.URI)
+	uri, mimeType := term.StripTags(res.URI), term.StripTags(res.MimeType)
+	label := cmp.Or(mimeType, uri)
 	raw, notice := r.decode(*res.Blob, "embedded resource")
 	if raw == nil {
 		if notice != "" {
-			return strings.TrimSuffix(notice, "]") + ", uri=" + res.URI + "]"
+			return strings.TrimSuffix(notice, "]") + ", uri=" + uri + "]"
 		}
 		return "[MCP embedded resource could not be decoded: " + label + "]"
 	}
-	file, err := r.save(raw, resourceName(res.URI, res.MimeType))
+	file, err := r.save(raw, resourceName(uri, mimeType))
 	if err != nil {
 		log.Warn().Str("server", r.server).Err(err).Msg("MCP embedded resource could not be saved")
 		return "[MCP embedded resource could not be cached: " + label + "]"
 	}
-	return fmt.Sprintf("[MCP resource saved to %s (%s, %d bytes). Read it with read_file or terminal tools]", file, cmp.Or(res.MimeType, "unknown type"), len(raw))
+	return fmt.Sprintf("[MCP resource saved to %s (%s, %d bytes). Read it with read_file or terminal tools]", file, cmp.Or(mimeType, "unknown type"), len(raw))
 }
 
-// Text of the blocks, how many held something real, a notice in place of each block of a type not known
+// blocks returns the text for the blocks and the count of blocks with real content. A block with an unknown type becomes a notice, and
+// block text loses its Unicode TAG characters.
 func (r *rendering) blocks(content []*mcp.ContentBlock, attach bool) (string, int) {
 	var parts []string
 	usable := 0
@@ -256,7 +265,7 @@ func (r *rendering) blocks(content []*mcp.ContentBlock, attach bool) (string, in
 			continue
 		}
 		if block.Text != "" {
-			parts = append(parts, stripTags(block.Text))
+			parts = append(parts, term.StripTags(block.Text))
 			if strings.TrimSpace(block.Text) != "" {
 				usable++
 			}
@@ -283,11 +292,12 @@ func (r *rendering) blocks(content []*mcp.ContentBlock, attach bool) (string, in
 			parts = append(parts, "[MCP content dropped: unsupported block ("+details(block, kind)+")]")
 		}
 	}
-	return truncate(strings.Join(parts, "\n")), usable
+	return r.truncate(strings.Join(parts, "\n")), usable
 }
 
-// Result a tool call hands the model: the text of its content, its structured content unless a text block already is it, and its _meta of
-// keys the protocol does not reserve. An error result as the error
+// result returns the tool call result for the model: the content text, the structured content unless a text block already is that
+// content, and the _meta keys that the protocol does not reserve. An error result becomes the error, with the Unicode TAG characters
+// gone from each block text.
 func (r *rendering) result(ctx context.Context, env *tools.Env, result *mcp.CallToolResult) string {
 	if result.IsError {
 		var b strings.Builder
@@ -295,12 +305,12 @@ func (r *rendering) result(ctx context.Context, env *tools.Env, result *mcp.Call
 			switch {
 			case block == nil:
 			case block.Text != "":
-				b.WriteString(block.Text)
+				b.WriteString(term.StripTags(block.Text))
 			case block.Resource != nil && block.Resource.Text != nil:
-				b.WriteString(*block.Resource.Text)
+				b.WriteString(term.StripTags(*block.Resource.Text))
 			}
 		}
-		return tools.ErrorResult(errors.New(mcp.Redact(truncate(cmp.Or(b.String(), "MCP tool returned an error")))))
+		return tools.ErrorResult(errors.New(mcp.Redact(r.truncate(cmp.Or(b.String(), "MCP tool returned an error")))))
 	}
 	attach := env != nil && env.Aux != nil && env.Aux.NativeImages(ctx)
 	text, usable := r.blocks(result.Content, attach)
@@ -312,8 +322,8 @@ func (r *rendering) result(ctx context.Context, env *tools.Env, result *mcp.Call
 	}
 	structured := result.StructuredContent
 	if structured != nil {
-		if encoded, err := json.Marshal(structured); err == nil && len([]rune(string(encoded))) > resultCap {
-			structured = truncate(string(encoded))
+		if encoded, err := json.Marshal(structured); err == nil && utf8.RuneCount(encoded) > resultCap {
+			structured = r.truncate(string(encoded))
 		}
 	}
 	if _, isText := structured.(string); structured != nil && usable > 0 && (isText || dualEmitted(result.Content, structured)) {
@@ -366,8 +376,8 @@ func dualEmitted(content []*mcp.ContentBlock, structured any) bool {
 	return false
 }
 
-// Text a prompt message's content shows the model: text as it is, media saved as MEDIA tags, resources as tool results show them, a notice
-// for a block of no known use
+// promptContent returns the text that the model sees for the content in a prompt message: text unchanged, media saved and shown with
+// MEDIA tags, resources in the form a tool result gives them, and a notice for a block with no known use
 func (r *rendering) promptContent(raw json.RawMessage) (string, error) {
 	var block mcp.ContentBlock
 	if err := json.Unmarshal(raw, &block); err != nil || !strings.HasPrefix(strings.TrimSpace(string(raw)), "{") {

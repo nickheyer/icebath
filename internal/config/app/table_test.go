@@ -13,26 +13,26 @@ func TestFieldsOfGroups(t *testing.T) {
 	for key, want := range map[string]any{"command": "run", "oauth.client_id": "me", "OAUTH.CLIENT_SECRET": config.Hidden, "oauth.port": nil,
 		"missing.field": nil} {
 		if got := heldAt(entry, key); got != want {
-			t.Fatalf("%s holds %v rather than %v", key, got, want)
+			t.Fatalf("%s has %v rather than %v", key, got, want)
 		}
 	}
-	// A field of a group goes into its group, a copy, and a group left empty goes with it
+	// putAt writes a group field into a copy of its group, and removes a group that the change leaves empty
 	put := putAt(entry, "OAuth.port", 8080)
 	if !reflect.DeepEqual(put["OAuth"], map[string]any{"Client_ID": "me", "client_secret": config.Hidden, "port": 8080}) {
-		t.Fatalf("put, the entry holds %v", put)
+		t.Fatalf("the entry has %v after the put", put)
 	}
 	if _, changed := entry["OAuth"].(map[string]any)["port"]; changed {
 		t.Fatal("putting a field changed the entry it was put into")
 	}
 	taken := putAt(putAt(map[string]any{"command": "run", "tools": map[string]any{"include": []any{"a"}}}, "tools.include", nil), "x", nil)
 	if !reflect.DeepEqual(taken, map[string]any{"command": "run"}) {
-		t.Fatalf("taken out, the entry holds %v", taken)
+		t.Fatalf("the entry has %v after the removal", taken)
 	}
 	// A secret kept inside a group is found where the fields declare it
 	fields := []*configv1.Setting{{Key: "command", Kind: configv1.Kind_KIND_TEXT}, {Key: "oauth.client_secret",
 		Kind: configv1.Kind_KIND_TEXT, Secret: true}}
 	if !entryMasks(fields, entry) || entryMasks(fields, map[string]any{"oauth": map[string]any{"client_secret": ""}}) {
-		t.Fatal("the secret of the group is not found where the fields declare it")
+		t.Fatal("the group secret is not found where the fields declare it")
 	}
 }
 
@@ -40,7 +40,7 @@ func TestSecretsHeldByReference(t *testing.T) {
 	secret := &configv1.Setting{Title: "Value", Kind: configv1.Kind_KIND_TEXT, Secret: true}
 	for value, want := range map[any]string{"${GITHUB_TOKEN}": "${GITHUB_TOKEN}", config.Hidden: config.Hidden, "": ""} {
 		if got := fieldWords(secret, value); got != want {
-			t.Fatalf("a secret holding %v is said as %q", value, got)
+			t.Fatalf("a secret with %v is shown as %q", value, got)
 		}
 	}
 }

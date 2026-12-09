@@ -52,24 +52,6 @@ type Runner interface {
 	Submit(ctx context.Context, session, text, display string) error
 }
 
-// What scans skills for dangerous content, the guard of the hub. A registrant that scans says so by having this too
-type Scanner interface {
-	// Scans the skill folder as coming from the source, such as "agent-created" or "project-local"
-	Scan(ctx context.Context, cfg *config.Config, dir, source string) (Verdict, error)
-}
-
-// What a scan found
-type Verdict struct {
-	// safe, caution or dangerous
-	Level string
-	// Whether content like this may stay where it was written
-	Allowed bool
-	// Why it may not, in a few words
-	Reason string
-	// The findings, as the user and the model read them
-	Report string
-}
-
 // What runs the commands of skills on this machine, such as a shell snippet or a program a skill needs: the variables they get and the
 // programs their search path holds. A registrant that runs them says so by having this too
 type Shell interface {
@@ -123,6 +105,8 @@ type state struct {
 	hooks *hooks.Hooks
 	// Tells the user on a profile something once, such as a write that waits for their approval. nil before it is handed over
 	tell func(profile, text string)
+	// Names of the model provider keys the commands of the profile of the settings never receive. nil before they are handed over
+	providerKeys func(cfg *config.Config) []string
 }
 
 func (r *Registry) shared() *state {
@@ -232,6 +216,28 @@ func New(cfg *config.Config, toolset *tools.Registry, pm *packages.Packages, poi
 // approval
 func (s *Skills) Telling(tell func(profile, text string)) {
 	s.shared().tell = tell
+}
+
+// Hands the host what names the model provider keys a skill's commands never receive on a profile, as the child environment withholds
+// them: the guard raises a skill's read of one, since the skill must then fetch the key some other way
+func (s *Skills) ProviderKeys(names func(cfg *config.Config) []string) {
+	s.shared().providerKeys = names
+}
+
+// Model provider keys the commands of the profile of the settings never receive, by name in upper case. None before the host was handed
+// them
+func (r *Registry) ProviderKeys(cfg *config.Config) map[string]bool {
+	out := map[string]bool{}
+	names := r.shared().providerKeys
+	if names == nil {
+		return out
+	}
+	for _, name := range names(cfg) {
+		if name = strings.ToUpper(strings.TrimSpace(name)); name != "" {
+			out[name] = true
+		}
+	}
+	return out
 }
 
 // Description a skill's author wrote as a choice shows it: whole, one line, without the period that ends it

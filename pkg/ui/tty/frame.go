@@ -3,13 +3,17 @@ package tty
 import (
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/colorprofile"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
-// One grid column, a cluster's first column holding its text and width, the rest holding width zero
+// Cell is one grid column. The first column in a cluster has the cluster text and width, and every other column in the cluster has width
+// zero.
 type Cell struct {
 	Text  string
 	Width uint8
@@ -19,7 +23,7 @@ type Cell struct {
 	After string
 }
 
-// Column the toolkit leaves untouched, a space in the default style
+// blankCell is a column that the toolkit leaves untouched: a space in the default style.
 var blankCell = Cell{Text: " ", Width: 1}
 
 // Column covered by the cluster to its left
@@ -55,16 +59,16 @@ func sameCell(a, b *Cell) bool {
 	return *a == *b
 }
 
-// Grid of cells a view asks for, rows of W columns
+// Frame is the grid of cells that a view requests, in rows of W columns.
 type Frame struct {
 	W, H  int
 	Cells []Cell
 }
 
-// Row y of the frame
+// Row returns the cells in row y.
 func (f *Frame) Row(y int) []Cell { return f.Cells[y*f.W : (y+1)*f.W] }
 
-// Blank frame of the given size, reusing the cell storage
+// reset resizes the frame to w columns and h rows, fills it with blank cells and reuses the cell storage.
 func (f *Frame) reset(w, h int) {
 	f.W, f.H = w, h
 	if cap(f.Cells) < w*h {
@@ -76,7 +80,7 @@ func (f *Frame) reset(w, h int) {
 	}
 }
 
-// Places a cell at column x of a row, clearing the clusters it overlaps
+// putCell places a cell at column x in a row and clears the clusters that it overlaps.
 func putCell(row []Cell, x int, c Cell) {
 	w := int(c.Width)
 	for i := x; i < x+w && i < len(row); i++ {
@@ -99,15 +103,15 @@ func putCell(row []Cell, x int, c Cell) {
 	}
 }
 
-// Parses view content into the frame with grapheme widths, the method the window manager composes with. It keeps the text each row was
-// parsed from, so a view where only some rows changed parses only those
+// parser parses view content into the frame with grapheme widths, the same width method that the window manager uses when it composes. It
+// keeps the source text for each row, so when only some rows in a view change, only those rows are parsed again.
 type parser struct {
 	p       *ansi.Parser
 	links   *linkTable
 	profile colorprofile.Profile
 	colors  map[Color]Color
-	// Text each row of the frame was parsed from, whether the row may be kept while its text stays the same, the column of its last cell or
-	// -1, and whether the last parse changed it
+	// For each frame row: the source text, whether the row may be kept while that text stays the same, the column where its last written
+	// cell sits or -1, and whether the last parse changed the row
 	lines   []string
 	kept    []bool
 	last    []int
@@ -119,11 +123,12 @@ func newParser(links *linkTable) *parser {
 	return &parser{p: ansi.NewParser(), links: links, profile: colorprofile.TrueColor, colors: map[Color]Color{}}
 }
 
-// Forgets the text every row was parsed from, so the next parse reads every row again, as after the color profile changed
+// forget marks every row unkept, so the next parse reads every row again, for example after the color profile changes.
 func (ps *parser) forget() { clear(ps.kept) }
 
-// Fills the frame from content, lines past the height and clusters past the width left out. A row whose text is the one it was last parsed
-// from, begun and ended with no style, link or sequence open, keeps its cells. The rest are parsed and marked changed
+// parse fills the frame from content and leaves out lines past the height and clusters past the width. A row keeps its cells when its text
+// matches the text from the last parse and the row begins and ends with no open style, link or sequence. Every other row is parsed again
+// and marked changed.
 func (ps *parser) parse(f *Frame, content string, w, h int) {
 	content = strings.ReplaceAll(content, "\r\n", "\n")
 	if f.W != w || f.H != h || len(ps.lines) != h {
@@ -141,8 +146,8 @@ func (ps *parser) parse(f *Frame, content string, w, h int) {
 	}
 }
 
-// Parses the content row by row, keeping each row whose text did not change, false when a sequence runs on past the end of a line, which
-// only a parse of the whole content reads as the terminal does
+// rows parses the content row by row and keeps each row with unchanged text. It returns false when a sequence runs on past the end of a
+// line, because only a parse over the full content reads that sequence the way the terminal does.
 func (ps *parser) rows(f *Frame, content string, w, h int) bool {
 	var (
 		pen          Style
@@ -193,10 +198,11 @@ func (ps *parser) rows(f *Frame, content string, w, h int) bool {
 }
 
 // line parses one line into its row from the pen, link and riding sequences the previous line left, returning them in their state at
-// the line's end, with the last cell written and the sequence parser's state at its end.
+// the line's end, with the last cell written and the sequence parser's state at its end. The line is read without what unhide removes.
 func (ps *parser) line(row []Cell, str string, y, w, lastX, lastY int, pen Style, link uint32, rider string) (int, int, Style, uint32, string, byte) {
 	var state byte
 	x := 0
+	str = unhide(str)
 	for len(str) > 0 {
 		seq, width, n, next := ansi.DecodeSequence(str, state, ps.p)
 		if n == 1 && seq[0] > 0x1f && seq[0] < 0x7f && len(str) > 1 && str[1] >= 0xc0 {
@@ -216,8 +222,6 @@ func (ps *parser) line(row []Cell, str string, y, w, lastX, lastY int, pen Style
 			}
 			rider = ""
 			x += width
-		case seq == "\r":
-			x = 0
 		case ansi.HasCsiPrefix(seq) && ps.p.Command() == 'm':
 			readSGR(ps.p.Params(), &pen)
 		case ansi.HasOscPrefix(seq) && ps.p.Command() == 8:
@@ -238,19 +242,21 @@ func (ps *parser) line(row []Cell, str string, y, w, lastX, lastY int, pen Style
 // style returns the style for a cell with the text in the terminal's profile. A kitty cell keeps its colors in any profile that writes
 // colors, because they identify its image.
 func (ps *parser) style(text string, pen Style) Style {
-	if placeholder(text) && ps.profile != colorprofile.NoTTY {
+	if imageCell(text) && ps.profile != colorprofile.NoTTY {
 		return pen
 	}
 	return convertStyle(pen, ps.profile, ps.colors)
 }
 
+// styleOfUV returns a composed cell's style with every attribute but conceal, which no cell carries, because only stored text can ask
+// for it and it hides the text it is set on. The attribute bits of the two packages are the same.
 func styleOfUV(s uv.Style) Style {
 	return Style{
 		Fg:    ColorOf(s.Fg),
 		Bg:    ColorOf(s.Bg),
 		Ul:    ColorOf(s.UnderlineColor),
 		Under: uint8(s.Underline),
-		Attrs: uint8(s.Attrs),
+		Attrs: uint8(s.Attrs) &^ AttrConceal,
 	}
 }
 
@@ -264,6 +270,8 @@ func (ps *parser) ensureSize(f *Frame, w, h int) {
 	}
 }
 
+// fillRow fills a frame row from a row of composed cells. It is the last gate of the direct path: a cell made by any means reaches the
+// frame with the text cellText gives it and with no conceal.
 func (ps *parser) fillRow(row []Cell, src uv.Line, w int) {
 	for x := range row {
 		row[x] = blankCell
@@ -274,22 +282,55 @@ func (ps *parser) fillRow(row []Cell, src uv.Line, w int) {
 			x++
 			continue
 		}
-		text := uc.Content
-		if text == "" {
-			text = " "
-		} else if len(text) == 1 && text[0] < 0x80 {
-			text = asciiText[text[0]]
-		}
+		text, rider, after := ps.cellText(uc.Content)
 		var link uint32
 		if uc.Link.URL != "" {
 			link = ps.links.id(uc.Link.URL, uc.Link.Params)
 		}
 		cw := uc.Width
 		if x+cw <= w {
-			putCell(row, x, Cell{Text: text, Width: uint8(cw), Style: ps.style(text, styleOfUV(uc.Style)), Link: link})
+			putCell(row, x, Cell{Text: text, Width: uint8(cw), Style: ps.style(text, styleOfUV(uc.Style)), Link: link, Rider: rider, After: after})
 		}
 		x += cw
 	}
+}
+
+// cellText returns the text of a composed cell the way the parser reads the same text in a view: its clusters with the marks joined to
+// them, and the sequences that ride with a cell before and after that text, all without what unhide removes. Every other control and
+// sequence is dropped, so no cell moves the cursor, changes the terminal's state or carries a sequence that a view could not carry, and
+// every byte that is not UTF-8 becomes U+FFFD, so the bytes of two cells side by side never join into a character neither holds. A
+// cell left with no text is a blank. A cell that needs no change keeps its own text and costs no allocation.
+func (ps *parser) cellText(content string) (text, rider, after string) {
+	switch {
+	case content == "":
+		return " ", "", ""
+	case len(content) == 1 && content[0] >= 0x20 && content[0] < 0x7f:
+		return asciiText[content[0]], "", ""
+	case len(content) == 1:
+		return " ", "", ""
+	}
+	text = content
+	if strings.ContainsFunc(content, func(r rune) bool { return r < 0x20 || r == 0x7f || r == utf8.RuneError }) {
+		text = ""
+		var state byte
+		for str := unhide(strings.ToValidUTF8(content, string(utf8.RuneError))); len(str) > 0; {
+			seq, width, n, next := ansi.DecodeSequence(str, state, ps.p)
+			switch {
+			case width > 0 || len(seq) > 0 && seq[0] >= 0xc0:
+				text += seq
+			case rideable(seq) && text == "":
+				rider += seq
+			case rideable(seq):
+				after += seq
+			}
+			state = next
+			str = str[n:]
+		}
+	}
+	if text = unhide(text); text == "" {
+		text = " "
+	}
+	return text, rider, after
 }
 
 // fill updates f directly from composed uv.Line rows, skipping unchanged rows and bypassing ANSI encoding/decoding.
@@ -339,7 +380,7 @@ func (ps *parser) refill(f *Frame, prev []uv.Line, w, h int) {
 }
 
 // whole parses the full content in one pass the way the terminal reads it, for content with a sequence running across lines. Every row is
-// marked changed and none is kept.
+// marked changed and none is kept. The content is read without what unhide removes.
 func (ps *parser) whole(f *Frame, content string, w, h int) {
 	f.reset(w, h)
 	for y := range ps.kept {
@@ -357,7 +398,7 @@ func (ps *parser) whole(f *Frame, content string, w, h int) {
 		rider        string
 	)
 	row := f.Row(0)
-	str := content
+	str := unhide(content)
 	for len(str) > 0 && y < h {
 		seq, width, n, next := ansi.DecodeSequence(str, state, ps.p)
 		if n == 1 && seq[0] > 0x1f && seq[0] < 0x7f && len(str) > 1 && str[1] >= 0xc0 {
@@ -383,8 +424,6 @@ func (ps *parser) whole(f *Frame, content string, w, h int) {
 			if y < h {
 				row = f.Row(y)
 			}
-		case seq == "\r":
-			x = 0
 		case ansi.HasCsiPrefix(seq) && ps.p.Command() == 'm':
 			readSGR(ps.p.Params(), &pen)
 		case ansi.HasOscPrefix(seq) && ps.p.Command() == 8:
@@ -405,7 +444,7 @@ func (ps *parser) whole(f *Frame, content string, w, h int) {
 	}
 }
 
-// Link id of an OSC 8 body, zero for a closing one
+// readLink returns the link ID for an OSC 8 body, or zero when the body closes a link or has another form.
 func (ps *parser) readLink(data []byte) uint32 {
 	parts := strings.SplitN(string(data), ";", 3)
 	if len(parts) != 3 {
@@ -426,4 +465,90 @@ func rideable(seq string) bool {
 	}
 	e := effectOf([]byte(seq))
 	return !e.edits && !e.sticky
+}
+
+// unhide returns text without what would make a terminal show it other than it reads: a carriage return that no line feed follows, which
+// takes the write position back to the start of the row so the text after it covers the text before it, a C1 control, which a terminal
+// can obey as the start of a sequence, and the bidirectional controls and TAG characters that term.StripToolMetadata removes, which
+// reorder text or hide it. A carriage return before a line feed stays, and so do an emoji tag sequence such as a flag, zero width joiners
+// and combining marks. Text with none of these returns unchanged after one pass over its bytes, with no allocation. Otherwise every byte
+// that is not UTF-8 becomes U+FFFD first, so the bytes on either side of a removed character never join into a new character.
+func unhide(text string) string {
+	if !hides(text) {
+		return text
+	}
+	var b strings.Builder
+	b.Grow(len(text))
+	for i := 0; i < len(text); {
+		r, size := utf8.DecodeRuneInString(text[i:])
+		switch {
+		case r == '\r' && (i+1 == len(text) || text[i+1] != '\n'), r >= 0x80 && r <= 0x9f:
+			// Left out: the write position stays where it is, and no C1 control reaches the terminal
+		case r == utf8.RuneError && size == 1:
+			b.WriteRune(utf8.RuneError)
+		default:
+			b.WriteString(text[i : i+size])
+		}
+		i += size
+	}
+	return term.StripToolMetadata(b.String())
+}
+
+// hides reports whether text holds anything unhide removes. It reads bytes, not characters, and stops only at a byte that can start one of
+// them: a carriage return, the lead byte of a C1 control (C2 80 to C2 9F), of a bidirectional control (E2 80 AA to E2 80 AE and E2 81 A6
+// to E2 81 A9) and of a TAG character (F3 A0 80 80 to F3 A0 81 BF), and the lead byte of the black flag, where it passes over an emoji tag
+// sequence whole.
+func hides(text string) bool {
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+		if c > '\r' && c < 0xc2 {
+			continue
+		}
+		rest := text[i:]
+		switch c {
+		case '\r':
+			if len(rest) == 1 || rest[1] != '\n' {
+				return true
+			}
+		case 0xc2:
+			if len(rest) > 1 && rest[1] >= 0x80 && rest[1] <= 0x9f {
+				return true
+			}
+		case 0xe2:
+			if len(rest) > 2 && (rest[1] == 0x80 && rest[2] >= 0xaa && rest[2] <= 0xae || rest[1] == 0x81 && rest[2] >= 0xa6 && rest[2] <= 0xa9) {
+				return true
+			}
+		case 0xf0:
+			if n := flagLen(rest); n > 0 {
+				i += n - 1
+			}
+		case 0xf3:
+			if len(rest) > 3 && rest[1] == 0xa0 && (rest[2] == 0x80 || rest[2] == 0x81) && rest[3] >= 0x80 && rest[3] <= 0xbf {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// flagLen returns the length in bytes of the emoji tag sequence that text starts with, or 0 when it starts with none. It is the sequence
+// that term.StripTags keeps whole: the black flag (F0 9F 8F B4), one or more tag spec characters U+E0020 to U+E007E (F3 A0 80 A0 to F3 A0
+// 81 BE) and the cancel tag U+E007F (F3 A0 81 BF).
+func flagLen(text string) int {
+	if !strings.HasPrefix(text, "\U0001F3F4") {
+		return 0
+	}
+	for i := 4; i+4 <= len(text) && text[i] == 0xf3 && text[i+1] == 0xa0; i += 4 {
+		b2, b3 := text[i+2], text[i+3]
+		if b2 == 0x81 && b3 == 0xbf {
+			if i > 4 {
+				return i + 4
+			}
+			return 0
+		}
+		if !(b2 == 0x80 && b3 >= 0xa0 && b3 <= 0xbf || b2 == 0x81 && b3 >= 0x80 && b3 <= 0xbe) {
+			return 0
+		}
+	}
+	return 0
 }

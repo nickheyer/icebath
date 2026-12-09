@@ -2,7 +2,6 @@ package loops
 
 import (
 	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/loops/app"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/loops/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/loops/monitoring"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/loops/server"
@@ -16,7 +15,6 @@ func Register(registries *plugins.Registries) {
 	loops := server.Register(registries.Server, registries.Config, registries.Runner.Host())
 	registerRunner(registries.Runner, loops)
 	registerSlash(registries.Slash, loops)
-	app.Register(registries.App)
 	status.Register(registries.Status, loops)
 	monitoring.Register(registries.Monitoring, registries.Config, loops)
 	registerBackup(registries.Backup)

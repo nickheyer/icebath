@@ -1,6 +1,6 @@
 package tty
 
-// Extended_Pictographic ranges of Unicode emoji-data, taken from the uniseg property tables
+// pictographic lists the Extended_Pictographic ranges from the Unicode emoji-data file, copied from the uniseg property tables
 var pictographic = [...][2]rune{
 	{0xA9, 0xA9}, {0xAE, 0xAE}, {0x203C, 0x203C}, {0x2049, 0x2049}, {0x2122, 0x2122}, {0x2139, 0x2139},
 	{0x2194, 0x2199}, {0x21A9, 0x21AA}, {0x231A, 0x231B}, {0x2328, 0x2328}, {0x2388, 0x2388}, {0x23CF, 0x23CF},

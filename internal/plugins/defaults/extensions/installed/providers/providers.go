@@ -31,6 +31,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tokenizers"
 	"github.com/nickheyer/icebath/v2/internal/transport"
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // Kind of the model providers of extensions, as a call names it
@@ -66,7 +67,8 @@ type providers struct {
 func Register(registry *provider.Registry, wires *transport.Registry, catalog *models.Registry, accounts *credentials.Registry,
 	counted *tokenizers.Registry, kinds *extensions.Registry, checks *doctor.Registry, measures *monitoring.Registry) {
 	kinds.Register(extensions.Parts{Take: []extensions.Kind{{Noun: "model provider", Spec: &protocolv1.ModelProvider{}, Grant: "provider",
-		Trust: "Is a model provider: sees every request sent to it, with the session's messages, the tools offered and the key of its accounts."}}})
+		Trust:   "Is a model provider: sees every request sent to it, with the session's messages, the tools offered and the key of its accounts.",
+		Private: true}}})
 	p := &providers{host: kinds.Host(), kinds: registry, measures: measures}
 	registry.Register(p)
 	wires.Register(p)
@@ -471,7 +473,12 @@ func (c *client) refused(request *provider.Request, failure *protocolv1.Provider
 
 // The whole reply as the transports take it
 func (c *client) response(answered *protocolv1.ProviderResponse) *provider.Response {
-	out := &provider.Response{Message: answered.GetMessage(), FinishReason: answered.GetFinishReason(), Model: answered.GetModel()}
+	// A reply the extension gave no message for is a reply with nothing in it, which the turn helps as it helps any other
+	message := answered.GetMessage()
+	if message == nil {
+		message = &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT}
+	}
+	out := &provider.Response{Message: message, FinishReason: answered.GetFinishReason(), Model: answered.GetModel()}
 	if usage := answered.GetUsage(); usage != nil {
 		out.Usage = &provider.Usage{Input: usage.GetInput(), CacheRead: usage.GetCacheRead(), CacheWrite: usage.GetCacheWrite(),
 			Output: usage.GetOutput(), Reasoning: usage.GetReasoning(), Tier: usage.GetTier()}

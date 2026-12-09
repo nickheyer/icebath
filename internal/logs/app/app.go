@@ -15,14 +15,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen of the logs
+// Screen is the ID for the logs screen
 const Screen = "logs"
 
-// Keymap context of the records of a log
+// recordsContext is the keymap context for log records
 const recordsContext = "logs.records"
 
 var logsKeys = []keys.Action{
@@ -32,15 +33,15 @@ var logsKeys = []keys.Action{
 		Default: []string{"o"}},
 	{ID: "logs.session", Context: recordsContext, Label: "session", Doc: "Filter records by session",
 		Default: []string{"s"}},
-	{ID: "logs.since", Context: recordsContext, Label: "since", Doc: "Show the records from a time on",
+	{ID: "logs.since", Context: recordsContext, Label: "since", Doc: "Show the records written since a time",
 		Default: []string{"t"}},
 	{ID: "logs.search", Context: recordsContext, Label: "search", Doc: "Search the whole log for records with all the typed words",
 		Default: []string{"f"}},
-	{ID: "logs.older", Context: recordsContext, Label: "older", Doc: "Read the files the log turned over to as well, or the log alone",
+	{ID: "logs.older", Context: recordsContext, Label: "older", Doc: "Also read the rotated log files, or only the current log",
 		Default: []string{"h"}},
 	{ID: "logs.follow", Context: recordsContext, Label: "pause", Doc: "Stop following the log as it grows, or follow it again",
 		Default: []string{"p"}},
-	{ID: "logs.clear", Context: recordsContext, Label: "clear", Doc: "Show every record again, nothing filtered", Default: []string{"x"}},
+	{ID: "logs.clear", Context: recordsContext, Label: "clear", Doc: "Clear every filter and show every record again", Default: []string{"x"}},
 	{ID: "logs.copy", Context: recordsContext, Label: "copy", Doc: "Copy the records shown, each as a line", Default: []string{"c"}},
 }
 
@@ -71,23 +72,24 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// The logs of one profile to pick from: those of icebath, the crash reports and every log a feature keeps, each with its size and when it
-// was written
+// catalog is the log picker for one profile: the icebath logs, the crash reports and every feature log, each with its size and last
+// write time
 type catalog struct {
 	kit     *tui.Kit
 	service logsv1connect.LogsServiceClient
-	// Profile whose logs are read, the one in use when empty
+	// The profile for the logs, or the active profile when empty
 	profile string
 	hub     *cards.Hub
 	list    *cards.List
-	// Context of what the screen reads and follows, which ends once it leaves the screen
+	// while returns the context for the screen reads and follows, and that context ends when the user leaves the screen
 	while  func() context.Context
 	listed []*logsv1.File
 	loaded bool
 	err    error
 }
 
-// Shows the logs, and the records of the log the words name, or of the log of icebath for words that name only what to read of it
+// open shows the logs. When the words identify a log, it also opens the records in that log. When the words only set read options, it
+// opens the icebath log records with those options.
 func (c *catalog) open(words string) tea.Cmd {
 	t := c.kit.Env.Theme
 	c.list = cards.NewList(c.kit.Env, cards.ListSpec{
@@ -170,7 +172,7 @@ func (c *catalog) load() tea.Cmd {
 			if err != nil {
 				c.err = err
 				c.list.Refresh()
-				return c.hub.Fail(tui.Reason(err))
+				return c.hub.Fail(lang.Reason(err))
 			}
 			c.listed, c.err = listed.GetFiles(), nil
 			c.list.Refresh()
@@ -179,7 +181,7 @@ func (c *catalog) load() tea.Cmd {
 	})
 }
 
-// Cells of a log: its name, what it is, how big and when it was last written
+// cells returns the cells for a log: its name, its title, its size and its last write time
 func (c *catalog) cells(file *logsv1.File) []string {
 	t := c.kit.Env.Theme
 	title := file.GetTitle()
@@ -189,10 +191,10 @@ func (c *catalog) cells(file *logsv1.File) []string {
 	if file.GetWritten() == nil {
 		return []string{file.GetName(), render.Dim(title, t), "", render.Dim("Not written yet", t)}
 	}
-	return []string{file.GetName(), render.Dim(title, t), render.Bytes(file.GetSize()), render.Relative(file.GetWritten().AsTime())}
+	return []string{file.GetName(), render.Dim(title, t), strs.Bytes(file.GetSize()), strs.Relative(file.GetWritten().AsTime())}
 }
 
-// Opens the records of a log over the list, read as the request asks
+// read opens the log records over the list, with the reading options from the request
 func (c *catalog) read(request *logsv1.ReadRequest) tea.Cmd {
 	r := &records{kit: c.kit, service: c.service, profile: c.profile, hub: c.hub, while: c.while}
 	return r.open(request)

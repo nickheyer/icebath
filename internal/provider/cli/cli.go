@@ -14,7 +14,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1/providerv1connect"
-	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/rpcerr"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 type commands struct {
@@ -31,7 +32,7 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 		Use:     "providers",
 		GroupID: cli.GroupModels,
 		Short:   "List your providers and whether each is connected",
-		Long: "A provider is a company or server that runs models, such as Anthropic or OpenRouter. providers lists this profile's " +
+		Long: "A provider is a company or server that runs models. providers lists this profile's " +
 			"providers with their kind, account and API key, and the source for each key.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -52,7 +53,7 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 					account = provider.AccountTitle(entry, using)
 				}
 				if !entry.GetReady() {
-					waiting = append(waiting, entry.GetDisplayName()+": "+entry.GetWhy())
+					waiting = append(waiting, entry.GetDisplayName()+": "+term.StripTags(term.SanitizeDisplay(entry.GetWhy())))
 				}
 				rows = append(rows, []string{entry.GetName(), entry.GetSpec(), entry.GetDisplayName(), state, account,
 					credential(entry.GetCredentialOrigin(), entry.GetCredentialSource(), entry.GetLocal()), entry.GetBaseUrl()})
@@ -70,13 +71,13 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 		Short: "Add a provider to the profile",
 		Long: "Adds a provider with a kind from providers kinds to this profile and prints its command name. " +
 			"--title sets its display name, and --name sets its command name, which otherwise follows the title.",
-		Example: "  icebath providers add anthropic\n  icebath providers add openai --name work-openai --title \"Work OpenAI\"",
+		Example: "  icebath providers add <kind>\n  icebath providers add <kind> --name work --title \"Work account\"",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			response, err := service.Add(cmd.Context(), &providerv1.AddRequest{Spec: args[0], Name: name, Title: title})
 			if err != nil {
-				fmt.Fprintln(cmd.ErrOrStderr(), "✗ "+tui.Reason(err)+" Run `icebath providers kinds` to see the kinds you can add.")
-				return exit(1)
+				fmt.Fprintln(cmd.ErrOrStderr(), "✗ "+reason(cmd, err)+" Run `icebath providers kinds` to see the kinds you can add.")
+				return cli.Exit(1)
 			}
 			_, err = fmt.Fprintln(cmd.OutOrStdout(), response.GetProvider().GetName())
 			return err
@@ -114,8 +115,8 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 			RunE: func(cmd *cobra.Command, args []string) error {
 				removed, err := service.Remove(cmd.Context(), &providerv1.RemoveRequest{Provider: args[0]})
 				if err != nil {
-					fmt.Fprintln(cmd.ErrOrStderr(), "✗ "+tui.Reason(err))
-					return exit(1)
+					fmt.Fprintln(cmd.ErrOrStderr(), "✗ "+reason(cmd, err))
+					return cli.Exit(1)
 				}
 				_, err = fmt.Fprintln(cmd.OutOrStdout(), "✓ "+removed.GetSaid())
 				return err
@@ -131,8 +132,8 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 			RunE: func(cmd *cobra.Command, args []string) error {
 				renamed, err := service.Rename(cmd.Context(), &providerv1.RenameRequest{Provider: args[0], Title: args[1]})
 				if err != nil {
-					fmt.Fprintln(cmd.ErrOrStderr(), "✗ "+tui.Reason(err))
-					return exit(1)
+					fmt.Fprintln(cmd.ErrOrStderr(), "✗ "+reason(cmd, err))
+					return cli.Exit(1)
 				}
 				entry := renamed.GetProvider()
 				_, err = fmt.Fprintf(cmd.OutOrStdout(), "✓ Renamed the provider to %s. Commands know it as %s.\n", entry.GetDisplayName(), entry.GetName())
@@ -141,13 +142,13 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 		},
 	)
 	var refresh, details bool
-	models := &cobra.Command{
+	modelsCmd := &cobra.Command{
 		Use:     "models <provider>",
 		GroupID: cli.GroupModels,
 		Short:   "List a provider's models",
 		Long: "Lists the models that the provider offers. With --details, models also shows each model's context window, output limit, " +
 			"prices and abilities.",
-		Example: "  icebath models anthropic --details",
+		Example: "  icebath models <provider> --details",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			response, err := service.Models(cmd.Context(), &providerv1.ModelsRequest{Provider: args[0], Refresh: refresh})
@@ -173,8 +174,8 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 			return nil
 		},
 	}
-	models.Flags().BoolVar(&refresh, "refresh", false, "Read the lists of models again instead of the copies kept")
-	models.Flags().BoolVar(&details, "details", false, "Show each model's context window, output limit, prices and abilities")
+	modelsCmd.Flags().BoolVar(&refresh, "refresh", false, "Read the lists of models again instead of the copies kept")
+	modelsCmd.Flags().BoolVar(&details, "details", false, "Show each model's context window, output limit, prices and abilities")
 	var usageProvider string
 	var document bool
 	usage := &cobra.Command{
@@ -190,8 +191,8 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 					"it did not answer.", cmp.Or(usageProvider, "your providers"))
 			}
 			if err != nil {
-				fmt.Fprintln(cmd.ErrOrStderr(), "✗ "+tui.Reason(err))
-				return exit(1)
+				fmt.Fprintln(cmd.ErrOrStderr(), "✗ "+reason(cmd, err))
+				return cli.Exit(1)
 			}
 			reading := response.GetUsage()
 			if document {
@@ -208,7 +209,13 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 	}
 	usage.Flags().StringVar(&usageProvider, "provider", "", "Provider to ask, instead of the first connected one that can tell")
 	usage.Flags().BoolVar(&document, "json", false, "Print the result as JSON")
-	return append([]*cobra.Command{providers, models, usage}, authCommands(conn, c.signins)...)
+	return append([]*cobra.Command{providers, modelsCmd, usage}, authCommands(conn, c.signins)...)
+}
+
+// reason words a failed call for the error stream: the server's reason without the escape sequences, control characters and Unicode TAG
+// characters a provider or a remote server could put in it, as a failure a command returns is printed
+func reason(cmd *cobra.Command, err error) string {
+	return term.StripTags(term.SanitizeDisplay(rpcerr.Reason(cmd.Context(), err)))
 }
 
 // price returns the dollars for a million tokens, empty while the price is not known.
@@ -224,10 +231,10 @@ func price(text string) string {
 
 // Request formats in words, by the name a kind gives
 var formats = map[string]string{string(provider.ModeChatCompletions): "Chat completions", string(provider.ModeAnthropicMessages): "Anthropic messages",
-	string(provider.ModeCodexResponses): "OpenAI responses", string(provider.ModeGeminiNative): "Gemini", string(provider.ModeBedrockConverse): "Bedrock Converse",
-	string(provider.ModeACP): "Agent Client Protocol"}
+	string(provider.ModeCodexResponses): "OpenAI responses", string(provider.ModeGeminiNative): "Google generateContent",
+	string(provider.ModeBedrockConverse): "Bedrock Converse", string(provider.ModeACP): "Agent Client Protocol"}
 
-// The icebath usage --json document, whose keys stay and only grow
+// The icebath usage --json document. Its keys stay and only grow
 func usageDocument(reading *providerv1.AccountUsage) map[string]any {
 	nullable := func(text string) any {
 		if text == "" {
@@ -251,14 +258,7 @@ func usageDocument(reading *providerv1.AccountUsage) map[string]any {
 		"details": append([]string{}, reading.GetDetails()...), "unavailable_reason": nullable(reading.GetUnavailable())}
 }
 
-// Failure of a command that printed its own reason, ending with its status
-type exit int
-
-func (e exit) Error() string { return "" }
-
-func (e exit) ExitCode() int { return int(e) }
-
-// Where a credential comes from: saved, the variable or program it is read from, or not needed
+// Where a credential comes from: saved, the variable or program that gives it, or not needed
 func credential(origin providerv1.Origin, source string, local bool) string {
 	switch origin {
 	case providerv1.Origin_ORIGIN_SAVED:

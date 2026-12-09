@@ -115,13 +115,9 @@ func (r *registrant) routesLocally(cfg *config.Config, raw string) (bool, error)
 	return cloud != nil && localForPrivate(cfg) && urlPrivate(cfg, raw), nil
 }
 
-// Refusal of a URL that carries an API key or token, plain or percent decoded
-func secretURL(raw string) map[string]any {
-	decoded, err := url.PathUnescape(raw)
-	if err != nil {
-		decoded = raw
-	}
-	if web.CarriesSecret(raw) || web.CarriesSecret(decoded) {
+// Refusal of a URL that carries an API key or token, plain or percent decoded, or a secret the profile holds
+func secretURL(cfg *config.Config, raw string) map[string]any {
+	if web.CarriesSecret(cfg, raw) {
 		return policyError("Blocked: URL contains what appears to be an API key or token. Secrets must not be sent in URLs.", nil)
 	}
 	return nil
@@ -143,10 +139,10 @@ func (r *registrant) policyError(cfg *config.Config, raw string, local bool) map
 
 // Refusal of a URL the browser may not open, nil when it may. Local relaxes only the private address floor
 func (r *registrant) urlSafety(cfg *config.Config, raw string, local bool) map[string]any {
-	refused := secretURL(raw)
+	refused := secretURL(cfg, raw)
 	if refused == nil {
 		raw = web.NormalizeURL(raw)
-		refused = secretURL(raw)
+		refused = secretURL(cfg, raw)
 	}
 	if refused != nil {
 		return refused

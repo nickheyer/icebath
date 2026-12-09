@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"html"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -76,24 +75,30 @@ type forumTopic struct {
 	Name   string `json:"name"`
 }
 
-// What the bot knows of one topic
+// Kind of the connection's records that keep what the bot knows of each topic
+const topicRecords = "topics"
+
+// What the bot knows of one topic, kept among the connection's records in the profile's session store
 type topic struct {
-	Name string `json:"name"`
+	Chat   string `json:"chat"`
+	Thread int64  `json:"thread"`
+	Name   string `json:"name,omitempty"`
 	// A user gave the topic its name, so the bot leaves the name as it is
 	Named bool `json:"named,omitempty"`
-	// When a person first wrote in it, as seconds since 1970, which tells the topic of a direct chat they opened last
-	Opened int64 `json:"opened,omitempty"`
+	// The name the bot made the topic under, for the settings or as the System topic of a direct chat, which finds it again by that name
+	Made string `json:"made,omitempty"`
 }
 
-// The topics of the bot's chats as far as the bot learned of them, kept in the profile's folder: what each is called, by its chat and
-// its number, the numbers of the topics the bot made for the settings, by their chat and name, and the direct chats kept for commands,
-// whose talks each go on in a topic
+// The topics of the bot's chats as far as the bot learned of them. What each is called and the topics the bot made are kept among the
+// connection's records in the profile's session store, and the direct chats kept for commands with the session each of their topics is
+// bound to are kept in the topic tables of that store, so a deleted session loses its topic with its row
 type topics struct {
-	mu      sync.Mutex
-	path    string
-	Seen    map[string]*topic `json:"seen"`
-	Made    map[string]int64  `json:"made"`
-	Lobbies map[string]bool   `json:"lobbies"`
+	link *gateway.Link
+	mu   sync.Mutex
+	// What the bot knows of each topic, by its chat and number
+	known map[string]*topic
+	// Whether each direct chat is kept for commands, as last read from or written to the session store
+	lobbies map[string]bool
 	// When each chat was last shown the picture of BotFather's settings
 	shown map[string]time.Time
 }
@@ -105,28 +110,37 @@ type opening struct {
 	noted  time.Time
 }
 
-// Reads what the bot knows of topics from its folder, nothing when it kept nothing yet
-func book(path string) *topics {
-	t := &topics{path: path, Seen: map[string]*topic{}, Made: map[string]int64{}, Lobbies: map[string]bool{}, shown: map[string]time.Time{}}
-	if data, err := os.ReadFile(path); err == nil {
-		json.Unmarshal(data, t)
+// topicKey is the key of a topic in the book and among the connection's records: its chat and its number
+func topicKey(chat string, thread int64) string {
+	return chat + ":" + strconv.FormatInt(thread, 10)
+}
+
+// Reads what the bot knows of its topics from the connection's records, nothing when it kept nothing yet or the records can't be read,
+// in which case it learns the names again as messages arrive
+func book(ctx context.Context, link *gateway.Link) *topics {
+	t := &topics{link: link, known: map[string]*topic{}, lobbies: map[string]bool{}, shown: map[string]time.Time{}}
+	kept, err := link.Records(ctx, topicRecords)
+	if err != nil {
+		link.Log().Warn().Err(err).Msg("What the bot knew of its topics could not be read, so it learns their names again")
 	}
-	if t.Seen == nil {
-		t.Seen = map[string]*topic{}
-	}
-	if t.Made == nil {
-		t.Made = map[string]int64{}
-	}
-	if t.Lobbies == nil {
-		t.Lobbies = map[string]bool{}
+	for _, entry := range kept {
+		var known topic
+		if json.Unmarshal([]byte(entry), &known) == nil && known.Chat != "" && known.Thread > 0 {
+			t.known[topicKey(known.Chat, known.Thread)] = &known
+		}
 	}
 	return t
 }
 
-// Writes what the bot knows of topics, called with the book held
-func (t *topics) keep() {
-	if data, err := json.Marshal(t); err == nil {
-		fsx.Write(t.path, data, 0o600)
+// Writes what the bot knows of the topic among the connection's records, called with the book held. One that could not be written is
+// said in the log and written with the next change of the topic
+func (t *topics) keep(known *topic) {
+	data, err := json.Marshal(known)
+	if err == nil {
+		err = t.link.Record(t.link.Context(), topicRecords, topicKey(known.Chat, known.Thread), string(data))
+	}
+	if err != nil {
+		t.link.Log().Warn().Str("chat", known.Chat).Int64("topic", known.Thread).Err(err).Msg("What the bot knows of a topic could not be kept")
 	}
 }
 
@@ -139,100 +153,193 @@ func (t *topics) first(chat string, thread int64, name string) {
 
 // Takes what a topic is called now. A name a user gave is marked as theirs for good
 func (t *topics) learn(chat string, thread int64, name string, person bool) {
-	if thread == 0 || strings.TrimSpace(name) == "" {
+	if thread <= 0 || strings.TrimSpace(name) == "" {
 		return
 	}
-	key := chat + ":" + strconv.FormatInt(thread, 10)
+	key := topicKey(chat, thread)
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	known := t.Seen[key]
+	known := t.known[key]
 	if known != nil && known.Name == name && (known.Named || !person) {
 		return
 	}
 	if known == nil {
-		known = &topic{}
-		t.Seen[key] = known
+		known = &topic{Chat: chat, Thread: thread}
+		t.known[key] = known
 	}
 	known.Name, known.Named = name, known.Named || person
-	t.keep()
+	t.keep(known)
 }
 
-// Notes that a user wrote in the topic, the first time they did
-func (t *topics) open(chat, thread string) {
+// Notes that the bot made the topic under the name, for the settings or as the System topic, so the name finds it from then on
+func (t *topics) made(chat string, thread int64, name string) {
+	key := topicKey(chat, thread)
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	key := chat + ":" + thread
-	known := t.Seen[key]
-	if known != nil && known.Opened != 0 {
+	known := t.known[key]
+	if known == nil {
+		known = &topic{Chat: chat, Thread: thread, Name: name}
+		t.known[key] = known
+	}
+	if known.Made == name {
 		return
 	}
-	if known == nil {
-		known = &topic{}
-		t.Seen[key] = known
-	}
-	known.Opened = time.Now().Unix()
-	t.keep()
+	known.Made = name
+	t.keep(known)
 }
 
-// The topic of the chat a user opened last and what it is called, empty when none is known
-func (t *topics) newest(chat string) (string, string) {
+// The number of the topic the bot made in the chat under the name, zero for none
+func (t *topics) madeAs(chat, name string) int64 {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	var thread, name string
-	var at int64
-	for key, known := range t.Seen {
-		if number, ok := strings.CutPrefix(key, chat+":"); ok && known.Opened > at {
-			thread, name, at = number, known.Name, known.Opened
+	for _, known := range t.known {
+		if known.Chat == chat && known.Made == name {
+			return known.Thread
 		}
 	}
-	return thread, name
+	return 0
 }
 
-// Whether the direct chat is kept for commands
+// The number of a topic of the chat the bot heard called the name, in any case, zero for none
+func (t *topics) called(chat, name string) int64 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var found int64
+	for _, known := range t.known {
+		if known.Chat == chat && strings.EqualFold(known.Name, name) && (found == 0 || known.Thread < found) {
+			found = known.Thread
+		}
+	}
+	return found
+}
+
+// Notes that a user wrote in the topic of a direct chat kept for commands: the topic is bound to the session its chat talks to now, so the
+// next message written outside any topic continues there. A binding that could not be written is said in the log and written with the
+// next save of the chat
+func (t *topics) open(chat, thread string) {
+	if !t.lobby(chat) {
+		return
+	}
+	if err := t.link.BindTopics(t.link.Context(), gateway.Chat{ID: chat, Kind: gateway.Direct, Thread: thread}); err != nil {
+		t.link.Log().Debug().Str("chat", chat).Str("topic", thread).Err(err).Msg("A topic could not be bound to its session")
+	}
+}
+
+// The topic of the direct chat its person was bound to a session in last and what it is called, empty when none is bound. In a direct
+// chat the person's id is the chat's
+func (t *topics) newest(chat string) (string, string) {
+	tables, ok := t.link.Topics()
+	if !ok {
+		return "", ""
+	}
+	bindings, err := tables.ChatTopics(t.link.Context(), t.link.Profile(), chat)
+	if err != nil {
+		t.link.Log().Debug().Str("chat", chat).Err(err).Msg("The topics of a direct chat could not be read")
+		return "", ""
+	}
+	for _, binding := range bindings {
+		if binding.User == chat && binding.Thread != "" {
+			called, _ := t.of(chat, binding.Thread)
+			return binding.Thread, called
+		}
+	}
+	return "", ""
+}
+
+// Whether the direct chat is kept for commands: its person turned topics on there and they are still on. In a direct chat the person's id
+// is the chat's. What the session store answered is remembered until the bot turns topics on or off or lets a topic go
 func (t *topics) lobby(chat string) bool {
 	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.Lobbies[chat]
-}
-
-// Keeps the direct chat for commands or no longer, false when it stood so already
-func (t *topics) keepFor(chat string, on bool) bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.Lobbies[chat] == on {
+	on, read := t.lobbies[chat]
+	t.mu.Unlock()
+	if read {
+		return on
+	}
+	tables, ok := t.link.Topics()
+	if !ok {
 		return false
 	}
-	if on {
-		t.Lobbies[chat] = true
-	} else {
-		delete(t.Lobbies, chat)
+	on, err := tables.TopicsOn(t.link.Context(), t.link.Profile(), chat, chat)
+	if err != nil {
+		t.link.Log().Debug().Str("chat", chat).Err(err).Msg("Whether a direct chat is kept for commands could not be read")
+		return false
 	}
-	t.keep()
-	return true
+	t.mu.Lock()
+	t.lobbies[chat] = on
+	t.mu.Unlock()
+	return on
 }
 
-// Lets go of a topic that is gone, so a topic of its name is made again the next time one is asked for
+// Keeps the direct chat for commands, turned on by the user with the capability flags Telegram gave, or no longer, which lets go of the
+// bindings of its topics. It reports false when the chat stood so already, and nothing is kept where the session store keeps no topic
+// tables. The topics of the chat that talk to sessions already are bound to them as topics are turned on
+func (t *topics) keepFor(ctx context.Context, chat, user string, on bool, threads, creates *bool) (bool, error) {
+	tables, ok := t.link.Topics()
+	if !ok {
+		return false, nil
+	}
+	was := t.lobby(chat)
+	if !on && !was {
+		return false, nil
+	}
+	var err error
+	if on {
+		err = tables.EnableTopics(ctx, t.link.Profile(), chat, user, threads, creates)
+	} else {
+		err = tables.DisableTopics(ctx, t.link.Profile(), chat, true)
+	}
+	t.mu.Lock()
+	delete(t.lobbies, chat)
+	if err == nil {
+		t.lobbies[chat] = on
+	}
+	t.mu.Unlock()
+	if err != nil {
+		return false, err
+	}
+	if on {
+		if err := t.link.BindTopics(ctx, gateway.Chat{ID: chat, Kind: gateway.Direct}); err != nil {
+			t.link.Log().Warn().Str("chat", chat).Err(err).Msg("The topics of a direct chat could not be bound to their sessions")
+		}
+	}
+	return was != on, nil
+}
+
+// Lets go of a topic that is gone, so a topic of its name is made again the next time one is asked for, and its binding to a session
+// goes, which turns topics off for a chat whose last bound topic it was
 func (t *topics) forget(chat, thread string) {
 	number, err := strconv.ParseInt(thread, 10, 64)
 	if err != nil {
 		return
 	}
+	key := topicKey(chat, number)
 	t.mu.Lock()
-	defer t.mu.Unlock()
-	delete(t.Seen, chat+":"+thread)
-	for key, made := range t.Made {
-		if made == number && strings.HasPrefix(key, chat+":") {
-			delete(t.Made, key)
+	_, known := t.known[key]
+	delete(t.known, key)
+	t.mu.Unlock()
+	if known {
+		if err := t.link.Record(t.link.Context(), topicRecords, key, ""); err != nil {
+			t.link.Log().Warn().Str("chat", chat).Str("topic", thread).Err(err).Msg("A topic that is gone could not be let go of")
 		}
 	}
-	t.keep()
+	tables, ok := t.link.Topics()
+	if !ok {
+		return
+	}
+	if _, err := tables.DeleteTopic(t.link.Context(), t.link.Profile(), chat, thread); err != nil {
+		t.link.Log().Warn().Str("chat", chat).Str("topic", thread).Err(err).Msg("The binding of a topic that is gone could not be deleted")
+	}
+	// The chat is read again the next time it is asked about, as its last bound topic going turns topics off there
+	t.mu.Lock()
+	delete(t.lobbies, chat)
+	t.mu.Unlock()
 }
 
 // What the topic is called and whether a user named it, as far as the bot knows
 func (t *topics) of(chat, thread string) (string, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if known := t.Seen[chat+":"+thread]; known != nil {
+	if known := t.known[chat+":"+thread]; known != nil {
 		return known.Name, known.Named
 	}
 	return "", false
@@ -282,9 +389,9 @@ func (b *bot) adopted(chat string, person, sent int64, threaded bool) int64 {
 }
 
 // lobbied reports whether a direct chat message continues to the host. When the chat is kept for commands, a non-command message outside
-// any topic from an allowed user continues in the user's last opened topic. Otherwise, the user is reminded where to write, and the message
-// stops there. A reset word explains how to start another conversation. When the profile answers such messages in a new topic, the host
-// creates that topic
+// any topic from an allowed user continues in the user's topic bound to a session last. Otherwise, the user is reminded where to write,
+// and the message stops there. A reset word explains how to start another conversation. When the profile answers such messages in a new
+// topic, the host creates that topic
 func (b *bot) lobbied(out *gateway.Message) bool {
 	if out.Chat.Thread != "" || !b.topics.lobby(out.Chat.ID) || strings.HasPrefix(strings.TrimSpace(out.Text), "/") ||
 		b.ThreadsDirect(out.Chat) {
@@ -451,13 +558,11 @@ func (b *bot) Rename(ctx context.Context, place gateway.Chat, _, to string) erro
 // of a direct chat kept for commands
 func (b *bot) keeps(chat string, thread int64) bool {
 	number := strconv.FormatInt(thread, 10)
-	b.topics.mu.Lock()
-	defer b.topics.mu.Unlock()
-	if b.topics.Made[chat+":"+systemTopic] == thread {
+	if b.topics.madeAs(chat, systemTopic) == thread {
 		return true
 	}
 	for _, kept := range b.kept() {
-		if kept.chat == chat && (kept.thread == number || b.topics.Made[chat+":"+kept.name] == thread) {
+		if kept.chat == chat && (kept.thread == number || b.topics.madeAs(chat, kept.name) == thread) {
 			return true
 		}
 	}
@@ -491,18 +596,10 @@ func (b *bot) Topic(ctx context.Context, place gateway.Chat, name string) (gatew
 		}
 	}
 	called := strs.Filled(wanted.name, name)
-	b.topics.mu.Lock()
-	made := b.topics.Made[place.ID+":"+called]
+	made := b.topics.madeAs(place.ID, called)
 	if made == 0 {
-		for key, known := range b.topics.Seen {
-			chat, number, _ := strings.Cut(key, ":")
-			if chat == place.ID && strings.EqualFold(known.Name, name) {
-				made, _ = strconv.ParseInt(number, 10, 64)
-				break
-			}
-		}
+		made = b.topics.called(place.ID, name)
 	}
-	b.topics.mu.Unlock()
 	if made != 0 {
 		return found(made)
 	}
@@ -510,10 +607,7 @@ func (b *bot) Topic(ctx context.Context, place gateway.Chat, name string) (gatew
 	if err != nil {
 		return gateway.Chat{}, err
 	}
-	b.topics.mu.Lock()
-	b.topics.Made[place.ID+":"+called] = thread
-	b.topics.keep()
-	b.topics.mu.Unlock()
+	b.topics.made(place.ID, thread, called)
 	return found(thread)
 }
 
@@ -525,10 +619,7 @@ func (b *bot) keepTopics(ctx context.Context) {
 			b.topics.learn(kept.chat, thread, kept.name, false)
 			continue
 		}
-		b.topics.mu.Lock()
-		made := b.topics.Made[kept.chat+":"+kept.name]
-		b.topics.mu.Unlock()
-		if made != 0 {
+		if b.topics.madeAs(kept.chat, kept.name) != 0 {
 			continue
 		}
 		thread, err := b.make(ctx, kept.chat, kept.name, kept.color, kept.icon)
@@ -536,10 +627,7 @@ func (b *bot) keepTopics(ctx context.Context) {
 			b.link.Log().Warn().Str("chat", kept.chat).Str("topic", kept.name).Err(err).Msg("A topic from the settings could not be created")
 			continue
 		}
-		b.topics.mu.Lock()
-		b.topics.Made[kept.chat+":"+kept.name] = thread
-		b.topics.keep()
-		b.topics.mu.Unlock()
+		b.topics.made(kept.chat, thread, kept.name)
 		b.call(ctx, "sendMessage", map[string]any{"chat_id": b.target(kept.chat), "message_thread_id": thread, "text": "📌 " + kept.name}, nil)
 	}
 }
@@ -576,7 +664,12 @@ func (b *bot) topic(ctx context.Context, message gateway.Message, rest string) s
 	case "help", "?", "-h", "--help":
 		return topicHelp
 	case "off", "disable", "stop":
-		if !b.topics.keepFor(place.ID, false) {
+		changed, err := b.topics.keepFor(ctx, place.ID, message.From.ID, false, nil, nil)
+		if err != nil {
+			b.link.Log().Warn().Str("chat", place.ID).Err(err).Msg("Topics could not be turned off for a direct chat")
+			return "Topics could not be turned off for this chat. Send /topic off again in a moment."
+		}
+		if !changed {
 			return "This chat is not kept for commands, so a message written outside any topic is answered where it is written."
 		}
 		b.mu.Lock()
@@ -613,13 +706,20 @@ func (b *bot) topic(ctx context.Context, message gateway.Message, rest string) s
 		return "This bot has topics, and only the bot may make them. To start topics yourself, open @BotFather, choose this bot, then " +
 			"Bot Settings, then Threads Settings, and turn off the switch that keeps people from making threads."
 	}
-	b.topics.keepFor(place.ID, true)
-	listed, err := b.link.Resumable(ctx, place, message.From)
-	if err != nil {
-		b.link.Log().Debug().Str("chat", place.ID).Err(err).Msg("The sessions a topic can take up could not be listed")
+	if _, err := b.topics.keepFor(ctx, place.ID, message.From.ID, true, &me.Topics, &me.Creates); err != nil {
+		b.link.Log().Warn().Str("chat", place.ID).Err(err).Msg("Topics could not be turned on for a direct chat")
+		return "Topics could not be turned on for this chat. Send /topic again in a moment."
 	}
 	if place.Thread != "" {
+		listed, err := b.link.Resumable(ctx, place, message.From)
+		if err != nil {
+			b.link.Log().Debug().Str("chat", place.ID).Err(err).Msg("The session a topic talks to could not be found")
+		}
 		return bound(listed)
+	}
+	listed, err := b.link.Unbound(ctx, message.From, restorableMost)
+	if err != nil {
+		b.link.Log().Debug().Str("chat", place.ID).Err(err).Msg("The sessions a topic can take up could not be listed")
 	}
 	b.system(ctx, place)
 	said := "Topics are on. Each topic in this chat has its own session, so several conversations can run side by side. Write in All " +
@@ -627,7 +727,7 @@ func (b *bot) topic(ctx context.Context, message gateway.Message, rest string) s
 	if b.link.Config.GetBool(telegramconfig.AutoTopic) {
 		said += " A message you write outside any topic is answered in a new topic."
 	} else {
-		said += " This chat itself is kept for commands: a message you write outside any topic continues in the topic you opened last. To " +
+		said += " This chat itself is kept for commands: a message you write outside any topic continues in the topic you started or switched last. To " +
 			"have it answered in a new topic instead, turn on New topics in /settings telegram. /topic off makes the bot answer in this " +
 			"chat again."
 	}
@@ -652,17 +752,17 @@ func bound(listed []gateway.Resumable) string {
 		"resumes that session here, and /resume lists the sessions this topic can resume."
 }
 
-// restorable returns what /topic says in the main chat about the user's earlier sessions that a topic can resume, most recent first: up to
-// ten, each with its title and id, excluding those another chat or the main chat talks to, and how to resume one. Resuming a session
-// shows its last reply in full.
+// restorable returns what /topic says in the main chat about the user's earlier sessions that a topic can resume, as Link.Unbound lists
+// them, most recent first: up to ten, each with its title, its id and what the user first wrote there, and how to resume one. Resuming a
+// session shows its last reply in full.
 func restorable(listed []gateway.Resumable) string {
 	var lines []string
 	first := ""
 	for _, each := range listed {
-		if each.Held || each.Current {
-			continue
-		}
 		line := "- " + each.Title + " — `" + each.ID + "`"
+		if each.Preview != "" {
+			line += " — " + each.Preview
+		}
 		first = strs.Filled(first, each.ID)
 		if lines = append(lines, line); len(lines) == restorableMost {
 			break
@@ -678,10 +778,7 @@ func restorable(listed []gateway.Resumable) string {
 // Makes the System topic of a direct chat kept for commands the first time the chat is kept so, with a first message that says what it is
 // for, pinned. A topic that can't be made is said in the log and made the next time /topic is sent
 func (b *bot) system(ctx context.Context, place gateway.Chat) {
-	b.topics.mu.Lock()
-	made := b.topics.Made[place.ID+":"+systemTopic]
-	b.topics.mu.Unlock()
-	if made != 0 {
+	if b.topics.madeAs(place.ID, systemTopic) != 0 {
 		return
 	}
 	thread, err := b.make(ctx, place.ID, systemTopic, 0, "")
@@ -689,10 +786,7 @@ func (b *bot) system(ctx context.Context, place gateway.Chat) {
 		b.link.Log().Warn().Str("chat", place.ID).Err(err).Msg("A direct chat's System topic could not be created")
 		return
 	}
-	b.topics.mu.Lock()
-	b.topics.Made[place.ID+":"+systemTopic] = thread
-	b.topics.keep()
-	b.topics.mu.Unlock()
+	b.topics.made(place.ID, thread, systemTopic)
 	place.Thread, place.Topic = strconv.FormatInt(thread, 10), systemTopic
 	sent, err := b.Send(ctx, place, gateway.Outgoing{Text: html.EscapeString(systemIntro), Silent: true})
 	if err != nil {

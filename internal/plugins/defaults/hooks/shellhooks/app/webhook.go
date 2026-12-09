@@ -15,7 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Row of a webhook's page: one of its fields as an option, or something done to it
+// entry is one row on a webhook page: a webhook field shown as an option, or an action on the webhook
 type entry struct {
 	setting *configv1.Setting
 	act     *act
@@ -104,8 +104,8 @@ func (p *page) webhookPage(key string) tea.Cmd {
 	return p.hub.Push(view)
 }
 
-// Rows of a webhook's page as it stands now: its fields as options, the tools only while one of its events is about a tool, then the test
-// and removing it
+// webhookLines returns the current rows on a webhook page: the webhook fields as options, with the tool pattern only while one of the
+// webhook events is about a tool, then the Test and Remove actions. It returns nil when no webhook has the key.
 func (p *page) webhookLines(key string) []entry {
 	webhook := p.webhook(key)
 	if webhook == nil {
@@ -120,13 +120,13 @@ func (p *page) webhookLines(key string) []entry {
 		out = append(out, entry{setting: setting})
 	}
 	return append(out,
-		entry{act: &act{title: "Test", about: "Posts a sample event to its address now, signed as its posts are, and says how the address answered.",
+		entry{act: &act{title: "Test", about: "Posts a sample event to the webhook address now, signed like a real post, and shows how the address answered.",
 			verb: "test", run: func(*cards.List) tea.Cmd { return p.testWebhook(key) }}},
-		entry{act: &act{title: "Remove", about: "Takes it out of icebath. The address is no longer told what the agent does.", verb: "remove",
+		entry{act: &act{title: "Remove", about: "Removes the webhook from icebath. The address stops receiving events about what the agent does.", verb: "remove",
 			run: func(l *cards.List) tea.Cmd { return p.removeWebhook(l, p.webhook(key)) }}})
 }
 
-// Posts a sample event to the webhook's address and says how it answered
+// testWebhook posts a sample event to the webhook address and shows how the address answered
 func (p *page) testWebhook(key string) tea.Cmd {
 	webhook := p.webhook(key)
 	if webhook == nil {

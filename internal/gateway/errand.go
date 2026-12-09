@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -156,8 +157,9 @@ func (g *Gateway) Can(ctx context.Context, profile, aim string) (Place, []string
 }
 
 // Does one errand in the place an aim names on the profile's apps, through the connection of its app as the agent's own replies go: what
-// is posted checked as the agent's posts are, the files of this computer as the profile's guards and what may go to a chat allow. An
-// app with no way to do it answers an Unable
+// is posted checked as the agent's posts are, the files of this computer as the profile's guards and what may go to a chat allow. Text
+// put in the chat, the words of a message changed or the name of a thread, has every secret in it masked, as all text a chat is sent
+// has. An app with no way to do it answers an Unable
 func (g *Gateway) Carry(ctx context.Context, profile string, errand Errand) (Carried, error) {
 	link, place, conn, err := g.aimedAt(ctx, profile, errand.Aim)
 	if err != nil {
@@ -201,7 +203,8 @@ func (g *Gateway) Carry(ctx context.Context, profile string, errand Errand) (Car
 			return out, err
 		}
 		out.Sent = []string{errand.Message}
-		return out, conn.(Editor).Edit(ctx, chat, errand.Message, Outgoing{Text: platform.render(errand.Text)})
+		text := platform.render(terminal.RedactChat(link.Config, errand.Text))
+		return out, conn.(Editor).Edit(ctx, chat, errand.Message, Outgoing{Text: text})
 	case ErrandDelete:
 		if err := needs("message", errand.Message); err != nil {
 			return out, err
@@ -227,7 +230,7 @@ func (g *Gateway) Carry(ctx context.Context, profile string, errand Errand) (Car
 		}
 		return out, conn.(Pinner).Pin(ctx, chat, errand.Message)
 	case ErrandThread:
-		thread, err := conn.(Threader).Thread(ctx, chat, errand.Message, errand.Text)
+		thread, err := conn.(Threader).Thread(ctx, chat, errand.Message, terminal.RedactChat(link.Config, errand.Text))
 		if err == nil {
 			out.Place.Chat, out.Place.Target = thread, target(platform, thread)
 		}
@@ -236,12 +239,13 @@ func (g *Gateway) Carry(ctx context.Context, profile string, errand Errand) (Car
 		if err := needs("name", errand.Text); err != nil {
 			return out, err
 		}
-		return out, conn.(Renamer).Rename(ctx, chat, "", errand.Text)
+		return out, conn.(Renamer).Rename(ctx, chat, "", terminal.RedactChat(link.Config, errand.Text))
 	case ErrandTopic:
 		if err := needs("name", errand.Text); err != nil {
 			return out, err
 		}
-		topic, err := conn.(Topical).Topic(ctx, chat, errand.Text)
+		// A topic of the name is made where the chat has none, so the name is masked as a name the chat is shown
+		topic, err := conn.(Topical).Topic(ctx, chat, terminal.RedactChat(link.Config, errand.Text))
 		if err == nil {
 			out.Place.Chat, out.Place.Target = topic, target(platform, topic)
 		}

@@ -280,15 +280,7 @@ func (l *Logs) Close() error {
 	l.mu.Unlock()
 	if r == nil {
 		logx.Show(showing(l.config.GetString(logsconfig.Level), l.config.GetString(logsconfig.Terminal), l.serving.Load()))
-		console := logx.Console()
-		learned := map[string][]string{}
-		for _, record := range logx.Out.Held() {
-			masked, top := logx.Rewrite(record, patterns)
-			if values := l.secretsFor(known, top["profile"], learned); len(values) > 0 {
-				masked, _ = logx.Rewrite(masked, masksOf(values).apply)
-			}
-			console.WriteLevel(levelOf(zerolog.NoLevel, top), masked)
-		}
+		l.unopened(logx.Out.Held(), known)
 		return nil
 	}
 	l.end(started)
@@ -298,10 +290,53 @@ func (l *Logs) Close() error {
 	r.settleAll()
 	// From here records go to the terminal alone, masked by the patterns and by every value learned of every profile, with everything that
 	// reads as a secret masked too while a change is not learned, as nothing writes what waits any more
-	logx.Out.Route(logx.Rewritten(logx.Console(), func(text string) string { return r.outward("", patterns(text)) }))
+	logx.Out.Route(r.closing())
 	// Those that came to the router before it let go of the records
 	r.settleAll()
 	return r.close()
+}
+
+// Writes the records held since the process started to the terminal alone, as far as it shows the log, as logs that never opened close:
+// each without its Unicode TAG characters, in the names of its fields too, and with every text masked by the patterns and by the values of
+// the profile it is of. Every record written from then on goes to the terminal the same way, masked by the patterns and by every value
+// learned here. Those are read once now, as a record may be written holding a lock of the settings
+func (l *Logs) unopened(held [][]byte, known func(cfg *config.Config) []string) {
+	console := logx.Console()
+	learned := map[string][]string{}
+	for _, record := range held {
+		masked, top := rewritten(record, patterns)
+		if values := l.secretsFor(known, top["profile"], learned); len(values) > 0 {
+			masked, _ = logx.Rewrite(masked, masksOf(values).apply)
+		}
+		console.WriteLevel(levelOf(zerolog.NoLevel, top), masked)
+	}
+	l.secretsFor(known, "", learned)
+	var every []string
+	for _, values := range learned {
+		every = append(every, values...)
+	}
+	logx.Out.Route(late{console: console, learned: masksOf(secretsOf(nil, nil, every))})
+}
+
+// Writer of the records written once logs that never opened closed: each goes to the terminal alone, as far as the terminal shows the log,
+// without its Unicode TAG characters and with every text masked by the patterns and by the values learned
+type late struct {
+	console zerolog.LevelWriter
+	learned *masks
+}
+
+// A record handed over with no level is one of no level
+func (w late) Write(record []byte) (int, error) {
+	return w.WriteLevel(zerolog.NoLevel, record)
+}
+
+// A record of no level given is shown by the level it names
+func (w late) WriteLevel(level zerolog.Level, record []byte) (int, error) {
+	masked, top := rewritten(record, func(text string) string { return w.learned.apply(patterns(text)) })
+	if _, err := w.console.WriteLevel(levelOf(level, top), masked); err != nil {
+		return 0, err
+	}
+	return len(record), nil
 }
 
 // Values that mask a record written before the logs opened: those of the profile it names when this computer has it, otherwise those of the

@@ -20,7 +20,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	"github.com/nickheyer/icebath/v2/internal/tools"
-	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -31,6 +30,39 @@ const (
 	Always  = "always"
 	Deny    = "deny"
 )
+
+// The only answers that count as consent: anything else refuses, so a renamed field, a cut payload or a transport's mistake fails closed
+var consent = strs.Set(Once, Session, Always)
+
+// Answer recorded for one that is neither consent nor deny, which the gate refuses as no consent
+const unrecognized = "unrecognized"
+
+// Affirmative words some chats answer with, each the narrowest consent: an Approve press is one run, never a lasting grant
+var choiceAliases = map[string]string{"approve": Once, "approved": Once, "allow": Once}
+
+// The answer in the vocabulary of the prompts: trimmed, lower case, an affirmative word read as once. Empty for anything that is no text,
+// which no prompt takes
+func Canonical(choice any) string {
+	text, ok := choice.(string)
+	if !ok {
+		return ""
+	}
+	text = strings.ToLower(strings.TrimSpace(text))
+	return cmp.Or(choiceAliases[text], text)
+}
+
+// Why the wait on a prompt ended, as its settle hooks are told: answered, even at the deadline; withdrawn with nobody answering, such as as
+// the session closed; out of time; the turn stopped; or it could not be delivered
+const (
+	SettledResolved    = "resolved"
+	SettledClosed      = "session_closed"
+	SettledTimeout     = "timeout"
+	SettledInterrupted = "interrupted"
+	SettledUndelivered = "notify_failed"
+)
+
+// Why a background child's prompt was withdrawn when the last window or chat that showed its session stopped
+const undeliveredCause = "the approval prompt could not be delivered"
 
 // Choice the user can make, with the words the prompt shows for it
 type Choice struct {
@@ -61,6 +93,9 @@ type Prompt struct {
 	// Asked of the user for a command of theirs, such as a slash command's confirmation, which the approval and human input hooks do not
 	// hear of
 	quiet bool
+	// What would run as the rules read it, which a prompt waiting already must match for its answer to be taken: two that show alike once
+	// their secrets are masked can differ
+	identity string
 }
 
 // Hook points that hear of the prompt, none for a quiet one
@@ -83,9 +118,32 @@ type prompt struct {
 	// Why it ended with nobody answering
 	cancelled string
 	expired   bool
+	// Why its wait ended as the settle hooks are told when what withdrew it fixed it, empty to read it from how the wait ended
+	ended string
+	// Who may answer it in a chat, pinned when it was raised
+	authority Authority
+	// A card pressed in a chat may only deny it, until the chat lifts it once its card shows the whole command
+	denyOnly bool
+	// Background child whose prompt it is, nil for the session's own
+	owner *Lease
+	// Run once when its wait ends by any path, told why: the hook a surface set, then those observing it; a.mu guards them
+	settle    func(reason string)
+	observers []func(reason string)
 }
 
 func (p *prompt) finish() { p.once.Do(func() { close(p.done) }) }
+
+// The prompt of the session with the id, nil when none waits; a.mu held
+func (a *Approvals) entry(session, id string) *prompt {
+	if s := a.sessions[session]; s != nil && id != "" {
+		for _, p := range s.queue {
+			if p.ID == id {
+				return p
+			}
+		}
+	}
+	return nil
+}
 
 // Answer to the prompts of a session
 type Answer struct {
@@ -107,7 +165,8 @@ func (a *Approvals) Watch(id string, notify func()) {
 	a.session(id).notify = notify
 }
 
-// Stops telling the session's windows, the prompts still waiting withdrawn with the cause given
+// Stops telling the session's windows, the prompts still waiting withdrawn with the cause given. A prompt of a background child still
+// running is withdrawn as one that could not be delivered, since nothing shows it now
 func (a *Approvals) Unwatch(id, cause string) {
 	a.mu.Lock()
 	s := a.sessions[id]
@@ -119,6 +178,9 @@ func (a *Approvals) Unwatch(id, cause string) {
 	s.queue, s.notify = nil, nil
 	for _, p := range queue {
 		p.cancelled = cause
+		if p.owner != nil && p.owner.active {
+			p.cancelled, p.ended = undeliveredCause, SettledUndelivered
+		}
 	}
 	a.mu.Unlock()
 	for _, p := range queue {
@@ -129,10 +191,13 @@ func (a *Approvals) Unwatch(id, cause string) {
 	}
 }
 
-// Lets go of what the approvals keep of a session that was closed or deleted, as the sessions host releases it: the prompts still waiting
-// withdrawn, what was allowed for the rest of the session, whether it skips asking and its smart denials in a row. A session opened again
-// takes back whether it skips asking from its record
+// Lets go of what the approvals keep of a session that was closed or deleted, as the sessions host releases it: the leases its background
+// children hold, before the prompts still waiting are withdrawn, what was allowed for the rest of the session under every profile, whether
+// it skips asking and its smart denials in a row. A session opened again takes back whether it skips asking from its record
 func (a *Approvals) Release(_ context.Context, session string) {
+	a.mu.Lock()
+	a.revoke(session)
+	a.mu.Unlock()
 	a.Unwatch(session, "the session ended before the prompt was answered")
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -141,11 +206,15 @@ func (a *Approvals) Release(_ context.Context, session string) {
 
 // Hands what the approvals keep of a session to the one its conversation goes on in, such as after a compression continued it in a new
 // session: what was allowed for the rest of the conversation, whether it skips asking and the smart denials in a row go with it, the
-// prompts still waiting in the session it left are withdrawn with the cause given, and nothing is kept of that session after
+// leases of the session it left are let go of and its prompts still waiting withdrawn with the cause given, and nothing is kept of that
+// session after
 func (a *Approvals) Continue(previous, next, cause string) {
 	if previous == next {
 		return
 	}
+	a.mu.Lock()
+	a.revoke(previous)
+	a.mu.Unlock()
 	a.Unwatch(previous, cause)
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -231,8 +300,20 @@ func (a *Approvals) Pending(id string) []Prompt {
 	return out
 }
 
-// Answers the prompt named, the oldest, or every one waiting, giving how many were answered
+// Answers the prompt named, the oldest, or every one waiting, giving how many were answered. The answer is read in the vocabulary of the
+// prompts first, so an Approve press counts as once; one that is neither consent nor deny is recorded as no consent, never as the user's deny
 func (a *Approvals) Resolve(id string, answer Answer) int {
+	return a.resolve(id, answer, nil)
+}
+
+// Answers as Resolve does. allowed, when set, says whether the prompt named may take the answer, read under the same hold of a.mu the answer
+// is committed under, so nothing can change between the check and the answer
+func (a *Approvals) resolve(id string, answer Answer, allowed func(p *prompt) bool) int {
+	choice := Canonical(answer.Choice)
+	if choice != Deny && !consent[choice] {
+		log.Warn().Str("session", id).Str("answer", strs.Head(answer.Choice, 40)).
+			Msg("An approval answer that is not once, session, always or deny counts as no consent")
+	}
 	a.mu.Lock()
 	s := a.sessions[id]
 	if s == nil || len(s.queue) == 0 {
@@ -249,18 +330,17 @@ func (a *Approvals) Resolve(id string, answer Answer) int {
 				rest = append(rest, p)
 			}
 		}
+		if allowed != nil && len(targets) > 0 && !allowed(targets[0]) {
+			a.mu.Unlock()
+			return 0
+		}
 	case answer.All:
 		targets = s.queue
 	default:
 		targets, rest = s.queue[:1], s.queue[1:]
 	}
 	for _, p := range targets {
-		choice := answer.Choice
-		if !slices.ContainsFunc(p.Choices, func(c Choice) bool { return c.Value == choice }) {
-			// An answer the prompt doesn't offer counts as the nearest it does, never as more than it allows
-			choice = narrowest(p.Choices, choice)
-		}
-		p.choice, p.reason, p.by = choice, answer.Reason, answer.By
+		p.choice, p.reason, p.by = chosen(p.Choices, choice), answer.Reason, answer.By
 	}
 	s.queue = rest
 	notify := s.notify
@@ -272,6 +352,123 @@ func (a *Approvals) Resolve(id string, answer Answer) int {
 		a.tell(id, notify)
 	}
 	return len(targets)
+}
+
+// What an answer counts as for a prompt: deny as deny, a consent the prompt doesn't offer as the nearest it does, never as more than it
+// allows, and anything else as unrecognized
+func chosen(choices []Choice, choice string) string {
+	switch {
+	case choice == Deny:
+		return Deny
+	case !consent[choice]:
+		return unrecognized
+	case !slices.ContainsFunc(choices, func(c Choice) bool { return c.Value == choice }):
+		return narrowest(choices, choice)
+	}
+	return choice
+}
+
+// Answers the prompt a card in a chat was drawn for, giving how many were answered: none for a card that names no prompt, one whose prompt
+// no longer waits, an answer other than deny to a prompt whose card may only deny it, and one may refuses for who may answer the prompt.
+// may runs under a.mu and must not call back into the approvals; nil skips the check
+func (a *Approvals) ResolveCard(session string, answer Answer, may func(Authority) bool) int {
+	if answer.ID == "" {
+		return 0
+	}
+	choice := Canonical(answer.Choice)
+	return a.resolve(session, Answer{ID: answer.ID, Choice: answer.Choice, Reason: answer.Reason, By: answer.By}, func(p *prompt) bool {
+		if choice != Deny && p.denyOnly {
+			return false
+		}
+		return may == nil || may(p.authority)
+	})
+}
+
+// Has a card pressed in a chat only deny the prompt, or lifts that once the chat's card shows the whole command. Every prompt is raised
+// with it set
+func (a *Approvals) Restrict(session, id string, restricted bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if p := a.entry(session, id); p != nil {
+		p.denyOnly = restricted
+	}
+}
+
+// Withdraws one prompt nobody can answer, such as one the only window attached cannot show, waking its wait at once with the cause: a
+// withdrawal, never the user's deny. False when it no longer waits
+func (a *Approvals) Withdraw(session, id, cause string) bool {
+	a.mu.Lock()
+	p := a.entry(session, id)
+	if p == nil {
+		a.mu.Unlock()
+		return false
+	}
+	s := a.sessions[session]
+	s.queue = slices.DeleteFunc(s.queue, func(q *prompt) bool { return q == p })
+	p.cancelled = cause
+	notify := s.notify
+	a.mu.Unlock()
+	p.finish()
+	a.tell(session, notify)
+	return true
+}
+
+// Has settle run once when the wait on the prompt ends by any path, told why: one of the Settled values. False when it no longer waits, so
+// the surface takes back what it shows itself
+func (a *Approvals) Settle(session, id string, settle func(reason string)) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	p := a.entry(session, id)
+	if p == nil {
+		return false
+	}
+	p.settle = settle
+	return true
+}
+
+// Has observe told once why the wait on the prompt ended, as Settle does, beside the settle hook it keeps. False when it no longer waits
+func (a *Approvals) ObserveSettle(session, id string, observe func(reason string)) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	p := a.entry(session, id)
+	if p == nil {
+		return false
+	}
+	p.observers = append(p.observers, observe)
+	return true
+}
+
+// A client's receipt of a prompt: true while it still waits
+func (a *Approvals) Ack(session, id string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.entry(session, id) != nil
+}
+
+// Who may answer each prompt waiting in the session, by its id
+func (a *Approvals) Authorities(session string) map[string]Authority {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	out := map[string]Authority{}
+	if s := a.sessions[session]; s != nil {
+		for _, p := range s.queue {
+			authority := p.authority
+			authority.Approvers = slices.Clone(authority.Approvers)
+			out[p.ID] = authority
+		}
+	}
+	return out
+}
+
+// Prompts waiting in every session, which a server blocked on one is not idle for
+func (a *Approvals) Blocked() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	count := 0
+	for _, s := range a.sessions {
+		count += len(s.queue)
+	}
+	return count
 }
 
 // Choice the prompt offers in place of one it doesn't: always falls to session, session to once, anything else to deny
@@ -301,6 +498,8 @@ type outcome struct {
 	by     string
 	// Why nobody answered, empty when someone did or the time ran out
 	cancelled string
+	// A background child's prompt that nothing could show
+	undelivered bool
 }
 
 // Whether the session has a window to show prompts in
@@ -317,15 +516,29 @@ func (a *Approvals) await(ctx context.Context, c Context, p Prompt) outcome {
 }
 
 // Waits on the prompt as await does, handing queued its id once it waits in the session, before anyone can answer it, so what else asks
-// it, such as a transport beside the session, answers it by that id. Never called for a prompt that waits on an identical one instead
+// it, such as a transport beside the session, answers it by that id. Never called for a prompt that waits on an identical one instead.
+// A prompt waits on one already asked only when both are of the same background child, or neither, and the same people may answer both.
+// A background child's prompt is not put to anyone once its lease was let go of or while nothing shows its session's prompts
 func (a *Approvals) awaitQueued(ctx context.Context, c Context, p Prompt, queued func(id string)) outcome {
 	limit := timeout(c.Config)
+	authority := c.Authority()
 	for {
 		a.mu.Lock()
+		if l := c.Lease; l != nil {
+			switch {
+			case !l.active:
+				a.mu.Unlock()
+				return outcome{cancelled: "background task ended"}
+			case !l.deliverableLocked():
+				a.mu.Unlock()
+				return outcome{cancelled: undeliveredCause, undelivered: true}
+			}
+		}
 		s := a.session(c.Session)
 		var leader *prompt
 		for _, waiting := range s.queue {
-			if waiting.Command == p.Command && slices.Equal(waiting.Keys, p.Keys) {
+			if waiting.owner == c.Lease && waiting.identity == p.identity && waiting.Command == p.Command && slices.Equal(waiting.Keys, p.Keys) &&
+				sameAnswerers(waiting.authority, authority) {
 				leader = waiting
 				break
 			}
@@ -348,7 +561,7 @@ func (a *Approvals) awaitQueued(ctx context.Context, c Context, p Prompt, queued
 	}
 	// A prompt also put through a transport keeps the id its answer through the transport names it by
 	p.ID, p.Created, p.Deadline = cmp.Or(p.ID, strs.Random(16)), time.Now(), time.Now().Add(limit)
-	entry := &prompt{Prompt: p, done: make(chan struct{})}
+	entry := &prompt{Prompt: p, done: make(chan struct{}), authority: authority, denyOnly: true, owner: c.Lease}
 	s := a.session(c.Session)
 	s.queue = append(s.queue, entry)
 	notify := s.notify
@@ -374,7 +587,7 @@ func (a *Approvals) awaitQueued(ctx context.Context, c Context, p Prompt, queued
 func (a *Approvals) follow(ctx context.Context, c Context, leader *prompt) (outcome, bool) {
 	state := a.wait(ctx, c, leader, time.Until(leader.Deadline))
 	a.mu.Lock()
-	choice, reason, by, expired := leader.choice, leader.reason, leader.by, leader.expired
+	choice, reason, by, expired, cancelled, ended := leader.choice, leader.reason, leader.by, leader.expired, leader.cancelled, leader.ended
 	a.mu.Unlock()
 	if state == waitSet && choice == "" && expired {
 		state = waitTimeout
@@ -387,7 +600,7 @@ func (a *Approvals) follow(ctx context.Context, c Context, leader *prompt) (outc
 	case choice == Once:
 		return outcome{}, true
 	case choice == "":
-		return outcome{cancelled: cmp.Or(leader.cancelled, "the turn ended before the prompt was answered")}, false
+		return outcome{cancelled: cmp.Or(cancelled, "the turn ended before the prompt was answered"), undelivered: ended == SettledUndelivered}, false
 	}
 	return outcome{choice: choice, reason: reason, by: by}, false
 }
@@ -410,11 +623,29 @@ func (a *Approvals) put(ctx context.Context, c Context, entry *prompt, limit tim
 	if state == waitInterrupted {
 		entry.cancelled = cause(ctx)
 	}
-	result := outcome{choice: entry.choice, reason: entry.reason, by: entry.by, cancelled: entry.cancelled}
+	result := outcome{choice: entry.choice, reason: entry.reason, by: entry.by, cancelled: entry.cancelled,
+		undelivered: entry.choice == "" && entry.ended == SettledUndelivered}
+	hooked := entry.observers
+	if entry.settle != nil {
+		hooked = append([]func(string){entry.settle}, hooked...)
+	}
+	entry.settle, entry.observers = nil, nil
+	reason := settledBy(state, entry.choice, entry.ended)
 	a.mu.Unlock()
 	entry.finish()
 	if removed {
 		a.tell(c.Session, notify)
+	}
+	// The settle hooks run once, here, whatever ended the wait: an answer, the deadline, the turn stopping or a withdrawal
+	for _, settle := range hooked {
+		func() {
+			defer func() {
+				if p := recover(); p != nil {
+					log.Debug().Str("session", c.Session).Str("prompt", entry.ID).Msgf("An approval settle hook failed: %v", p)
+				}
+			}()
+			settle(reason)
+		}()
 	}
 	switch {
 	case state == waitInterrupted:
@@ -430,6 +661,20 @@ const (
 	waitTimeout
 	waitInterrupted
 )
+
+// Why a wait ended as the settle hooks are told: an answer that came, even at the deadline, is resolved; a wait woken with none was
+// withdrawn, as the session closed unless what withdrew it said otherwise; else out of time or the turn stopped
+func settledBy(state int, choice, ended string) string {
+	switch {
+	case choice != "" && state != waitInterrupted:
+		return SettledResolved
+	case state == waitTimeout:
+		return SettledTimeout
+	case state == waitInterrupted:
+		return SettledInterrupted
+	}
+	return cmp.Or(ended, SettledClosed)
+}
 
 // Waits on the prompt, saying how long it has waited every ten seconds, and that it no longer waits once it is done
 func (a *Approvals) wait(ctx context.Context, c Context, p *prompt, limit time.Duration) int {
@@ -528,12 +773,12 @@ func newRequest(c Context, p Prompt, surface, kind string, lasting bool) (Reques
 	r := Request{SchemaVersion: 2, ID: strs.Random(16), Title: p.Title, Command: p.Command, Description: p.Description, Keys: slices.Clone(p.Keys),
 		Kind: kind, Surface: surface, TimeoutSeconds: limit.Seconds(), Deadline: time.Now().Add(limit), SmartDenied: p.SmartDenied,
 		Session: c.Session, Profile: c.Config.Profile(), Source: c.Source}
-	// A transport is handed what the files of an action would hold with their secrets masked, as it is the command
+	// A transport is handed what the files of an action would hold as the command is shown: secrets masked, anything hidden made visible
 	masked := func(text *string) *string {
 		if text == nil {
 			return nil
 		}
-		out := redact.File(*text, true)
+		out := display(c.Config, *text)
 		return &out
 	}
 	for _, edit := range p.Edits {

@@ -15,6 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/lang"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -29,7 +30,7 @@ func (r *Refusal) Error() string { return r.Err.Error() }
 
 func (r *Refusal) Unwrap() error { return r.Err }
 
-// The failure as one no later try mends, nil for none
+// Marks the failure as permanent, so no later retry happens. Returns nil when err is nil
 func Refuse(err error) error {
 	if err == nil {
 		return nil
@@ -47,12 +48,12 @@ const (
 	asDocument = "[[as_document]]"
 )
 
-// What ends a path named bare that is punctuation of the sentence around it rather than part of the path
+// Characters at the end of an unquoted path that belong to the surrounding sentence rather than to the path
 const trailing = ".,;:!?)]}>*_"
 
-// Puts what replace gives in the place of each file a reply names for the user: it is handed the MEDIA: tag as written, the path or
-// address the tag names, and that name without the punctuation of the sentence a bare name may run into, which is the name itself where
-// it stood in quotes or backticks or ends in none
+// Replaces each file reference a reply makes for the user with the text from replace. Replace gets the MEDIA: tag as written, the path
+// or address in the tag, and that path without trailing sentence punctuation. The trimmed path equals the full path when the tag quotes
+// the path or the path ends without punctuation
 func MediaTags(markdown string, replace func(tag, named, cut string) string) string {
 	return mediaTag.ReplaceAllStringFunc(markdown, func(tag string) string {
 		groups := mediaTag.FindStringSubmatch(tag)
@@ -74,7 +75,7 @@ var kinds = map[string]string{
 	".mp4": Video, ".mov": Video, ".webm": Video, ".mkv": Video, ".avi": Video, ".m4v": Video,
 }
 
-// Kind of the file of the name, a document when its end tells no other
+// File kind for the name, by its extension, or Document for any other extension
 func KindOf(name string) string {
 	if kind, ok := kinds[strings.ToLower(filepath.Ext(name))]; ok {
 		return kind
@@ -82,15 +83,15 @@ func KindOf(name string) string {
 	return Document
 }
 
-// Splits a reply into its text and the files it names for the chat: each MEDIA: tag is taken out of the text and its file checked, one
-// that is missing, that the profile's guards keep from being read or that may not go to a chat (files.go) left out with a line saying so.
-// Each file goes once, however often the reply names it
+// Splits a reply into its text and the files it names for the chat. Each MEDIA: tag leaves the text and its file is checked. A file that
+// is missing, blocked by the profile guards or not allowed in a chat (files.go) is replaced by a line explaining why. Each file goes once,
+// even when the reply mentions it several times
 func (g *Gateway) media(cfg *config.Config, markdown string) (string, []File) {
 	voiced, whole := strings.Contains(markdown, asVoice), strings.Contains(markdown, asDocument)
 	markdown = strings.NewReplacer(asVoice, "", asDocument, "").Replace(markdown)
 	var files []File
 	var problems []string
-	// Files by where their links lead and addresses as they are, and what is said of those that do not go, each once
+	// Files keyed by resolved link target or by address, and the notes for files that cannot go, each recorded once
 	seen := map[string]bool{}
 	add := func(file File, key string) {
 		if seen[key] {
@@ -116,7 +117,7 @@ func (g *Gateway) media(cfg *config.Config, markdown string) (string, []File) {
 			return ""
 		}
 		path := fsx.ExpandHome(named)
-		// A bare path may run into the punctuation of its sentence, which is dropped unless the file is named so
+		// An unquoted path may absorb sentence punctuation, which is dropped unless a file with that exact name exists
 		if short := fsx.ExpandHome(cut); cut != named && !fsx.IsFile(path) && fsx.IsFile(short) {
 			path = short
 		}
@@ -147,8 +148,9 @@ func (g *Gateway) media(cfg *config.Config, markdown string) (string, []File) {
 	return text, files
 }
 
-// The text of a reply that is still being written, without the files it names. Where the profile's commands run in a sandbox, a path
-// the reply names is one of the sandbox, which is had only once the reply is whole (sandbox.go), so nothing is said of the files yet
+// Text for a reply still being written, without the files it names. When the profile runs commands in a sandbox, file paths in the
+// reply point into the sandbox, and those files are available only after the reply is complete (sandbox.go), so the draft omits the
+// files
 func (g *Gateway) draft(cfg *config.Config, markdown string) string {
 	if g.terminal == nil || !g.terminal.Sandboxed(cfg) {
 		text, _ := g.media(cfg, markdown)
@@ -161,7 +163,7 @@ func (g *Gateway) draft(cfg *config.Config, markdown string) string {
 // Three line ends or more in a row, which taking a tag out of a reply leaves behind
 var blank = regexp.MustCompile(`\n{3,}`)
 
-// Why a file of the profile may not be read to be sent to a chat, empty when it may
+// The reason the profile may not read a file to send it to a chat, empty when reading is allowed
 func (g *Gateway) unreadable(cfg *config.Config, path string) string {
 	if g.guard == nil {
 		return ""
@@ -169,15 +171,15 @@ func (g *Gateway) unreadable(cfg *config.Config, path string) string {
 	return g.guard.Unreadable(cfg, path)
 }
 
-// Posts a reply in the chat as the app shows it: its text in as many messages as the app's limit asks for, the first answering the message
-// named, then each file it names. Without a sound when quiet
+// Posts a reply in the chat in the app format. The text is split into as many messages as the app limit requires, and the first message
+// answers the given message. Each file the reply names follows. Silent when quiet is true
 func (g *Gateway) post(ctx context.Context, link *Link, chat Chat, markdown, reply string, quiet bool, spoken ...File) (Sent, error) {
 	sent, _, err := g.posts(ctx, link, chat, markdown, sending{reply: reply, quiet: quiet}, spoken...)
 	return sent, err
 }
 
-// How a post goes: the message it answers, whether it makes no sound, what it is of the session's doing, whether it goes to one person
-// alone and who that is where it answers no command, and how far an earlier try of the same post got
+// Options for a post: the message it answers, whether it is silent, its role in the session work, whether only one user sees it and
+// who that user is when it does not answer a command, and the progress an earlier attempt at the same post made
 type sending struct {
 	reply   string
 	quiet   bool
@@ -187,9 +189,9 @@ type sending struct {
 	from    progress
 }
 
-// How far the post of a message of the session got: the voice messages, the parts of its text and the messages of its files that reached
-// the chat or were told refused, as Platform.bundles groups the files, whether the app showed the text whole as Markdown, and the thread
-// the post started
+// Progress in posting a session message: the voice messages, text parts and file messages that reached the chat or were reported as
+// refused, with files grouped the way Platform.bundles groups them, whether the app showed the full text as Markdown, and the thread
+// that the post started
 type progress struct {
 	Message int64  `json:"message"`
 	Voice   int    `json:"voice,omitempty"`
@@ -197,23 +199,25 @@ type progress struct {
 	Files   int    `json:"files,omitempty"`
 	Rich    bool   `json:"rich,omitempty"`
 	Thread  string `json:"thread,omitempty"`
-	// What the message was posted with above and below its text, such as the model's thinking and the line that says what answered
+	// Text posted above and below the message text, for example the model thinking and the line naming the answering model
 	Above string `json:"above,omitempty"`
 	Below string `json:"below,omitempty"`
-	// The copies of the files of this computer the post sends, checked as they were made, by the path of the file the reply named, which a
-	// later try sends in place of making them again
+	// Checked copies of the local files the post sends, by the path the reply gave, which a later attempt sends instead of making new
+	// copies
 	Copies map[string]string `json:"copies,omitempty"`
 }
 
-// Posts the Markdown as post does, each message saying what it is of the session's doing: its answer, something written on the way to
-// one, or something told beside the reply, and carrying the people its words call. What reached the chat in an earlier try is left out,
-// and how far this one got is given back, so a post that fails partway goes on later where it stopped. The messages after the first
-// quote the message answered as the app's quoting setting says, and a post that starts a thread, such as one in a forum, goes on in it.
-// Each file of this computer goes as the copy of its bytes that was checked (sealFiles), never the file itself. The copies go once the post
-// is done or failed for good, and a post an earlier try of which is taken up again keeps them for its next try
+// Posts the Markdown like post, with each message marked by its role in the session work: the answer, text written on the way to an
+// answer, or a notice next to the reply, and with mentions for the people the text calls. Parts that reached the chat in an earlier
+// attempt are skipped, and the function returns the progress from this attempt, so a post that fails partway resumes later where it
+// stopped. Messages after the first quote the answered message as the app quoting setting says, and a post that starts a thread, for
+// example in a forum, continues in that thread. Each local file goes as the checked copy of its bytes (sealFiles), never the file
+// itself. The copies are deleted once the post succeeds or fails permanently, and a post resumed from an earlier attempt keeps them for
+// its next attempt
 func (g *Gateway) posts(ctx context.Context, link *Link, chat Chat, markdown string, how sending, spoken ...File) (Sent, progress, error) {
-	text, named := g.media(link.Config, markdown)
-	// What the chat is told it has of the files is the files as they were before any of their bytes were read to be sent
+	// What the chat is sent has every secret in it masked, as all text a chat is sent has, before the app's markup could hide one
+	text, named := g.media(link.Config, terminal.RedactChat(link.Config, markdown))
+	// The chat records the files as they were before any of their bytes were read for sending
 	before := sentFilesOf(link.Config, named)
 	sealed := g.sealFiles(link.Config, named, how.from.Copies)
 	how.from.Copies = sealed.copies
@@ -227,7 +231,7 @@ func (g *Gateway) posts(ctx context.Context, link *Link, chat Chat, markdown str
 	return sent, made, err
 }
 
-// Posts the text and the files of a reply as posts does, the files as sealFiles made them
+// Posts reply text and files like posts, sending the files that sealFiles prepared
 func (g *Gateway) postSealed(ctx context.Context, link *Link, chat Chat, text string, named []File, sealed sealedFiles, before sentFiles,
 	how sending, spoken ...File) (Sent, progress, error) {
 	made := how.from
@@ -235,12 +239,13 @@ func (g *Gateway) postSealed(ctx context.Context, link *Link, chat Chat, text st
 	if err != nil {
 		return Sent{}, made, err
 	}
-	// The chat as its routes know it, which are told of the files it was sent
+	// The chat recorded by its routes. The routes learn which files the chat received
 	place := chat
 	if made.Thread != "" && chat.Thread == "" {
 		chat.Thread = made.Thread
 	}
-	// The voice messages among what is sent are of the kind the app plays as one, a reply read aloud being one whatever it was read into
+	// Voice messages go out in the format the app plays as voice messages, and a reply read aloud is always a voice message, regardless
+	// of its recording format
 	spoken, drop := g.voiceNotes(ctx, link, spoken, true)
 	defer drop()
 	files, drop := g.voiceNotes(ctx, link, sealed.files, false)
@@ -307,7 +312,8 @@ func (g *Gateway) postSealed(ctx context.Context, link *Link, chat Chat, text st
 			}
 		}
 	}
-	// An app that shows Markdown itself takes a reply its own markup would lose some of, whole, when nothing of its text was posted yet
+	// An app that renders Markdown itself receives the whole reply in one piece when its own markup would lose part of the formatting and
+	// no part of the text was posted yet
 	if richer, ok := conn.(Richer); ok && len(parts) > 0 {
 		switch {
 		case made.Rich:
@@ -318,7 +324,7 @@ func (g *Gateway) postSealed(ctx context.Context, link *Link, chat Chat, text st
 				Private: how.private, To: how.to, Mentions: calls})
 			switch {
 			case done && err != nil:
-				// What the app made of the reply is not known, so the send fails to be tried again later rather than post it twice
+				// The app result for the reply is unknown, so the send fails and is retried later instead of posting twice
 				return sent, made, link.sayErr(err)
 			case done:
 				sent.IDs, parts, made.Rich = append(sent.IDs, posted.IDs...), nil, true
@@ -345,22 +351,24 @@ func (g *Gateway) postSealed(ctx context.Context, link *Link, chat Chat, text st
 		made.Parts = i + 1
 	}
 	var failed []error
-	// A file the app would not take is said by where it is to those the post goes to, as quietly as the post, the rest still going
+	// When the app refuses a file, the post recipients get a notice with the file location, sent as silently as the post. The remaining
+	// files still go
 	refused := func(file File, err error) {
 		failed = append(failed, fmt.Errorf("%s could not be sent: %w", file.Name, err))
-		notice := Outgoing{Text: link.Platform.render(fmt.Sprintf("%s could not be sent here: %s", whence(file, files, named),
-			strs.Full(err.Error()))), Silent: how.quiet, Private: how.private, To: how.to}
+		// What the app said of the failure may quote a secret, such as an address with a token in it, which is masked
+		said := fmt.Sprintf("%s could not be sent here: %s", whence(file, files, named), strs.Full(err.Error()))
+		notice := Outgoing{Text: link.Platform.render(terminal.RedactChat(link.Config, said)), Silent: how.quiet, Private: how.private, To: how.to}
 		if _, err := conn.Send(ctx, chat, notice); err != nil {
 			link.Log().Warn().Str("chat", chat.ID).Err(link.sayErr(err)).Msg("A chat was not notified about a reply file that failed to send")
 		}
 	}
-	// The files that reached the chat, as the reply named them
+	// Files that reached the chat, in the form the reply named them
 	var delivered []File
 	for i, bundle := range link.Platform.bundles(files) {
 		if i < made.Files {
 			continue
 		}
-		// A file held back as its copy was made goes alone in its message, which tells why in its place
+		// A file withheld while its copy was made goes in a separate message, which explains the reason instead of carrying the file
 		if why, ok := sealed.withheld[bundle[0].Path]; ok && len(bundle) == 1 {
 			refused(bundle[0], Refuse(errors.New(why)))
 			made.Files = i + 1
@@ -387,15 +395,15 @@ func (g *Gateway) postSealed(ctx context.Context, link *Link, chat Chat, text st
 	if len(sent.IDs) == 0 && len(failed) > 0 {
 		return sent, made, errors.Join(failed...)
 	}
-	// The chat has the files now, which an answer there that names one bare does not send again while it is as it was. One person alone
-	// having them is not the chat
+	// The chat now has the files, so a later answer there that names one of them without a tag does not send it again while the file is
+	// unchanged. A file only one user received does not count as received by the chat
 	if !how.private {
 		g.remember(ctx, link, place, before.reached(delivered))
 	}
 	return sent, made, nil
 }
 
-// Opening of a fenced block of code at the start of a line, with what follows the fence
+// A code fence opening at the start of a line, and the text after the fence
 var fence = regexp.MustCompile("(?m)^(```+|~~~+)([^\\n`]*)$")
 
 // split returns the Markdown in parts that each fit one of the app's messages for the profile. When there are several, each part ends with
@@ -471,7 +479,7 @@ func pieces(markdown string, limit int, render func(string) string, measure func
 	return out
 }
 
-// The text with the fence that closes the block of code it ends inside, as it is when it ends outside one
+// The text with a closing fence added when it ends inside a code block, unchanged when it ends outside one
 func closing(text string) string {
 	if open := opened(text); open != "" {
 		return text + "\n" + fenceOf(open)
@@ -497,7 +505,8 @@ func boundary(text []rune, most int) int {
 	return max(most, 1)
 }
 
-// The fence that opened a block of code the text ends inside, with what followed it on its line, empty when the text ends outside one
+// The opening fence line of the code block the text ends inside, including any text after the fence. Empty when the text ends outside
+// a code block
 func opened(text string) string {
 	open := ""
 	for _, match := range fence.FindAllStringSubmatch(text, -1) {
@@ -521,7 +530,7 @@ func fenceOf(line string) string {
 func (g *Gateway) Targets(cfg *config.Config) []runner.Target {
 	var out []runner.Target
 	for _, platform := range g.Platforms(cfg) {
-		if !g.wanted(cfg, platform) {
+		if !Wanted(cfg, platform) {
 			continue
 		}
 		out = append(out, runner.Target{
@@ -540,7 +549,7 @@ func (g *Gateway) Targets(cfg *config.Config) []runner.Target {
 	return out
 }
 
-// The chat an address of the app names: the home chat for none, otherwise the chat with the thread after its colon
+// The chat an app address points to: the home chat when the address is empty, otherwise the chat with the thread after its colon
 func (g *Gateway) address(cfg *config.Config, platform Platform, rest string) (Chat, error) {
 	rest = strings.TrimSpace(rest)
 	if rest == "" {
@@ -556,7 +565,7 @@ func (g *Gateway) address(cfg *config.Config, platform Platform, rest string) (C
 	return Chat{ID: strings.TrimSpace(chat), Thread: strings.TrimSpace(thread)}, nil
 }
 
-// Posts the result of a run in the chat the address names on the app of the profile of the settings, under a heading saying what it is of
+// Posts a run result in the chat the address gives on the profile app, under a heading that describes the run
 func (g *Gateway) Deliver(ctx context.Context, cfg *config.Config, name, rest string, delivery runner.Delivery) error {
 	platform, ok := g.Platform(cfg, name)
 	if !ok {
@@ -577,9 +586,9 @@ func (g *Gateway) Deliver(ctx context.Context, cfg *config.Config, name, rest st
 		}
 		return err
 	}
-	// What is posted speaks the language of the chat it goes to
+	// The post uses the destination chat language
 	ctx = lang.With(ctx, g.chatLanguage(ctx, link, chat))
-	// The files the run names are those of the sandbox it ran in, where the profile's commands run in one
+	// File paths in the run output point into the sandbox the run used, when the profile runs commands in a sandbox
 	text := g.fetched(ctx, cfg, delivery.Session, delivery.Text)
 	if heading := delivery.Heading(); heading != "" {
 		text = "**" + heading + "**\n\n" + text
@@ -589,7 +598,7 @@ func (g *Gateway) Deliver(ctx context.Context, cfg *config.Config, name, rest st
 		if errors.As(err, &refused) {
 			return runner.Permanent(err)
 		}
-		// The wait the app asked for, such as a flood wait, is the one the runner takes before it tries again
+		// The runner waits as long as the app asked, for example after a flood wait, before it retries
 		if later, ok := errors.AsType[*Later](err); ok {
 			return runner.Later(err, time.Until(later.Until))
 		}
@@ -598,13 +607,13 @@ func (g *Gateway) Deliver(ctx context.Context, cfg *config.Config, name, rest st
 	return nil
 }
 
-// Posts text in a chat of the profile's app, for a feature that writes there on its own, such as a tool the agent sends messages with
+// Posts text in a profile app chat, for a feature that writes there unprompted, for example the agent messaging tool
 func (g *Gateway) Say(ctx context.Context, profile, name string, chat Chat, markdown string) (Sent, error) {
 	return g.SayFrom(ctx, profile, name, chat, "", markdown)
 }
 
-// Posts a line in a chat of the app of the profile of the settings through the connection this icebath holds to it: the chat the address
-// names, the home chat of the app for none. The error says why nothing was posted, such as no connection to the app being held here
+// Posts a line in a profile app chat over the connection in this icebath: the chat the address gives, or the app home chat when the
+// address is empty. The error explains why nothing was posted, for example when this icebath has no connection to the app
 func (g *Gateway) Tell(ctx context.Context, cfg *config.Config, name, address, text string) error {
 	platform, ok := g.Platform(cfg, name)
 	if !ok {
@@ -618,9 +627,9 @@ func (g *Gateway) Tell(ctx context.Context, cfg *config.Config, name, address, t
 	return err
 }
 
-// Posts text a session wrote in a chat of the profile's app, as a tool the agent sends messages with does. The files the text names are
-// files as the agent's commands see them: where they run in a sandbox, those of the profile's caches, of the folder the sandbox shares
-// with this computer, and of the sandbox the session's commands run in, none of the last for no session
+// Posts text a session wrote in a profile app chat, the way the agent messaging tool does. File paths in the text are paths the agent
+// commands see. With a sandbox, they resolve to the profile caches, the folder the sandbox shares with this computer, and the sandbox
+// the session runs commands in. Without a session, only the first two apply
 func (g *Gateway) SayFrom(ctx context.Context, profile, name string, chat Chat, session, markdown string) (Sent, error) {
 	cfg := g.settings(profile)
 	platform, ok := g.Platform(cfg, name)
@@ -635,7 +644,7 @@ func (g *Gateway) SayFrom(ctx context.Context, profile, name string, chat Chat, 
 	if err != nil {
 		return Sent{}, err
 	}
-	// What is posted speaks the language of the chat it goes to
+	// The post uses the destination chat language
 	ctx = lang.With(ctx, g.chatLanguage(ctx, link, chat))
 	return g.post(ctx, link, chat, g.fetched(ctx, cfg, session, markdown), "", false)
 }

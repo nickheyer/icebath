@@ -5,11 +5,9 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 )
 
-// Text of the lines, the spans of each joined
+// The lines as text: each line's spans joined, one line per row
 func text(lines []Line) string {
 	var out []string
 	for _, l := range lines {
@@ -22,7 +20,7 @@ func text(lines []Line) string {
 	return strings.Join(out, "\n")
 }
 
-// The answers of the services the widgets ask, each as fetched on 2026-12-01 at the address the widget asks (the log of item 133 quotes
+// The answers from the services the widgets ask, each as fetched on 2026-12-01 at the address the widget asks (the log of item 133 quotes
 // them), trimmed in the middle and never written again: Open-Meteo and ipwho.is for the weather, Yahoo Finance, CNBC and Coinbase for the
 // ticker. Each is read into what the widget shows, and each refusal into the reason it gives, a symbol nobody knows told from a service
 // that turns icebath away
@@ -36,12 +34,12 @@ func TestEachWidgetReadsItsService(t *testing.T) {
 		err.Error() != "No place is called Nowhereville." {
 		t.Errorf("a search that found nothing says %v", err)
 	} else if _, unknown := errors.AsType[Unknown](err); !unknown {
-		t.Errorf("a place nobody knows is told as a failure of the service: %#v", err)
+		t.Errorf("a place nobody knows came back as a service failure: %#v", err)
 	}
 	if _, err := ParsePlace([]byte(`<html>Bad gateway</html>`), "Paris"); err == nil {
-		t.Error("an answer that is no JSON was read as a place")
+		t.Error("an answer that is not JSON was read as a place")
 	} else if _, unknown := errors.AsType[Unknown](err); unknown {
-		t.Errorf("a broken answer is told as a place nobody knows: %v", err)
+		t.Errorf("a broken answer came back as a place nobody knows: %v", err)
 	}
 	if query := ForecastQuery(place, false).Encode(); query != "current=temperature_2m%2Capparent_temperature%2Crelative_humidity_2m%2C"+
 		"weather_code%2Cwind_speed_10m&latitude=48.8534&longitude=2.3488&timezone=Europe%2FParis" {
@@ -62,7 +60,7 @@ func TestEachWidgetReadsItsService(t *testing.T) {
 	facts := []string{"Paris, France", "Overcast", "7°C, feels like 4°C", "wind 10 km/h", "humidity 90%"}
 	var rows []string
 	for i := range facts {
-		rows = append(rows, cloud[i]+strings.Repeat(" ", render.ColumnGap)+facts[i])
+		rows = append(rows, cloud[i]+strings.Repeat(" ", artGap)+facts[i])
 	}
 	if got := text(weather.Lines(40)); got != strings.Join(rows, "\n") {
 		t.Errorf("the weather shows\n%s", got)
@@ -79,7 +77,7 @@ func TestEachWidgetReadsItsService(t *testing.T) {
 	// Assembled: Open-Meteo's own example of an error, its two fields as https://open-meteo.com/en/docs quotes them, which it answers with 400
 	if _, err := ParseWeather([]byte(`{"error": true, "reason": "Cannot initialize WeatherVariable from invalid String value tempeture_2m `+
 		`for key hourly"}`), "x", false); err == nil || !strings.Contains(err.Error(), "Cannot initialize WeatherVariable") {
-		t.Errorf("a refusal of Open-Meteo says %v", err)
+		t.Errorf("an Open-Meteo refusal says %v", err)
 	}
 	if odd := (Weather{Code: 42}).Condition(); odd != "Weather code 42" {
 		t.Errorf("a code alpha has no words for reads %q", odd)
@@ -104,13 +102,14 @@ func TestEachWidgetReadsItsService(t *testing.T) {
 	if strings.Join(names, " ") != "coinbase twelvedata finnhub alphavantage yahoo cnbc" {
 		t.Errorf("the sources are asked in the order %v", names)
 	}
-	// Only the sources whose own terms allow a program are asked unless the user switches one on. Those with a key say where it is got
+	// Only the sources with terms that allow a program are asked unless the user switches one on. Each source with a key says where to get
+	// the key
 	for _, source := range Sources {
 		forbidden := source.Name == SourceYahoo || source.Name == SourceCNBC
 		keyed := source.Name == SourceTwelveData || source.Name == SourceFinnhub || source.Name == SourceAlphaVantage
 		if source.Terms.Allowed == forbidden || source.Terms.Quoted == "" || !strings.HasPrefix(source.Terms.At, "https://") ||
 			(source.KeyAt != "") != keyed {
-			t.Errorf("%s says of its terms and key %+v, %q", source.Name, source.Terms, source.KeyAt)
+			t.Errorf("%s has the terms %+v and the key address %q", source.Name, source.Terms, source.KeyAt)
 		}
 	}
 	if address := yahoo.Price("AAPL", "").URL; address != "https://query1.finance.yahoo.com/v8/finance/chart/AAPL?interval=5m&range=1d" {
@@ -140,11 +139,11 @@ func TestEachWidgetReadsItsService(t *testing.T) {
 	if got := text(quote.Lines(30, false)); err != nil || got != "BTC-USD 60790.00 USD ▲1247.99 +2.10%" || len(quote.Series) != 8 {
 		t.Errorf("Yahoo Finance's BTC-USD shows %q, %v", got, err)
 	}
-	// Yahoo Finance answered 404 for a symbol that does not exist
+	// For a symbol that does not exist, Yahoo Finance answered 404
 	if _, err := yahoo.Read("ZZZZQQQX", Answer{Status: 404}, nil); err == nil || err.Error() != "Yahoo Finance has no prices for ZZZZQQQX." {
 		t.Errorf("a symbol Yahoo Finance does not know says %v", err)
 	} else if _, unknown := errors.AsType[Unknown](err); !unknown {
-		t.Errorf("a symbol nobody knows is told as a failure of the service: %#v", err)
+		t.Errorf("a symbol nobody knows came back as a service failure: %#v", err)
 	}
 	for _, status := range []int{401, 403, 429} {
 		if _, err := yahoo.Read("AAPL", Answer{Status: status}, nil); err == nil {
@@ -154,9 +153,9 @@ func TestEachWidgetReadsItsService(t *testing.T) {
 		}
 	}
 	if _, err := yahoo.Read("AAPL", Answer{Status: 503}, nil); err == nil || strings.Contains(err.Error(), "refused icebath") {
-		t.Errorf("a failure of the service says %v", err)
+		t.Errorf("a service failure says %v", err)
 	} else if _, unknown := errors.AsType[Unknown](err); unknown {
-		t.Errorf("a failure of the service is told as a symbol nobody knows: %v", err)
+		t.Errorf("a service failure came back as a symbol nobody knows: %v", err)
 	}
 
 	if spelled, ok := cnbc.Spell("BTC-USD"); !ok || spelled != "BTC.CM=" {
@@ -199,13 +198,13 @@ func TestEachWidgetReadsItsService(t *testing.T) {
 		`"code":0,"last":"60,735.14","change":"+2,603.67","change_pct":"+4.48%","previous_day_closing":"58,131.47",` +
 		`"currencyCode":"USD","type":"INDEX"}]}}`)}, nil)
 	if got := text(quote.Lines(30, true)); err != nil || got != "BTC-USD 60735.14 USD ▲2603.67 +4.48%" {
-		t.Errorf("CNBC's bitcoin, its thousands set off by commas, shows %q, %v", got, err)
+		t.Errorf("CNBC's bitcoin with commas between the thousands shows %q, %v", got, err)
 	}
 	if _, err := cnbc.Read("ZZZZQQQX", Answer{Status: 200, Body: []byte(`{"FormattedQuoteResult":{"FormattedQuote":` +
 		`[{"symbol":"ZZZZQQQX","code":1}]}}`)}, nil); err == nil || err.Error() != "CNBC has no prices for ZZZZQQQX." {
 		t.Errorf("a symbol CNBC does not know says %v", err)
 	} else if _, unknown := errors.AsType[Unknown](err); !unknown {
-		t.Errorf("a symbol CNBC does not know is told as a failure: %#v", err)
+		t.Errorf("a symbol CNBC does not know came back as a failure: %#v", err)
 	}
 
 	if _, ok := coinbase.Spell("AAPL"); ok {
@@ -221,7 +220,7 @@ func TestEachWidgetReadsItsService(t *testing.T) {
 	quote, err = coinbase.Read("BTC-USD", Answer{Status: 200, Body: []byte(`{"open":"58013.15","high":"61435.11","low":"57776.64",` +
 		`"last":"60736.36","volume":"12683.4096344"}`)}, &candles)
 	if got := text(quote.Lines(30, true)); err != nil || got != "BTC-USD 60736.36 USD ▲2723.21 +4.69%\n\n█▁" {
-		t.Errorf("Coinbase's BTC-USD, the candles of the last day only, shows %q, %v", got, err)
+		t.Errorf("Coinbase's BTC-USD, drawn from the last day's candles only, shows %q, %v", got, err)
 	}
 	// Coinbase answered 404 for a market it does not trade
 	if _, err := coinbase.Read("ZZZQ-USD", Answer{Status: 404}, nil); err == nil || err.Error() != "Coinbase has no prices for ZZZQ-USD." {
@@ -237,13 +236,14 @@ func TestEachWidgetReadsItsService(t *testing.T) {
 	if spelled, ok := twelveData.Spell("BTC-USD"); !ok || spelled != "BTC/USD" {
 		t.Errorf("Twelve Data spells BTC-USD %q", spelled)
 	}
-	// Assembled: Twelve Data's quote of AAPL as its demo key fetched it, https://api.twelvedata.com/quote?symbol=AAPL&apikey=demo, its first
-	// fields whole and the rest as each was quoted
+	// Assembled: Twelve Data's quote for AAPL, fetched with its demo key from https://api.twelvedata.com/quote?symbol=AAPL&apikey=demo. Its
+	// first fields appear in full and the rest are quoted field by field
 	quote, err = twelveData.Read("AAPL", Answer{Status: 200, Body: []byte(`{"symbol":"AAPL","name":"Apple Inc.","exchange":"NASDAQ",` +
 		`"mic_code":"XNGS","currency":"USD","datetime":"2026-12-01","close":"350.76","previous_close":"354","is_market_open":true,` +
 		`"change":"-3.24000","percent_change":"-0.91525424"}`)},
-		// Assembled: Twelve Data's series of five minutes as its demo key fetched it, https://api.twelvedata.com/time_series?symbol=AAPL&
-		// interval=5min&outputsize=78&apikey=demo, its meta and first two values whole, its last value as quoted, open left out
+		// Assembled: Twelve Data's five-minute series, fetched with its demo key from https://api.twelvedata.com/time_series?symbol=AAPL&
+		// interval=5min&outputsize=78&apikey=demo. The meta and the first two values appear in full, and the last value is quoted without
+		// its open field
 		&Answer{Status: 200, Body: []byte(`{"meta":{"symbol":"AAPL","interval":"5min","currency":"USD","exchange_timezone":` +
 			`"America/New_York","exchange":"NASDAQ","mic_code":"XNGS","type":"Common Stock"},"values":[{"datetime":"2026-12-01 14:15:00",` +
 			`"open":"350.59","high":"350.76","low":"350.46","close":"350.76","volume":"5297"},{"datetime":"2026-12-01 14:10:00",` +
@@ -252,7 +252,7 @@ func TestEachWidgetReadsItsService(t *testing.T) {
 	if got := text(quote.Lines(30, true)); err != nil || got != "AAPL 350.76 USD ▼3.24 -0.92%\n\n▁█" {
 		t.Errorf("Twelve Data's AAPL with the day of its series shows %q, %v", got, err)
 	}
-	// Twelve Data answered 401 to a key it does not take and to its demo key outside its symbols. Its documentation lists 429 for an
+	// To a key it does not take, and to its demo key outside its symbols, Twelve Data answered 401. Its documentation lists 429 for an
 	// allowance spent and 404 for data it can't find
 	if _, err := twelveData.Read("AAPL", Answer{Status: 401}, nil); err == nil {
 		t.Error("a key Twelve Data does not take was read as prices")
@@ -262,7 +262,7 @@ func TestEachWidgetReadsItsService(t *testing.T) {
 	if _, err := twelveData.Read("AAPL", Answer{Status: 429}, nil); err == nil || !strings.Contains(err.Error(), "allowance") {
 		t.Errorf("an allowance spent says %v", err)
 	} else if _, turned := errors.AsType[Refused](err); !turned {
-		t.Errorf("an allowance spent is told as %#v", err)
+		t.Errorf("an allowance spent came back as %#v", err)
 	}
 	if _, err := twelveData.Read("ZZZZQQQX", Answer{Status: 404}, nil); err == nil {
 		t.Error("data Twelve Data can't find was read as prices")
@@ -275,7 +275,7 @@ func TestEachWidgetReadsItsService(t *testing.T) {
 	if _, ok := finnhubSource.Spell("BTC-USD"); ok || finnhubSource.Series != nil {
 		t.Error("Finnhub was taken to give crypto pairs or the day's prices, which its free plan does not")
 	}
-	// Finnhub's own example of a quote, https://finnhub.io/static/swagger.json, as no key of Finnhub's was held to fetch one
+	// Finnhub's own example quote from https://finnhub.io/static/swagger.json, since no Finnhub key was available to fetch a real quote
 	quote, err = finnhubSource.Read("AAPL", Answer{Status: 200, Body: []byte(`{ "c": 261.74, "h": 263.31, "l": 260.68, "o": 261.07, ` +
 		`"pc": 259.45, "t": 1582641000 }`)}, nil)
 	if got := text(quote.Lines(30, true)); err != nil || got != "AAPL 261.74 USD ▲2.29 +0.88%" {
@@ -291,27 +291,27 @@ func TestEachWidgetReadsItsService(t *testing.T) {
 	if _, err := finnhubSource.Read("AAPL", Answer{Status: 429}, nil); err == nil {
 		t.Error("a limit exceeded was read as prices")
 	} else if _, turned := errors.AsType[Refused](err); !turned {
-		t.Errorf("a limit of Finnhub exceeded says %#v", err)
+		t.Errorf("an exceeded Finnhub limit says %#v", err)
 	}
 	if ask := alphaVantage.Price("IBM", "demo"); ask.URL != "https://www.alphavantage.co/query?function=GLOBAL_QUOTE&symbol=IBM&apikey=demo" {
 		t.Errorf("Alpha Vantage is asked at %s", ask.URL)
 	}
-	// Assembled: Alpha Vantage's GLOBAL_QUOTE of IBM as its demo key fetched it, the address its documentation gives as the example, its
-	// fields as quoted with the spaces between them collapsed
+	// Assembled: Alpha Vantage's GLOBAL_QUOTE for IBM, fetched with its demo key from the example address in its documentation. The fields
+	// are quoted with the spaces between them collapsed
 	quote, err = alphaVantage.Read("IBM", Answer{Status: 200, Body: []byte(`{ "Global Quote": {"01. symbol": "IBM", "02. open": "247.0000", ` +
 		`"03. high": "248.7100", "04. low": "245.0500", "05. price": "245.2400", "06. volume": "9357782", "07. latest trading day": ` +
 		`"2026-11-30", "08. previous close": "248.0800", "09. change": "-2.8400", "10. change percent": "-1.1448%"} }`)}, nil)
 	if got := text(quote.Lines(30, true)); err != nil || got != "IBM 245.24 ▼2.84 -1.14%" {
 		t.Errorf("Alpha Vantage's quote shows %q, %v", got, err)
 	}
-	// Alpha Vantage asked with no key, its answer cut at 90 characters of its message
+	// The answer Alpha Vantage gives when asked with no key, cut after 90 characters of its message
 	if _, err := alphaVantage.Read("IBM", Answer{Status: 200, Body: []byte(`{"Error Message": "the parameter apikey is invalid or missing. ` +
 		`Please claim your free API key on (https://www"}`)}, nil); err == nil {
 		t.Error("a key Alpha Vantage does not take was read as prices")
 	} else if _, wrong := errors.AsType[BadKey](err); !wrong {
 		t.Errorf("a key Alpha Vantage does not take says %#v", err)
 	}
-	// Assembled: Alpha Vantage's demo key asked for a symbol other than IBM, its three sentences as quoted
+	// Assembled: the answer to Alpha Vantage's demo key for a symbol other than IBM, with its three sentences as quoted
 	if _, err := alphaVantage.Read("ZZZZQQQX", Answer{Status: 200, Body: []byte(`{"Information": "The **demo** API key is for demo ` +
 		`purposes only. Please claim your free API key at (https://www.alphavantage.co/support/#api-key) to explore our full API ` +
 		`offerings. It takes fewer than 20 seconds."}`)}, nil); err == nil {
@@ -319,7 +319,7 @@ func TestEachWidgetReadsItsService(t *testing.T) {
 	} else if _, turned := errors.AsType[Refused](err); !turned {
 		t.Errorf("the demo key's refusal says %#v", err)
 	}
-	// What a refresh of each source is kept for so a day of them never spends more than its free plan allows, twenty symbols or one
+	// How long each source keeps an answer so that a day of refreshes stays within its free plan, for twenty symbols and for one
 	for _, kept := range []struct {
 		source  Source
 		symbols int
@@ -336,7 +336,7 @@ func TestEachWidgetReadsItsService(t *testing.T) {
 	if got := Customer(Forecast+"?latitude=48.8534", ""); got != Forecast+"?latitude=48.8534" {
 		t.Errorf("Open-Meteo is asked with no key at %s", got)
 	}
-	if missing := Missing("AAPL", "Prices of AAPL need a key."); text(missing) != "AAPL Prices of AAPL need a key." || missing[0][1].Role != "warn" {
+	if missing := Missing("AAPL", "AAPL prices need a key."); text(missing) != "AAPL AAPL prices need a key." || missing[0][1].Role != "warn" {
 		t.Errorf("a symbol with no price shows %+v", missing)
 	}
 	if from := text(From([]Quote{{Source: "Coinbase"}, {Source: "Yahoo Finance"}, {Source: "Coinbase"}})); from != "From Coinbase, Yahoo Finance" {

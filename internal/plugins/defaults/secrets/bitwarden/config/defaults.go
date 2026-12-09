@@ -53,7 +53,7 @@ func Register(cfg *config.Config) {
 			Order:  20,
 			Settings: []config.Setting{
 				{Key: VaultEnabled, Title: "Accounts", About: "Use Bitwarden accounts for autofill. Requires the bw CLI.",
-					Default: false, Custom: true},
+					Default: true, Custom: true},
 				{Key: VaultBinary, Title: "Program", About: "Path to the bw executable.", Default: "", Empty: true, Advanced: true,
 					Path: &config.Path{Kind: config.PathProgram, Exists: true}},
 			},

@@ -219,20 +219,23 @@ func (c *core) adminConfig(data []byte) (map[string]any, error) {
 	if !ok {
 		return nil, &shapeError{kind: kindOf(doc)}
 	}
-	values, _ := c.expand(pinnable(m), pinLookup, pinPlace).(map[string]any)
+	values, _ := c.expand(pinnable(m), c.pinLookup, pinPlace).(map[string]any)
 	return values, nil
 }
 
-// pinLookup looks up a variable that a pin names, in the environment icebath started in.
+// pinLookup looks up a variable that a pin names, in the administrator's .env first and otherwise in the environment icebath started in.
 // A blank variable keeps its reference, so the pin that names it counts as not set (pinValue).
-func pinLookup(name string) (string, bool) {
+func (c *core) pinLookup(name string) (string, bool) {
+	if value, ok := c.loadedAdminEnv()[name]; ok {
+		return value, strings.TrimSpace(value) != ""
+	}
 	value, ok := os.LookupEnv(name)
 	return value, ok && strings.TrimSpace(value) != ""
 }
 
 // pinPlace names where the variables of a pin are looked up, as a warning about one that is not set says it.
 func pinPlace() string {
-	return "the environment icebath started with"
+	return "the administrator's .env or the environment icebath started with"
 }
 
 // Settings of the administrator's config.yaml as adminConfig reads them, but as the file writes them, every reference kept: what a user is
@@ -271,19 +274,18 @@ func pinnable(m map[string]any) map[string]any {
 	return out
 }
 
-// Variables of the administrator's .env
+// Variables of the administrator's .env, read as every .env is read
 func adminEnv(data []byte) (map[string]any, error) {
-	out := map[string]any{}
-	for _, line := range strings.Split(string(data), "\n") {
-		if name, value, ok := assignment(line); ok {
-			out[name] = value
-		}
+	read, err := ParseDotenv(data)
+	out := make(map[string]any, len(read))
+	for name, value := range read {
+		out[name] = value
 	}
-	return out, nil
+	return out, err
 }
 
-// File of the administrator's settings that a profile on Remote Config ignores, empty when there is none
-func (c *Config) ignoredPins() string {
+// IgnoredPins returns the file of the administrator's settings that a profile on Remote Config ignores, empty when there is none.
+func (c *Config) IgnoredPins() string {
 	dir := ManagedDir()
 	if dir == "" || !c.remote() {
 		return ""
@@ -382,10 +384,10 @@ func (c *Config) ManagedKeys() []string {
 	walk = func(m map[string]any, prefix string) {
 		for key, value := range m {
 			if child, ok := value.(map[string]any); ok && len(child) > 0 {
-				walk(child, prefix+key+".")
+				walk(child, prefix+escaped(key)+".")
 				continue
 			}
-			keys = append(keys, look.path(prefix+key).String())
+			keys = append(keys, look.path(prefix+escaped(key)).String())
 		}
 	}
 	walk(c.Pins(), "")
@@ -408,19 +410,9 @@ func (c *Config) pinned(key keyPath) bool {
 	if pins == nil || len(key.parts) == 0 {
 		return false
 	}
-	var node any = pins
-	for i, part := range key.parts {
-		m, ok := node.(map[string]any)
-		if !ok {
-			return true
-		}
-		name, ok := pickIn(m, part, key.match[i])
-		if !ok {
-			return false
-		}
-		node = m[name]
-	}
-	_, mapping := node.(map[string]any)
+	// The walk stops at a value above the key that is no mapping, or reaches the key: either way the administrator pins a value there
+	// rather than a mapping of values. It stops at a mapping that holds no name the next part answers to, which pins nothing there
+	_, mapping := walked(pins, key).node.(map[string]any)
 	return !mapping
 }
 

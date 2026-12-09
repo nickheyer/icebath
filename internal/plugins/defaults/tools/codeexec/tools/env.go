@@ -21,36 +21,29 @@ import (
 const windows = runtime.GOOS == "windows"
 
 var (
-	// Variables a script keeps by the start of their name
+	// safePrefixes lists the name prefixes that keep a variable in a script's environment
 	safePrefixes = []string{"PATH", "HOME", "USER", "LANG", "LC_", "TERM", "TMPDIR", "TMP", "TEMP", "SHELL", "LOGNAME", "XDG_", "PYTHONPATH",
 		"VIRTUAL_ENV", "CONDA"}
-	// Fragments of a name that mark a credential, which no script gets unless the profile passes it through
-	secretFragments = []string{"KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL", "PASSWD", "AUTH", "DSN", "WEBHOOK", "CREDS", "BEARER", "APIKEY",
-		"COOKIE"}
-	// Variables of icebath's own a script keeps
+	// icebathKept lists the icebath variables that a script keeps by exact name
 	icebathKept = []string{"ICEBATH_HOME", "ICEBATH_PROFILE", "ICEBATH_CONFIG", "ICEBATH_ENV", "ICEBATH_DELEGATED_CHILD_CONTEXT"}
-	// Variables a Windows program can't start without
+	// windowsEssential lists the variables that every Windows program needs to start
 	windowsEssential = []string{"SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "OS", "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS",
 		"PUBLIC", "ALLUSERSPROFILE", "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "APPDATA", "LOCALAPPDATA", "USERPROFILE",
 		"USERDOMAIN", "USERNAME", "HOMEDRIVE", "HOMEPATH", "COMPUTERNAME"}
 )
 
-func secret(name string) bool {
-	upper := strings.ToUpper(name)
-	return slices.ContainsFunc(secretFragments, func(fragment string) bool { return strings.Contains(upper, fragment) })
-}
-
-// Environment of a script run on this machine for the session: the session's own, cut to what a script needs, with the module's socket
-// and token, UTF-8 Python and the staged module first on PYTHONPATH
+// childEnv returns the environment for a script that runs on this machine for the session. It starts from the session environment,
+// keeps each variable on the profile's passthrough list, drops every other credential name by tools.SecretEnvName, and then keeps a
+// variable with a safe prefix, a toolchain variable that the session's client on this machine sent, an icebath variable from
+// icebathKept and, on Windows, an essential Windows variable. The module's socket and token, UTF-8 Python and the staged module first
+// on PYTHONPATH go on top.
 func (r *registrant) childEnv(call *tools.Call, socket, token, dir string) map[string]string {
 	cfg := call.Env.Config
 	base := r.host.SessionEnv(cfg, call.SessionID)
 	passed := r.host.Passthrough(cfg)
 	toolchain := map[string]bool{}
-	if client := call.Env.Client; client != nil && client.Local {
-		for name := range client.Env {
-			toolchain[name] = true
-		}
+	for name := range call.Env.Client.Tools() {
+		toolchain[name] = true
 	}
 	env := map[string]string{}
 	var dropped []string
@@ -59,7 +52,7 @@ func (r *registrant) childEnv(call *tools.Call, socket, token, dir string) map[s
 		switch {
 		case passed[name]:
 			env[name] = value
-		case secret(name):
+		case tools.SecretEnvName(name):
 		case slices.ContainsFunc(safePrefixes, func(prefix string) bool { return strings.HasPrefix(name, prefix) }) || toolchain[name] ||
 			slices.Contains(icebathKept, name) || windows && slices.Contains(windowsEssential, upper):
 			env[name] = value
@@ -90,7 +83,8 @@ func (r *registrant) childEnv(call *tools.Call, socket, token, dir string) map[s
 	return env
 }
 
-// Time zone the profile names, empty for this machine's own or a name no zone has
+// timezone returns the time zone that the profile sets. It returns an empty string when the profile keeps this machine's zone or sets
+// an unknown zone name.
 func timezone(cfg *config.Config) string {
 	zone, err := cfg.Zone()
 	if err != nil {
@@ -102,7 +96,7 @@ func timezone(cfg *config.Config) string {
 	return zone.String()
 }
 
-// Mode of the profile, project for a value it does not know
+// mode returns the profile's script mode: strict when the setting says strict, and project for every other value.
 func mode(cfg *config.Config) string {
 	if m := strings.ToLower(strings.TrimSpace(cfg.GetString(codeconfig.Mode))); m == codeconfig.Strict {
 		return m
@@ -110,8 +104,9 @@ func mode(cfg *config.Config) string {
 	return codeconfig.Project
 }
 
-// Interpreter scripts of the session run with: in project mode the active virtualenv's or conda's, otherwise the first usable one on the
-// session's PATH, otherwise the package manager's own, installed when missing and the profile allows it
+// python returns the interpreter for the session's scripts. In project mode it is the Python in the active virtualenv or conda
+// environment when that Python is usable. Otherwise it is the first usable Python on the session's PATH, then the package manager's
+// Python, which the package manager installs when it is missing and the profile allows the install.
 func (r *registrant) python(ctx context.Context, cfg *config.Config, env map[string]string) (string, error) {
 	if mode(cfg) == codeconfig.Project {
 		dir, names := "bin", []string{"python", "python3"}
@@ -140,9 +135,9 @@ func (r *registrant) python(ctx context.Context, cfg *config.Config, env map[str
 	return r.packages.Python(ctx, cfg, env, "execute_code runs Python scripts")
 }
 
-// Folder a script of the session runs in: the staging folder in strict mode. In project mode where the session's commands last ended,
-// otherwise the session's folder, otherwise the terminal's configured one, otherwise the staging folder, never the folder the server
-// process started in
+// folder returns the working folder for the session's scripts. Strict mode always uses the staging folder. Project mode uses the folder
+// where the session's commands last ended, then the session's folder, then the terminal's configured folder, then the staging folder. A
+// script never runs in the starting folder for the server process.
 func (r *registrant) folder(call *tools.Call, staging string) string {
 	cfg := call.Env.Config
 	if mode(cfg) != codeconfig.Project {

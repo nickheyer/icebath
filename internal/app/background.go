@@ -11,21 +11,24 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
-// File in the settings folder of the light or dark of the background each terminal program had when last told, by the name the terminal
-// gives itself, which the first frame of the next run in it is drawn for until it answers
+// backgroundsFile is the file in the settings folder that records, for each terminal program by the name it reports, whether its
+// background was light or dark at the last report. The next run in that terminal draws its first frames for that background until the
+// terminal answers
 const backgroundsFile = "terminal-backgrounds.json"
 
-// Name of the terminal program the app runs in, as the file keeps it: what TERM_PROGRAM says, otherwise TERM
+// terminalName returns the name that the backgrounds file uses for the terminal program running the app: TERM_PROGRAM, otherwise TERM,
+// otherwise terminal
 func terminalName() string {
 	return cmp.Or(os.Getenv("TERM_PROGRAM"), os.Getenv("TERM"), "terminal")
 }
 
-// The file of the backgrounds of the terminals
+// backgroundsPath returns the path to the terminal backgrounds file
 func (a *App) backgroundsPath() string {
 	return filepath.Join(a.config.Dir(), backgroundsFile)
 }
 
-// What this terminal's background was the run before, tui.LookLight, tui.LookDark or empty
+// background returns the background that this terminal had in the previous run: tui.LookLight, tui.LookDark, or an empty string when the
+// file has no light or dark entry for the terminal
 func (a *App) background() string {
 	kept, _ := fsx.ReadJSON[map[string]string](a.backgroundsPath())
 	switch said := kept[terminalName()]; said {
@@ -35,7 +38,8 @@ func (a *App) background() string {
 	return ""
 }
 
-// Keeps what this terminal's background is for the next run in it, under the lock of the file so no other terminal's is lost
+// rememberBackground saves this terminal background for the next run in the terminal. It updates the file under its lock, so an entry that
+// another terminal writes at the same time is not lost
 func (a *App) rememberBackground(dark bool) {
 	said := tui.LookLight
 	if dark {

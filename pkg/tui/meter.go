@@ -15,59 +15,61 @@ import (
 )
 
 const (
-	// Span the readout counts frames over, so its rate is the frames of the last second
+	// meterSpan is the time span for the readout frame count, so the rate is the number of frames in the last second.
 	meterSpan = time.Second
-	// How often the readout looks whether what it would show changed, drawing again only then
+	// meterRefresh is how often the readout checks whether its text changed. The readout draws again only after a change.
 	meterRefresh = 250 * time.Millisecond
-	// Frames of the log waiting for the file. A log that can't keep up loses frames rather than slowing the app
+	// meterBacklog is the number of frames that can wait for the log file. A log that cannot keep up drops frames instead of slowing
+	// the app.
 	meterBacklog = 512
-	// Bytes the frame log grows to before it is turned over, the one before kept beside it
+	// frameLogSize is the frame log size in bytes that triggers rotation. One previous log file stays beside the current file.
 	frameLogSize = 64 << 20
-	// Time a frame may take for the app to hold 60 and 30 frames a second
+	// smoothFrame and steadyFrame are the frame time limits for 60 and 30 frames a second.
 	smoothFrame = time.Second / 60
 	steadyFrame = time.Second / 30
 )
 
-// Time for the readout to be drawn again with the frames since
+// readoutMsg asks the app to draw the readout again with the latest frame counts.
 type readoutMsg struct{}
 
-// One frame the terminal got
+// frameTime records one frame that the terminal received: when the frame was drawn and how long it took.
 type frameTime struct {
 	at   time.Time
 	took time.Duration
 }
 
-// Listener of the frames the terminal got, behind the frame rate readout and the frame log, each on when its setting asks. The renderer
-// only hands it each frame: the readout is drawn again on a timer of its own, only when what it shows changed, and the log is written by a
-// goroutine of its own
+// meter listens to the frames that the terminal receives and drives the frame rate readout and the frame log. Each part runs only when its
+// setting enables it. The renderer only passes each frame to the meter. The readout draws again on its own timer, and only when its text
+// changed, and a separate goroutine writes the log.
 type meter struct {
 	mu     sync.Mutex
 	shown  bool
 	frames []frameTime
 	total  uint64
-	// A message other than the readout's own reached the app since the last frame, so the next frame is one of the app's. A frame drawn
-	// only for the readout is left out of it, so an idle app's readout comes to rest
+	// stirred reports whether a message other than a readout message reached the app since the last frame, so the next frame belongs to
+	// the app. The readout does not count a frame drawn only for itself, so the readout settles when the app is idle.
 	stirred bool
-	// Text of the readout as it was last painted
+	// painted is the readout text from the last paint.
 	painted string
-	// The numbers the readout was last worded for, its words and their tone, and whether it was worded yet
+	// read keeps the numbers behind the last readout text, words keeps that text, level keeps its tone, and worded reports whether the
+	// readout has text.
 	read   meterRead
 	words  string
 	level  wm.Level
 	worded bool
-	// Frames faster than this stay out of the log
+	// floor keeps frames faster than this duration out of the log.
 	floor time.Duration
 	path  string
-	// Frames on their way to the log, nil without the log or once it is closed
+	// logged carries frames to the log writer. It is nil without a log or after the log closes.
 	logged chan tty.FrameStat
 	writer sync.WaitGroup
-	// Closed as the app ends, stopping the readout's timer
+	// done closes when the app ends and stops the readout timer.
 	done chan struct{}
 	// kick wakes the readout's timer for a counted frame.
 	kick chan struct{}
 }
 
-// Meter the options ask for, nil when they ask for neither the readout nor the log
+// newMeter returns the meter that the options request, or nil when they request neither the readout nor the log.
 func newMeter(o Options) *meter {
 	if !o.FrameRate && !o.FrameLog {
 		return nil
@@ -79,7 +81,7 @@ func newMeter(o Options) *meter {
 	return m
 }
 
-// Function the renderer tells of every frame, nil without a meter so the renderer measures nothing
+// listener returns the function that the renderer calls for every frame, or nil without a meter so the renderer measures nothing.
 func (m *meter) listener() func(tty.FrameStat) {
 	if m == nil {
 		return nil
@@ -87,8 +89,8 @@ func (m *meter) listener() func(tty.FrameStat) {
 	return m.frame
 }
 
-// Starts the log's writer and the readout's timer, which has the app send itself a message to draw the readout again once what it shows
-// changed
+// start starts the log writer and the readout timer. The timer makes the app send itself a message to draw the readout again after the
+// readout text changes.
 func (m *meter) start(send func(tea.Msg)) {
 	if m == nil {
 		return
@@ -153,7 +155,7 @@ func (m *meter) oldest() (time.Time, bool) {
 	return m.frames[0].at, true
 }
 
-// Notes that a message of the app's own reached it, so the frame drawn next counts in the readout
+// stir records that a message other than a readout message reached the app, so the next drawn frame counts in the readout.
 func (m *meter) stir() {
 	if m == nil {
 		return
@@ -163,8 +165,8 @@ func (m *meter) stir() {
 	m.mu.Unlock()
 }
 
-// Takes the timing of one written frame into the readout and hands it to the log, never waiting on either. A frame drawn only for the
-// readout is logged but not counted
+// frame counts one written frame in the readout and passes its timing to the log without blocking on either. A frame drawn only for the
+// readout goes to the log but does not count in the readout.
 func (m *meter) frame(stat tty.FrameStat) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -187,7 +189,7 @@ func (m *meter) frame(stat tty.FrameStat) {
 	}
 }
 
-// Frames of the span before the time
+// recent returns the frames within the span that ends at now.
 func recent(frames []frameTime, now time.Time) []frameTime {
 	cutoff := now.Add(-meterSpan)
 	i := 0
@@ -197,8 +199,9 @@ func recent(frames []frameTime, now time.Time) []frameTime {
 	return frames[i:]
 }
 
-// Writes each frame handed to it to the log as one JSON line until the frames end, the log written as every log of icebath is and turned
-// over past its size. A log that can't be written takes the frames and writes none, never disturbing the app
+// writeFrames writes each frame to the log as one JSON line until the channel closes. It writes through logx like every other icebath log
+// and rotates the file past frameLogSize. When the log cannot be written, writeFrames still drains the frames and drops them, so the app is
+// never disturbed.
 func writeFrames(path string, frames <-chan tty.FrameStat) {
 	out := logx.NewFile(path, frameLogSize, 1)
 	defer out.Close()
@@ -212,7 +215,7 @@ func writeFrames(path string, frames <-chan tty.FrameStat) {
 	}
 }
 
-// Stops the readout's timer, then writes what the log still holds and closes it
+// close stops the readout timer, then writes the frames left in the log queue and closes the log.
 func (m *meter) close() {
 	if m == nil {
 		return
@@ -237,7 +240,7 @@ func (m *meter) readout() (string, wm.Level) {
 	return text, level
 }
 
-// Text of the readout as it was last painted
+// shownText returns the readout text from the last paint.
 func (m *meter) shownText() string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -245,7 +248,7 @@ func (m *meter) shownText() string {
 }
 
 // reading returns the readout's text now: the frame count in the last second, the slowest frame's time and the total frame count, with a
-// level that says whether the slowest frame was fast enough for smooth motion.
+// level that shows whether the slowest frame was fast enough for smooth motion.
 func (m *meter) reading() (string, wm.Level) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -254,11 +257,11 @@ func (m *meter) reading() (string, wm.Level) {
 	for _, f := range m.frames {
 		now.slowest = max(now.slowest, f.took)
 	}
-	// The window manager asks on every frame it draws, and the words are made again only once a number in them moved
+	// The window manager asks for the readout on every frame, so the text is built again only after a number in the text changed.
 	if m.worded && now == m.read {
 		return m.words, m.level
 	}
-	// Fixed widths keep the dial on the bar still as the digits change
+	// Fixed widths keep the bar dial steady while the digits change.
 	m.words = fmt.Sprintf("%3d fps  %5.1f ms  #%d", now.rate, float64(now.slowest)/float64(time.Millisecond), now.total)
 	switch {
 	case now.slowest <= smoothFrame:
@@ -272,7 +275,8 @@ func (m *meter) reading() (string, wm.Level) {
 	return m.words, m.level
 }
 
-// The numbers the readout says: frames of the last second, the time the slowest of them took and the frames drawn so far
+// meterRead keeps the numbers that the readout shows: the frame count for the last second, the slowest frame time and the total frame
+// count so far.
 type meterRead struct {
 	rate    int
 	slowest time.Duration

@@ -2,7 +2,6 @@ package codexappserver
 
 import (
 	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/app"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/doctor"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/monitoring"
@@ -13,7 +12,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/status"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/transport"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/uninstall"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/views"
 )
 
 func Register(registries *plugins.Registries) {
@@ -23,9 +21,6 @@ func Register(registries *plugins.Registries) {
 		registries.Packages, registries.Terminal, registries.Server, registries.Models)
 	server.Register(registries.Server, registries.Config, codex, registries.Provider)
 	slash.Register(registries.Slash, codex, registries.Provider)
-	views.Register(registries.Views)
-	app.Register(registries.Connectors)
-	registerPrograms(registries.Programs)
 	doctor.Register(registries.Doctor, codex, registries.Provider, registries.Credentials)
 	status.Register(registries.Status, codex)
 	security.Register(registries.Security, codex)

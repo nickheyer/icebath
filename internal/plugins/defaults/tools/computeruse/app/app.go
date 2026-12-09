@@ -1,5 +1,5 @@
-// Page of Computer use in the settings menu: the driver's page in Programs, which installs it, checking it and its health, the macOS
-// permissions it needs, and the options of the area
+// The Computer use page in the settings menu: a link to the driver page in Programs, which installs the driver, the driver check and the
+// health run with its check filters, the macOS permissions that the driver needs, and the area options
 package app
 
 import (
@@ -26,7 +26,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen of Computer use
+// Screen identifies the Computer use screen.
 const Screen = "computeruse"
 
 type screens struct{}
@@ -64,11 +64,11 @@ type page struct {
 	list     *cards.List
 	options  *configapp.Rows
 	rows     []row
-	// Checks of the health report a run of Health is limited to, and those it leaves out, by name
+	// only and skip limit a Health run by check name: only lists the health report checks to run, and skip lists the checks to leave out
 	only, skip []string
 }
 
-// Row of the page: a job, a choice of the checks of Health, an option or the row of the advanced options
+// row is a page row: a job, a Health check filter, an option or the advanced options row.
 type row struct {
 	job      *job
 	checks   *checks
@@ -81,7 +81,7 @@ type job struct {
 	run                func() tea.Cmd
 }
 
-// Checks of the health report a row picks by name: those Health is limited to, or those it leaves out
+// checks is a row that picks health report checks by name: the checks that limit a Health run, or the checks that a Health run leaves out.
 type checks struct {
 	title, about string
 	names        *[]string
@@ -190,7 +190,7 @@ func (p *page) order() []row {
 			})
 		}},
 		{title: "Health", about: "Run the health checks of cua-driver and see each result", verb: "run", run: func() tea.Cmd {
-			// The checks named now, taken on the UI loop, as the rows that name them may change while the job runs
+			// The job copies the chosen checks on the UI loop because the rows that set them may change while the job runs
 			request := &computerusev1.DoctorRequest{Profile: p.profile, Include: slices.Clone(p.only), Skip: slices.Clone(p.skip)}
 			return p.run("cua-driver health", func() (stream, error) {
 				return p.service.Doctor(ctx, request)
@@ -227,7 +227,7 @@ func (p *page) order() []row {
 	return rows
 }
 
-// Names of checks as a row shows them, every one when there are none
+// named shows the check names that a row lists, or All when the row has no names.
 func named(names []string) string {
 	if len(names) == 0 {
 		return "All"
@@ -235,7 +235,7 @@ func named(names []string) string {
 	return strings.Join(names, ", ")
 }
 
-// Asks the names of the checks a row picks
+// choose asks the user for the check names that the row picks.
 func (p *page) choose(c *checks) tea.Cmd {
 	f := p.kit.Flow(p.hub, c.title)
 	field := cards.Field{ID: "names", Label: c.title, Value: strings.Join(*c.names, ", "), Select: true,
@@ -251,18 +251,18 @@ func (p *page) choose(c *checks) tea.Cmd {
 	})
 }
 
-// A streamed command of the server
+// stream is a streamed server command.
 type stream interface {
 	Receive() (*computerusev1.Event, error)
 	Close() error
 }
 
-// Tone of a line of the server as a job page colors it
+// tones maps each server line tone to the tone that a job page uses.
 var tones = map[computerusev1.Tone]tui.Tone{computerusev1.Tone_TONE_STEP: tui.ToneStep, computerusev1.Tone_TONE_GOOD: tui.ToneGood,
 	computerusev1.Tone_TONE_WARN: tui.ToneWarn, computerusev1.Tone_TONE_BAD: tui.ToneBad, computerusev1.Tone_TONE_DIM: tui.ToneDim}
 
-// Runs a command of the server on a job page, its lines in their tones and what the driver itself prints line by line, each of its
-// streams split on its own
+// run runs a server command on a job page. It shows the server lines in their tones and the driver output line by line, with stdout and
+// stderr split into lines separately.
 func (p *page) run(title string, start func() (stream, error)) tea.Cmd {
 	return p.kit.Job(p.hub, title, func(out tui.Output) tui.Outcome {
 		s, err := start()
@@ -274,7 +274,7 @@ func (p *page) run(title string, start func() (stream, error)) tea.Cmd {
 		stderr := lines.New(func(line string) { out.Line(line, tui.ToneDim) })
 		defer stdout.Flush()
 		defer stderr.Flush()
-		// The exit code is the last event of a command, so a stream that ends without one ended before the command did
+		// The exit code is the final event for a command, so a stream that ends without an exit code ended before the command finished
 		exited := false
 		outcome := tui.Stream(s.Receive, func(event *computerusev1.Event, outcome *tui.Outcome) {
 			switch kind := event.GetKind().(type) {

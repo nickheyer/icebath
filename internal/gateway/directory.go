@@ -16,41 +16,40 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How long an app is given to list its chats for a tool, how long what it listed is taken as it is, and what a session is told above
-// something posted in its chat from elsewhere
+// How long an app may take to list its chats for a tool, how long a listing stays valid, and the header a session sees above a post
+// that reached its chat from another session
 const (
 	listLimit  = 5 * time.Second
 	listedFor  = time.Minute
 	mirrorHead = "[You posted this in this chat from one of your other sessions. It is background, in case someone answers it here.]"
 )
 
-// What the host asks of the runs of sessions: where the answer of the run going on in a session is delivered once it ends, and a note
-// in a session's transcript
+// Session run queries the host makes: where the answer from the current run in a session goes once the run ends, and notes in the
+// session transcript
 type runs interface {
 	Promised(session string) string
 	Note(ctx context.Context, session, text string) error
 }
 
-// A place a message can be sent to on an app of the profile, as a tool that sends messages lists and names them
+// A destination for messages on a profile app, in the form a messaging tool lists and addresses it
 type Place struct {
-	// Name of the app and what a user calls it
+	// App name and the title a user knows the app by
 	App, AppTitle string
 	Chat          Chat
-	// The chat is the one results go to when a delivery names the app alone
+	// The chat is the home chat, which receives results when a delivery gives only the app
 	Home bool
-	// What names the place where one is asked for: the app, a colon and the chat, with the thread after another colon where the app has
-	// them
+	// The address a tool gives for the place: the app, a colon and the chat, with the thread after another colon on apps with threads
 	Target string
 }
 
-// What names a chat of the app for a send, empty for a chat the app's own way of writing addresses can't name
+// Send address for an app chat. Empty when the app address format can't express the chat
 func target(platform Platform, chat Chat) string {
 	rest := chat.ID
 	if chat.Thread != "" {
 		rest += ":" + chat.Thread
 	}
 	if platform.Address != nil {
-		// An app that reads addresses its own way names a chat by whatever it reads back as that chat
+		// For an app with its own address format, the address is the text that the app reads back as that chat
 		if read := platform.Address(rest); read.ID != chat.ID || read.Thread != chat.Thread {
 			if read = platform.Address(chat.ID); read.ID != chat.ID || chat.Thread != "" && read.Thread != chat.Thread {
 				return ""
@@ -61,11 +60,11 @@ func target(platform Platform, chat Chat) string {
 	return platform.Name + ":" + rest
 }
 
-// The apps of the profile that are connected in this icebath, each with its connection
+// The profile apps connected in this icebath, each with its connection
 func (g *Gateway) connected(cfg *config.Config) []*Link {
 	var out []*Link
 	for _, platform := range g.Platforms(cfg) {
-		if !g.wanted(cfg, platform) {
+		if !Wanted(cfg, platform) {
 			continue
 		}
 		if link, ok := g.linked(cfg.Profile(), platform.Name); ok {
@@ -77,7 +76,7 @@ func (g *Gateway) connected(cfg *config.Config) []*Link {
 	return out
 }
 
-// The places of one app: its home chat, the chats the host talks in, and the chats the connection lists, each once
+// Destinations on one app: its home chat, the chats the host talks in, and the chats the connection lists, each once
 func (g *Gateway) reachable(ctx context.Context, cfg *config.Config, link *Link) []Place {
 	platform := link.Platform
 	var out []Place
@@ -129,8 +128,8 @@ func (g *Gateway) reachable(ctx context.Context, cfg *config.Config, link *Link)
 	return out
 }
 
-// The chats the connection lists, as far as the app tells, asked for again once the ones known are a minute old, so a run of messages
-// asks the app once
+// The chats the connection lists, as far as the app reports them. The list is requested again once it is a minute old, so a burst of
+// messages queries the app once
 func (l *Link) chats(ctx context.Context) []Chat {
 	conn, err := l.connection()
 	if err != nil {
@@ -150,7 +149,7 @@ func (l *Link) chats(ctx context.Context) []Chat {
 	defer cancel()
 	chats, err := lister.Chats(listing)
 	if err != nil {
-		// What was listed before still stands for a tool, and the app is asked again the next time
+		// The previous listing remains valid for a tool, and the app is queried again the next time
 		l.Log().Debug().Err(err).Msg("An app's chats could not be listed for a tool")
 		return known
 	}
@@ -160,8 +159,8 @@ func (l *Link) chats(ctx context.Context) []Chat {
 	return chats
 }
 
-// The places messages can be sent to on the apps of the profile that are connected, app by app: each app's home chat first, then the
-// chats it is talked to in and the ones it lists, every app asked for its chats side by side with the others
+// Message destinations on the connected profile apps, app by app: each app home chat first, then the chats the host talks in and the
+// chats the app lists. All apps are queried for their chats in parallel
 func (g *Gateway) Places(ctx context.Context, profile string) []Place {
 	cfg := g.settings(profile)
 	links := g.connected(cfg)
@@ -178,11 +177,11 @@ func (g *Gateway) Places(ctx context.Context, profile string) []Place {
 	return out
 }
 
-// The places messages can be sent to on the app of the profile, as Places lists them, none while the app is not connected in this
-// icebath: only that app is asked for its chats
+// Message destinations on one profile app in the Places format. Nil while the app is not connected in this icebath. Only that app is
+// queried for its chats
 func (g *Gateway) PlacesOf(ctx context.Context, profile string, platform Platform) []Place {
 	cfg := g.settings(profile)
-	if !g.wanted(cfg, platform) {
+	if !Wanted(cfg, platform) {
 		return nil
 	}
 	link, ok := g.linked(cfg.Profile(), platform.Name)
@@ -213,7 +212,7 @@ func (g *Gateway) aimed(ctx context.Context, cfg *config.Config, aim string) (*L
 	}
 	link, ok := g.linked(cfg.Profile(), platform.Name)
 	if !ok {
-		if !g.wanted(cfg, platform) {
+		if !Wanted(cfg, platform) {
 			return nil, Chat{}, false, fmt.Errorf("%s is not set up or is turned off. Set it up in /settings chat apps.", platform.Title)
 		}
 		return nil, Chat{}, false, fmt.Errorf("%s is not connected in this icebath, so nothing can be sent there.", platform.Title)
@@ -222,7 +221,7 @@ func (g *Gateway) aimed(ctx context.Context, cfg *config.Config, aim string) (*L
 		chat, err := g.address(cfg, platform, "")
 		return link, chat, true, err
 	}
-	// A chat the app is known to have is taken as it is known, with what it is called and what kind it is
+	// A known app chat keeps its known details, including its title and kind
 	places := g.reachable(ctx, cfg, link)
 	find := func(wanted string) (Chat, bool, error) {
 		for _, place := range places {
@@ -275,18 +274,18 @@ func (g *Gateway) aimed(ctx context.Context, cfg *config.Config, aim string) (*L
 	return link, chat, false, err
 }
 
-// What became of a message a tool sent
+// The outcome for a message a tool sent
 type Posted struct {
-	// The place it went to, and whether that is the app's home chat, named by the app alone
+	// The destination, and whether it is the app home chat, which a target with only the app name reaches
 	Place Place
 	Sent  Sent
-	// The answer of the session's run goes to the same place once the run ends, so nothing was posted
+	// The answer from the session run goes to the same destination once the run ends, so nothing was posted
 	Promised bool
-	// The sessions of the chat were let know what was posted there
+	// The chat sessions learned what was posted there
 	Told bool
 }
 
-// Whether the answer of the run going on in the session will be delivered to the chat once the run ends
+// Whether the answer from the current run in the session goes to the chat once the run ends
 func (g *Gateway) promised(cfg *config.Config, session string, platform Platform, chat Chat) bool {
 	if g.runs == nil || session == "" {
 		return false
@@ -303,8 +302,8 @@ func (g *Gateway) promised(cfg *config.Config, session string, platform Platform
 	return false
 }
 
-// Lets the sessions of a chat know what was posted there from another session, so what a user answers it with is understood: a chat
-// of several people keeps it with what else was said there, and the session of any other chat has it noted in its transcript
+// Shares a post from another session with the chat sessions, which gives context to any reply: a group chat keeps the post with its
+// other recent messages, and any other chat session gets a note in its transcript
 func (g *Gateway) mirrored(ctx context.Context, link *Link, chat Chat, session string, sent []string, text string) bool {
 	if strings.TrimSpace(text) == "" {
 		return false
@@ -340,9 +339,9 @@ func (g *Gateway) mirrored(ctx context.Context, link *Link, chat Chat, session s
 	return told
 }
 
-// Posts text a session wrote to the place a target names on the profile's apps, as a tool the agent sends messages with does: an app
-// alone for its home chat, or an app, a colon and a chat by its id or by what it is called, with a thread after another colon. The
-// files the text names are files as the agent's commands see them. Nothing is posted where the answer of the session's run goes anyway
+// Posts text a session wrote to the destination a target gives on the profile apps, the way the agent messaging tool does: an app name
+// for its home chat, or an app, a colon and a chat by ID or title, with a thread after another colon. File paths in the text are
+// paths the agent commands see. Nothing is posted when the answer from the session run goes to that destination anyway
 func (g *Gateway) Post(ctx context.Context, profile, session, aim, markdown string) (Posted, error) {
 	cfg := g.settings(profile)
 	link, chat, home, err := g.aimed(ctx, cfg, aim)
@@ -363,12 +362,12 @@ func (g *Gateway) Post(ctx context.Context, profile, session, aim, markdown stri
 	if out.Sent, err = g.post(ctx, link, chat, fetched, "", false); err != nil {
 		return out, err
 	}
-	// A post that started a thread, such as one in a forum, is told by that thread, where what is said next about it goes
+	// A post that started a thread, for example in a forum, reports that thread, where the conversation about it continues
 	if out.Sent.Thread != "" && chat.Thread == "" {
 		chat.Thread = out.Sent.Thread
 		out.Place.Chat, out.Place.Target = chat, target(platform, chat)
 	}
-	// The sessions of the chat are told the words, and of the files only that some were sent
+	// The chat sessions get the text, and for files only a note that some were sent
 	said, files := g.media(link.Config, fetched)
 	if said = strings.TrimSpace(said); said == "" && len(files) > 0 {
 		said = "[Sent " + strs.Count(len(files), "file") + "]"
@@ -377,11 +376,11 @@ func (g *Gateway) Post(ctx context.Context, profile, session, aim, markdown stri
 	return out, nil
 }
 
-// The app of the place can't mark messages, which a tool tells whoever asked by the app's name
+// The destination app can't mark messages. A tool reports this to the caller with the app name
 var ErrNoMarks = errors.New("The chat app has no marks a bot can set on a message.")
 
-// Marks a message of the place a target names with an emoji, or takes that mark off. With no message named it is the last one a
-// person wrote in the chat that a session of the profile was sent
+// Marks a message at the destination a target gives with an emoji, or removes that mark. Without a message ID, it marks the latest
+// message a user wrote in that chat that a profile session received
 func (g *Gateway) Mark(ctx context.Context, profile, aim, message, emoji string, off bool) (Place, string, error) {
 	cfg := g.settings(profile)
 	link, chat, home, err := g.aimed(ctx, cfg, aim)

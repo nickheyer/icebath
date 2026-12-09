@@ -14,24 +14,25 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/generate/v1/generatev1connect"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 )
 
-// Titles of the models of each service as last read, by the kind of model, the service and the model, so a row says a model by name; and
-// the model each value held as YAML names, read once for each value, since a row says its model each time it is drawn
+// Model titles for each service as last read, keyed by model kind, service and model, so a row can show a model by name. It also caches
+// the model name parsed from each YAML value, read once per value, since a row shows its model each time it is drawn
 type titles struct {
 	mu   sync.Mutex
 	seen map[string]string
 	read map[string]string
 }
 
-// Most values whose model is kept as read, past which they are all read again as they come
+// The most values with a cached model, after which the cache is cleared and each value is parsed again when it comes
 const readKept = 64
 
 func newTitles() *titles {
 	return &titles{seen: map[string]string{}, read: map[string]string{}}
 }
 
-// Model the value held as YAML names, empty for none, read once while it is kept
+// The model name in a YAML value, or empty when there is no model, parsed once while the cache keeps it
 func (t *titles) model(value string) string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -64,11 +65,11 @@ func (t *titles) of(kind, service, model string) string {
 	return t.seen[kind+"\x00"+service+"\x00"+model]
 }
 
-// Mark of the choice that types a model in place of picking one
+// The ID for the choice that types a model in place of picking one
 const typeOwn = "\x00"
 
-// Picker of the model of a service of the kind, the service named after the kind in the setting's Picks: the models the service lists with
-// what each is good at, its default tagged as such, and a row that types a model the list lacks. The model picked is the one kept
+// The model picker for a kind, for the service named after the kind in the setting's Picks. It lists the models that service offers with
+// each model's strengths, tags the default, and adds a row that types a model the list lacks. The picked model is kept
 func modelPicker(service generatev1connect.GenerateServiceClient, k kind, names *titles) tui.Picker {
 	return tui.Picker{
 		Open: func(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
@@ -80,12 +81,12 @@ func modelPicker(service generatev1connect.GenerateServiceClient, k kind, names 
 	}
 }
 
-// Model the asked setting holds, empty for none
+// The model name in the asked setting value, or empty when there is no model
 func held(ask tui.Ask) string {
 	return modelOf(ask.Values[ask.Key])
 }
 
-// Model a value held as YAML names, empty for none
+// The model name in a YAML value, or empty when the value does not parse as a string or is blank
 func modelOf(value string) string {
 	var model string
 	if yaml.Unmarshal([]byte(value), &model) != nil {
@@ -127,7 +128,7 @@ func pickModel(kit *tui.Kit, hub *cards.Hub, service generatev1connect.GenerateS
 			why := ""
 			switch {
 			case err != nil:
-				failed = hub.Fail(tui.Reason(err))
+				failed = hub.Fail(lang.Reason(err))
 			case len(choices) == 0:
 				why = "The service has no models listed now"
 			}

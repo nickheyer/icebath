@@ -1,5 +1,5 @@
-// 1Password on the page of Secret stores: setting it up as a job in steps, how it signs in then the token or the account, replacing its
-// token, and the picker of its accounts that settings naming one use
+// The 1Password store on the Secret stores page: a setup job that asks how op signs in and then for the token or the account, a step that
+// replaces the token, and the account picker for settings that identify a 1Password account
 package app
 
 import (
@@ -22,10 +22,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 )
 
-// Where the token of a service account is made
+// tokenHelp describes the service account token and where the user creates it
 const tokenHelp = "A service account token, made at 1Password.com under Developer › Service accounts."
 
-// Ids of the ways 1Password signs in, as the step that asks it holds them
+// byToken and byAccount are the sign-in step IDs for a service account token and for the desktop app sign-in
 const (
 	byToken   = "token"
 	byAccount = "account"
@@ -43,8 +43,9 @@ func (stores) Stores(conn *connect.Client) []secretsapp.Store {
 		Pickers: map[string]tui.Picker{onepasswordconfig.Accounts: {Open: o.pickAccount}}}}
 }
 
-// Picker of a 1Password account: what is in effect with none first, then the accounts op knows on this computer, read as it opens, then the
-// account the setting names now as it is written when it is none of those, the one in use in hand
+// pickAccount opens the 1Password account picker. It reads the accounts that op knows on this computer when it opens, lists them, and adds
+// the account from the setting verbatim when op does not know that account. The account in use starts selected, and when the setting can
+// be empty, the empty key clears it
 func (o *onepassword) pickAccount(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 	// The accounts come as a list over the view that asked for them, unless the user left that view while op was asked
 	asking := hub.Top()
@@ -74,8 +75,8 @@ func (o *onepassword) pickAccount(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea
 	})
 }
 
-// Choices of an account: each account op knows, then the account the settings name now as they write it when it is none of those, such
-// as one named by a variable, so picking it keeps the setting as it is written
+// withHeld returns a choice for each account that op knows, then a choice for the held account when op does not know it, for example a
+// variable reference such as ${OP_ACCOUNT}. The held choice keeps the verbatim setting text, so picking it leaves the setting unchanged
 func withHeld(accounts []*onepasswordv1.Account, held string) []tui.Choice {
 	var choices []tui.Choice
 	for _, account := range accounts {
@@ -90,12 +91,12 @@ func withHeld(accounts []*onepasswordv1.Account, held string) []tui.Choice {
 
 type onepassword struct {
 	service onepasswordv1connect.OnePasswordServiceClient
-	// The settings, which give the account in use as it is written
+	// settings reads the account setting in use with its verbatim text
 	settings configv1connect.ConfigServiceClient
 }
 
-// Sets 1Password up in steps: how it signs in, then the token, or the account op signs in to, picked from those op knows. With a token kept
-// already only the token is asked, empty keeping it. Nothing is kept until op signs in
+// setup sets 1Password up in steps: the sign-in way, then the token or the op account, picked from the accounts that op knows. When a token
+// is saved already, only the token step runs, and an empty answer keeps the saved token. icebath saves nothing until op signs in
 func (o *onepassword) setup(p *secretsapp.Page, source *secretsv1.Source) tea.Cmd {
 	f := p.Kit.Flow(p.Hub, "Set up 1Password")
 	if source.GetTokenSet() {
@@ -103,7 +104,7 @@ func (o *onepassword) setup(p *secretsapp.Page, source *secretsv1.Source) tea.Cm
 	}
 	ways := []tui.Choice{
 		{ID: byToken, Title: "Service account token", Detail: "Made at 1Password.com and kept in your keys file"},
-		{ID: byAccount, Title: "Desktop app sign-in", Detail: "The sign-in of the 1Password app, through op"},
+		{ID: byAccount, Title: "Desktop app sign-in", Detail: "The 1Password app sign-in, through op"},
 	}
 	return f.Pick("How 1Password signs in.", ways, "", func(choice tui.Choice) tea.Cmd {
 		if choice.ID == byToken {
@@ -113,7 +114,7 @@ func (o *onepassword) setup(p *secretsapp.Page, source *secretsv1.Source) tea.Cm
 	})
 }
 
-// Asks the service account token, empty keeping the one kept when there is one
+// tokenStep asks for the service account token. When a token is saved already, an empty answer keeps the saved token
 func (o *onepassword) tokenStep(p *secretsapp.Page, f *tui.Flow, source *secretsv1.Source) tea.Cmd {
 	field := cards.Field{ID: "token", Label: "Token", Kind: cards.FieldSecret, Required: !source.GetTokenSet(),
 		Help: tokenHelp + " It is kept in your keys file as " + source.GetTokenEnv() + "."}
@@ -122,7 +123,7 @@ func (o *onepassword) tokenStep(p *secretsapp.Page, f *tui.Flow, source *secrets
 	})
 }
 
-// Accounts op knows, with the account the settings name now as they write it, empty for none
+// known lists the accounts that op knows, and held is the account setting with its verbatim text. held is empty when the setting is unset
 type known struct {
 	listed *onepasswordv1.AccountsResponse
 	held   string
@@ -130,7 +131,7 @@ type known struct {
 
 // accountStep asks which known account op signs in to.
 func (o *onepassword) accountStep(p *secretsapp.Page, f *tui.Flow) tea.Cmd {
-	// The accounts come as the next step of the job, unless the user left the job while op was asked
+	// The account list opens as the next job step, unless the user left the job while op answered
 	asking := p.Hub.Top()
 	p.Hub.Busy("Reading the accounts of op...")
 	return tui.Call(p.Hub, func() (known, error) {
@@ -139,7 +140,7 @@ func (o *onepassword) accountStep(p *secretsapp.Page, f *tui.Flow) tea.Cmd {
 			return known{}, err
 		}
 		found := known{listed: listed}
-		// The settings that can't be read leave the one op uses by default in hand
+		// When the setting cannot be read, held stays empty, so the step treats the op default account as the account in use
 		if got, err := o.settings.Get(p.Kit.Env.Ctx, &configv1.GetRequest{Key: onepasswordconfig.Account, Profile: p.Profile}); err == nil {
 			_ = yaml.Unmarshal([]byte(got.GetSetting().GetValue()), &found.held)
 		}
@@ -167,7 +168,8 @@ func (o *onepassword) accountStep(p *secretsapp.Page, f *tui.Flow) tea.Cmd {
 	})
 }
 
-// Sets 1Password up as the steps asked, ending the job once op signed in. A refusal is said and the job stays on its last step
+// run sets 1Password up with the answers from the steps and ends the job once op signs in. When 1Password refuses, the job shows the error
+// and stays on its last step
 func (o *onepassword) run(p *secretsapp.Page, f *tui.Flow, request *onepasswordv1.SetupRequest, token bool) tea.Cmd {
 	request.Profile = p.Profile
 	p.Hub.Busy("Setting up 1Password...")

@@ -19,17 +19,40 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/lines/v1/linesv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/term"
-	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// Most characters of a running line's output a window holds, its end
+// Cap in bytes on the output a window keeps for a running line, counted back from the end
 const held = 64 << 10
 
 // apart is the run of blanks between a title and its details on one row, the gap between two cells in a row.
 var apart = strings.Repeat(" ", render.ColumnGap)
+
+// drawable returns text from a command, a process, a tool result or a stored session that is safe to draw with its line breaks kept.
+// term.SanitizeDisplay removes the escape sequences and control characters that could restyle the screen or hide a line behind a
+// carriage return, and term.StripToolMetadata removes the bidi controls that would turn the text around and the TAG characters a terminal
+// never shows.
+func drawable(text string) string {
+	return term.StripToolMetadata(term.SanitizeDisplay(text))
+}
+
+// plain returns such text as one line that is safe to draw, as drawable makes it, with every run of spaces and line breaks as one space.
+func plain(text string) string {
+	return strs.Line(drawable(text))
+}
+
+// lastOutput returns the last row a process printed that is not blank, on one line, as toolsapp.Text draws the rows of an output. It is
+// empty while the process printed nothing.
+func lastOutput(tail string) string {
+	rows := toolsapp.Text(tail)
+	if len(rows) == 0 {
+		return ""
+	}
+	return strs.Line(rows[len(rows)-1])
+}
 
 // Runs the lines a user types in a window after a !, in their own shell in the session's folder
 type lines struct{}
@@ -38,8 +61,8 @@ func (lines) Views() []toolsapp.View { return nil }
 
 func (lines) Lines(conn *connect.Client) []toolsapp.Liner {
 	service := linesv1connect.NewLineServiceClient(conn)
-	// The user's usual shell, which the hint of every window names, is looked for on the disk once, here as the app starts rather than
-	// on the UI loop as the first window opens
+	// Every window hint mentions the user's usual shell, so it is looked up on disk once here while the app starts, rather than on the UI
+	// loop when the first window opens
 	go term.DefaultShell()
 	return []toolsapp.Liner{{
 		Mark: "!",
@@ -54,7 +77,8 @@ func (lines) Lines(conn *connect.Client) []toolsapp.Liner {
 	}}
 }
 
-// Starts the line on the server, telling what it printed as it comes and how it ended. The stop it answers ends the call, which stops it
+// Starts the line on the server and reports its output while it arrives, then how it ended. The returned stop function ends the call,
+// which stops the line
 func start(ctx context.Context, service linesv1connect.LineServiceClient, run toolsapp.Run, told func(toolsapp.Ran)) func() {
 	ctx, stop := context.WithCancel(ctx)
 	go func() {
@@ -63,7 +87,7 @@ func start(ctx context.Context, service linesv1connect.LineServiceClient, run to
 		stream, err := service.Run(ctx, &linesv1.RunRequest{SessionId: run.Session, Profile: run.Profile, Line: run.Line, Folder: run.Folder,
 			Shell: run.Shell})
 		if err != nil {
-			line.end(func(ran *toolsapp.Ran) { ran.Error = "The line was not run. " + strs.Full(tui.Reason(err)) })
+			line.end(func(ran *toolsapp.Ran) { ran.Error = "The line was not run. " + strs.Full(lang.Reason(err)) })
 			return
 		}
 		defer stream.Close()
@@ -83,7 +107,9 @@ func start(ctx context.Context, service linesv1connect.LineServiceClient, run to
 				line.end(func(ran *toolsapp.Ran) { ran.Stopped = true })
 				return
 			case err != nil:
-				line.end(func(ran *toolsapp.Ran) { ran.Error = "The line stopped before it ended. " + strs.Full(tui.Reason(err)) })
+				line.end(func(ran *toolsapp.Ran) {
+					ran.Error = "The line stopped before it ended. " + strs.Full(lang.Reason(err))
+				})
 				return
 			}
 			switch kind := event.GetKind().(type) {
@@ -102,8 +128,8 @@ func start(ctx context.Context, service linesv1connect.LineServiceClient, run to
 // every piece it prints
 const tellEvery = time.Second / 30
 
-// A line running as its stream prints it: what it printed so far, of which the last held characters are told, and the line as told last.
-// A telling is made under the lock, so none overtakes the one after it and none is made once the line ended
+// A running line fed by its stream: everything it printed so far, of which the last held bytes are reported, and the line as last
+// reported. Each report is made under the lock, so no report overtakes the next one and none is made once the line ended
 type printing struct {
 	mu      sync.Mutex
 	ran     toolsapp.Ran
@@ -112,7 +138,8 @@ type printing struct {
 	told    func(toolsapp.Ran)
 }
 
-// Keeps what the line printed and tells it within a frame, its oldest let go of past twice what is told so the text never grows without end
+// Keeps what the line printed and reports it within a frame. Once the text passes twice the reported size, the oldest output is dropped,
+// so it never grows without end
 func (p *printing) print(text string) {
 	p.mu.Lock()
 	p.printed = append(p.printed, text...)
@@ -130,7 +157,7 @@ func (p *printing) print(text string) {
 	}
 }
 
-// Tells what the line printed so far, its last held characters, unless the line ended and said so already
+// Reports the last held bytes the line printed so far, unless the line already ended and reported its end
 func (p *printing) tell() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -151,7 +178,7 @@ func (p *printing) output() string {
 	return string(text)
 }
 
-// Ends the line as the stream ended it, with what it printed so far and why it ended as set says, and tells it
+// Ends the line when its stream ended, keeping its output so far, records why it ended through set, and reports it
 func (p *printing) end(set func(ran *toolsapp.Ran)) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -160,7 +187,7 @@ func (p *printing) end(set func(ran *toolsapp.Ran)) {
 	p.told(p.ran)
 }
 
-// Ends the line as the server says it ended, and tells it
+// Ends the line with the outcome the server sent, and reports it
 func (p *printing) finish(ran toolsapp.Ran) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -190,28 +217,22 @@ func ranOf(line *linesv1.Line) toolsapp.Ran {
 }
 
 // shown returns a line's window view: the line under the shell's mark, then every output row wrapped to the window's row width, which
-// scrolls with the transcript while it prints and after it ended, and its outcome when it did not end well or had no output. One plain line
-// says when icebath kept only the end of what it printed. A tab in the output takes the columns up to its next stop, and a row the program drew
-// over with carriage returns keeps only the text after the last one, matching a terminal's display.
+// scrolls with the transcript while it prints and after it ended, and its outcome when it did not end well or had no output. One plain
+// line says when icebath kept only the end of what it printed. The output rows are those toolsapp.Text draws: a tab in the output takes the
+// columns up to its next stop, a row the program drew over with carriage returns keeps only the text after the last one, matching a
+// terminal's display, and no escape sequence or hidden character the program printed reaches the window. The line, its folder and its
+// error come from the session's store and the server, so they are made safe to draw too.
 func shown(ran toolsapp.Ran, width int, t theme.Theme, stop string) *toolsapp.Shown {
-	head := render.Cool("! ", t) + ran.Line
-	// Where it ran, as a shell's prompt says it, once the server said where
+	head := render.Cool("! ", t) + plain(ran.Line)
+	// The folder it ran in, shown the way a shell prompt shows it, once the server reported it
 	if ran.Folder != "" {
-		head += render.Dim(apart+"in "+fsx.Tilde(ran.Folder), t)
+		head += render.Dim(apart+"in "+plain(fsx.Tilde(ran.Folder)), t)
 	}
 	var rows []string
 	limit := max(width, 1)
-	for _, line := range strings.Split(strings.TrimRight(ansi.Strip(ran.Output), "\n"), "\n") {
-		if ran.Output == "" {
-			break
-		}
-		line = strings.TrimRight(line, "\r")
-		if at := strings.LastIndex(line, "\r"); at >= 0 {
-			line = line[at+1:]
-		}
-		line = render.Untab(line)
-		// A line of no more bytes than the width takes no more cells, so it is one row as it is: a window draws a running line on every frame
-		// it prints in, and only the lines too long are wrapped
+	for _, line := range toolsapp.Text(ran.Output) {
+		// A line with no more bytes than the width takes no more cells, so it stays one row unchanged: a window draws a running line on every
+		// frame it prints in, and only overlong lines are wrapped
 		if len(line) <= limit {
 			rows = append(rows, line)
 			continue
@@ -222,9 +243,9 @@ func shown(ran toolsapp.Ran, width int, t theme.Theme, stop string) *toolsapp.Sh
 	if ran.Cut {
 		rows = append([]string{render.Dim("icebath kept only the end of the output.", t)}, rows...)
 	}
-	switch {
-	case ran.Error != "":
-		rows = append(rows, render.Bad(ran.Error, t))
+	switch failure := plain(ran.Error); {
+	case failure != "":
+		rows = append(rows, render.Bad(failure, t))
 	case !ran.Done:
 		rows = append(rows, render.Dim("Running... "+stop+" stops it.", t))
 	case ran.Stopped:

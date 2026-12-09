@@ -9,14 +9,16 @@ import (
 
 	zaiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/zai/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Retries of a Z.AI overload that keep the caller's own wait, then the waits of the long schedule after them
+// overloadShort counts the Z.AI overload retries that keep the caller's own wait, and overloadLong lists the long schedule waits after
+// those retries
 const overloadShort = 3
 
 var overloadLong = []time.Duration{30 * time.Second, 60 * time.Second, 90 * time.Second, 120 * time.Second}
 
-// Code Z.AI's refusal of an overloaded model carries
+// overloadCode is the error code in a Z.AI refusal for an overloaded model
 const overloadCode = "1305"
 
 // Retry n of Z.AI's 429 overload (code 1305), which lifts within minutes: the caller's own wait for the first three, then 30, 60, 90 and
@@ -45,8 +47,8 @@ func overloaded(route provider.Route, failure *provider.APIError) bool {
 
 // Whether the address is on the host of one of Z.AI's endpoints, rather than a proxy in front of them
 func official(base string) bool {
-	host := provider.BaseHost(base)
+	host := httpx.BaseHost(base)
 	return host != "" && slices.ContainsFunc(zaiconfig.Endpoints, func(endpoint zaiconfig.Endpoint) bool {
-		return provider.BaseHost(endpoint.Base) == host
+		return httpx.BaseHost(endpoint.Base) == host
 	})
 }

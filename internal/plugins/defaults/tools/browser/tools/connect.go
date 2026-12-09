@@ -30,15 +30,15 @@ import (
 )
 
 const (
-	// Debugging port of a browser started for /browser connect
+	// DefaultPort is the debugging port for the browser that /browser connect starts, and DefaultURL is the local address for that port
 	DefaultPort = 9222
 	DefaultURL  = "http://127.0.0.1:9222"
 	stderrLog   = "launch-stderr.log"
 	stderrTail  = 2000
 )
 
-// Every Chromium program of the machine that could be started with a debugging port, those named bare found on the search path the
-// browser is started with, in the order tried
+// debugCandidates returns the path for every Chromium program on this machine that can start with a debugging port, in the order the
+// launch tries them. A program listed by its bare name is looked up on path, the search path for the browser.
 func debugCandidates(path string) []string {
 	var out []string
 	which := func(name string) string { return packages.Which(name, path) }
@@ -91,13 +91,13 @@ func debugCandidates(path string) []string {
 	return found
 }
 
-// Search path of the environment, empty when it has none
+// searchPath returns the search path variable from the environment, or an empty string when the environment has no search path
 func searchPath(env map[string]string) string {
 	key, _ := terminal.PathKey(env)
 	return env[key]
 }
 
-// Profile folder of the debug browser, kept apart from the user's own
+// debugDir returns the profile folder for the debug browser, apart from the user's everyday browser profile
 func debugDir(cfg *config.Config) string { return filepath.Join(profileDir(cfg), "chrome-debug") }
 
 // A file a program the browser tools start for a profile writes its output to, which outlives icebath
@@ -105,8 +105,8 @@ type Capture struct {
 	Title, Path string
 }
 
-// The files the programs the browser tools started for the profile write their output to, as far as they are there: the browser started
-// for the agent to attach to, and each lightpanda server of a session
+// Captures returns the output files that exist for the programs that the browser tools started for the profile: the debug browser for
+// the agent and the lightpanda server for each session
 func Captures(cfg *config.Config) []Capture {
 	if cfg.Profile() == "" {
 		return nil
@@ -136,7 +136,8 @@ func bindable(network, host string, port int) bool {
 	return true
 }
 
-// First port after the one wanted that both loopbacks can bind, the next one when none can
+// freeDebugPort returns the first port after preferred that both loopbacks can bind, trying up to attempts ports, and returns preferred + 1
+// when no port in that range binds
 func freeDebugPort(preferred, attempts int) int {
 	for p := preferred + 1; p < preferred+1+attempts; p++ {
 		if bindable("tcp4", "127.0.0.1", p) && bindable("tcp6", "::1", p) {
@@ -146,8 +147,8 @@ func freeDebugPort(preferred, attempts int) int {
 	return preferred + 1
 }
 
-// Command a user runs to start a debuggable browser themselves, of those on the search path given, empty when there is no browser to
-// name
+// manualCommand returns a command that the user can run to start a debuggable browser found on path. It returns an empty string when path
+// has no browser, except on macOS, where it returns the command that opens Google Chrome.
 func manualCommand(cfg *config.Config, path string, port int) string {
 	if candidates := debugCandidates(path); len(candidates) > 0 {
 		argv := append([]string{candidates[0]}, debugArgs(cfg, port)...)
@@ -202,7 +203,7 @@ type attempt struct {
 	tail          string
 }
 
-// Why the launch left no debuggable browser, empty when nothing more is known
+// hint returns the reason the launch did not leave a debuggable browser, or an empty string when no attempt explains it
 func hint(attempts []*attempt) string {
 	for _, a := range attempts {
 		if a.state == "exited" && a.code != nil && *a.code == 0 {
@@ -231,8 +232,8 @@ func readTail(path string) string {
 	return strings.TrimSpace(strings.ToValidUTF8(string(data), "�"))
 }
 
-// Starts each Chromium of the machine with the debugging port in the environment until one keeps running. Whether one did, and every
-// attempt
+// launchDebug starts each Chromium program on this machine with the debugging port in the environment until one keeps running. It reports
+// whether one did and returns every attempt.
 func launchDebug(ctx context.Context, cfg *config.Config, env map[string]string, port int) (bool, []*attempt) {
 	dir := debugDir(cfg)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -292,8 +293,9 @@ func launchDebug(ctx context.Context, cfg *config.Config, env map[string]string,
 	return false, attempts
 }
 
-// Starts one program detached in the environment, the user's own as personalEnv makes it, its output dropped and its errors in the
-// launch log, the errors of the launch before turned over first as every log of a program that outlives icebath is
+// spawnDebug starts one program detached in the environment, which personalEnv builds from the user's own environment. The program output
+// is dropped and its errors go to the launch log. logs.Capture first rotates the errors from the previous launch, like every log for a
+// program that outlives icebath.
 func spawnDebug(cfg *config.Config, env map[string]string, program string, port int, logPath string) (*exec.Cmd, error) {
 	f, err := logs.Capture(cfg, logPath)
 	if err != nil {
@@ -321,16 +323,22 @@ func defaultLocal(u *url.URL) bool {
 		(u.Path == "" || u.Path == "/" || u.Path == "/json" || u.Path == "/json/version")
 }
 
-// Whether /json/version or /json of the host answers, asked in the environment, such as the profile's
-func httpReachable(env httpx.Env, u *url.URL, timeout time.Duration) bool {
+// httpReachable reports whether /json/version or /json on the host answers with a 2xx status, asked in the environment, such as the
+// profile environment. The probe sends the address user info as Basic credentials and follows redirects with httpx.Redirect, like the
+// /json/version discovery after it: the user info, the Referer and every credential header stay on the first origin.
+func httpReachable(ctx context.Context, env httpx.Env, u *url.URL, timeout time.Duration) bool {
 	scheme := map[string]string{"ws": "http", "wss": "https"}[u.Scheme]
 	if scheme == "" {
 		scheme = u.Scheme
 	}
 	root := (&url.URL{Scheme: scheme, User: u.User, Host: u.Host}).String()
-	client := &http.Client{Timeout: timeout, Transport: browser.DevToolsTransport(env)}
+	client := &http.Client{Timeout: timeout, Transport: browser.DevToolsTransport(env), CheckRedirect: httpx.Redirect}
 	for _, target := range []string{root + "/json/version", root + "/json"} {
-		resp, err := client.Get(target)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+		if err != nil {
+			continue
+		}
+		resp, err := client.Do(req)
 		if err != nil {
 			continue
 		}
@@ -391,10 +399,15 @@ func (b *Browser) localDefault(ctx context.Context, cfg *config.Config, port int
 	return ""
 }
 
-// Error of an address /browser connect refuses, for the user to fix
+// BadAddress is the error for an address that /browser connect refuses. The user fixes the address and connects again.
 type BadAddress struct{ Message string }
 
 func (e *BadAddress) Error() string { return e.Message }
+
+// Masked returns an endpoint text that is safe to show a user, a log or a tool result: redactEndpoint takes out the values held for the
+// profile and the credential shapes its redaction masks, then each credential query parameter, each path segment of 32 characters or more
+// other than a DevTools target id, and the password in the user info
+func Masked(cfg *config.Config, text string) string { return redactEndpoint(cfg, text) }
 
 // Checks, reaches or launches the browser at the address and attaches the profile's browser tools to it, telling each step. Whether they
 // are attached and the endpoint, or the one tried when no browser answered
@@ -407,22 +420,24 @@ func (b *Browser) Connect(ctx context.Context, cfg *config.Config, address strin
 	if !strings.Contains(address, "://") {
 		target = "http://" + address
 	}
+	// A refusal repeats the address with its credentials masked, because a cloud browser may take its key in the address
+	shown := redactEndpoint(cfg, address)
 	u, err := url.Parse(target)
 	if err != nil {
-		return false, "", &BadAddress{"“" + address + "” is not an address. Give one such as " + DefaultURL + "."}
+		return false, "", &BadAddress{"“" + shown + "” is not an address. Give one such as " + DefaultURL + "."}
 	}
 	switch u.Scheme {
 	case "http", "https", "ws", "wss":
 	default:
-		return false, "", &BadAddress{"“" + address + "” is not a browser address. It must start with http://, https://, ws:// or wss://."}
+		return false, "", &BadAddress{"“" + shown + "” is not a browser address. It must start with http://, https://, ws:// or wss://."}
 	}
 	if u.Hostname() == "" {
-		return false, "", &BadAddress{"“" + address + "” has no host. Give an address such as " + DefaultURL + "."}
+		return false, "", &BadAddress{"“" + shown + "” has no host. Give an address such as " + DefaultURL + "."}
 	}
 	port := 80
 	if p := u.Port(); p != "" {
 		if port, err = strconv.Atoi(p); err != nil || port <= 0 || port > 65535 {
-			return false, "", &BadAddress{"The port in “" + address + "” is not a number from 1 to 65,535."}
+			return false, "", &BadAddress{"The port in “" + shown + "” is not a number from 1 to 65,535."}
 		}
 	} else if u.Scheme == "https" || u.Scheme == "wss" {
 		port = 443
@@ -434,11 +449,11 @@ func (b *Browser) Connect(ctx context.Context, cfg *config.Config, address strin
 	}
 	switch {
 	case (u.Scheme == "ws" || u.Scheme == "wss") && strings.HasPrefix(u.Path, "/devtools/browser/"):
-		conn, err := httpx.Dialing(&net.Dialer{Timeout: 2 * time.Second})(context.Background(), "tcp", net.JoinHostPort(u.Hostname(), strconv.Itoa(port)))
+		conn, err := httpx.Dialing(&net.Dialer{Timeout: 2 * time.Second})(ctx, "tcp", net.JoinHostPort(u.Hostname(), strconv.Itoa(port)))
 		if err != nil {
-			log.Debug().Str("address", redactEndpoint(address)).Err(err).Msg("browser connect: dial failed")
+			log.Debug().Str("address", shown).Err(err).Msg("browser connect: dial failed")
 			return false, "", fmt.Errorf("Could not reach a browser at %s. Check the address, and check that remote debugging is enabled in "+
-				"the browser.", redactEndpoint(address))
+				"the browser.", shown)
 		}
 		conn.Close()
 	case local:
@@ -448,8 +463,8 @@ func (b *Browser) Connect(ctx context.Context, cfg *config.Config, address strin
 		}
 		address = found
 		u, _ = url.Parse(found)
-	case !httpReachable(cfg.Getenv, u, 2*time.Second):
-		return false, "", errors.New("Could not reach a browser at " + redactEndpoint(address) + ". Check the address, and check that remote " +
+	case !httpReachable(ctx, cfg.Getenv, u, 2*time.Second):
+		return false, "", errors.New("Could not reach a browser at " + shown + ". Check the address, and check that remote " +
 			"debugging is enabled in the browser.")
 	}
 	normalized := u.String()
@@ -460,13 +475,14 @@ func (b *Browser) Connect(ctx context.Context, cfg *config.Config, address strin
 	}
 	b.Attach(ctx, cfg, normalized, normalized)
 	if err := cfg.Set(browserconfig.CDPURL, normalized); err != nil {
-		return true, normalized, fmt.Errorf("Connected for now, but the address was not kept for later sessions. %w", err)
+		return true, normalized, fmt.Errorf("The browser is connected until icebath stops, but its address was not saved for later "+
+			"sessions. %w", err)
 	}
 	return true, normalized, nil
 }
 
-// Detaches the profile's browser tools from the browser they were attached to and forgets its address, answering what happened. Held when
-// an environment variable still names an address, which wins
+// Disconnect detaches the profile's browser tools from their browser and forgets the address, and returns a note about the result. It also
+// reports whether an environment variable still sets a browser address, because that address wins over the settings.
 func (b *Browser) Disconnect(ctx context.Context, cfg *config.Config) (string, bool, error) {
 	b.Attach(ctx, cfg, "", "")
 	if err := cfg.Set(browserconfig.CDPURL, nil); err != nil {
@@ -478,7 +494,7 @@ func (b *Browser) Disconnect(ctx context.Context, cfg *config.Config) (string, b
 	return "Disconnected. The agent opens its own browser again.", false, nil
 }
 
-// Environment variable that names the address of the browser over the settings, empty when none does
+// Holder returns the environment variable that sets the browser address over the settings, or an empty string when no variable does
 func (b *Browser) Holder(cfg *config.Config) string {
 	_, setting, ok := cfg.Setting(browserconfig.CDPURL)
 	if !ok {

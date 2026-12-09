@@ -20,16 +20,18 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen of General, the page of its area
+// generalScreen is the screen ID for General, the main page in the General settings area
 const generalScreen = "general"
 
-// What the page of General is opened at to show the keyboard shortcuts, before the words they are searched for or the action they are on
+// atKeys is the argument that opens General at the keyboard shortcuts. Words to search for, or the name of an action to select, can follow
+// it
 const atKeys = "keys"
 
-// Start of what the page of General is opened at to put the first row of a section folded into it in hand, the key of the section after it
+// atSection is the argument prefix that opens General with the cursor on the first row in a section folded into General. The section key
+// follows the prefix
 const atSection = "section:"
 
-// Options of General a user sets first, in this order
+// firstOptions lists the General options that a user usually sets first. The page shows them before the other options, in this order
 var firstOptions = []string{config.Timezone, appconfig.Option}
 
 func generalPage(settings configv1connect.ConfigServiceClient) tui.Screen {
@@ -44,14 +46,16 @@ func generalPage(settings configv1connect.ConfigServiceClient) tui.Screen {
 		Pages: func(kit *tui.Kit, name string) []tui.Page {
 			pages := []tui.Page{{Title: "Shortcuts", About: "Keyboard shortcuts", Words: "keys keybindings record",
 				Argument: atKeys, Keys: []string{appconfig.Keys}}}
-			// Each section folded into General is a part of its page, such as Terminal windows, found by its title
+			// Each section folded into General, such as Terminal windows, is also a page under General that a search finds by the section
+			// title
 			listed, err := settings.List(kit.Env.Ctx, &configv1.ListRequest{Profile: name})
 			if err != nil {
 				return pages
 			}
 			for _, section := range listed.GetSections() {
 				if section.GetInto() == config.GeneralKey && section.GetKey() != appconfig.Key {
-					// Its settings are rows of the page of General itself, where a found one opens with its control, so the page names none
+					// The section settings are rows on the main General page, which opens a setting that a search finds with its control in
+					// focus, so this page has no Keys
 					pages = append(pages, tui.Page{Title: section.GetTitle(), About: section.GetDescription(), Argument: atSection + section.GetKey()})
 				}
 			}
@@ -65,19 +69,19 @@ func generalPage(settings configv1connect.ConfigServiceClient) tui.Screen {
 	}
 }
 
-// The page of General for one profile
+// general is the General page for one profile
 type general struct {
 	kit      *tui.Kit
 	settings configv1connect.ConfigServiceClient
-	// Profile the page is of, the one in use when empty
+	// profile selects the profile that the page shows. Empty selects the profile in use
 	profile string
 	hub     *cards.Hub
 	root    *cards.List
 	options *configapp.Rows
 	loaded  bool
 	err     error
-	// How many actions there are, how many of them hold other keys than their defaults, and the count of the changes to the keys they were
-	// counted at
+	// changed caches the counts for the Shortcuts row: the number of actions, the number of actions with keys other than their defaults,
+	// and the key bindings version at the time of counting
 	changed struct {
 		ok           bool
 		keys         uint64
@@ -85,16 +89,17 @@ type general struct {
 	}
 }
 
-// Row of General: an option, the row that opens the keyboard shortcuts, or the row of the advanced options
+// generalRow is a row on the General page: an option, the row that opens the keyboard shortcuts, or the row that opens the advanced options
 type generalRow struct {
 	setting  *configv1.Setting
 	keys     bool
 	advanced bool
 }
 
-// The first view: the time zone and the keyboard of this app, the row of the keyboard shortcuts, then under the title of their section
-// the options kept elsewhere that General shows, such as those of terminal windows. Opened at keys, the shortcuts open over it once it is
-// read, searched for the words after keys or on the action they name
+// open shows the first view: the time zone and the app keyboard options, the keyboard shortcuts row, and then the options from other
+// sections that General shows, such as the terminal window options, under their section titles. With the keys argument, the shortcuts
+// open over the page after it loads, searched for the words after keys or placed on the action that those words identify. With a section
+// argument, the cursor moves to the first row in that section
 func (g *general) open(target string) tea.Cmd {
 	t := g.kit.Env.Theme
 	var shown []generalRow
@@ -185,8 +190,9 @@ func (g *general) load(then func() tea.Cmd) tea.Cmd {
 	})
 }
 
-// Rows of the first view: the options a user sets first, the others of General and Keyboard, the keyboard shortcuts, then the options of
-// each section General shows under its title, and the advanced ones behind their row or in place when they are few
+// rows lists the first view: the options a user sets first, the other General and Keyboard options, the keyboard shortcuts row, then the
+// options from each other section that General shows, under the section title. The advanced options sit behind their own row, or among
+// the other options when there are fewer than three advanced options or no everyday options
 func (g *general) rows() []generalRow {
 	everyday, rare := g.options.Section(config.GeneralKey)
 	_, _, apart := g.options.Advanced(config.GeneralKey)
@@ -225,7 +231,8 @@ func (g *general) rows() []generalRow {
 	return rows
 }
 
-// Heading of a row: none for the options of General itself and the shortcuts, the title of its section for an option kept elsewhere
+// group returns the heading for a row. The General and Keyboard options, the shortcuts row and the advanced options row have no heading,
+// and an option from another section gets that section title
 func (g *general) group(r generalRow) string {
 	switch section := r.setting.GetSection(); {
 	case r.setting == nil, section == config.GeneralKey, section == appconfig.Key:
@@ -241,7 +248,7 @@ func (g *general) cells(r generalRow) []string {
 	case r.setting != nil:
 		return g.options.Cells(r.setting)
 	case r.keys:
-		// What the row opens, counted as a row that opens a section counts its settings
+		// The row counts the shortcuts that it opens, the same way a row that opens a section counts the section settings
 		total, changed := g.keysChanged()
 		said := strs.Count(total, "shortcut")
 		if changed > 0 {
@@ -253,7 +260,8 @@ func (g *general) cells(r generalRow) []string {
 	return cells
 }
 
-// How many actions there are and how many of them hold other keys than their defaults, counted again only once the keys changed
+// keysChanged returns the number of actions and the number of actions with keys other than their defaults. It counts again only after the
+// key bindings change
 func (g *general) keysChanged() (total, changed int) {
 	bound := g.kit.Env.Keys
 	if c := &g.changed; !c.ok || c.keys != bound.Version() {
@@ -285,7 +293,7 @@ func (g *general) facts(r generalRow) []render.Fact {
 	return g.options.Facts(r.setting)
 }
 
-// Opens the keyboard shortcuts over the page, searched for the words or on the action they name
+// shortcuts opens the keyboard shortcuts over the page, searched for the words in target or placed on the action that target identifies
 func (g *general) shortcuts(target string) tea.Cmd {
 	b := &bindings{kit: g.kit, settings: g.settings, hub: g.hub, refresh: g.root.Refresh}
 	return b.push(target)

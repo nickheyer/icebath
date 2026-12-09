@@ -15,7 +15,8 @@ func Register(cfg *config.Config, backends func(values *config.Config, capabilit
 			Settings: []config.Setting{
 				{Key: Backend, Title: "Service", About: "Default service for web searches and page retrieval.", Default: Free, Slash: "web",
 					OptionsOf: func(values *config.Config) []config.Option { return backends(values, "") }, Custom: true},
-				{Key: FreeRescue, Title: "Fallback", About: "Try the free services when the chosen service fails.", Default: false},
+				{Key: FreeRescue, Title: "Fallback", About: "Try the free services when the chosen service fails.",
+					Help: "Each failed call is tried once more on the free services. The next call goes to the chosen service again.", Default: true},
 				{Key: SearchBackend, Title: "Search", About: "Override the service used for searches.", Default: "",
 					Empty: true, Help: "Leave empty to use the default service.", Slash: "web",
 					OptionsOf: func(values *config.Config) []config.Option { return backends(values, "search") }, Custom: true},

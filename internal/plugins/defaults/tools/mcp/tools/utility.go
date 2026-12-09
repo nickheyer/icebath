@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -13,10 +14,11 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/mcp"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
-// Handler of a utility tool of a server: its required argument checked before anything is sent, its answer as JSON, what the user reads
-// of it as the call's Display
+// utilityHandler returns the handler for a server utility tool. The handler checks the required argument before it sends anything,
+// answers with JSON, and puts what the user reads in the call Display.
 func (p *pool) utilityHandler(server, key string) tools.Handler {
 	return func(ctx context.Context, call *tools.Call) string {
 		if key == listEvents || key == subscribe || key == unsubscribe {
@@ -26,7 +28,7 @@ func (p *pool) utilityHandler(server, key string) tools.Handler {
 	}
 }
 
-// Runs a utility of a server
+// utility runs one utility on a server
 func (p *pool) utility(ctx context.Context, call *tools.Call, server, key string) string {
 	p.mu.Lock()
 	srv := p.servers[server]
@@ -82,7 +84,9 @@ func present(v any) bool {
 	return true
 }
 
-// Answer of a utility as the model reads it, and as the user is shown it in the content of an MCP tool result
+// utilityCall returns the utility answer for the model, and the copy that the user sees in the content of an MCP tool result. Server
+// text loses its Unicode TAG characters through term.StripTags and term.StripTagsDeep, and exact keeps each URI and identifier that
+// the server matches byte for byte.
 func utilityCall(ctx context.Context, session *mcp.Session, key string, args map[string]any, r *rendering) (any, *mcp.CallToolResult, error) {
 	shown := &mcp.CallToolResult{}
 	switch key {
@@ -103,9 +107,12 @@ func utilityCall(ctx context.Context, session *mcp.Session, key string, args map
 			if res.MimeType != "" {
 				entry["mimeType"] = res.MimeType
 			}
+			entry = term.StripTagsDeep(entry).(map[string]any)
+			entry["uri"] = exact(res.URI, "resource uri")
 			out = append(out, entry)
-			shown.Content = append(shown.Content, &mcp.ContentBlock{Type: "resource_link", URI: res.URI, Name: cmp.Or(res.Title, res.Name),
-				Description: res.Description, MimeType: res.MimeType, Size: res.Size})
+			shown.Content = append(shown.Content, &mcp.ContentBlock{Type: "resource_link", URI: res.URI,
+				Name: term.StripTags(cmp.Or(res.Title, res.Name)), Description: term.StripTags(res.Description),
+				MimeType: term.StripTags(res.MimeType), Size: res.Size})
 		}
 		return map[string]any{"resources": out}, shown, nil
 	case "read_resource":
@@ -122,7 +129,7 @@ func utilityCall(ctx context.Context, session *mcp.Session, key string, args map
 			switch {
 			case block == nil:
 			case block.Text != nil:
-				parts = append(parts, stripTags(*block.Text))
+				parts = append(parts, term.StripTags(*block.Text))
 			case block.Blob != nil:
 				rendered := r.resource(&mcp.ContentBlock{Type: "resource", Resource: block})
 				if rendered == "" {
@@ -146,11 +153,11 @@ func utilityCall(ctx context.Context, session *mcp.Session, key string, args map
 			if prompt == nil {
 				continue
 			}
-			entry := map[string]any{"name": prompt.Name}
-			line := []string{cmp.Or(prompt.Title, prompt.Name)}
+			entry := map[string]any{"name": exact(prompt.Name, "prompt name")}
+			line := []string{term.StripTags(cmp.Or(prompt.Title, prompt.Name))}
 			if prompt.Description != "" {
-				entry["description"] = prompt.Description
-				line = append(line, strs.Line(prompt.Description))
+				entry["description"] = term.StripTags(prompt.Description)
+				line = append(line, strs.Line(term.StripTags(prompt.Description)))
 			}
 			if len(prompt.Arguments) > 0 {
 				var arguments []any
@@ -159,12 +166,13 @@ func utilityCall(ctx context.Context, session *mcp.Session, key string, args map
 					if a == nil {
 						continue
 					}
-					argument := map[string]any{"name": a.Name, "required": a.Required != nil && *a.Required}
+					argument := map[string]any{"name": exact(a.Name, "prompt "+strconv.Quote(prompt.Name)+" argument name"),
+						"required": a.Required != nil && *a.Required}
 					if a.Description != "" {
-						argument["description"] = a.Description
+						argument["description"] = term.StripTags(a.Description)
 					}
 					arguments = append(arguments, argument)
-					named = append(named, a.Name)
+					named = append(named, term.StripTags(a.Name))
 				}
 				entry["arguments"] = arguments
 				line = append(line, "takes "+strs.And(named))
@@ -189,8 +197,9 @@ func utilityCall(ctx context.Context, session *mcp.Session, key string, args map
 		}
 		messages := []any{}
 		var lines []string
-		if result.Description != "" {
-			lines = append(lines, result.Description, "")
+		description := term.StripTags(result.Description)
+		if description != "" {
+			lines = append(lines, description, "")
 		}
 		for i, msg := range result.Messages {
 			if msg == nil {
@@ -200,12 +209,13 @@ func utilityCall(ctx context.Context, session *mcp.Session, key string, args map
 			if err != nil {
 				return nil, nil, fmt.Errorf("1 validation error for GetPromptResult\nmessages.%d.content\n  %s", i, err)
 			}
-			messages = append(messages, map[string]any{"role": msg.Role, "content": stripTags(content)})
-			lines = append(lines, strs.Capital(msg.Role)+": "+stripTags(content))
+			entry := term.StripTagsDeep(map[string]any{"role": msg.Role, "content": term.StripTags(content)}).(map[string]any)
+			messages = append(messages, entry)
+			lines = append(lines, strs.Capital(entry["role"].(string))+": "+entry["content"].(string))
 		}
 		out := map[string]any{"messages": messages}
 		if result.Description != "" {
-			out["description"] = result.Description
+			out["description"] = description
 		}
 		shown.Content = append(shown.Content, &mcp.ContentBlock{Type: "text", Text: strings.Join(lines, "\n")})
 		return out, shown, nil

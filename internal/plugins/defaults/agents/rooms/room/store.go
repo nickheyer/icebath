@@ -280,12 +280,13 @@ func (s *Store) open(ctx context.Context) (*sql.DB, error) {
 	return db, nil
 }
 
-// Connection string of the file: the pragmas every connection runs, and writes that take the write lock as they begin
-func source(path string) string {
+// Connection string of the file: the pragmas every connection runs, and writes that take the write lock as they begin. The path is
+// escaped, so a folder of any name opens the file in it, and the error tells of a path that can't be made whole
+func source(path string) (string, error) {
 	pragmas := []string{fmt.Sprintf("busy_timeout(%d)", lockWait.Milliseconds()), "foreign_keys(1)", "synchronous(FULL)",
 		"journal_size_limit(8388608)"}
 	query := url.Values{"_pragma": pragmas, "_txlock": {"immediate"}}
-	return "file:" + path + "?" + query.Encode()
+	return sqlitex.URI(path, query.Encode())
 }
 
 // Opens the file and readies it; a *sqlitex.Mismatch for a file of another layout, which the caller moves aside
@@ -294,7 +295,11 @@ func (s *Store) connect(ctx context.Context, path string) (*sql.DB, error) {
 	if f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600); err == nil {
 		f.Close()
 	}
-	db, err := sql.Open("sqlite", source(path))
+	uri, err := source(path)
+	if err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", uri)
 	if err != nil {
 		return nil, err
 	}

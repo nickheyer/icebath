@@ -190,7 +190,7 @@ func readResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	case r.Status == "unchanged":
 		return &toolsapp.Shown{Head: render.Dim("Unchanged since the last read", look)}
 	case r.IsImage:
-		return &toolsapp.Shown{Head: render.Dim("An image · "+render.Bytes(r.FileSize), look)}
+		return &toolsapp.Shown{Head: render.Dim("An image · "+strs.Bytes(r.FileSize), look)}
 	}
 	lines := rows(r.Content)
 	if len(lines) == 0 {

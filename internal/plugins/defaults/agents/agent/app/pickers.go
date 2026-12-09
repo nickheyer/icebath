@@ -21,10 +21,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Provider and model a setting of a model keeps at the place of the key, such as delegation.model beside delegation.reasoning_effort; the
-// agent's when that place names none, and a provider that names no provider of the profile, such as Automatic, read as none. Both are read
-// for use, a value written as ${NAME} the one its variable holds, and the model is given as well as the setting writes it, which is what a
-// person is told of it
+// Returns the provider and model that a model setting keeps beside the key, such as delegation.model beside delegation.reasoning_effort.
+// When that setting group sets neither, it returns the agent provider and model. A provider value that refers to no profile provider, such
+// as Automatic, counts as empty. Both values are resolved for use, so a value written as ${NAME} becomes the variable's value. shown is the
+// raw model text from the setting, which is the text the user sees
 func (d *desk) modelAt(ctx context.Context, profile, key string) (name, model, shown string) {
 	prefix := key[:strings.LastIndex(key, ".")+1]
 	used := func(key string) string {
@@ -51,8 +51,8 @@ func (d *desk) modelAt(ctx context.Context, profile, key string) (name, model, s
 	return name, model, shown
 }
 
-// What is known of the model of the provider: the provider in effect for none, the first that is ready, and its default model for no
-// model. nil when the provider gives nothing of it
+// Returns the model details that the provider lists. An empty name picks the first ready provider, and an empty model picks that
+// provider's default model. It returns nil when the provider has no details for the model
 func (d *desk) modelDetail(ctx context.Context, profile, name, model string) *providerv1.Model {
 	listed, err := d.providers.List(ctx, &providerv1.ListRequest{Profile: profile})
 	if err != nil {
@@ -80,8 +80,8 @@ func (d *desk) modelDetail(ctx context.Context, profile, name, model string) *pr
 	return nil
 }
 
-// Choices of how hard a model thinks: the efforts the model has, every effort when it says none, and no reasoning where it allows that;
-// none for a model known to take no effort
+// Returns the reasoning effort choices for a model: the efforts the model lists, or every effort when the model has no effort list, and a
+// choice to skip reasoning when the model allows that. It returns an empty list for a model that does not support reasoning
 func effortChoices(detail *providerv1.Model) []tui.Choice {
 	var choices []tui.Choice
 	if detail != nil && detail.Reasoning != nil && !detail.GetReasoning() {
@@ -112,8 +112,9 @@ func (d *desk) chooseEffort(kit *tui.Kit, hub *cards.Hub, ask tui.Ask, name, mod
 		detail := d.modelDetail(kit.Env.Ctx, ask.Profile, name, model)
 		return func() tea.Cmd {
 			lookedUp(hub)
+			// The model's name can come with the session, so it goes through safeLine
 			intro := []string{"How hard the model thinks before it answers."}
-			if shown != "" {
+			if shown := safeLine(shown); shown != "" {
 				intro = []string{"How hard " + shown + " thinks before it answers."}
 			}
 			choices := effortChoices(detail)
@@ -127,8 +128,8 @@ func (d *desk) chooseEffort(kit *tui.Kit, hub *cards.Hub, ask tui.Ask, name, mod
 	})
 }
 
-// pickOwn lists the choices of a value a session may hold over the profile's, the value in force marked.
-// While the session holds its own, the empty key lets go of it: done gets an empty id, and the session takes the profile's value again.
+// pickOwn lists the choices for a session value that can override the profile value, with the active value marked.
+// While the session has its own value, the empty key clears that value: done gets an empty id, and the session uses the profile value again.
 func pickOwn(kit *tui.Kit, hub *cards.Hub, title string, intro []string, choices []tui.Choice, inForce string, own bool,
 	done func(id string) tea.Cmd) tea.Cmd {
 	var ask tui.Ask
@@ -138,27 +139,27 @@ func pickOwn(kit *tui.Kit, hub *cards.Hub, title string, intro []string, choices
 	return kit.PickAsked(hub, ask, title, intro, "choose", choices, inForce, func(choice tui.Choice) tea.Cmd { return done(choice.ID) })
 }
 
-// Note under the hub while the efforts of a model are looked up, before their list can show
+// Shows a note under the hub while icebath looks up the model's reasoning efforts, before their list can show
 func lookingUp(hub *cards.Hub) {
 	if hub != nil {
 		hub.Busy("Looking up the model's reasoning efforts...")
 	}
 }
 
-// Clears the note of the look up once the list shows, unless something else was said meanwhile
+// Clears the lookup note once the list shows, unless another note replaced it meanwhile
 func lookedUp(hub *cards.Hub) {
 	if hub != nil && hub.Waiting() {
 		hub.Quiet()
 	}
 }
 
-// Picker of how hard the model kept with a setting thinks: the efforts that model has
+// Returns the picker for a reasoning effort setting, which lists the efforts that the setting's model supports
 func (d *desk) effortPicker() tui.Picker {
 	return tui.Picker{Open: func(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 		lookingUp(hub)
 		return tui.Async(func() func() tea.Cmd {
 			name, model, shown := d.modelAt(kit.Env.Ctx, ask.Profile, ask.Key)
-			// The effort marked is the one the setting holds as it is written, none for one that names a variable
+			// The marked effort is the setting value exactly as written, so no effort is marked when the value refers to a variable
 			current := plain(ask.Values[ask.Key])
 			return func() tea.Cmd {
 				return d.chooseEffort(kit, hub, ask, name, model, shown, current, func(effort string) tea.Cmd {
@@ -169,12 +170,12 @@ func (d *desk) effortPicker() tui.Picker {
 	}}
 }
 
-// Hands the value picked back. The asker keeps it and ends the job
+// Returns the picked value to the asker, which keeps the value and ends the job
 func picked(ask tui.Ask, value string) tea.Cmd {
 	return ask.Done(map[string]string{ask.Key: value})
 }
 
-// Names providers are shown by in the profile, by their names there, for the rows that name them
+// Returns the display name for each provider in the profile, keyed by provider name, for the rows that show providers
 func (d *desk) providerNames(ctx context.Context, profile string) map[string]string {
 	names := map[string]string{}
 	if listed, err := d.providers.List(ctx, &providerv1.ListRequest{Profile: profile}); err == nil {
@@ -185,8 +186,8 @@ func (d *desk) providerNames(ctx context.Context, profile string) map[string]str
 	return names
 }
 
-// Picker of the method subagents run with: the methods that can run, the one in use marked. One with settings of its own opens its page,
-// where it is used and its settings changed, any other is used at once
+// Returns the picker for the subagent method, which lists the methods that can run and marks the method in use. Picking a method with its
+// own settings opens its page, where the user can switch to it and change its settings. Picking any other method uses it at once
 func (d *desk) methodPicker() tui.Picker {
 	return tui.Picker{Open: func(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 		options := configapp.NewRows(kit, hub, d.settings, ask.Profile)
@@ -217,8 +218,8 @@ func (d *desk) methodPicker() tui.Picker {
 	}}
 }
 
-// Page of a method of its own settings: whether it is the one in use, its settings, and those few people change. Its rows are made again
-// once the count moves
+// Returns the page for a method with its own settings: whether the method is in use, its everyday settings, and its advanced settings.
+// The page rebuilds its rows when the made count changes
 func (d *desk) methodPage(kit *tui.Kit, hub *cards.Hub, options *configapp.Rows, ask tui.Ask, method tui.Choice, inUse bool,
 	made func() uint64) *cards.List {
 	key := delegation.SettingsKey(method.ID)

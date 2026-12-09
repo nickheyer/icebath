@@ -1,5 +1,5 @@
-// The screen of disk cleanup: what it tracks of the files the agent made, by what the next run does with each, what that run frees, the run
-// itself after a look at what it deletes, deleting or forgetting one, and the settings of disk cleanup
+// Disk cleanup screen: the paths it tracks from files the agent created, grouped by what the next run does with each, the space the next
+// run frees, a run after a preview of its deletions, deleting or forgetting one path, and the disk cleanup settings
 package app
 
 import (
@@ -24,11 +24,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen of disk cleanup
+// Disk cleanup screen ID
 const Screen = "diskcleanup"
 
 const cleanupContext = "diskcleanup"
@@ -64,14 +65,14 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// Groups the tracked paths are listed under, by what the next run does with them
+// Group headings for tracked paths, keyed by what the next run does with each path
 var groups = map[string]string{cleanup.Auto: "Deleted by the next run", cleanup.Ask: "Deleted once you say so", cleanup.Keep: "Kept until due",
 	cleanup.Drop: "Never deleted, dropped by the next run", cleanup.Gone: "Gone already"}
 
 // Order of the groups
 var order = []string{cleanup.Auto, cleanup.Ask, cleanup.Keep, cleanup.Drop, cleanup.Gone}
 
-// row is one list row: the run row that cleans up now, a tracked path, a setting, or the row that opens the advanced settings.
+// One list row: the run row that cleans up now, a tracked path, a setting, or the row that opens the advanced settings
 type row struct {
 	run      bool
 	item     *diskcleanupv1.Item
@@ -79,12 +80,12 @@ type row struct {
 	advanced bool
 }
 
-// The screen of one profile
+// Disk cleanup screen for one profile
 type page struct {
 	kit      *tui.Kit
 	service  diskcleanupv1connect.DiskCleanupServiceClient
 	settings configv1connect.ConfigServiceClient
-	// Profile it is of, the one in use when empty
+	// Profile shown on the screen, or the profile in use when empty
 	profile  string
 	hub      *cards.Hub
 	list     *cards.List
@@ -197,7 +198,8 @@ func (p *page) open(words string) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// order returns the rows once disk cleanup's status is read: the run row, the tracked paths by group, then the settings.
+// Builds the rows once the status is read: the run row when the read succeeded, the tracked paths by group, the settings, then the row
+// that opens the advanced settings when there are any
 func (p *page) order() []row {
 	if !p.loaded {
 		return nil
@@ -225,7 +227,7 @@ func (p *page) order() []row {
 	return rows
 }
 
-// due returns the number of paths that the next run deletes, the space it frees, and the space that every tracked path takes.
+// Counts the paths the next run deletes and the space it frees, and sums the space every tracked path takes
 func (p *page) due() (due int, freed, total int64) {
 	for _, item := range p.status.GetItems() {
 		total += item.GetSize()
@@ -237,11 +239,11 @@ func (p *page) due() (due int, freed, total int64) {
 	return due, freed, total
 }
 
-// runFacts returns the run row's facts: what disk cleanup freed so far, its last run and its next.
+// Facts for the run row: the space disk cleanup freed so far, its last run and its next run
 func (p *page) runFacts() []render.Fact {
 	s, last, next := p.status, "", ""
 	if run := s.GetLast(); run != nil {
-		last = fmt.Sprintf("%s, deleted %s", render.Relative(run.GetAt().AsTime()), strs.Count(int(run.GetDeleted()), "path"))
+		last = fmt.Sprintf("%s, deleted %s", strs.Relative(run.GetAt().AsTime()), strs.Count(int(run.GetDeleted()), "path"))
 	}
 	if at := s.GetNext(); at != nil {
 		next = at.AsTime().Local().Format(time.DateTime)
@@ -249,7 +251,7 @@ func (p *page) runFacts() []render.Fact {
 	return []render.Fact{{Label: "Freed so far", Value: cleanup.Size(s.GetFreed())}, {Label: "Last run", Value: last}, {Label: "Next run", Value: next}}
 }
 
-// Cells of a row
+// Cells for one row
 func (p *page) cells(r row) []string {
 	t := p.kit.Env.Theme
 	switch {
@@ -266,8 +268,8 @@ func (p *page) cells(r row) []string {
 	return p.advanced
 }
 
-// detail returns the lines under the list about the selected row: what the run row tracks and frees, or a tracked path and why it is never
-// deleted, with its facts after them. The hint bar shows the keys that run, delete or forget.
+// Detail pane lines for the selected row: what the run row tracks and frees, a tracked path and why it is never deleted, or the setting
+// detail. The facts follow these lines, and the hint bar shows the keys that run, delete or forget
 func (p *page) detail(r row) []string {
 	t := p.kit.Env.Theme
 	switch {
@@ -317,14 +319,14 @@ func (p *page) load() tea.Cmd {
 			}
 			p.list.Refresh()
 			if err != nil {
-				return p.hub.Fail(tui.Reason(err))
+				return p.hub.Fail(lang.Reason(err))
 			}
 			return nil
 		}
 	})
 }
 
-// run asks before the run, with the paths it deletes and the space it frees, then runs it and reports the outcome in a toast.
+// Asks for confirmation with the count of due paths and the space they free, then runs the cleanup and reports the outcome in a toast
 func (p *page) run(l *cards.List) tea.Cmd {
 	due, freed, _ := p.due()
 	if due == 0 {
@@ -342,7 +344,7 @@ func (p *page) run(l *cards.List) tea.Cmd {
 	return nil
 }
 
-// What a run did, along the bottom
+// Reports a run outcome along the bottom
 func (p *page) said(run *diskcleanupv1.Run) tea.Cmd {
 	text := fmt.Sprintf("Deleted %s and %s, freed %s.", strs.Count(int(run.GetDeleted()), "path"), strs.Count(int(run.GetFolders()), "empty folder"),
 		cleanup.Size(run.GetFreed()))
@@ -352,7 +354,7 @@ func (p *page) said(run *diskcleanupv1.Run) tea.Cmd {
 	return p.hub.Done(text)
 }
 
-// Deletes one tracked path after the user says so
+// Deletes one tracked path after the user confirms
 func (p *page) delete(l *cards.List, item *diskcleanupv1.Item) tea.Cmd {
 	if item.GetDue() == cleanup.Drop || item.GetDue() == cleanup.Gone {
 		return p.hub.Fail("Disk cleanup never deletes this one: " + strs.Filled(item.GetWhy(), "it is gone already") + ".")
@@ -386,7 +388,7 @@ func (p *page) forget(item *diskcleanupv1.Item) tea.Cmd {
 	})
 }
 
-// Runs words typed after /disk-cleanup on the screen: a short answer along the bottom, a longer one on a page of its own
+// Runs words typed after /disk-cleanup on the screen: a one-line answer shows along the bottom, a longer answer on its own page
 func (p *page) command(words string) tea.Cmd {
 	return tui.Call(p.hub, func() (*diskcleanupv1.CommandResponse, error) {
 		return p.service.Command(p.kit.Env.Ctx, &diskcleanupv1.CommandRequest{Profile: p.profile, Line: words})

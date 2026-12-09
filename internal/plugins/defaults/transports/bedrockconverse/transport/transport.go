@@ -90,6 +90,8 @@ type prepared struct {
 	limits     transport.Limits
 	refused    transport.Refused
 	aliases    map[string]string
+	// Tool choice the request's fields ask, which goes in the toolConfig
+	chosen choice
 	// What is known of the model, and where the request's replies and refusals teach about it
 	knowledge *transport.Model
 }
@@ -131,6 +133,7 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 	p.cache = cfg.GetString(transportconfig.PromptCacheTTL) != transportconfig.CacheOff
 	tools, aliases := transport.Reserved(request.Tools, spec.ReservedTools)
 	p.aliases = aliases
+	p.chosen = choiceOf(request.Extra["tool_choice"])
 	p.body = c.body(p, tools)
 	if spec.Shape != nil {
 		extra, top := spec.Shape(p.call)
@@ -138,8 +141,11 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 		maps.Copy(p.body, top)
 		delete(p.body, "extra_headers")
 	}
+	// The tool choice goes in the toolConfig, since Converse refuses a tool_choice field
 	for key, value := range request.Extra {
-		p.body[key] = value
+		if key != "tool_choice" {
+			p.body[key] = value
+		}
 	}
 	if tier := known.Facts.AskedTier(p.body); tier != "" && known.Facts.TierRefused(provider.ModeBedrockConverse, tier) {
 		p.body = known.Facts.WithoutTier(p.body)
@@ -155,12 +161,18 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 // Fields a Converse request carries as the model's own, whose refusal is kept under the field's own path
 var ownFields = []string{provider.FieldThinking, "output_config", fieldReasoningConfig}
 
-// readConverse reads the refusals of what only this wire builds: the cachePoint markers of one section, and the model's own reasoning
-// fields, kept under their own paths so the next request asks the other form of reasoning or none.
+// readConverse reads the refusals of what only this wire builds: the cachePoint markers of one section, a tool choice the model does not
+// take, and the model's own reasoning fields, kept under their own paths so the next request asks the other form of reasoning or none.
 func readConverse(failure *provider.APIError, sent map[string]any, facts provider.Facts) []transport.Lesson {
 	text := failure.Message + " " + fmt.Sprint(failure.Err)
 	if placement := refusedPlacement(text); placement != "" {
 		return []transport.Lesson{{Field: markerField(placement), Remedy: provider.RemedyDrop}}
+	}
+	// Bedrock takes a forced tool choice for some models alone, and its refusal names the field, such as toolConfig.toolChoice.any: the next
+	// request leaves the choice to the model
+	config, _ := sent["toolConfig"].(map[string]any)
+	if _, chose := config["toolChoice"]; chose && strings.Contains(strings.ToLower(text), "toolchoice") {
+		return []transport.Lesson{{Field: fieldToolChoice, Remedy: provider.RemedyDrop}}
 	}
 	lessons := transport.Lessons(failure, sent, facts)
 	for i, lesson := range lessons {

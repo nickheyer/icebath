@@ -9,15 +9,15 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/web"
 )
 
-// mcp is the free plan's anonymous MCP endpoint.
-const mcp = "https://mcp.exa.ai/mcp"
+// freeEndpoint is the free plan's anonymous MCP endpoint.
+const freeEndpoint = "https://mcp.exa.ai/mcp"
 
 // Labels opening the lines of a search block
 var labels = []string{"Title:", "URL:", "Highlights:", "Published:", "Author:"}
 
 // Search on the free plan, its answer a text of results
 func freeSearch(ctx context.Context, cfg *config.Config, query string, limit int) (*web.Results, error) {
-	text, err := web.FreeMCP(ctx, cfg, mcp, "web_search_exa", map[string]any{"query": query, "numResults": max(1, limit)})
+	text, err := web.FreeMCP(ctx, cfg, freeEndpoint, "web_search_exa", map[string]any{"query": query, "numResults": max(1, limit)})
 	if err != nil {
 		return web.Failed(freeFailure("search", err)), nil
 	}
@@ -69,7 +69,7 @@ func freeExtract(ctx context.Context, cfg *config.Config, urls []string) ([]*web
 // fetch reads a page on the free plan for the settings' profile, titled by its first heading or Title line. A crawl failure that gives
 // the page's own HTTP status reports that status.
 func fetch(ctx context.Context, cfg *config.Config, url string) *web.Page {
-	text, err := web.FreeMCP(ctx, cfg, mcp, "web_fetch_exa", map[string]any{"urls": []string{url}})
+	text, err := web.FreeMCP(ctx, cfg, freeEndpoint, "web_fetch_exa", map[string]any{"urls": []string{url}})
 	if err != nil {
 		if code, ok := crawlStatus(err.Error()); ok {
 			if origin := web.OriginError(code, ""); origin != "" {

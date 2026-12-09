@@ -12,11 +12,12 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/doctor"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
+	"github.com/nickheyer/icebath/v2/pkg/pictures"
 	"github.com/nickheyer/icebath/v2/pkg/ui/gfx"
 	"github.com/nickheyer/icebath/v2/pkg/ui/tty"
 )
 
-// How long ago a window told what its terminal draws for the doctor still to judge it
+// drawnWithin is the maximum age of a window report about its terminal drawing that the doctor still judges
 const drawnWithin = 30 * 24 * time.Hour
 
 // graphics reports how each terminal on this computer draws images, and why, from the last report of each window. GNU screen blocks
@@ -25,7 +26,7 @@ const drawnWithin = 30 * 24 * time.Hour
 func graphics(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	drawn := app.Drawn(cfg.Dir())
 	mode := gfx.Mode(cfg.GetString(toolsconfig.InlineImages))
-	if mode == gfx.ModeOff {
+	if mode == pictures.Off {
 		return []doctor.Finding{{Status: doctor.Note, Text: "Images are off, so no window draws them", Key: "off"}}, nil
 	}
 	here := tty.Identify(os.Getenv)
@@ -44,7 +45,7 @@ func graphics(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error)
 	return findings, nil
 }
 
-// What the doctor finds of one terminal as its window last told it
+// judged returns the doctor findings for one terminal from the last report its window sent
 func judged(ctx context.Context, cfg *config.Config, g app.Graphics, mode string, here tty.Identity) []doctor.Finding {
 	key := g.Key()
 	title := tty.Opening(g.Title)
@@ -69,14 +70,14 @@ func judged(ctx context.Context, cfg *config.Config, g app.Graphics, mode string
 			Fix: "Update the terminal, or choose another Images setting. icebath does not draw those images in it until it restarts."})
 	}
 	switch {
-	case g.Mode == mode && mode != gfx.ModeAuto && mode != gfx.ModeBlocks && g.Way == "blocks":
+	case g.Mode == mode && mode != pictures.Auto && mode != pictures.Blocks && g.Way == pictures.WayBlocks:
 		findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "The Images setting uses a method " + g.Title + " does not support",
 			Detail: strings.TrimSuffix(g.Why, "."), Key: key + ":mode",
 			Fix: "Set Images to Automatic, which picks the best method the terminal supports, or let the doctor do it.",
 			Repair: func(context.Context) (string, error) {
-				return "Images are set to Automatic.", cfg.Set(toolsconfig.InlineImages, toolsconfig.ImagesAuto)
+				return "Images are set to Automatic.", cfg.Set(toolsconfig.InlineImages, pictures.Auto)
 			}})
-	case !g.Answered && !g.Tmux && g.Way == "blocks":
+	case !g.Answered && !g.Tmux && g.Way == pictures.WayBlocks:
 		findings = append(findings, doctor.Finding{Status: doctor.Note, Text: title + " did not report its image support",
 			Detail: detail, Key: key + ":silent", Fix: "Use kitty, Ghostty, WezTerm, foot or iTerm2 to see images in pixels. Images are drawn as text " +
 				"blocks in it."})

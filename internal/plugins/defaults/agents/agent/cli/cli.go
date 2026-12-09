@@ -29,6 +29,7 @@ import (
 	agentprompt "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/prompt"
 	agentusage "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/usage"
 	providercli "github.com/nickheyer/icebath/v2/internal/provider/cli"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
@@ -41,16 +42,17 @@ import (
 	toolsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1/toolsv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
-// Source of the sessions a one-shot run makes, and of those a query run makes
+// Source names of the sessions that a one-shot run and a query run start
 const (
 	oneshotSource = "oneshot"
 	querySource   = "cli"
 )
 
-// Exit codes of a run: interrupted. Refused or a one-shot run whose turn failed. A turn failed, or a one-shot run answered with nothing;
-// left waiting on input
+// A run's exit codes, in order: stopped by a signal. Refused, or a one-shot run with a failed turn. A failed turn, or a one-shot run with
+// no reply. Left waiting for input
 const (
 	exitInterrupted = 130
 	exitFailed      = 2
@@ -72,9 +74,9 @@ func (e exit) Error() string { return "" }
 func (e exit) ExitCode() int { return e.code }
 
 type commands struct {
-	// Flags of a launch the features add, such as -w, and the work they do around the run
+	// Launch flags that the features add, such as -w, and the work they do around the run
 	launch *launch.Registry
-	// Sessions of the launch, which end as their hooks know it once the run does
+	// The launch's sessions. Their session end hooks run once the run ends
 	asked *agentlaunch.Asked
 }
 
@@ -83,7 +85,7 @@ func Register(registry *cli.Registry, launches *launch.Registry, signins *provid
 	signins.Register(chooser{})
 }
 
-// The profile's provider of new sessions, which signing out clears with the last account of the provider it names
+// The profile's provider for new sessions, which signing out clears along with the provider's last account
 type chooser struct{}
 
 func (chooser) SignIns() []credentials.SignIn { return nil }
@@ -94,13 +96,13 @@ func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 	return []*cobra.Command{c.chat(conn)}
 }
 
-// What a run of the chat command is asked to do
+// The choices that the flags give a chat run
 type options struct {
 	query, queryFile, oneshot, usageFile, format, image string
 	model, provider, reasoning, resume, continued, in   string
 	source                                              string
 	quiet, verbose, yolo, create, listTools, listSets   bool
-	// What the run asks of its session over the profile's settings
+	// The run's requests to its session beyond the profile's settings
 	skills                                           []string
 	maxTurns                                         int
 	runBudget                                        float64
@@ -139,13 +141,14 @@ func (c commands) chat(conn *connect.Client) *cobra.Command {
 					given = given.With(name, *values...)
 				}
 			}
-			// The same asks given ahead of the command count as the command's own
+			// Asks given ahead of the command count just like the command's flags
 			o.safeMode = o.safeMode || given.Has("--safe-mode") || config.Yes(os.Getenv("ICEBATH_SAFE_MODE"))
 			o.ignoreConfig = o.ignoreConfig || given.Has("--ignore-user-config") || config.Yes(os.Getenv("ICEBATH_IGNORE_USER_CONFIG"))
 			o.ignoreRules = o.ignoreRules || given.Has("--ignore-rules")
 			o.passSession = o.passSession || given.Has("--pass-session-id")
 			o.skills = append(given.Values("-s"), o.skills...)
-			// What the run leaves out of the profile, the work around it leaves out too, such as consent to hooks of a config it does not read
+			// The work around the run leaves out the same parts of the profile, such as consent to the hooks in a settings file that the
+			// run ignores
 			if o.safeMode && !given.Has("--safe-mode") {
 				given = given.With("--safe-mode")
 			}
@@ -204,8 +207,8 @@ func (c commands) chat(conn *connect.Client) *cobra.Command {
 	return cmd
 }
 
-// Runs the session inside the work the features do around a launch, such as the worktree of -w, its lines kept off the standard output of a
-// run that prints only its reply or JSON there
+// Runs the session inside the work that the features do around a launch, such as the worktree of -w. A run that prints only its reply or
+// JSON on the standard output keeps the lines of that work off it
 func (c commands) around(cmd *cobra.Command, conn *connect.Client, o options, given launch.Given) error {
 	ctx := cmd.Context()
 	if given.Has("-w") && o.in != "" {
@@ -275,13 +278,13 @@ func run(ctx context.Context, conn *connect.Client, cmd *cobra.Command, o option
 	r := &runner{o: o, agents: agents, sessions: sessions, id: session.GetId(), out: cmd.OutOrStdout(), errs: cmd.ErrOrStderr(), started: time.Now(),
 		launch: o.launch(cmd, given), asked: asked}
 	// The replies print as the profile's settings of command line sessions say
-	r.print = printing(ctx, configv1connect.NewConfigServiceClient(conn), session.GetProfile(), r.out, r.errs)
+	r.print = printing(ctx, conn, session.GetProfile(), r.out, r.errs)
 	r.profile.Store(new(session.GetProfile()))
 	r.current.Store(new(session.GetId()))
 	return r.run(ctx, conn, query)
 }
 
-// What the run asks of its session over the profile's settings, the flags given alone
+// launch returns the run's requests to its session beyond the profile's settings, made only from the flags given
 func (o *options) launch(cmd *cobra.Command, given launch.Given) *agentv1.Launch {
 	l := &agentv1.Launch{Skills: o.skills}
 	if cmd.Flags().Changed("max-turns") {
@@ -303,7 +306,7 @@ func (o *options) launch(cmd *cobra.Command, given launch.Given) *agentv1.Launch
 	return l
 }
 
-// Query of the run: -z, -q, --query-file or piped stdin, refused when two are given or the file is empty
+// text returns the run's query from -z, -q, --query-file or piped stdin, and refuses two at once or an empty file
 func (o *options) text(cmd *cobra.Command) (string, error) {
 	query := cmp.Or(o.oneshot, o.query)
 	if o.oneshot != "" && o.query != "" {
@@ -353,14 +356,15 @@ func (o *options) text(cmd *cobra.Command) (string, error) {
 	return query, nil
 }
 
-// Prints the message on stderr and ends the run with the code
+// Prints the message on stderr and ends the run with the code. A message can quote why a model run failed or a file can't be read, so it
+// prints without escape sequences, control characters other than its line breaks, bidi controls and TAG characters
 func (e exit) with(cmd *cobra.Command, message string) error {
-	fmt.Fprintln(cmd.ErrOrStderr(), message)
+	fmt.Fprintln(cmd.ErrOrStderr(), drawable(message))
 	return e
 }
 
-// Folder the session works in: the one --in names, otherwise the one the launch works in, such as the worktree -w made, otherwise this
-// process's
+// folder returns the folder for the session: the folder that --in names, otherwise the launch's folder, such as the worktree that -w
+// made, otherwise the folder this process runs in
 func folder(ctx context.Context, in string) (string, error) {
 	if in == "" {
 		if dir := launch.Folder(ctx); dir != "" {
@@ -378,8 +382,8 @@ func folder(ctx context.Context, in string) (string, error) {
 	return dir, nil
 }
 
-// Surface the run shows its session on, which a new session starts on and a resumed one is taken up by as the run writes to it: the one
-// --source names, otherwise oneshot for a one-shot query, otherwise the command line
+// surface returns where the run shows its session: --source when given, otherwise oneshot for a one-shot query, otherwise the command
+// line. A new session starts there, and a resumed session moves there while the run writes to it
 func (o *options) surface() string {
 	switch {
 	case o.source != "":
@@ -390,7 +394,7 @@ func (o *options) surface() string {
 	return querySource
 }
 
-// Session of the run: the one resumed, or a new one in the folder
+// session returns the run's session: a resumed session, or a new session in the folder
 func (o *options) session(ctx context.Context, sessions sessionsv1connect.SessionServiceClient, dir string) (*sessionsv1.Session, error) {
 	source := o.surface()
 	ref := o.resume
@@ -424,7 +428,7 @@ func (o *options) session(ctx context.Context, sessions sessionsv1connect.Sessio
 	return made.GetSession(), nil
 }
 
-// Lists the tools a session would have, by name, or their toolsets
+// Lists the tools a session gets by name with their toolsets, or only the toolsets with their counts
 func list(ctx context.Context, conn *connect.Client, out io.Writer, sets bool) error {
 	listed, err := toolsv1connect.NewToolServiceClient(conn).List(ctx, &toolsv1.ListRequest{})
 	if err != nil {
@@ -441,20 +445,22 @@ func list(ctx context.Context, conn *connect.Client, out io.Writer, sets bool) e
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	// An MCP server names its tools and their toolset, so each name prints as one line that is safe to show
 	for _, set := range names {
 		if sets {
-			fmt.Fprintf(out, "%s\t%s\n", set, strs.Count(len(byset[set]), "tool"))
+			fmt.Fprintf(out, "%s\t%s\n", plain(set), strs.Count(len(byset[set]), "tool"))
 			continue
 		}
 		sort.Strings(byset[set])
 		for _, tool := range byset[set] {
-			fmt.Fprintf(out, "%s\t%s\n", tool, set)
+			fmt.Fprintf(out, "%s\t%s\n", plain(tool), plain(set))
 		}
 	}
 	return nil
 }
 
-// One run: the session watched, the query sent, its reply printed as the format and quietness say, until the turn ends
+// runner runs one chat: it watches the session, sends the query and prints the reply in the format and quietness asked for, until the
+// turn ends
 type runner struct {
 	o        options
 	agents   agentv1connect.AgentServiceClient
@@ -463,36 +469,38 @@ type runner struct {
 	out      io.Writer
 	errs     io.Writer
 	started  time.Time
-	// Messages of the session before the query, and those of the run
+	// The count of the session's messages before the query, then the run's last reply, why it failed, and whether it stopped
 	before  int
 	reply   string
 	failure string
 	stopped bool
 	tools   map[string]time.Time
 	model   string
-	// What the run asks of its session, sent with the query
+	// The run's requests to its session, sent with the query
 	launch *agentv1.Launch
-	// Profile of the session, and the session the conversation is in as a compression continues it, read by the stop signal's watch while the
-	// run goes on. The run was ended by a stop signal without its turn's end
+	// The session's profile, and the session that the conversation is in after a compression continues it. The stop signal's watch reads
+	// both while the run lasts. cut is set once a stop signal ends the run before its turn ends
 	profile atomic.Pointer[string]
 	current atomic.Pointer[string]
 	cut     atomic.Bool
 	// Why the run left its turn waiting on input no one gives here, empty while it did not
 	detached string
-	// Text of the reply was streamed since the last message
+	// Text of the reply was streamed since the last message. cr is set while the last piece printed on a terminal ended with a CR
 	streamed bool
-	// What the session's model calls took before the run, which the run's own report leaves out, and the session it is of
+	cr       bool
+	// The usage of the session's model calls before the run, by the main loop and by each helper task, which the run's own report leaves
+	// out, and the session it belongs to
 	spent   *sessionsv1.Usage
 	helped  map[string]*sessionsv1.Usage
 	spentOn string
-	// Sessions of the launch, which end as their hooks know it once the run does
+	// The launch's sessions. Their session end hooks run once the run ends
 	asked *agentlaunch.Asked
 	// How the replies and the tools print (printed.go)
 	print *printer
 }
 
 func (r *runner) run(parent context.Context, conn *connect.Client, query string) error {
-	// A stop signal stops the turn, whose end the run waits for the signal grace at most. A second one ends the process
+	// A stop signal stops the turn, and the run waits up to the signal grace for the turn to end. A second signal ends the process
 	ctx, cancel := context.WithCancel(context.WithoutCancel(parent))
 	defer cancel()
 	go r.interrupt(parent, ctx, cancel, conn)
@@ -510,8 +518,8 @@ func (r *runner) ask(parent, ctx context.Context, conn *connect.Client, query st
 		return err
 	}
 	defer stream.Close()
-	// The watch is in place once its first event, the session's state, came: nothing is sent before, so every event of the turn reaches
-	// the run
+	// The watch is in place once its first event, the session's state, came: nothing is sent before then, so the run gets every event in
+	// the turn
 	first, err := stream.Receive()
 	if err != nil {
 		return err
@@ -523,7 +531,7 @@ func (r *runner) ask(parent, ctx context.Context, conn *connect.Client, query st
 	}
 	r.before, r.spent, r.helped, r.spentOn = len(got.GetMessages()), got.GetSession().GetUsage(), got.GetSession().GetHelpers(), r.id
 	r.profile.Store(new(got.GetSession().GetProfile()))
-	// The model and effort of this launch, held by the session as the rows of This session hold them
+	// The session keeps the model and effort this launch asks for, the same way the rows in This session do
 	if err := r.hold(ctx); err != nil {
 		return err
 	}
@@ -531,7 +539,7 @@ func (r *runner) ask(parent, ctx context.Context, conn *connect.Client, query st
 	if r.o.format == "stream-json" {
 		r.emit(map[string]any{"type": "system", "subtype": "init", "model": cmp.Or(r.o.model, got.GetSession().GetModel(), r.model), "session_id": r.id})
 	} else if !r.o.quiet && r.o.oneshot == "" {
-		fmt.Fprintln(r.out, "Message: "+query)
+		r.echo(query)
 	}
 	if parent.Err() != nil {
 		// Stopped before the query went
@@ -561,8 +569,8 @@ func (r *runner) interrupt(parent, ctx context.Context, cancel context.CancelFun
 	}
 }
 
-// How long a run of the profile waits for its turn to stop once a stop signal came, as the setting is read for use: a length written as
-// ${NAME} is the length its variable holds. None when it can't be read
+// graceOf returns how long a run waits for its turn to stop after a stop signal, from the profile's setting read for use: a length written
+// as ${NAME} is the length in that variable. Zero when the setting can't be read
 func graceOf(ctx context.Context, settings configv1connect.ConfigServiceClient, profile string) time.Duration {
 	setting, err := settings.Value(ctx, &configv1.ValueRequest{Key: launchconfig.SignalGrace, Profile: profile, Raw: true})
 	if err != nil || !setting.GetFound() {
@@ -574,10 +582,12 @@ func graceOf(ctx context.Context, settings configv1connect.ConfigServiceClient, 
 	return grace
 }
 
-// Holds the session to the model, provider and reasoning effort the launch names, through the functions the rows of This session use
+// hold sets the model, provider and reasoning effort that the launch asks for on the session, through the same functions as the rows in
+// This session
 func (r *runner) hold(ctx context.Context) error {
 	if r.o.model != "" || r.o.provider != "" {
-		// Nobody answers a question of the run before its query goes, so a model the guards warn of is refused as a run nobody watches
+		// Nobody can answer the run's questions before its query goes, so a model with a guard warning is refused, since nobody watches
+		// the run
 		if _, err := r.agents.SetModel(ctx, &agentv1.SetModelRequest{SessionId: r.id, Provider: r.o.provider, Model: r.o.model, Profile: r.on(),
 			Unattended: true}); err != nil {
 			return err
@@ -591,7 +601,7 @@ func (r *runner) hold(ctx context.Context) error {
 	return nil
 }
 
-// Reads the session's events until the turn the query started has ended, printing as they come
+// follow reads the session's events and prints each one when it comes, until the query's turn ends
 func (r *runner) follow(stream agentv1connect.AgentServiceWatchClientStream) error {
 	started := false
 	seen := 0
@@ -616,24 +626,12 @@ func (r *runner) follow(stream agentv1connect.AgentServiceWatchClientStream) err
 			if !started {
 				continue
 			}
-			r.streamed = r.streamed || e.Delta.GetText() != ""
-			if r.o.format == "stream-json" && e.Delta.GetText() != "" {
-				r.emit(map[string]any{"type": "text", "text": e.Delta.GetText()})
-			} else if !r.o.quiet && r.o.oneshot == "" {
-				r.print.grew(e.Delta.GetText())
-			}
+			r.delta(e.Delta.GetText())
 		case *agentv1.WatchResponse_Notice:
 			if !started {
 				continue
 			}
-			switch text := e.Notice; {
-			case text == agentlaunch.Stopped:
-				r.stopped = true
-			case strings.HasPrefix(text, agentlaunch.Failed):
-				r.failure = strings.TrimPrefix(text, agentlaunch.Failed)
-			case r.o.verbose:
-				fmt.Fprintln(r.errs, text)
-			}
+			r.notice(e.Notice)
 		case *agentv1.WatchResponse_Message:
 			if seen++; seen <= r.before || !started {
 				continue
@@ -644,7 +642,7 @@ func (r *runner) follow(stream agentv1connect.AgentServiceWatchClientStream) err
 				r.subagent(e.Subagent)
 			}
 		case *agentv1.WatchResponse_Continued:
-			// The conversation went on in a new session after its context was compressed, which the run follows
+			// The conversation continued in a new session after its context was compressed, and the run follows it there
 			if e.Continued != "" && e.Continued != r.id {
 				r.id = e.Continued
 				r.current.Store(new(r.id))
@@ -665,7 +663,60 @@ func (r *runner) follow(stream agentv1connect.AgentServiceWatchClientStream) err
 	}
 }
 
-// Prints a subagent's step under the reply as its tree line: what it thinks and the tools it calls, and why it failed
+// echo prints the run's message before the reply, as it shows on the standard output
+func (r *runner) echo(query string) {
+	fmt.Fprintln(r.out, "Message: "+r.onScreen(query))
+}
+
+// delta takes in a piece of the streamed reply: a stream-json event, or the piece printed as it comes unless the run prints only its final
+// reply
+func (r *runner) delta(text string) {
+	r.streamed = r.streamed || text != ""
+	if r.o.format == "stream-json" && text != "" {
+		r.emit(map[string]any{"type": "text", "text": text})
+	} else if !r.o.quiet && r.o.oneshot == "" {
+		r.print.grew(r.piece(text))
+	}
+}
+
+// notice takes in a notice from the turn: that it stopped, why it failed, or with --verbose any other notice, on stderr. A notice can quote
+// a tool's output or a provider's words, so it prints without escape sequences, control characters other than its line breaks, bidi
+// controls and TAG characters
+func (r *runner) notice(text string) {
+	switch {
+	case text == agentlaunch.Stopped:
+		r.stopped = true
+	case strings.HasPrefix(text, agentlaunch.Failed):
+		r.failure = strings.TrimPrefix(text, agentlaunch.Failed)
+	case r.o.verbose:
+		fmt.Fprintln(r.errs, drawable(text))
+	}
+}
+
+// onScreen returns reply text for the standard output. A terminal gets it as drawable makes it, so a reply can't clear the screen, retitle
+// the window or hide a line. A pipe gets the text as the agent wrote it, because a script reads it as data
+func (r *runner) onScreen(text string) string {
+	if r.print == nil || !r.print.terminal {
+		return text
+	}
+	return drawable(text)
+}
+
+// piece returns the next piece of a streamed reply as onScreen returns it. On a terminal a lone CR becomes a line break, so a CR LF split
+// between two pieces loses its LF and stays one line break
+func (r *runner) piece(text string) string {
+	if r.print == nil || !r.print.terminal {
+		return text
+	}
+	if r.cr {
+		text = strings.TrimPrefix(text, "\n")
+	}
+	r.cr = strings.HasSuffix(text, "\r")
+	return drawable(text)
+}
+
+// Prints a subagent's step under the reply as its tree line: what it thinks and the tools it calls, and why it failed. The step's text,
+// the tool and its preview come from the model and the tool's output, so each prints as one line that is safe to show
 func (r *runner) subagent(event *agentv1.Subagent) {
 	if r.o.format == "stream-json" {
 		r.emit(map[string]any{"type": "subagent", "event": event.GetKind(), "subagent_id": event.GetId(), "parent_id": event.GetParentId(),
@@ -683,12 +734,12 @@ func (r *runner) subagent(event *agentv1.Subagent) {
 	line := ""
 	switch event.GetKind() {
 	case "thinking":
-		if text := strings.TrimSpace(event.GetText()); text != "" {
+		if text := plain(event.GetText()); text != "" {
 			line = "Thinking: “" + strs.Fit(text, 56, "...") + "”"
 		}
 	case "tool":
-		line = "Tool: " + event.GetTool()
-		if preview := strings.TrimSpace(event.GetPreview()); preview != "" {
+		line = "Tool: " + plain(event.GetTool())
+		if preview := plain(event.GetPreview()); preview != "" {
 			line += "  “" + strs.Fit(preview, 36, "...") + "”"
 		}
 	case "complete":
@@ -716,9 +767,10 @@ var failureGloss = map[string]string{
 	"context_overflow":        "the subagent's request grew too large for the model", "payload_too_large": "the subagent's request grew too large for the model",
 }
 
-// Line about a subagent that failed or ran out of time, with what the user can do next
+// failureLine returns a line about a subagent that failed or ran out of time, and tells the user what to do next. The goal, the summary
+// and the text come from the model, so each shows as one line that is safe to print
 func failureLine(event *agentv1.Subagent) string {
-	goal := strs.Fit(strings.ReplaceAll(strings.TrimSpace(event.GetGoal()), "\n", " "), 60, "...")
+	goal := strs.Fit(plain(event.GetGoal()), 60, "...")
 	who := "A subagent"
 	if goal != "" {
 		who = "The subagent working on “" + goal + "”"
@@ -734,7 +786,7 @@ func failureLine(event *agentv1.Subagent) string {
 	line := "⚠ " + who + " failed" + after
 	if reason := failureGloss[event.GetFailureReason()]; reason != "" {
 		line += " because " + reason + "."
-	} else if reason = strs.Clip(strs.Line(cmp.Or(event.GetSummary(), event.GetText())), 200); reason != "" {
+	} else if reason = strs.Clip(cmp.Or(plain(event.GetSummary()), plain(event.GetText())), 200); reason != "" {
 		line += ": " + strs.Sentence(reason)
 	} else {
 		line += "."
@@ -742,26 +794,27 @@ func failureLine(event *agentv1.Subagent) string {
 	return line + " See /agents for details, or ask the agent to try again with a smaller task."
 }
 
-// Takes one message of the run in: a reply's text is the final one so far, a tool call and its result shown as the format says
+// message takes in one message from the run: a reply's text becomes the final reply so far, and a tool call and its result show in the
+// run's format
 func (r *runner) message(m *sessionsv1.Message) {
 	switch m.GetRole() {
 	case sessionsv1.Role_ROLE_ASSISTANT:
 		if text := strings.TrimSpace(m.GetText()); text != "" {
 			r.reply = text
 		}
-		// A reply that came whole, such as one a hook wrote in place of the model's, is shown as it was not streamed
+		// A reply that came complete, such as a reply a hook wrote in place of the model's reply, prints as a reply that did not stream
 		whole := !r.streamed && m.GetText() != ""
 		r.streamed = false
 		switch {
 		case whole && r.o.format == "stream-json":
 			r.emit(map[string]any{"type": "text", "text": m.GetText()})
 		case whole && !r.o.quiet && r.o.oneshot == "":
-			r.print.whole(m.GetText())
+			r.print.whole(r.onScreen(m.GetText()))
 		case !r.o.quiet && r.o.oneshot == "" && m.GetText() != "":
 			r.print.ended()
 		}
 		for _, call := range m.GetToolCalls() {
-			// A call through tool search is told as a call of the tool it runs
+			// A call through tool search is shown under the name of the tool that it runs
 			call = tools.Shown(call)
 			if r.tools == nil {
 				r.tools = map[string]time.Time{}
@@ -770,10 +823,11 @@ func (r *runner) message(m *sessionsv1.Message) {
 			switch {
 			case r.o.format == "stream-json":
 				var input any
-				json.Unmarshal([]byte(call.GetArguments()), &input)
+				json.Unmarshal([]byte(cmp.Or(call.GetShown(), call.GetArguments())), &input)
 				r.emit(map[string]any{"type": "tool_use", "name": call.GetName(), "tool_call_id": call.GetId(), "input": input})
 			case !r.o.quiet && r.o.oneshot == "":
-				r.print.tool(call.GetName(), call.GetArguments())
+				// The model writes the name and the arguments, so each prints on stderr as one line that is safe to show
+				r.print.tool(plain(call.GetName()), plain(cmp.Or(call.GetShown(), call.GetArguments())))
 			}
 		}
 	case sessionsv1.Role_ROLE_TOOL:
@@ -786,7 +840,8 @@ func (r *runner) message(m *sessionsv1.Message) {
 			r.emit(map[string]any{"type": "tool_result", "name": m.GetToolName(), "tool_call_id": m.GetToolCallId(), "output": strs.Clip(m.GetText(), streamOutputCap),
 				"duration_ms": took.Milliseconds(), "is_error": m.GetFailed()})
 		case r.o.verbose:
-			fmt.Fprintf(r.errs, "  ┊ %s → %s\n", m.GetToolName(), strs.Clip(m.GetText(), 400))
+			// A tool's output can hold anything a program wrote, so it prints on stderr with its line breaks and nothing else a terminal acts on
+			fmt.Fprintf(r.errs, "  ┊ %s → %s\n", plain(m.GetToolName()), strs.Clip(drawable(m.GetText()), 400))
 		}
 	}
 }
@@ -811,7 +866,7 @@ func (r *runner) finish(ctx context.Context) error {
 	case r.failure != "" || r.reply == "" && oneshot:
 		code = exitEmpty
 	}
-	// The session alone is asked for, as reading it whole reads every message of it
+	// Only the session is asked for, because reading it in full reads every message in it
 	got, err := r.sessions.Resolve(context.WithoutCancel(ctx), &sessionsv1.ResolveRequest{Ref: r.id, Profile: r.on()})
 	var session *sessionsv1.Session
 	if err == nil {
@@ -819,7 +874,7 @@ func (r *runner) finish(ctx context.Context) error {
 	}
 	switch {
 	case r.o.format == "stream-json":
-		usage := r.whole(session)
+		usage := r.whole(r.segments(context.WithoutCancel(ctx), session))
 		result := map[string]any{"type": "result", "session_id": r.id, "exit_code": code, "text": r.reply, "duration_ms": time.Since(r.started).Milliseconds(),
 			"tokens": map[string]any{"input": usage.GetInput() + usage.GetCacheRead() + usage.GetCacheWrite(), "output": usage.GetOutput(),
 				"total": usage.GetInput() + usage.GetCacheRead() + usage.GetCacheWrite() + usage.GetOutput(), "cache_read": usage.GetCacheRead(),
@@ -829,17 +884,17 @@ func (r *runner) finish(ctx context.Context) error {
 		}
 		r.emit(result)
 	case r.failure != "" && r.reply == "":
-		fmt.Fprintln(r.errs, agentlaunch.Failed+r.failure)
+		fmt.Fprintln(r.errs, drawable(agentlaunch.Failed+r.failure))
 	case r.o.quiet || r.o.oneshot != "":
 		if r.reply != "" {
-			r.print.final(r.reply)
+			r.print.final(r.onScreen(r.reply))
 		}
 	default:
 		// A reply cut off before its message came is closed as one that ended
 		r.print.ended()
 	}
 	if r.failure != "" && r.reply != "" {
-		fmt.Fprintln(r.errs, agentlaunch.Failed+r.failure)
+		fmt.Fprintln(r.errs, drawable(agentlaunch.Failed+r.failure))
 	}
 	if r.o.format != "stream-json" {
 		switch {
@@ -849,16 +904,17 @@ func (r *runner) finish(ctx context.Context) error {
 			fmt.Fprintln(r.errs, "✗ The agent did not produce a final reply, so this run counts as failed.")
 		}
 	}
+	// A session imported from another agent keeps the id that agent gave it, so the id prints as one line that is safe to show
 	if r.o.oneshot == "" {
-		fmt.Fprintf(r.errs, "\nSession: %s\n", r.id)
+		fmt.Fprintf(r.errs, "\nSession: %s\n", plain(r.id))
 	}
 	if !r.o.quiet && r.o.oneshot == "" {
-		// How to go on with the session, the profile named unless it is the default
+		// How to continue the session, with the profile named unless it is the default
 		flag := ""
 		if profile := session.GetProfile(); profile != "" && profile != "default" && profile != "custom" {
-			flag = " -p " + profile
+			flag = " -p " + plain(profile)
 		}
-		fmt.Fprintf(r.out, "\nResume this session with:\n  icebath --resume %s%s\n", r.id, flag)
+		fmt.Fprintf(r.out, "\nResume this session with:\n  icebath --resume %s%s\n", plain(r.id), flag)
 	}
 	r.report(ctx, session, code)
 	if code != 0 {
@@ -867,7 +923,7 @@ func (r *runner) finish(ctx context.Context) error {
 	return nil
 }
 
-// Profile the session of the run is of, empty for the window's before it is known
+// on returns the run's session profile, or empty text for the window's profile until the run knows it
 func (r *runner) on() string {
 	if p := r.profile.Load(); p != nil {
 		return *p
@@ -875,34 +931,64 @@ func (r *runner) on() string {
 	return ""
 }
 
-// Whether the run was stopped: its turn said so, or a stop signal ended the run without the turn's end
+// Whether the run was stopped: its turn reported a stop, or a stop signal ended the run before its turn ended
 func (r *runner) interrupted() bool {
 	return r.stopped || r.cut.Load()
 }
 
-// What the session's model calls took in this run, the helper models' calls among them: its usage now less what it held before the run, all
-// of it for the session a compression continued the conversation in
-func (r *runner) whole(session *sessionsv1.Session) *sessionsv1.Usage {
-	if session.GetId() == r.spentOn && r.spent != nil {
-		return agentusage.Since(session.GetUsage(), r.spent)
-	}
-	return session.GetUsage()
-}
-
-// The run's usage split into the main loop's part, what each task of the helper models took and the helpers' together
-func (r *runner) usage(session *sessionsv1.Session) (*sessionsv1.Usage, map[string]*sessionsv1.Usage, *sessionsv1.Usage) {
-	helped := map[string]*sessionsv1.Usage{}
-	for task, now := range session.GetHelpers() {
-		var before *sessionsv1.Usage
-		if session.GetId() == r.spentOn {
-			before = r.helped[task]
+// segments returns the sessions the run went through, newest first: the session given and, while a session continues another after
+// a compression, the session it continues, each read alone through the session service, back to the session the run began on. When
+// that session is not reached, because the chain ends first or a session on the way can't be read, it returns the session given alone
+func (r *runner) segments(ctx context.Context, session *sessionsv1.Session) []*sessionsv1.Session {
+	chain := []*sessionsv1.Session{session}
+	for current := session; current.GetId() != r.spentOn; {
+		if current.GetRelation() != sessions.RelationContinuation || current.GetParentId() == "" || len(chain) >= 100 {
+			return chain[:1]
 		}
-		helped[task] = agentusage.Since(now, before)
+		got, err := r.sessions.Resolve(ctx, &sessionsv1.ResolveRequest{Ref: current.GetParentId(), Profile: r.on()})
+		if err != nil {
+			return chain[:1]
+		}
+		current = got.GetSession()
+		chain = append(chain, current)
 	}
-	return agentusage.Split(r.whole(session), helped)
+	return chain
 }
 
-// Counters of a usage as the usage file names them
+// whole returns the usage of the session's own model calls in this run over the sessions of segments, which the session counters hold
+// without the helper model calls: the session the run began on less its usage before the run, and each continuation after it in full
+func (r *runner) whole(chain []*sessionsv1.Session) *sessionsv1.Usage {
+	parts := make([]*sessionsv1.Usage, len(chain))
+	for i, segment := range chain {
+		parts[i] = segment.GetUsage()
+		if segment.GetId() == r.spentOn && r.spent != nil {
+			parts[i] = agentusage.Since(segment.GetUsage(), r.spent)
+		}
+	}
+	return agentusage.Sum(parts[0], parts[1:]...)
+}
+
+// usage splits the run's usage over the sessions of segments into the main loop's part, the part each helper model task took, and the
+// helpers' parts together
+func (r *runner) usage(chain []*sessionsv1.Session) (*sessionsv1.Usage, map[string]*sessionsv1.Usage, *sessionsv1.Usage) {
+	helped := map[string]*sessionsv1.Usage{}
+	for _, segment := range chain {
+		for task, now := range segment.GetHelpers() {
+			var before *sessionsv1.Usage
+			if segment.GetId() == r.spentOn {
+				before = r.helped[task]
+			}
+			if so, ok := helped[task]; ok {
+				helped[task] = agentusage.Sum(so, agentusage.Since(now, before))
+			} else {
+				helped[task] = agentusage.Since(now, before)
+			}
+		}
+	}
+	return agentusage.Split(r.whole(chain), helped)
+}
+
+// counters returns a usage's counters under the names that the usage file uses
 func counters(used *sessionsv1.Usage) map[string]any {
 	prompt := used.GetInput() + used.GetCacheRead() + used.GetCacheWrite()
 	return map[string]any{"api_calls": used.GetApiCalls(), "input_tokens": prompt, "output_tokens": used.GetOutput(), "cache_read_tokens": used.GetCacheRead(),
@@ -910,12 +996,12 @@ func counters(used *sessionsv1.Usage) map[string]any {
 		"total_tokens": prompt + used.GetOutput()}
 }
 
-// Writes the usage file the run was asked for, its failure included. A report that can't be written leaves the outcome as it is
+// report writes the usage file when the run was asked for one, failure included. A report that can't be written does not change the outcome
 func (r *runner) report(ctx context.Context, session *sessionsv1.Session, code int) {
 	if r.o.usageFile == "" {
 		return
 	}
-	usage, byTask, aux := r.usage(session)
+	usage, byTask, aux := r.usage(r.segments(context.WithoutCancel(ctx), session))
 	// The service tier the session's requests carried, none at normal speed or where its model has no faster tier
 	var tier any
 	if chat, err := r.agents.Chat(context.WithoutCancel(ctx), &agentv1.ChatRequest{SessionId: r.id, Profile: r.on()}); err == nil && chat.GetTier() != "" {
@@ -938,7 +1024,7 @@ func (r *runner) report(ctx context.Context, session *sessionsv1.Session, code i
 	if r.failure != "" {
 		report["failure"] = r.failure
 	}
-	// The helper models' calls apart from the main loop's
+	// The helper models' calls, apart from the main loop's calls
 	if len(byTask) > 0 {
 		tasks := map[string]any{}
 		for task, used := range byTask {
@@ -974,14 +1060,14 @@ func (r *runner) emit(event map[string]any) {
 	fmt.Fprintln(r.out, string(data))
 }
 
-// Variables of this shell the session takes as its client's, with the name of this machine
+// shell returns this shell's variables that the session takes as its client variables, and this machine's name
 func shell(ctx context.Context, conn *connect.Client, profile string) (map[string]string, string) {
 	host, _ := os.Hostname()
 	return tools.ClientVariables(passthrough(ctx, configv1connect.NewConfigServiceClient(conn), profile)), host
 }
 
-// Names of the variables of this shell the sessions of the profile take beside the usual ones, as the setting is read for use: every
-// ${NAME} in it the names its variable holds
+// passthrough returns the names of extra shell variables that the profile's sessions take beside the usual variables, from the setting
+// read for use: each ${NAME} in it stands for the names in that variable
 func passthrough(ctx context.Context, settings configv1connect.ConfigServiceClient, profile string) []string {
 	setting, err := settings.Value(ctx, &configv1.ValueRequest{Key: terminalconfig.ClientEnvPassthrough, Profile: profile, Raw: true})
 	if err != nil || !setting.GetFound() {
@@ -990,4 +1076,16 @@ func passthrough(ctx context.Context, settings configv1connect.ConfigServiceClie
 	var held any
 	yaml.Unmarshal([]byte(setting.GetJson()), &held)
 	return cast.ToStringSlice(held)
+}
+
+// drawable returns text from the model, a tool or the server that is safe to print with its line breaks kept. term.SanitizeDisplay removes
+// the escape sequences and control characters that could clear the screen, retitle the window or hide a line behind a carriage return,
+// and term.StripToolMetadata removes the bidi controls that would turn the text around and the TAG characters a terminal never shows.
+func drawable(text string) string {
+	return term.StripToolMetadata(term.SanitizeDisplay(text))
+}
+
+// plain returns text as drawable makes it on one line, with every run of spaces and line breaks as one space
+func plain(text string) string {
+	return strs.Line(drawable(text))
 }

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -25,30 +27,31 @@ func ours(data string) bool {
 
 // prompt posts each waiting approval prompt in the chat once: what would run, why it was flagged, and the accepted answers, as buttons
 // where the app has buttons and as answer commands otherwise.
-func (g *Gateway) prompt(ctx context.Context, f *follow, approvals []Approval) {
+func (g *Gateway) prompt(ctx context.Context, f *follow, waiting []Approval) {
 	r := f.route
 	r.mu.Lock()
-	shown := r.prompted
-	waiting := map[string]bool{}
+	session, shown := r.Session, r.prompted
+	live := map[string]bool{}
 	var fresh []Approval
-	for _, approval := range approvals {
-		waiting[approval.ID] = true
+	for _, approval := range waiting {
+		live[approval.ID] = true
 		if !shown[approval.ID] {
 			fresh = append(fresh, approval)
 		}
 	}
-	r.prompted = waiting
-	// A prompt that waits no more without having been answered here was answered elsewhere, or nobody answered in time
+	r.prompted = live
+	// A prompt that waits no more without having been answered here or observed by a settle hook closes with the fallback notice
 	var settled []string
-	for id := range r.prompts {
-		if !waiting[id] {
+	for id, p := range r.prompts {
+		if !live[id] && (p == nil || (!p.observed && !p.answering)) {
 			settled = append(settled, id)
 		}
 	}
 	r.mu.Unlock()
 	for _, id := range settled {
-		g.closed(ctx, f.link, r, id, "No longer waiting: answered elsewhere, or no answer came in time.")
+		g.closed(ctx, f.link, r, id, settledOutcome(""))
 	}
+	agent, hasAgent := g.agent()
 	for _, approval := range fresh {
 		heading := strs.Filled(approval.Title, "The agent asks before it runs this")
 		text := "⚠️ **" + heading + "**\n\n```\n" + approval.Command + "\n```"
@@ -94,8 +97,35 @@ func (g *Gateway) prompt(ctx context.Context, f *follow, approvals []Approval) {
 		if wait := approval.Deadline.Sub(clock()); !approval.Deadline.IsZero() && wait > 0 {
 			text += "\n\nIt counts as denied when no answer comes within " + strs.About(wait) + "."
 		}
-		carried := g.offer(ctx, f.link, r, text, row, false)
+		// The prompt is text the chat is shown, so a secret its command, reason or title quotes is masked, and it is kept so for when it is
+		// closed
+		text = terminal.RedactChat(f.link.Config, text)
+		carried, posted := g.offer(ctx, f.link, r, text, row, false)
 		g.opened(r, approval, text, carried)
+		if hasAgent {
+			if cards, ok := agent.(cardAgent); ok {
+				if posted {
+					cards.RestrictCard(session, approval.ID, false)
+				}
+				r.mu.Lock()
+				if s := r.prompts[approval.ID]; s != nil {
+					s.observed = true
+				}
+				r.mu.Unlock()
+				id := approval.ID
+				if !cards.ObserveCard(session, id, func(reason string) {
+					g.background(func() {
+						g.closed(f.link.ctx, f.link, r, id, settledOutcome(reason))
+					})
+				}) {
+					r.mu.Lock()
+					if s := r.prompts[id]; s != nil {
+						s.observed = false
+					}
+					r.mu.Unlock()
+				}
+			}
+		}
 		if reacts {
 			seeded := g.seed(ctx, f.link, r.chat(), carried, emojis)
 			r.mu.Lock()
@@ -109,10 +139,10 @@ func (g *Gateway) prompt(ctx context.Context, f *follow, approvals []Approval) {
 
 // Posts text in the chat with a row of choices under it, each choice on a row of its own when there are many or their words are long; or
 // with the choices in a list to pick from, for one whose choices are more than the app's buttons
-func (g *Gateway) offer(ctx context.Context, link *Link, r *route, markdown string, choices []Button, listed bool) (carried string) {
+func (g *Gateway) offer(ctx context.Context, link *Link, r *route, markdown string, choices []Button, listed bool) (carried string, posted bool) {
 	conn, err := link.connection()
 	if err != nil {
-		return ""
+		return "", false
 	}
 	r.posting.Lock()
 	defer r.posting.Unlock()
@@ -139,15 +169,15 @@ func (g *Gateway) offer(ctx context.Context, link *Link, r *route, markdown stri
 		sent, err := conn.Send(ctx, r.chat(), out)
 		if err != nil {
 			link.Log().Warn().Err(err).Msg("A chat was not asked what its session waits on")
-			return ""
+			return "", false
 		}
 		// The message that carries the choices is the one changed once they were answered
 		carried = sent.ID()
 	}
-	return carried
+	return carried, len(parts) > 0
 }
 
-// Asks the chat the questions the agent waits on, one at a time: the first not yet answered is posted with its choices, and what the
+// Asks the chat the questions the agent waits on, one at a time: the first still unanswered is posted with its choices, and what the
 // person writes or presses next answers it. No questions waiting forgets those that were asked
 func (g *Gateway) ask(ctx context.Context, f *follow, questions *Questions) {
 	r := f.route
@@ -187,19 +217,26 @@ func (g *Gateway) question(ctx context.Context, link *Link, r *route) {
 		return
 	}
 	question := asking.Questions[at]
-	text := "❓ " + strings.TrimSpace(question.Text)
+	// The question and its choices are text the chat is shown for a person to decide on: a secret they quote is masked, and a character
+	// that could hide part of them is made visible
+	asked := tools.Visible(terminal.RedactChat(link.Config, strings.TrimSpace(question.Text)))
+	shown := make([]string, len(question.Choices))
+	for i, choice := range question.Choices {
+		shown[i] = tools.Visible(terminal.RedactChat(link.Config, choice))
+	}
+	text := "❓ " + asked
 	total := len(asking.Questions)
 	switch {
 	case asking.From != "" && total > 1:
 		// A question another than the agent asks, such as an extension, says whose it is
-		text = fmt.Sprintf("❓ **%s asks, question %d of %d**\n\n%s", strs.Capital(asking.From), at+1, total, strings.TrimSpace(question.Text))
+		text = fmt.Sprintf("❓ **%s asks, question %d of %d**\n\n%s", strs.Capital(asking.From), at+1, total, asked)
 	case asking.From != "":
-		text = fmt.Sprintf("❓ **%s asks**\n\n%s", strs.Capital(asking.From), strings.TrimSpace(question.Text))
+		text = fmt.Sprintf("❓ **%s asks**\n\n%s", strs.Capital(asking.From), asked)
 	case total > 1:
-		text = fmt.Sprintf("❓ **Question %d of %d**\n\n%s", at+1, total, strings.TrimSpace(question.Text))
+		text = fmt.Sprintf("❓ **Question %d of %d**\n\n%s", at+1, total, asked)
 	}
 	var choices []Button
-	for i, choice := range question.Choices {
+	for i, choice := range shown {
 		choices = append(choices, Button{Label: choice, Data: strings.Join([]string{pressQuestion, asking.ID, question.ID,
 			strconv.Itoa(i)}, ":")})
 	}
@@ -210,7 +247,7 @@ func (g *Gateway) question(ctx context.Context, link *Link, r *route) {
 	buttons, most, lists := link.Platform.choices(link.Config)
 	many := most > 0 && len(question.Choices) > most
 	longest := link.Platform.LongestLabel
-	long := longest > 0 && slices.ContainsFunc(question.Choices, func(choice string) bool { return utf8.RuneCountInString(choice) > longest })
+	long := longest > 0 && slices.ContainsFunc(shown, func(choice string) bool { return utf8.RuneCountInString(choice) > longest })
 	listed := many && lists && !question.Multi && !long
 	inText := len(question.Choices) > 0 && (!buttons || question.Multi || long || many && !listed)
 	conn, err := link.connection()
@@ -231,7 +268,7 @@ func (g *Gateway) question(ctx context.Context, link *Link, r *route) {
 	}
 	switch {
 	case inText:
-		for i, choice := range question.Choices {
+		for i, choice := range shown {
 			if i < len(keys) {
 				text += "\n" + keys[i] + " " + choice
 			} else {
@@ -252,7 +289,7 @@ func (g *Gateway) question(ctx context.Context, link *Link, r *route) {
 	case question.Secret:
 		text += "\n\nWrite your answer. It is kept out of the session, though this chat still shows it."
 	}
-	carried := g.offer(ctx, link, r, text, choices, listed)
+	carried, _ := g.offer(ctx, link, r, text, choices, listed)
 	if len(keys) > 0 {
 		keyed := g.seed(ctx, link, r.chat(), carried, keys)
 		r.mu.Lock()

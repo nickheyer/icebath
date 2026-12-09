@@ -38,7 +38,7 @@ func (c *compressor) load(ctx context.Context) {
 	c.timeoutFailures, c.truncationFailures, c.fallbackStreak, c.overloadAborts = 0, 0, 0, 0
 	c.ineffective, c.prellmSkips = 0, 0
 	c.recoveryDeadline, c.backoffUntil, c.probeAt = time.Time{}, time.Time{}, time.Time{}
-	c.pruneRearm, c.reclaimed = 0, ""
+	c.pruneRearm, c.pendingRearm, c.reclaimed = 0, 0, ""
 	if c.store == nil || c.session == "" {
 		return
 	}

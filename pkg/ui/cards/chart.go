@@ -329,7 +329,7 @@ func (c *Chart) Hover(x, y int) bool {
 	return rows || detail
 }
 
-// Wheels reports whether a wheel turn at the cell scrolls an overflowing pane of the chart: its stretches or its detail.
+// Wheels reports whether a wheel turn at the cell scrolls an overflowing chart pane: the stretches or the detail.
 func (c *Chart) Wheels(x, y int) bool {
 	return c.railed && y >= c.rowsAt && y < c.rowsAt+c.rowsIn || c.pane.overflows() && c.pane.covers(y)
 }

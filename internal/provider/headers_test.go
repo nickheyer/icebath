@@ -1,6 +1,7 @@
 package provider_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -175,5 +176,23 @@ func TestAdditional(t *testing.T) {
 		!strings.Contains(strings.ToLower(err.Error()), "the value for the header x-note in the provider's headers setting has a character") ||
 		strings.Contains(err.Error(), "two") {
 		t.Fatalf("a header value with a line break was taken, or its value said: %v", err)
+	}
+}
+
+// A kind whose sign-in token is a program of the user's own, as Claude Code's is
+type userOwned struct{}
+
+func (userOwned) Specs() []provider.Spec {
+	return []provider.Spec{{Name: "owned-test", BaseURL: "https://api.example.com", BaseURLEnv: "OWNED_BASE_URL",
+		Mode: provider.ModeAnthropicMessages, Auth: provider.AuthAPIKey, KeyEnv: []string{"OWNED_API_KEY", "OWNED_PROGRAM_TOKEN"},
+		UserEnv: []string{"OWNED_PROGRAM_TOKEN"}, HeaderSources: []provider.HeaderSource{{Variable: "OWNED_HEADERS"}}}}
+}
+
+// Every key, address and header variable of a kind is kept from commands but the one a program of the user's own keeps its sign-in in
+func TestCredentialEnvLeavesTheSignInOfAProgramOfTheUsers(t *testing.T) {
+	p := provider.New(config.New(t.TempDir()))
+	p.Register(userOwned{})
+	if got, want := p.CredentialEnv(), []string{"OWNED_API_KEY", "OWNED_BASE_URL", "OWNED_HEADERS"}; !slices.Equal(got, want) {
+		t.Errorf("the variables kept from commands are %q, want %q", got, want)
 	}
 }

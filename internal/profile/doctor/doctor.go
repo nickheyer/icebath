@@ -119,6 +119,17 @@ func worded(key string) (string, string) {
 // the icebath folder ask that is not taken, or not put in force on its folders
 func folder(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	dir := cfg.ProfileDir(cfg.Profile())
+	for _, path := range []string{cfg.Dir(), dir} {
+		if path == "" {
+			continue
+		}
+		if found, err := profile.Links(path); err != nil {
+			storageErr := &profile.StorageError{Path: path, Links: found, Err: err}
+			return []doctor.Finding{{Status: doctor.Fail, Text: "icebath's storage is unavailable",
+				Detail: storageErr.Error(), Key: "unavailable",
+				Fix: "Check where the link points and that its drive is mounted. Your settings were not changed."}}, nil
+		}
+	}
 	if !fsx.IsDir(dir) {
 		return []doctor.Finding{{Status: doctor.Fail, Text: "The profile folder is gone", Detail: dir, Key: "gone",
 			Fix: "Start icebath again, which makes it, or restore it from a backup."}}, nil

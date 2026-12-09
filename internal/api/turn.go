@@ -11,6 +11,8 @@ import (
 	apiconfig "github.com/nickheyer/icebath/v2/internal/api/config"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -147,7 +149,10 @@ func (a *API) begin(ctx context.Context, cfg *config.Config, ask asking) (*turn,
 	}
 	// What the session does reaches what follows the run only once the run is known by its id
 	ready := make(chan struct{})
+	// The message is admitted for the API client by the id of the key the request came with, on every route that starts a turn. A request
+	// sent again under its idempotency key is folded onto the first before a run starts, so each run is an input of its own
 	request := runner.Request{Profile: cfg.Profile(), Source: Source, Title: ask.title, Session: ask.session, Text: ask.text, Media: ask.media,
+		Principal:    authority.PrincipalAPI.With(server.KeyID(ctx)),
 		Instructions: ask.system, Provider: ask.route.Provider, Model: ask.route.Model, Effort: strs.Filled(ask.tuning.effort, ask.route.Effort),
 		Speed: strs.Filled(ask.tuning.speed, ask.route.Speed), Unattended: ask.unattended, Watch: func(step runner.Step) {
 			<-ready

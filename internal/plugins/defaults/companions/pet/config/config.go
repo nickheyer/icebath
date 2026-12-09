@@ -29,15 +29,5 @@ const (
 // MostLooks is the limit for a hatch's first looks.
 const MostLooks = 4
 
-// Rendering setting values: the best method the terminal supports, one named protocol, text blocks, or no drawing.
-const (
-	DrawAuto  = "auto"
-	DrawKitty = "kitty"
-	DrawITerm = "iterm"
-	DrawSixel = "sixel"
-	DrawText  = "unicode"
-	DrawOff   = "off"
-)
-
 // Kind of thing Chosen names, which the Pets screen registers its picker under: the installed pets
 const PickPet = "pet"

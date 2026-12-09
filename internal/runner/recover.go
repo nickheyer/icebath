@@ -113,6 +113,7 @@ type asked struct {
 	Unattended   bool                `json:"unattended,omitempty"`
 	Finite       bool                `json:"finite,omitempty"`
 	Hidden       bool                `json:"hidden,omitempty"`
+	Worker       string              `json:"worker,omitempty"`
 	WhenIdle     bool                `json:"when_idle,omitempty"`
 	Deliver      string              `json:"deliver,omitempty"`
 	Failure      string              `json:"failure,omitempty"`
@@ -135,7 +136,7 @@ func askedOf(request Request) *asked {
 		Settings: maps.Clone(request.Settings), Steps: request.Steps, Unattended: request.Unattended, Finite: request.Finite,
 		Hidden: request.Hidden, WhenIdle: request.WhenIdle, Deliver: request.Deliver, Failure: request.Failure, Promised: request.Promised,
 		Limit: request.Limit, Idle: request.Idle, Rerun: request.Rerun, Pinned: request.Pinned, Attempt: request.Attempt,
-		Occurrence: request.Occurrence}
+		Occurrence: request.Occurrence, Worker: request.Worker}
 }
 
 // The request the live record kept, nil kept giving the request of none
@@ -148,7 +149,7 @@ func (a *asked) request() Request {
 		Prefill: a.Prefill, Model: a.Model, Provider: a.Provider, Effort: a.Effort, Speed: a.Speed, Toolsets: a.Toolsets, Restricted: a.Restricted, Skills: a.Skills,
 		Settings: a.Settings, Steps: a.Steps, Unattended: a.Unattended, Finite: a.Finite, Hidden: a.Hidden, WhenIdle: a.WhenIdle,
 		Deliver: a.Deliver, Failure: a.Failure, Promised: a.Promised, Limit: a.Limit, Idle: a.Idle, Rerun: a.Rerun, Pinned: a.Pinned,
-		Attempt: a.Attempt, Occurrence: a.Occurrence}
+		Attempt: a.Attempt, Occurrence: a.Occurrence, Worker: a.Worker}
 }
 
 // How often the keeper looks for runs and results an icebath left behind, besides the results it waits for to try again

@@ -306,7 +306,8 @@ func (h *Hub) Audit(ctx context.Context, scope *skills.Scope, name string, deep 
 			r.line(Warn, "The folder for %s is missing: %s", n, entry.InstallPath)
 			continue
 		}
-		result, _, err := r.scan(ctx, dir, cmp.Or(entry.Identifier, entry.Source), "", "")
+		// The identifier is the publisher's word, so it names the source of the scan, never a trust it would raise
+		result, _, err := r.scan(ctx, skills.ScanRequest{Dir: dir, Source: untrusted(entry.Identifier, entry.Source), Skill: true}, "", "")
 		if err != nil {
 			r.fail("%s could not be scanned: %s", n, strs.Sentence(err.Error()))
 			continue

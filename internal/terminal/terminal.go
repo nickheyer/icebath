@@ -159,6 +159,27 @@ func (r *Registry) Supplies(cfg *config.Config) map[string]string {
 	return out
 }
 
+// What has variables of its own that no command of a profile gets, such as the file a service account's key is in. A registrant that does
+// says so by having this too
+type Withholder interface {
+	Withholds(cfg *config.Config) []string
+}
+
+// Variables the registrants keep from every command of the profile, those of the registries nested in this one among them
+func (r *Registry) Withholds(cfg *config.Config) []string {
+	var out []string
+	for _, registrant := range r.registrants {
+		if nested, ok := registrant.(*Registry); ok {
+			out = append(out, nested.Withholds(cfg)...)
+			continue
+		}
+		if withholder, ok := registrant.(Withholder); ok {
+			out = append(out, withholder.Withholds(cfg)...)
+		}
+	}
+	return out
+}
+
 // Egress proxy of the profile, off when no registrant routes sandbox traffic
 func (r *Registry) Proxy(cfg *config.Config) Proxy {
 	proxy, _ := r.proxy(cfg)
@@ -203,9 +224,9 @@ type Terminal struct {
 	Jobs *Jobs
 	// Hook points the output of background processes passes through on its way to the model
 	hooks *hooks.Hooks
-	// Variables every provider reads its key or endpoint from, kept from commands the profile does not pass them through to, read as each
-	// command starts
-	managing func() []string
+	// Variables the providers, the speech services and the secret stores read their keys, addresses and headers from for a profile. They
+	// are managed: no command of the profile gets one and no passthrough list gives one. Read as each command starts
+	managing func(cfg *config.Config) []string
 	// Ends as icebath stops, and with it the probes of the places that run in the background
 	ctx    context.Context
 	cancel context.CancelFunc

@@ -5,14 +5,14 @@ type screen struct {
 	w, h  int
 	cells []Cell
 	known []bool
-	// Cursor column and row, each trusted only while its flag holds
+	// cx and cy are the cursor column and row. tty trusts each only while its flag, xok or yok, is set
 	cx, cy     int
 	xok, yok   bool
 	pen        Style
 	link       uint32
 	penok      bool
 	dec, decok bool
-	// Pixel image drawn since the last erase of the whole screen, which any print over it would cut
+	// pixels reports whether a pixel image was drawn since the last full screen erase. Any print over the image would cut it
 	pixels bool
 	out    []byte
 	links  *linkTable
@@ -22,7 +22,7 @@ type screen struct {
 	touched bool
 }
 
-// Screen of unknown content, cursor and pen
+// newScreen returns a w by h screen with unknown content, cursor and pen
 func newScreen(w, h int, links *linkTable) *screen {
 	s := &screen{links: links}
 	s.resize(w, h)
@@ -70,7 +70,7 @@ func (s *screen) hashOf(y int) uint64 {
 	return s.hashes[y]
 }
 
-// Reports whether every cell of row y is known and holds what the target row wants
+// holds reports whether every cell in row y is known and matches the target row
 func (s *screen) holds(y int, row []want) bool {
 	cells, known := s.row(y), s.rowKnown(y)
 	for x := range row {
@@ -86,7 +86,7 @@ func (s *screen) disturb() {
 	s.xok, s.yok, s.penok, s.decok = false, false, false, false
 }
 
-// Row y of the model
+// row returns the model cells in row y
 func (s *screen) row(y int) []Cell { return s.cells[y*s.w : (y+1)*s.w] }
 
 // Known flags of row y
@@ -95,13 +95,13 @@ func (s *screen) rowKnown(y int) []bool { return s.known[y*s.w : (y+1)*s.w] }
 // Queues raw bytes that change no cell, cursor or pen
 func (s *screen) raw(b string) { s.out = append(s.out, b...) }
 
-// Cursor position, each coordinate trusted only while its flag holds
+// cursor is a cursor position. tty trusts each coordinate only while its flag, xok or yok, is set
 type cursor struct {
 	x, y     int
 	xok, yok bool
 }
 
-// Cursor as the model holds it
+// cursor returns the cursor position in the model
 func (s *screen) cursor() cursor { return cursor{s.cx, s.cy, s.xok, s.yok} }
 
 // Appends the cheapest motion from the cursor to x, y on a screen h rows high with no margins set
@@ -255,7 +255,7 @@ func (s *screen) unsplit(y, a, b int) {
 	}
 }
 
-// Prints a cell in an encoding at the cursor, the cursor moving by the width the terminal gives it
+// print prints a cell in an encoding at the cursor and moves the cursor by the width that the terminal gives the cell
 func (s *screen) print(c Cell, e enc) {
 	x, y := s.cx, s.cy
 	dec := e == encDEC
@@ -334,7 +334,7 @@ func (s *screen) ride(seq string, x, y int, dec bool) {
 	s.charset(dec)
 }
 
-// Repeats the last printed cell n more times with REP
+// repeat repeats the last printed cell n more times with REP
 func (s *screen) repeat(n int) {
 	c := s.row(s.cy)[s.cx-1]
 	s.out = append(s.out, csiN('b', n)...)
@@ -351,7 +351,7 @@ func (s *screen) repeat(n int) {
 	s.cx = x + n
 }
 
-// Erases n cells from the cursor with ECH, the pen already set to the blank style
+// eraseChars erases n cells from the cursor with ECH. The pen must already have the blank style
 func (s *screen) eraseChars(n int) {
 	s.out = append(s.out, csiN('X', n)...)
 	s.blankRange(s.cy, s.cx, min(s.cx+n, s.w))
@@ -372,7 +372,8 @@ func (s *screen) eraseScreen() {
 	s.pixels = false
 }
 
-// Marks columns a to b of row y blank in the pen's background, known only when the pen holds nothing else
+// blankRange marks columns a to b in row y blank in the pen background. The cells count as known only when the pen is known, sets only a
+// background color and has no link
 func (s *screen) blankRange(y, a, b int) {
 	s.unsplit(y, a, b)
 	blank := Cell{Text: " ", Width: 1, Style: Style{Bg: s.pen.Bg}}

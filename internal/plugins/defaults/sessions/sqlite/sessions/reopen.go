@@ -2,8 +2,6 @@ package sessions
 
 import (
 	"github.com/rs/zerolog/log"
-
-	sqliteconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/sessions/sqlite/config"
 )
 
 // Lets go of the file open when the settings name another one now, so the next read or write opens that one. Nothing while they name the
@@ -31,24 +29,27 @@ func (s *store) follow() {
 // file then there on the next use. Its write-ahead log is passed into it first while it is still the file opened. No read or write of this
 // process is in flight meanwhile
 func (s *store) LetGo() error {
+	// The queued usage lands in the file before the store lets it go, and the next delta starts a new writer
+	s.stopUsage(false)
 	s.gate.Lock()
 	defer s.gate.Unlock()
+	// LetGo drops every fact the store learned about its files, the damage the process latched for them too, because a restore put a
+	// verified file in their place
+	s.mu.Lock()
+	open := s.path
+	s.mu.Unlock()
+	unlatch(open)
+	if path, err := s.file(); err == nil {
+		unlatch(path)
+	}
 	return s.unload()
 }
 
 // Lets go of the database as LetGo does, the gate held alone
 func (s *store) unload() error {
+	err := s.shut()
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.db == nil {
-		s.halted = nil
-		return nil
-	}
-	if s.halted == nil && s.mode == sqliteconfig.WAL {
-		s.db.Exec("PRAGMA wal_checkpoint(PASSIVE)")
-	}
-	err := s.db.Close()
-	s.db, s.halted = nil, nil
-	s.opened++
+	s.halted = nil
+	s.mu.Unlock()
 	return err
 }

@@ -15,19 +15,20 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// How many settings the Advanced page of a provider holds: those few people change, and the limits by model
+// rare counts the rows on a provider's Advanced page: its rarely changed settings plus the Model timeouts row
 func (p *providers) rare(entry *providerv1.Provider) int {
 	_, rare := p.options.Section(entry.GetSection())
 	return len(rare) + 1
 }
 
-// What the rows of a page of a provider's limits were made of: the setting of the time limits by model, the look and the names of
-// providers kept
+// limitsKey records the inputs that built the rows on a provider limits page: the Model timeouts setting, the theme and the count
+// of provider name listings kept so far
 type limitsKey struct {
 	from  *configv1.Setting
 	look  theme.ID
@@ -42,7 +43,7 @@ func (p *providers) advanced(name string) tea.Cmd {
 		return nil
 	}
 	var rows []*configv1.Setting
-	// Rows as last made and what they were made of, handed back as the very rows while none of it changed
+	// Rows returns the last built cells again while the inputs recorded in made stay the same
 	var cells [][]string
 	var made limitsKey
 	madeOK := false
@@ -110,15 +111,16 @@ func (p *providers) advanced(name string) tea.Cmd {
 	return p.hub.Push(list)
 }
 
-// Time limits by model of a provider as last decoded, and the setting they were decoded from, which a later read replaces
+// decodedLimits caches the per-model time limits for a provider, decoded from the setting in from. A read that finds a different
+// setting decodes the limits again and replaces the cache
 type decodedLimits struct {
 	from  *configv1.Setting
 	table map[string]map[string]any
 	ok    bool
 }
 
-// Time limits of single models of the provider as kept, by model, decoded once for each value of the setting. The table is shared, so a
-// caller that changes it copies it first
+// timeouts returns the stored per-model time limits for the provider, keyed by model and decoded once per setting value. The table is
+// shared, so a caller that changes it copies it first
 func (p *providers) timeouts(entry *providerv1.Provider) map[string]map[string]any {
 	setting := p.options.Setting(entry.GetSection() + "." + providerconfig.ModelTimeouts)
 	if p.limits.ok && p.limits.from == setting {
@@ -132,7 +134,7 @@ func (p *providers) timeouts(entry *providerv1.Provider) map[string]map[string]a
 	return table
 }
 
-// The models with time limits of their own, in words
+// timeoutsWords returns in words how many models have their own time limits
 func timeoutsWords(table map[string]map[string]any) string {
 	return strs.Count(len(table), "model")
 }
@@ -154,7 +156,7 @@ func (p *providers) limitsByModel(name string) tea.Cmd {
 		return nil
 	}
 	var models []string
-	// Rows as last made and what they were made of, handed back as the very rows while none of it changed
+	// Rows returns the last built cells again while the inputs recorded in made stay the same
 	var cells [][]string
 	var made limitsKey
 	madeOK := false
@@ -284,8 +286,9 @@ func (p *providers) modelLimits(entry *providerv1.Provider, model string) tea.Cm
 		})
 }
 
-// Keeps the time limits of one model of the provider, none taking them away, and says what came of it. A model named with a dot, as many
-// are, can't be one part of a key, which is split on its dots, so the limits by model are written whole with that model among them
+// keepLimits stores the time limits for one provider model, or removes them when limits is empty, and shows the said message when the
+// save succeeds. A key splits at its dots, so a model name with a dot cannot be a single key part. For such a model, keepLimits writes
+// the full per-model table with that model in it
 func (p *providers) keepLimits(entry *providerv1.Provider, model string, limits map[string]any, said string) tea.Cmd {
 	key := entry.GetSection() + "." + providerconfig.ModelTimeouts
 	var kept any
@@ -310,7 +313,7 @@ func (p *providers) keepLimits(entry *providerv1.Provider, model string, limits 
 	if kept != nil {
 		encoded, err := yaml.Marshal(kept)
 		if err != nil {
-			return p.hub.Fail(tui.Reason(err))
+			return p.hub.Fail(lang.Reason(err))
 		}
 		value = strings.TrimSpace(string(encoded))
 	}

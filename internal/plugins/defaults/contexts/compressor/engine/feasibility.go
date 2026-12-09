@@ -138,15 +138,16 @@ func (c *compressor) warnNoReclaim(reason string, tokens, before int) {
 
 // Old tool results cut to summaries without a summary call once the session passes the early trim size, kept from doing it again until the
 // transcript grows back by what it freed
-func (c *compressor) Prune(ctx context.Context, env *contexts.Env, messages []*sessionsv1.Message, tokens int) ([]*sessionsv1.Message, int) {
+func (c *compressor) Prune(ctx context.Context, env *contexts.Env, messages []*sessionsv1.Message, tokens int) ([]*sessionsv1.Message, int,
+	map[string]any) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.s.pruneTokens <= 0 || tokens < c.s.pruneTokens {
-		return messages, 0
+		return messages, 0, nil
 	}
 	if len(messages) <= c.s.protectLast+c.headSize(messages)+1 {
 		c.warnNoReclaim("prune:tail_only", tokens, 0)
-		return messages, 0
+		return messages, 0, nil
 	}
 	price := c.pricer(messages)
 	before := 0
@@ -154,13 +155,13 @@ func (c *compressor) Prune(ctx context.Context, env *contexts.Env, messages []*s
 		before += price(i)
 	}
 	if before < c.pruneRearm && !c.over(tokens) {
-		return messages, 0
+		return messages, 0, nil
 	}
 	pruned, count := c.pruneResults(messages, c.s.protectLast, 0, c.s.pruneMinChars)
 	pruned = withPrunedSkillSafety(messages, pruned)
 	if count == 0 {
 		c.warnNoReclaim("prune:nothing_eligible", tokens, 0)
-		return messages, 0
+		return messages, 0, nil
 	}
 	price = c.pricer(pruned)
 	after := 0
@@ -170,10 +171,10 @@ func (c *compressor) Prune(ctx context.Context, env *contexts.Env, messages []*s
 	reclaimed := max(0, before-after)
 	if reclaimed < c.s.pruneMinReclaim {
 		c.warnNoReclaim("prune:reclaim_below_minimum", tokens, before)
-		return messages, 0
+		return messages, 0, nil
 	}
-	c.pruneRearm = after + max(reclaimed, c.s.pruneTokens, c.s.pruneMinReclaim)
-	c.setModelConfig(ctx, pruneRearmKey, c.pruneRearm)
-	c.reclaimed = ""
-	return pruned, count
+	// The runway moves once the pruned messages are stored (Pruned), in the write that stores them, so a prune that was not stored is
+	// tried again while the session stays over the trim size
+	c.pendingRearm = after + max(reclaimed, c.s.pruneTokens, c.s.pruneMinReclaim)
+	return pruned, count, map[string]any{pruneRearmKey: c.pendingRearm}
 }

@@ -9,7 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/install"
 	"github.com/nickheyer/icebath/v2/internal/status"
 	"github.com/nickheyer/icebath/v2/internal/update"
-	"github.com/nickheyer/icebath/v2/pkg/ui/render"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 type report struct {
@@ -20,8 +20,9 @@ func Register(host *status.Status, up *update.Updater) {
 	host.Register(report{updater: up})
 }
 
-// What the updates know of icebath, under the section of the program: the channel and what the last look found at every depth, the last
-// update, what it owes and how releases are checked in the full one
+// Sections reports the update state in the icebath section. Every depth shows the channel, the result of the last check, who updates an
+// install that icebath does not update, and any active update. The full report also shows the last update, its unfinished steps and how
+// releases are checked
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	st := r.updater.Standing()
 	rows := []status.Row{{Label: "Channel", Value: st.Channel + channelSaid(st.From)}}
@@ -29,12 +30,12 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	switch o := st.Offer; {
 	case !st.Offered:
 	case o.Failure != "":
-		newest = status.Row{Label: "Newest", Value: "The last look failed " + render.Relative(o.Checked), Mark: status.Warn,
+		newest = status.Row{Label: "Newest", Value: "The last look failed " + strs.Relative(o.Checked), Mark: status.Warn,
 			Notes: []string{o.Failure}}
 	case o.Newer():
 		newest = status.Row{Label: "Newest", Value: o.Version + " is out", Mark: status.Warn, Notes: []string{o.Said()}}
 	default:
-		newest = status.Row{Label: "Newest", Value: "This is the newest, looked " + render.Relative(o.Checked), Mark: status.Good}
+		newest = status.Row{Label: "Newest", Value: "This is the newest, looked " + strs.Relative(o.Checked), Mark: status.Good}
 	}
 	rows = append(rows, newest)
 	if st.Refusal != "" {
@@ -47,7 +48,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		return []status.Section{{Name: status.Icebath, Rows: rows}}
 	}
 	if last := st.Last; last != nil {
-		value := last.Outcome + " " + render.Relative(last.Started)
+		value := last.Outcome + " " + strs.Relative(last.Started)
 		if last.To != nil {
 			value = last.From.Shown() + " to " + last.To.Shown() + ", " + value
 		}
@@ -87,7 +88,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	return []status.Section{{Name: status.Icebath, Rows: rows}}
 }
 
-// The log of the updates of the settings folder, carried whole beside the debug report
+// Logs adds the update log for the settings folder to the debug report in full
 func (r report) Logs(*config.Config) []status.Log {
 	return []status.Log{{Title: "Updates", Path: r.updater.Log(), Whole: true}}
 }
@@ -111,7 +112,7 @@ func updatedBy(st update.Standing) string {
 	return "Not by icebath"
 }
 
-// Mark of an update by how it ended
+// outcomeMark returns the status mark for an update outcome
 func outcomeMark(outcome string) status.Mark {
 	switch outcome {
 	case update.Success, update.Current:
@@ -135,7 +136,7 @@ func checkedSaid(st update.Standing) string {
 	return "Digests alone, no key to check signatures"
 }
 
-// Mark of how a release is checked: a check without a signature needs a look
+// checkedMark returns the status mark for the release check. A check without a signature gets a warning mark
 func checkedMark(st update.Standing) status.Mark {
 	if st.Install.Steward != "" || install.Keyed() {
 		return status.Good

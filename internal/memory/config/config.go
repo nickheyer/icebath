@@ -1,5 +1,11 @@
 package config
 
+import (
+	"strings"
+
+	"github.com/nickheyer/icebath/v2/internal/config"
+)
+
 const (
 	Key = "memory"
 	// The agent's own notes, MEMORY.md, and what it knows of the user, USER.md
@@ -24,6 +30,21 @@ const (
 
 // Section of the settings of an outside service, memory.<service>
 func Section(name string) string { return Key + "." + name }
+
+// Words that turn memory.write_approval on when it is written as text, read trimmed in any case
+var approvalWords = map[string]bool{"on": true, "true": true, "yes": true, "1": true, "enabled": true}
+
+// Whether each write of the agent to its notes waits for the user's approval, as memory.write_approval says: a bool as it is, or text
+// that reads on, true, yes, 1 or enabled in any case. Anything else is off
+func Approval(cfg *config.Config) bool {
+	switch value := cfg.Get(WriteApproval).(type) {
+	case bool:
+		return value
+	case string:
+		return approvalWords[strings.ToLower(strings.TrimSpace(value))]
+	}
+	return false
+}
 
 // Values of memory.notices
 const (

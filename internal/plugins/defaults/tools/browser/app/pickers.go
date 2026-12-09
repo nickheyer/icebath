@@ -14,23 +14,23 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 )
 
-// Id of the choice that types a value the list lacks
+// typeOwn is the choice ID for typing a value that the list lacks.
 const typeOwn = "\x00"
 
-// Text a value held as YAML holds, empty for none
+// held decodes the YAML value for key in ask and returns its text, or an empty string when the value is missing or is not text.
 func held(ask tui.Ask, key string) string {
 	var text string
 	yaml.Unmarshal([]byte(ask.Values[key]), &text)
 	return text
 }
 
-// Hands back the value picked, as YAML
+// done answers the ask with the picked value for key, encoded as YAML.
 func done(ask tui.Ask, key, value string) tea.Cmd {
 	return ask.Done(map[string]string{key: strconv.Quote(value)})
 }
 
-// Picker of the browser program: each Chromium browser installed on this computer, or a program typed. The empty key leaves it unset,
-// which runs the bundled Chromium
+// pickProgram picks the browser program: a Chromium browser installed on this computer, or a typed program path. The empty key leaves the
+// setting unset, which runs the bundled Chromium.
 func pickProgram(kit *tui.Kit, hub *cards.Hub, service browserv1connect.BrowserServiceClient, ask tui.Ask) tea.Cmd {
 	key := cmp.Or(ask.Key, browserconfig.ExecutablePath)
 	hub.Busy("Looking for the browsers on this computer...")
@@ -54,8 +54,8 @@ func pickProgram(kit *tui.Kit, hub *cards.Hub, service browserv1connect.BrowserS
 	})
 }
 
-// Picker of the profile of your own browser the agent copies, by the name the browser shows. The empty key leaves it unset, which
-// copies the profile the browser used last
+// pickProfile picks the profile from the user's own browser that the agent copies, by the name that the browser shows. The empty key
+// leaves the setting unset, which copies the profile that the browser used last.
 func pickProfile(kit *tui.Kit, hub *cards.Hub, service browserv1connect.BrowserServiceClient, ask tui.Ask) tea.Cmd {
 	key := cmp.Or(ask.Key, browserconfig.RealProfilePin)
 	hub.Busy("Reading your browser's profiles...")

@@ -13,26 +13,25 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/insights"
 	"github.com/nickheyer/icebath/v2/internal/slash"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 )
 
-// What /insights takes
+// insightsUsage is the /insights usage line.
 const insightsUsage = "[days] [place] [--days N] [--source place]"
 
-// Days /insights reads when it is given none
+// insightsDays is the default day count for /insights.
 const insightsDays = 30
 
-// A dash a phone puts in place of the two of an option of /insights, such as —days
+// dashed matches the long dash, U+2012 to U+2015, that a phone types instead of two hyphens before an /insights option name.
 var dashed = regexp.MustCompile(`[\x{2012}\x{2013}\x{2014}\x{2015}](days|source)\b`)
 
-// What /insights says when asked what it takes
+// insightsGuide is the /insights help text.
 const insightsGuide = "/insights summarizes recent sessions: sessions, messages, tokens and cost by model, their " +
 	"sources, the tools and skills the agent used, and your busiest times.\n" +
 	"/insights 7 covers the last 7 days (30 by default), /insights telegram covers one source, and both combine " +
 	"as /insights 7 telegram. --days and --source do the same."
 
-// /insights in a chat app: what the sessions of the profile came to over the last days, those of one place alone when a word names it,
-// as a short report a session reads
+// insights runs /insights in a chat app. It sums up the profile sessions over the last days, limited to one source when a word picks
+// that source, as a short report for the session.
 func (c commands) insights(ctx context.Context, call *slash.Call) (string, error) {
 	return slash.Answered(c.insighted(ctx, call))
 }
@@ -83,8 +82,8 @@ func (c commands) insighted(ctx context.Context, call *slash.Call) (string, erro
 	return reported(report), nil
 }
 
-// The report as a session reads it: what the sessions came to, their cost said whole, then the models, places, tools and skills used most,
-// the busiest day and hour and the best streak
+// reported formats the report for a session: the session totals with the messages stored beside those shown, the full cost, then the
+// models, places, tools, tool results stored and skills used most, the busiest day and hour and the best streak.
 func reported(r insights.Report) string {
 	scope := "the last " + strs.Count(r.Days, "day")
 	if r.Source != "" {
@@ -99,9 +98,13 @@ func reported(r insights.Report) string {
 			strs.Thousands(r.ToolCalls)),
 		fmt.Sprintf("**Tokens:** %s (in %s, out %s, cached %s, reasoning %s)", strs.Thousands(u.Tokens()), strs.Thousands(u.Input),
 			strs.Thousands(u.Output), strs.Thousands(u.CacheRead), strs.Thousands(u.Reasoning))}
+	if shown := r.Roles.User + r.Roles.Assistant + r.Roles.Tool; r.StoredMessages > shown {
+		lines = append(lines, fmt.Sprintf("**Stored messages:** %s (user %s, assistant %s, tool results %s), with those rewound and hidden",
+			strs.Thousands(r.StoredMessages), strs.Thousands(r.Stored.User), strs.Thousands(r.Stored.Assistant), strs.Thousands(r.Stored.Tool)))
+	}
 	if r.Finished > 0 {
-		lines = append(lines, "**Active time:** about "+render.Elapsed(r.Active)+" | **Average session:** about "+
-			render.Elapsed(r.Active/time.Duration(r.Finished)))
+		lines = append(lines, "**Active time:** about "+strs.Elapsed(r.Active)+" | **Average session:** about "+
+			strs.Elapsed(r.Active/time.Duration(r.Finished)))
 	}
 	if cost := costParts(u); len(cost) > 0 {
 		lines = append(lines, "**Cost:** "+strings.Join(cost, " | "))
@@ -130,6 +133,12 @@ func reported(r insights.Report) string {
 			lines = append(lines, fmt.Sprintf("- %s: %s (%.1f%%)", tool.Name, strs.Count(int(tool.Count), "call"), tool.Share))
 		}
 	}
+	if len(r.Results) > 0 {
+		lines = append(lines, "", "**Tool results stored:**")
+		for _, result := range r.Results {
+			lines = append(lines, fmt.Sprintf("- %s: %s (%.1f%%)", result.Name, strs.Count(int(result.Count), "result"), result.Share))
+		}
+	}
 	if used := r.Skills.Used; len(used) > 0 {
 		lines = append(lines, "", "**Skills:**")
 		for _, skill := range used {
@@ -148,7 +157,7 @@ func reported(r insights.Report) string {
 	return strings.Join(lines, "\n")
 }
 
-// What the place is called, its name where nothing calls it otherwise
+// placeName returns the title for the named place, or name when the place is unknown or has no title.
 func placeName(places []insights.Tally, name string) string {
 	for _, place := range places {
 		if place.Name == name {
@@ -158,15 +167,15 @@ func placeName(places []insights.Tally, name string) string {
 	return name
 }
 
-// What the calls cost, said whole: the estimate of what could be priced, what the providers billed, the calls left out for want of a price
-// and those a subscription covers
+// costParts returns the full call cost: the estimate for the calls with a known price, the amount the providers billed, the calls with
+// no price, and the calls that a subscription covered.
 func costParts(u insights.Usage) []string {
 	var parts []string
 	if u.Cost > 0 {
-		parts = append(parts, "about "+render.Money(u.Cost)+" estimated")
+		parts = append(parts, "about "+strs.Money(u.Cost)+" estimated")
 	}
 	if u.Actual > 0 {
-		parts = append(parts, render.Money(u.Actual)+" billed")
+		parts = append(parts, strs.Money(u.Actual)+" billed")
 	}
 	if u.Unpriced > 0 {
 		parts = append(parts, strs.Count(int(u.Unpriced), "call")+" with no price, left out")
@@ -177,8 +186,8 @@ func costParts(u insights.Usage) []string {
 	return parts
 }
 
-// Cost of a model's calls in a word: its dollars, unknown when none of them could be priced, included when a subscription covers them
-// all, and the calls left out beside dollars that hold only some of them
+// costWord returns the model call cost in a few words: the dollar amount, "cost unknown" when no call has a price, "included in a
+// subscription" when a subscription covered every call, and the count of calls with no price beside a partial dollar amount.
 func costWord(u insights.Usage) string {
 	switch {
 	case u.Calls > 0 && u.Unpriced >= u.Calls:
@@ -186,12 +195,12 @@ func costWord(u insights.Usage) string {
 	case u.Calls > 0 && u.Included >= u.Calls:
 		return "included in a subscription"
 	case u.Unpriced > 0:
-		return render.Money(u.Cost) + " and " + strs.Count(int(u.Unpriced), "call") + " with no price"
+		return strs.Money(u.Cost) + " and " + strs.Count(int(u.Unpriced), "call") + " with no price"
 	}
-	return render.Money(u.Cost)
+	return strs.Money(u.Cost)
 }
 
-// The busiest day of the week and hour of the day, the days a session started on and the most of them in a row
+// busiest returns the busiest weekday and hour, the count of active days and the longest streak of active days in a row.
 func busiest(r insights.Report) string {
 	day := slices.Index(r.Weekdays, slices.Max(r.Weekdays))
 	hour := slices.Index(r.Hours, slices.Max(r.Hours))

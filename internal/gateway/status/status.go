@@ -20,20 +20,25 @@ func Register(host *status.Status, gw *gateway.Gateway) {
 	host.Register(report{gateway: gw})
 }
 
-// The chat apps of the profile: those connected and those failing in the brief report. Each app turned on with how its connection stands,
-// the account it is signed in as and its home chat in the full one, the long chats that could not be shortened, and how many apps are
-// turned off
+// Chat app status for the profile. The brief report lists connected and failing apps. The full report lists each app in use with its
+// connection state, signed-in account and home chat, the long chats that could not be shortened, and the counts of apps that are turned
+// off or not set up. An app that is only on by default and lacks settings counts as not set up
 func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
 	statuses := r.gateway.Statuses(cfg.Profile())
 	var connected, failing, rows []status.Row
-	off := 0
+	off, unset := 0, 0
 	for _, app := range statuses {
-		row := r.app(cfg, app)
-		switch row.Mark {
-		case status.Off:
+		switch {
+		case !app.Wanted && !cfg.GetBool(gatewayconfig.Enabled(app.Platform.Name)):
 			off++
 			continue
+		case !app.Wanted && !gateway.Chosen(cfg, app.Platform):
+			unset++
+			continue
+		}
+		row := r.app(cfg, app)
+		switch row.Mark {
 		case status.Good:
 			connected = append(connected, row)
 		case status.Bad, status.Warn:
@@ -54,6 +59,9 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	if off > 0 {
 		rows = append(rows, status.Row{Label: "Turned off", Value: strs.Count(off, "app"), Mark: status.Off})
 	}
+	if unset > 0 {
+		rows = append(rows, status.Row{Label: "Not set up", Value: strs.Count(unset, "app"), Mark: status.Off})
+	}
 	if len(statuses) > 0 && !statuses[0].Here {
 		rows = append(rows, status.Row{Label: "Kept by", Value: "Another icebath on this computer",
 			Notes: []string{"Another icebath, such as icebath server, runs the " + cfg.Profile() + " profile's schedules and keeps its chat apps " +
@@ -62,7 +70,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	return []status.Section{{Name: status.Chats, Rows: rows}}
 }
 
-// The log of the tool calls the chats of the profile saw, once there is one, which the debug report carries the end of
+// The tool call log for the profile chats, once it exists. The debug report includes its last lines
 func (report) Logs(cfg *config.Config) []status.Log {
 	path := gateway.CallsLog(cfg)
 	if !fsx.Exists(path) {
@@ -71,7 +79,7 @@ func (report) Logs(cfg *config.Config) []status.Log {
 	return []status.Log{{Title: "Chat app tool calls", Path: path}}
 }
 
-// Row of the chats whose cleanup before a reply failed, each with how many times in a row and when it is tried again
+// Row listing the chats where cleanup before a reply failed, each with its count of consecutive failures and the next retry time
 func untidied(chats []gateway.Untidied) status.Row {
 	row := status.Row{Label: "Long chats", Value: strs.Count(len(chats), "chat") + " not shortened", Mark: status.Warn,
 		Notes: []string{"Check the summary model with /settings summaries. /doctor says why each failed."}}
@@ -85,7 +93,7 @@ func untidied(chats []gateway.Untidied) status.Row {
 	return row
 }
 
-// Row of the brief report: the apps connected, then those failing
+// The brief report row: connected apps first, then failing apps
 func brief(connected, failing []status.Row, on int) status.Row {
 	if on == 0 {
 		return status.Row{Label: "Chat apps", Value: "None turned on", Mark: status.Off}
@@ -111,15 +119,11 @@ func brief(connected, failing []status.Row, on int) status.Row {
 	return row
 }
 
-// Row of one app as its connection stands, by the same words its page in /chatapps uses
+// Status row for one app in use, worded like the app row in /chatapps. An app the user turned on that lacks settings is a warning
 func (r report) app(cfg *config.Config, app gateway.Status) status.Row {
 	name := app.Platform.Name
 	row := status.Row{Label: app.Platform.Title}
-	switch {
-	case !app.Wanted && !cfg.GetBool(gatewayconfig.Enabled(name)):
-		row.Value, row.Mark = "Turned off", status.Off
-		return row
-	case !app.Wanted:
+	if !app.Wanted {
 		row.Value, row.Mark = "Turned on, lacks what it needs to connect", status.Warn
 		row.Notes = append(row.Notes, "Fill in what it needs in /chatapps "+name+".")
 		return row

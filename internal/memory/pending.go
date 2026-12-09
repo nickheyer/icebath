@@ -1,11 +1,13 @@
 package memory
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -15,16 +17,18 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// A write of the memory tool held for the user: one target and its operations, each destructive one pinned to the entry it was picked
-// against
+// A write of the agent's notes held for the user, made with the memory tool or a file tool: one target and its operations, each destructive
+// one pinned to the entry it was picked against
 type Staged struct {
 	ID     string
 	Target string
 	Ops    []Op
-	// Who asked for it: the agent, or a review the user did not ask for
+	// Who asked for it: the agent, or a review
 	Origin string
 	// Session it was asked in, whose outside service hears of it once approved
 	Session string
+	// Surface it was asked on, such as cron or telegram, empty when not known
+	Source  string
 	Created time.Time
 }
 
@@ -74,7 +78,13 @@ func stagedOf(r pending.Record) (Staged, error) {
 	if err := json.Unmarshal(r.Payload, &payload); err != nil {
 		return Staged{}, fmt.Errorf("The held write %s can't be read: %w", r.ID, err)
 	}
-	return Staged{ID: r.ID, Target: payload.Target, Ops: payload.Operations, Origin: r.Origin, Session: r.Session, Created: r.Created()}, nil
+	return Staged{ID: r.ID, Target: payload.Target, Ops: payload.Operations, Origin: r.Origin, Session: r.Session, Source: r.Source,
+		Created: r.Created()}, nil
+}
+
+// Folder the held writes wait in, one JSON file each
+func (p *Pending) Dir() string {
+	return p.queue.Dir
 }
 
 // Writes waiting, oldest first. A record that can't be read as a memory write is left out
@@ -101,7 +111,8 @@ func (p *Pending) Look() error {
 	return p.queue.Look(time.Now())
 }
 
-// Summary returns one line saying what the write does, with the whole entry, for the queue and the list of waiting writes.
+// Summary returns one line saying what the write does, with the whole entry each change picked, for the queue and the list of waiting
+// writes.
 func (s Staged) Summary() string { return summary(s) }
 
 func summary(write Staged) string {
@@ -115,7 +126,20 @@ func summary(write Staged) string {
 		}
 		return "Change in " + Title(write.Target) + ": " + strs.Line(before)
 	}
-	return strs.Count(len(write.Ops), "change") + " to " + Title(write.Target)
+	changes := make([]string, len(write.Ops))
+	for i, op := range write.Ops {
+		before, after := op.Change()
+		picked := strs.Line(cmp.Or(before, op.Old))
+		switch op.Action {
+		case OpAdd:
+			changes[i] = "add “" + strs.Line(after) + "”"
+		case OpRemove:
+			changes[i] = "remove “" + picked + "”"
+		default:
+			changes[i] = "change “" + picked + "” to “" + strs.Line(after) + "”"
+		}
+	}
+	return strs.Count(len(write.Ops), "change") + " to " + Title(write.Target) + ": " + strings.Join(changes, "; ")
 }
 
 // Holds the write for the user, with why nobody could approve it where it was made, answering it with its id
@@ -129,7 +153,7 @@ func (p *Pending) Stage(ctx context.Context, write Staged, reason string) (Stage
 		action = write.Ops[0].Action
 	}
 	held, err := p.queue.Stage(ctx, pending.Record{Subsystem: pending.Memory, Action: action, Summary: summary(write), Origin: write.Origin,
-		Payload: payload, Session: write.Session, Reason: reason, Target: write.Target})
+		Payload: payload, Session: write.Session, Source: write.Source, Reason: reason, Target: write.Target})
 	if err != nil {
 		return Staged{}, err
 	}
@@ -167,10 +191,12 @@ func (m *Memory) Approve(ctx context.Context, cfg *config.Config, id string) (Re
 	var result Result
 	// Not applied, which keeps the write waiting while it says why
 	refused := errors.New("not applied")
+	// The record holds no memory write it can be read as
+	damaged := errors.New("not readable")
 	err := queue.queue.Take(ctx, id, func(r pending.Record) error {
 		var err error
 		if write, err = stagedOf(r); err != nil {
-			return err
+			return damaged
 		}
 		if !store.Enabled(write.Target) {
 			return ErrOff
@@ -188,11 +214,21 @@ func (m *Memory) Approve(ctx context.Context, cfg *config.Config, id string) (Re
 		return Result{}, ErrNoStaged
 	case errors.Is(err, refused):
 		return result, nil
+	case errors.Is(err, damaged) || unreadable(err):
+		return Result{}, fmt.Errorf("The change %s can't be read, so it was not applied. Reject it to drop it.", id)
 	case err != nil:
 		return Result{}, err
 	}
 	m.Mirror(ctx, cfg, write.Session, write.Target, write.Ops)
 	return result, nil
+}
+
+// Whether the error is one of a held record that is no JSON of a record: text that is no JSON, JSON of another shape, or a payload that is
+// no JSON
+func unreadable(err error) bool {
+	var syntax *json.SyntaxError
+	var shape *json.UnmarshalTypeError
+	return errors.As(err, &syntax) || errors.As(err, &shape) || errors.Is(err, pending.ErrPayload)
 }
 
 // Drops the staged write of the id

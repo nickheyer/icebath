@@ -16,7 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// A skill of this computer brought in from another agent, such as one Claude Code keeps
+// A skill of this computer brought in from another agent, such as one another coding agent keeps in its own skills folder
 type Local struct {
 	// What it is installed as
 	Name string
@@ -25,7 +25,7 @@ type Local struct {
 	Files  map[string]string
 	// Which category's folder it goes in, none for the top of the skills folder
 	Category string
-	// Program it comes from, which the lock and the audit name as its source, such as claude-code
+	// Program it comes from, which the lock and the audit name as its source, the other agent's name
 	Source string
 }
 
@@ -133,7 +133,10 @@ func (h *Hub) Adopt(ctx context.Context, scope *skills.Scope, local Local, force
 		}
 		return Adopted{Outcome: Failed}, err
 	}
-	result, prov, err := r.scan(ctx, dir, bundle.Identifier, "file://"+filepath.ToSlash(local.Folder), r.scanCache())
+	// The program it comes from and the name it has are the other agent's words: they name the source, never its trust, which stays the
+	// community's
+	req := skills.ScanRequest{Dir: dir, Source: untrusted(bundle.Identifier, bundle.Source), Trust: bundle.Trust, Skill: true}
+	result, prov, err := r.scan(ctx, req, "file://"+filepath.ToSlash(local.Folder), r.scanCache())
 	if err != nil {
 		return Adopted{Outcome: Failed}, err
 	}

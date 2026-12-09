@@ -87,7 +87,7 @@ func Register(transports *transport.Registry, toolset *tools.Registry, kinds *ex
 	reports *status.Registry, metrics *monitoring.Registry) {
 	kinds.Register(extensions.Parts{Take: []extensions.Kind{{Noun: "request middleware", Spec: &protocolv1.Middleware{}, Grant: "middleware",
 		Trust: "Stands in the path of every request to the model: it reads and can change what the agent sends, the session's messages and the " +
-			"tools included, what the model answers, and the tool calls the agent makes."}}})
+			"tools included, what the model answers, and the tool calls the agent makes.", Private: true}}})
 	c := &chain{host: kinds.Host(), metrics: metrics, failures: map[string]*failure{}}
 	transports.Register(c)
 	toolset.Register(c)

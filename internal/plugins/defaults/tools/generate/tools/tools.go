@@ -72,6 +72,8 @@ func (r *registrant) Tools() []tools.Def {
 				return env.Config.GetInt(generationconfig.ImageParallel)
 			},
 			Search: tools.Rare,
+			// The results draw a card of the picture made, so they are never cut
+			Preview: tools.Preview{Whole: true},
 		},
 		{
 			Name: Upscale, Toolset: "image_gen", Title: "Upscale", About: "Make an image larger and sharper", Group: images,
@@ -84,6 +86,8 @@ func (r *registrant) Tools() []tools.Def {
 			Unfocused: true,
 			Timeout:   upscaleTimeout,
 			Search:    tools.Rare,
+			// The results draw a card of the picture made larger, so they are never cut
+			Preview: tools.Preview{Whole: true},
 		},
 		{
 			Name: Video, Toolset: "video_gen", Title: "Video", About: "Make a video from a description or an image", Group: videos,
@@ -95,6 +99,8 @@ func (r *registrant) Tools() []tools.Def {
 			Lacks:     func(*tools.Env) string { return "It needs a video service that is set up." },
 			Unfocused: true,
 			Timeout:   videoTimeout,
+			// The results draw a card of the video made, so they are never cut
+			Preview: tools.Preview{Whole: true},
 		},
 	}
 }

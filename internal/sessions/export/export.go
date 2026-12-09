@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"strings"
@@ -17,10 +18,12 @@ import (
 	"unicode/utf8"
 
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -51,7 +54,39 @@ func seconds(t *timestamppb.Timestamp) any {
 	if t == nil {
 		return nil
 	}
+	// A time past the range of a count of nanoseconds, before 1678 or after 2262, is written from its whole seconds, so it never wraps
+	// into the trust window an import checks
+	if s := t.GetSeconds(); s <= math.MinInt64/1_000_000_000 || s >= math.MaxInt64/1_000_000_000 {
+		return float64(s) + float64(t.GetNanos())/1e9
+	}
 	return float64(t.AsTime().UnixNano()) / 1e9
+}
+
+// A cost as a backup line writes it: null for a value that is no finite number, which JSON can't hold, so one bad cost never stops the
+// backup of a session
+func finite(value float64) any {
+	if math.IsNaN(value) || math.IsInf(value, 0) {
+		return nil
+	}
+	return value
+}
+
+// The billed cost as a backup line writes it: null while no call carried a billed figure, so a restore keeps it missing, and the figure
+// otherwise, null when it is no finite number. A cost that is not 0 counts as billed, also on a usage that does not say so
+func billedCost(usage *sessionsv1.Usage) any {
+	if !usage.GetBilled() && usage.GetActualCost() == 0 {
+		return nil
+	}
+	return finite(usage.GetActualCost())
+}
+
+// The project a backup line files a session under: the project id, empty text for a session the user took out of every project, and
+// null for one filed by its folder
+func projectOf(s *sessionsv1.Session) any {
+	if s.GetProjectDetached() && s.GetProjectId() == "" {
+		return ""
+	}
+	return strs.Nullable(s.GetProjectId())
 }
 
 // Messages a user reads of a stored transcript: those taken back by an undo left out
@@ -59,31 +94,103 @@ func Kept(messages []*sessionsv1.Message) []*sessionsv1.Message {
 	return slices.DeleteFunc(slices.Clone(messages), func(m *sessionsv1.Message) bool { return m.GetRemoved() })
 }
 
-// Transcripts with every text in them masked of secrets: messages, titles, prompts, directories and settings
+// Transcripts with every text in them masked of secrets, as upstream's redact_session_data runs every string of an export through the
+// forced redaction: the session and its peer, usage and stored row, the system prompt and tools, and every message with its tool calls,
+// attachments, reactions, injections and the text inside the JSON its carriers keep. A title quotes the first message, so a secret pasted
+// there would ride into every field that repeats it
 func Redact(transcripts []*sessionsv1.Transcript) []*sessionsv1.Transcript {
+	mask := func(text string) string { return redact.File(text, true) }
 	out := make([]*sessionsv1.Transcript, len(transcripts))
 	for i, t := range transcripts {
 		copied := proto.Clone(t).(*sessionsv1.Transcript)
-		mask := func(text string) string { return redact.File(text, true) }
-		s := copied.GetSession()
-		s.Title, s.Directory, s.ModelConfig, s.Preview, s.Activity = mask(s.GetTitle()), mask(s.GetDirectory()), mask(s.GetModelConfig()),
-			mask(s.GetPreview()), mask(s.GetActivity())
-		if s.Peer != nil {
-			s.Peer.Origin = mask(s.Peer.GetOrigin())
-		}
-		copied.SystemPrompt = mask(copied.GetSystemPrompt())
-		for _, m := range copied.GetMessages() {
-			m.Text, m.Reasoning, m.Sent, m.Shown = mask(m.GetText()), mask(m.GetReasoning()), mask(m.GetSent()), mask(m.GetShown())
-			for _, call := range m.GetToolCalls() {
-				call.Arguments = mask(call.GetArguments())
-			}
-			for _, attached := range m.GetAttachments() {
-				attached.Reference, attached.Failure = mask(attached.GetReference()), mask(attached.GetFailure())
-			}
-		}
+		// The stored row is JSON whose values are masked one by one, so a mark never breaks the object a backup line merges
+		row := copied.GetRow()
+		copied.Row = ""
+		masked(copied.ProtoReflect(), mask)
+		copied.Row = maskedRow(row, mask)
 		out[i] = copied
 	}
 	return out
+}
+
+// masked masks, in place, every text the message holds: each text field, each text of a list or a map, the text inside the JSON a map of
+// bytes holds, and the same in every message it holds, at every depth. Bytes that hold no JSON, such as media, stay as they are
+func masked(m protoreflect.Message, mask func(string) string) {
+	m.Range(func(field protoreflect.FieldDescriptor, value protoreflect.Value) bool {
+		switch {
+		case field.IsMap():
+			entries, kind := m.Mutable(field).Map(), field.MapValue().Kind()
+			entries.Range(func(key protoreflect.MapKey, item protoreflect.Value) bool {
+				switch kind {
+				case protoreflect.StringKind:
+					entries.Set(key, protoreflect.ValueOfString(mask(item.String())))
+				case protoreflect.BytesKind:
+					entries.Set(key, protoreflect.ValueOfBytes(maskedJSON(item.Bytes(), mask)))
+				case protoreflect.MessageKind:
+					masked(entries.Mutable(key).Message(), mask)
+				}
+				return true
+			})
+		case field.IsList():
+			list := m.Mutable(field).List()
+			for i := range list.Len() {
+				switch field.Kind() {
+				case protoreflect.StringKind:
+					list.Set(i, protoreflect.ValueOfString(mask(list.Get(i).String())))
+				case protoreflect.MessageKind:
+					masked(list.Get(i).Message(), mask)
+				}
+			}
+		case field.Kind() == protoreflect.StringKind:
+			m.Set(field, protoreflect.ValueOfString(mask(value.String())))
+		case field.Kind() == protoreflect.MessageKind:
+			masked(m.Mutable(field).Message(), mask)
+		}
+		return true
+	})
+}
+
+// maskedJSON returns JSON with every text in it masked, its keys and numbers as they are, and bytes that hold no JSON as they are
+func maskedJSON(data []byte, mask func(string) string) []byte {
+	decoded, err := jsonx.Decode(data)
+	if err != nil {
+		return data
+	}
+	out, err := json.Marshal(maskedValue(decoded, mask))
+	if err != nil {
+		return data
+	}
+	return out
+}
+
+// maskedRow returns a stored row with each text value masked, and no row for one that holds no JSON object, whose secrets can't be found
+func maskedRow(row string, mask func(string) string) string {
+	decoded, err := jsonx.Decode([]byte(row))
+	if _, ok := decoded.(*jsonx.Object); err != nil || !ok {
+		return ""
+	}
+	out, err := json.Marshal(maskedValue(decoded, mask))
+	if err != nil {
+		return ""
+	}
+	return string(out)
+}
+
+// maskedValue masks every text of a value jsonx.Decode gives, in lists and objects at every depth, in place, and returns it
+func maskedValue(value any, mask func(string) string) any {
+	switch v := value.(type) {
+	case string:
+		return mask(v)
+	case []any:
+		for i, item := range v {
+			v[i] = maskedValue(item, mask)
+		}
+	case *jsonx.Object:
+		for _, key := range v.Keys() {
+			v.Set(key, maskedValue(v.Value(key), mask))
+		}
+	}
+	return value
 }
 
 // Record of a session in the JSONL backup: its fields, its messages, and the timings between them
@@ -103,16 +210,34 @@ func record(t *sessionsv1.Transcript) map[string]any {
 		"input_tokens": usage.GetInput(), "output_tokens": usage.GetOutput(), "cache_read_tokens": usage.GetCacheRead(),
 		"cache_write_tokens": usage.GetCacheWrite(), "reasoning_tokens": usage.GetReasoning(), "api_call_count": usage.GetApiCalls(),
 		"cwd": strs.Nullable(s.GetDirectory()), "git_branch": strs.Nullable(s.GetGitBranch()), "git_repo_root": strs.Nullable(s.GetGitRoot()),
-		"billing_provider": strs.Nullable(s.GetProvider()), "billing_base_url": strs.Nullable(s.GetBaseUrl()), "estimated_cost_usd": usage.GetEstimatedCost(),
-		"actual_cost_usd": usage.GetActualCost(), "cost_status": strs.Nullable(usage.GetCostStatus()), "cost_source": strs.Nullable(usage.GetCostSource()),
+		"billing_provider": strs.Nullable(s.GetProvider()), "billing_base_url": strs.Nullable(s.GetBaseUrl()), "billing_mode": strs.Nullable(s.GetBillingMode()),
+		"estimated_cost_usd": finite(usage.GetEstimatedCost()), "actual_cost_usd": billedCost(usage),
+		"cost_status": strs.Nullable(usage.GetCostStatus()), "cost_source": strs.Nullable(usage.GetCostSource()),
 		"pricing_version": strs.Nullable(usage.GetPricingVersion()), "title": strs.Nullable(s.GetTitle()), "title_source": strs.Nullable(s.GetTitleSource()),
-		"last_activity_at": seconds(s.GetUpdated()), "last_activity_description": strs.Nullable(s.GetActivity()), "rewind_count": s.GetRewinds(),
+		"last_activity_at": seconds(s.GetUpdated()), "last_activity_description": strs.Nullable(s.GetActivity()),
+		"last_activity_provenance": strs.Nullable(s.GetLastActivityProvenance()), "rewind_count": s.GetRewinds(),
 		"archived": s.GetArchived(), "auto_archived": s.GetAutoArchived(), "pinned": s.GetPinned(), "hidden": s.GetHidden(), "yolo": s.GetYolo(),
-		"last_read_at": seconds(s.GetRead()), "last_active": seconds(s.GetUpdated()),
+		"last_read_at": seconds(s.GetRead()), "last_active": seconds(s.GetUpdated()), "project_id": projectOf(s),
+		"transport_profile": strs.Nullable(s.GetTransportProfile()), "fork_after_row_id": s.GetForkAfterRowId(),
 	}
 	// Tools the system prompt was built with, which a trajectory names and a repair of prompts checks it by
 	if len(t.GetTools()) > 0 {
 		out["tool_names"] = t.GetTools()
+	}
+	// The sessions of a compression lineage whose messages a merged export joins, oldest first, under upstream's name for them
+	if len(t.GetSegments()) > 0 {
+		out["lineage_session_ids"] = t.GetSegments()
+	}
+	// Every other column of the stored row, under its own name, as upstream's export row holds every column. The tool names stay the
+	// offered tools above, which a restore reads
+	if stored, err := jsonx.Decode([]byte(t.GetRow())); err == nil {
+		if row, ok := stored.(*jsonx.Object); ok {
+			for _, key := range row.Keys() {
+				if _, taken := out[key]; !taken && key != "tool_names" {
+					out[key] = row.Value(key)
+				}
+			}
+		}
 	}
 	messages := make([]map[string]any, len(t.GetMessages()))
 	for i, m := range t.GetMessages() {
@@ -124,20 +249,25 @@ func record(t *sessionsv1.Transcript) map[string]any {
 }
 
 func message(session string, m *sessionsv1.Message) map[string]any {
-	var calls any
+	// The uid of each call goes in tool_call_uids, at the place of its call, so the calls keep the shape providers send
+	var calls, uids any
 	if len(m.GetToolCalls()) > 0 {
 		list := make([]map[string]any, len(m.GetToolCalls()))
+		held := make([]string, len(m.GetToolCalls()))
 		for i, call := range m.GetToolCalls() {
 			list[i] = map[string]any{"id": call.GetId(), "type": "function", "function": map[string]any{"name": call.GetName(), "arguments": call.GetArguments()}}
+			held[i] = call.GetUid()
 		}
-		calls = list
+		calls, uids = list, held
 	}
 	out := map[string]any{
 		"id": m.GetId(), "session_id": session, "role": Role(m), "content": m.GetText(), "tool_call_id": strs.Nullable(m.GetToolCallId()), "tool_calls": calls,
 		"tool_name": strs.Nullable(m.GetToolName()), "timestamp": seconds(m.GetTime()), "token_count": m.GetTokens(), "finish_reason": strs.Nullable(m.GetFinishReason()),
 		"reasoning": strs.Nullable(m.GetReasoning()), "platform_message_id": strs.Nullable(m.GetPlatformId()), "active": !m.GetCompacted() && !m.GetRemoved(), "compacted": m.GetCompacted(),
 		"api_content": strs.Nullable(m.GetSent()), "display_kind": strs.Nullable(m.GetDisplay()), "message_uid": m.GetUid(), "absorbed_message_uids": m.GetAbsorbed(),
-		"failed": m.GetFailed(), "model_only": m.GetModelOnly(),
+		"failed": m.GetFailed(), "model_only": m.GetModelOnly(), "tool_call_uids": uids, "tool_call_uid": strs.Nullable(m.GetToolCallUid()),
+		"observed": m.GetObserved(), "once_key": strs.Nullable(m.GetOnce()), "admission": strs.Nullable(m.GetAdmission()), "display_metadata": metadata(m),
+		"effect_disposition": strs.Nullable(m.GetEffectDisposition()),
 	}
 	if m.GetSummary() {
 		out["_compressed_summary"] = true
@@ -165,7 +295,7 @@ func message(session string, m *sessionsv1.Message) map[string]any {
 	if spent := m.GetSpent(); spent != nil {
 		out["spent"] = map[string]any{"input_tokens": spent.GetInput(), "output_tokens": spent.GetOutput(),
 			"cache_read_tokens": spent.GetCacheRead(), "cache_write_tokens": spent.GetCacheWrite(), "reasoning_tokens": spent.GetReasoning(),
-			"api_call_count": spent.GetApiCalls(), "estimated_cost_usd": spent.GetEstimatedCost(), "actual_cost_usd": spent.GetActualCost(),
+			"api_call_count": spent.GetApiCalls(), "estimated_cost_usd": finite(spent.GetEstimatedCost()), "actual_cost_usd": billedCost(spent),
 			"cost_status": strs.Nullable(spent.GetCostStatus()), "cost_source": strs.Nullable(spent.GetCostSource()),
 			"pricing_version": strs.Nullable(spent.GetPricingVersion()), "tier": strs.Nullable(spent.GetTier())}
 	}
@@ -175,6 +305,27 @@ func message(session string, m *sessionsv1.Message) map[string]any {
 			found[i] = map[string]any{"from": injection.GetFrom(), "threats": injection.GetThreats(), "did": injection.GetDid()}
 		}
 		out["injections"] = found
+	}
+	return out
+}
+
+// What the message keeps for a client to draw beside its text, as the display_metadata column holds it: the notice of a refused turn and the
+// reactions. nil when it keeps neither
+func metadata(m *sessionsv1.Message) any {
+	out := map[string]any{}
+	if notice := m.GetRefused(); notice != "" {
+		out["content_refused"] = map[string]any{"notice": notice}
+	}
+	if len(m.GetReactions()) > 0 {
+		reactions := make([]map[string]any, len(m.GetReactions()))
+		for i, reaction := range m.GetReactions() {
+			reactions[i] = map[string]any{"emoji": reaction.GetEmoji(), "author": reaction.GetAuthor(), "at": seconds(reaction.GetAt()),
+				"seen": reaction.GetSeen()}
+		}
+		out["reactions"] = reactions
+	}
+	if len(out) == 0 {
+		return nil
 	}
 	return out
 }

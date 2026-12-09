@@ -334,7 +334,7 @@ func (j *job) toast() tea.Cmd {
 	o := j.outcome
 	switch {
 	case o.Err != nil:
-		return j.hub.Fail(Reason(o.Err))
+		return j.hub.Fail(lang.Reason(o.Err))
 	case o.Problems && o.Note != "":
 		return wm.Notify(o.Note, wm.Warn)
 	case o.Problems && j.closed:

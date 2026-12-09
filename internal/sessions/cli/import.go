@@ -3,7 +3,6 @@ package cli
 import (
 	"bufio"
 	"cmp"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -19,10 +18,9 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
-// Most conversations of other agents the command lists
+// Limit on the conversations listed from other agents
 const importListed = 25
 
 func addImport(parent *cobra.Command, at func(*cobra.Command) *run) {
@@ -35,7 +33,7 @@ func addImport(parent *cobra.Command, at func(*cobra.Command) *run) {
 			r := at(cmd)
 			listed, err := r.service.Importers(r.ctx(), &sessionsv1.ImportersRequest{})
 			if err != nil {
-				return errors.New(strs.Sentence(tui.Reason(err)))
+				return reason(r.ctx(), err)
 			}
 			importers := listed.GetImporters()
 			names := make([]string, len(importers))
@@ -59,8 +57,8 @@ func addImport(parent *cobra.Command, at func(*cobra.Command) *run) {
 	parent.AddCommand(command)
 }
 
-// Conversation the user picks from those of the agent named, or of every agent, newest first, with the name of its agent. None when
-// cancelled
+// Lists the latest conversations from the named agent, or from every agent, newest first, and asks the user to pick one by its number.
+// Gives the path and the agent name, or empty texts when the user cancels
 func (r *run) pick(importers []*sessionsv1.Importer, name string) (string, string, error) {
 	type found struct {
 		conversation *sessionsv1.Importable
@@ -77,7 +75,7 @@ func (r *run) pick(importers []*sessionsv1.Importer, name string) (string, strin
 		asked = append(asked, importer)
 		listed, err := r.service.Importable(r.ctx(), &sessionsv1.ImportableRequest{Importer: importer.GetName(), Limit: importListed})
 		if err != nil {
-			return "", "", errors.New(strs.Sentence(tui.Reason(err)))
+			return "", "", reason(r.ctx(), err)
 		}
 		for _, conversation := range listed.GetSessions() {
 			all = append(all, found{conversation: conversation, importer: importer})
@@ -98,11 +96,12 @@ func (r *run) pick(importers []*sessionsv1.Importer, name string) (string, strin
 	var table [][]string
 	for i, f := range all {
 		c := f.conversation
+		// The title, the folder and the file name come from a file written by another agent, so each is made safe to print
 		where := ""
 		if c.GetDirectory() != "" {
-			where = filepath.Base(c.GetDirectory())
+			where = plain(filepath.Base(c.GetDirectory()))
 		}
-		title := cmp.Or(c.GetTitle(), strings.TrimSuffix(filepath.Base(c.GetPath()), filepath.Ext(c.GetPath())))
+		title := cmp.Or(plain(c.GetTitle()), plain(strings.TrimSuffix(filepath.Base(c.GetPath()), filepath.Ext(c.GetPath()))))
 		table = append(table, []string{strs.Number(float64(i + 1)), c.GetModified().AsTime().Local().Format("2006-01-02 15:04"), f.importer.GetTitle(),
 			strs.Clip(title, 60), where, strs.Number(float64(c.GetMessages()))})
 	}
@@ -126,12 +125,13 @@ func (r *run) pick(importers []*sessionsv1.Importer, name string) (string, strin
 	return f.conversation.GetPath(), f.importer.GetName(), nil
 }
 
-// Stores the conversation of the file as a new session of the profile with where it came from, unless the profile imported it before, and
-// says how to continue it in the profile it went to. A file whose path names no agent, or several, asks which made it first
+// Imports the conversation in the file as a new session in the profile, noting its origin, unless the profile imported it before. Then
+// prints how to continue it in the profile that keeps it. When the server can't tell from the path which agent made it, the user picks
+// the agent first
 func (r *run) adopt(path, importer string) error {
 	adopted, err := r.service.Adopt(r.ctx(), &sessionsv1.AdoptRequest{Path: path, Importer: importer})
 	if err != nil {
-		return errors.New(strs.Sentence(tui.Reason(err)))
+		return reason(r.ctx(), err)
 	}
 	if choices := adopted.GetChoices(); len(choices) > 0 {
 		return r.which(path, choices)
@@ -140,17 +140,19 @@ func (r *run) adopt(path, importer string) error {
 	if on := adopted.GetProfile(); on != "" && on != client.WindowOf(r.ctx()).Profile() {
 		command += " -p " + on
 	}
+	// An imported session keeps the id from the transcript when no other session has it, so the id is made safe to print
+	id := plain(adopted.GetSessionId())
 	if adopted.GetBefore() {
-		r.printf("✓ This %s session was imported already, as %s.", adopted.GetTitle(), adopted.GetSessionId())
+		r.printf("✓ This %s session was imported already, as %s.", adopted.GetTitle(), id)
 	} else {
-		r.printf("✓ Imported the %s session as %s.", adopted.GetTitle(), adopted.GetSessionId())
+		r.printf("✓ Imported the %s session as %s.", adopted.GetTitle(), id)
 	}
-	r.printf("  Continue it with %s --resume %s.", command, adopted.GetSessionId())
+	r.printf("  Continue it with %s --resume %s.", command, id)
 	return nil
 }
 
-// Agent the user picks of those the file could be of, each with where it keeps its sessions, then the import of the file as that agent's;
-// with no terminal to pick in, the agents and what to add instead
+// Asks the user which agent made the file, listing where each agent keeps its sessions, then imports the file for the agent picked.
+// Without a terminal for the choice, it lists the agents in a table and returns an error asking for --from
 func (r *run) which(path string, choices []*sessionsv1.Importer) error {
 	items := make([]string, len(choices))
 	names := make([]string, len(choices))

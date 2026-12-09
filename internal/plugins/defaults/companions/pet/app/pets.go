@@ -19,9 +19,11 @@ import (
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 	petv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/pet/v1"
 	"github.com/nickheyer/icebath/v2/pkg/pet"
+	"github.com/nickheyer/icebath/v2/pkg/pictures"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/gfx"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
@@ -158,7 +160,7 @@ func (p *pets) load(then func() tea.Cmd) tea.Cmd {
 				p.order()
 				p.list.Refresh()
 				if err != nil {
-					cmds = append(cmds, p.hub.Fail(tui.Reason(err)))
+					cmds = append(cmds, p.hub.Fail(lang.Reason(err)))
 				}
 			}
 			if then != nil {
@@ -521,7 +523,7 @@ func (c *companion) show(kit *tui.Kit, shown bool) tea.Cmd {
 		response, err := c.service.Show(kit.Env.Ctx, &petv1.ShowRequest{Shown: shown})
 		return func() tea.Cmd {
 			if err != nil {
-				return kit.WM.Toast(tui.Reason(err), wm.Warn, wm.DefaultToastTTL)
+				return kit.WM.Toast(lang.Reason(err), wm.Warn, wm.DefaultToastTTL)
 			}
 			if !shown {
 				return tea.Batch(kit.WM.Toast("The pet is hidden.", wm.Info, wm.DefaultToastTTL), kit.Changed(petconfig.Enabled, "false"))
@@ -549,7 +551,7 @@ func (c *companion) save(kit *tui.Kit, key, value, said string) tea.Cmd {
 		}
 		return func() tea.Cmd {
 			if err != nil {
-				return kit.WM.Toast(tui.Reason(err), wm.Warn, wm.DefaultToastTTL)
+				return kit.WM.Toast(lang.Reason(err), wm.Warn, wm.DefaultToastTTL)
 			}
 			return tea.Batch(kit.WM.Toast(said, wm.Info, wm.DefaultToastTTL), kit.Changed(key, used))
 		}
@@ -585,7 +587,7 @@ func (c *companion) info(kit *tui.Kit) tea.Cmd {
 }
 
 // modeWords has the protocol modes that the Rendering setting can force, with the setting's option titles.
-var modeWords = map[string]string{petconfig.DrawKitty: "kitty graphics", petconfig.DrawITerm: "iTerm2 images", petconfig.DrawSixel: "sixel"}
+var modeWords = map[string]string{pictures.Kitty: "kitty graphics", pictures.ITerm: "iTerm2 images", pictures.Sixel: "sixel"}
 
 // fallback returns why this terminal draws the pet in text blocks when the mode forces a protocol the terminal does not support, and ""
 // otherwise.

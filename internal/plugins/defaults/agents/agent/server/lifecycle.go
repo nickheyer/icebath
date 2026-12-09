@@ -3,7 +3,7 @@ package server
 import (
 	"cmp"
 	"context"
-	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -14,7 +14,6 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"github.com/rs/zerolog/log"
-	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/nickheyer/icebath/v2/internal/approvals"
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -31,25 +30,23 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Text of the note a turn cut short when its process stopped is picked up again with
-const resumedNote = "[System note: Your previous turn was interrupted mid-run when icebath stopped. Continue it from where it left off.]"
-
-// Reasons the hooks of on_session_finalize hear for a session this process lets go of without ending it, and for one it lets go of as it
-// shuts down
+// finalClosed and finalShutdown are the reasons that on_session_finalize hooks receive when this process releases a session without ending
+// it, and when it releases a session during shutdown.
 const (
 	finalClosed   = "closed"
 	finalShutdown = "shutdown"
 )
 
-// The windows that reach this server, as the agent reads them
+// Windows reports to the agent which windows reach this server and when a window goes away.
 type Windows interface {
-	// Whether the window of the id still reaches the server
+	// Live reports whether the window with the id still reaches the server
 	Live(id string) bool
-	// Has fn told of each window once it is gone
+	// OnGone calls fn for each window once that window is gone
 	OnGone(fn func(id string))
 }
 
-// Hands the agent the windows that reach its server, so a session a gone window held goes to the next window that writes it
+// Attended gives the agent the windows that reach its server, so that a session held by a window that went away passes to the next window
+// that writes to the session.
 func (a *Agent) Attended(windows *server.Windows) {
 	if windows == nil {
 		return
@@ -60,36 +57,36 @@ func (a *Agent) Attended(windows *server.Windows) {
 	windows.OnGone(a.windowGone)
 }
 
-// What the agent keeps of the sessions it runs besides their runs: the turns running now, one turn at a time for each session, the
-// compressions running, and the windows that reach its server
+// agentLife is the state the agent keeps for its sessions besides their runs: the turns running now, one turn at a time for each session,
+// and the windows that reach its server.
 type agentLife struct {
 	turns map[string]time.Time
 	// When the low disk question was last put to a window
 	advised time.Time
-	// One turn at a time for each session id in this process, whatever run the turn is of
+	// Allows one turn at a time for each session id in this process, even when the turns belong to different runs
 	gates turnGates
-	// Sessions a compression runs for now, one at a time for each
-	compressing map[string]bool
-	// Windows that reach the server. nil until handed over
+	// Windows that reach the server. nil until Attended sets them
 	windows Windows
-	// Whether an act on the profile's folder is under way, during which no session of it is taken. nil until handed over
+	// Reports whether an act on the profile folder is active. While such an act runs, the agent does not take a session in that profile.
+	// nil until Halting sets it
 	halted func(profile string) bool
 	// Taking a session and giving it up in the store, one at a time for each session id
 	owning keyedLocks
-	// Sessions being taken now, counted by profile, which stopping a profile waits for. Under the agent's lock
+	// Counts the sessions being taken now, by profile. StopProfile waits until the count for its profile drops to zero. Under the agent's
+	// lock
 	taking map[string]int
 	// adopted maps each profile to the sentence reporting that the search for the first provider with credentials added a provider to the
 	// profile while a window without a session read the new session settings. The sentence is shown in the profile's next new session
 	adopted map[string]string
-	// Sessions of subagents whose task holds their run, marked before the run is made and cleared as the task lets it go, so the run is never
-	// let go of to make room or after a grace meanwhile. Under the agent's lock
+	// Subagent sessions with a task that holds their run. The mark is set before the run is made and cleared when the task releases the run,
+	// so the run is never released to make room or after a grace period in between. Under the agent's lock
 	subagents map[string]bool
 	// remains has, by session, the details each run released without its session ending left of itself, until the session's next run here
 	// takes them back (revive) or the session is deleted. Under the agent's lock
 	remains map[string]runRemains
 }
 
-// Marks the session as a subagent's whose task holds its run, or clears the mark
+// subagentOf marks the session as a subagent session with a task that holds its run, or clears the mark when held is false.
 func (a *Agent) subagentOf(session string, held bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -100,138 +97,34 @@ func (a *Agent) subagentOf(session string, held bool) {
 	delete(a.life.subagents, session)
 }
 
-// Hands the agent the test of a profile an act is moving or removing now, so no session of it is taken meanwhile
+// Halting gives the agent the test that reports whether an act is moving or removing a profile now, so the agent does not take a session in
+// that profile meanwhile.
 func (a *Agent) Halting(halted func(profile string) bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.life.halted = halted
 }
 
-// One holder at a time for each key
-type keyedLocks struct {
-	mu   sync.Mutex
-	held map[string]*keyedLock
-}
-
-type keyedLock struct {
-	sync.Mutex
-	users int
-}
-
-// Waits for the key and holds it. What lets it go
-func (k *keyedLocks) lock(key string) func() {
-	k.mu.Lock()
-	if k.held == nil {
-		k.held = map[string]*keyedLock{}
-	}
-	l := k.held[key]
-	if l == nil {
-		l = &keyedLock{}
-		k.held[key] = l
-	}
-	l.users++
-	k.mu.Unlock()
-	l.Lock()
-	return func() {
-		l.Unlock()
-		k.mu.Lock()
-		if l.users--; l.users == 0 {
-			delete(k.held, key)
-		}
-		k.mu.Unlock()
-	}
-}
-
+// newAgentLife returns an agentLife with every map made.
 func newAgentLife() *agentLife {
-	return &agentLife{turns: map[string]time.Time{}, compressing: map[string]bool{}, adopted: map[string]string{}, subagents: map[string]bool{},
-		taking: map[string]int{}, remains: map[string]runRemains{}}
+	return &agentLife{turns: map[string]time.Time{}, adopted: map[string]string{}, subagents: map[string]bool{}, taking: map[string]int{},
+		remains: map[string]runRemains{}}
 }
 
-// One turn at a time for each session id in this process, whatever run the turn is of: a run made for a session whose earlier run still
-// ends its turn waits for that turn before its own
-type turnGates struct {
-	mu   sync.Mutex
-	held map[string]chan struct{}
-}
-
-// Waits until no turn of the session runs in this process and holds the gate for the turn about to. What lets it go, once
-func (g *turnGates) enter(ctx context.Context, id string) (func(), error) {
-	for {
-		g.mu.Lock()
-		if g.held == nil {
-			g.held = map[string]chan struct{}{}
-		}
-		busy, taken := g.held[id]
-		if !taken {
-			done := make(chan struct{})
-			g.held[id] = done
-			g.mu.Unlock()
-			var once sync.Once
-			return func() {
-				once.Do(func() {
-					g.mu.Lock()
-					if g.held[id] == done {
-						delete(g.held, id)
-					}
-					g.mu.Unlock()
-					close(done)
-				})
-			}, nil
-		}
-		g.mu.Unlock()
-		select {
-		case <-busy:
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-	}
-}
-
-// Waits until no turn of the session runs in this process
-func (g *turnGates) idle(ctx context.Context, id string) error {
-	g.mu.Lock()
-	busy, taken := g.held[id]
-	g.mu.Unlock()
-	if !taken {
-		return nil
-	}
-	select {
-	case <-busy:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-}
-
-// Takes the session's compression for this process, false while another compression of it runs here. What lets it go
-func (a *Agent) compressionOf(id string) (func(), bool) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.life.compressing[id] {
-		return nil, false
-	}
-	a.life.compressing[id] = true
-	return func() {
-		a.mu.Lock()
-		delete(a.life.compressing, id)
-		a.mu.Unlock()
-	}, true
-}
-
-// What a session holds besides its turn: the windows watching it, when it last did anything, and the timer that lets it go once no window
-// watches
+// runLife is what a session keeps besides its turn: the windows watching it, when it last did anything, and the timer that releases it once
+// no window watches it.
 type runLife struct {
 	clients map[string]int
 	active  time.Time
 	closing *time.Timer
-	// Route the session's record holds, as recordKey tells it, empty when it is not known
+	// Route stored in the session record, in the recordKey form. Empty when the route is unknown
 	route string
-	// Admission of a turn cut short that runs again as the next turn, and of the one picked up from the moment it is until its turn ends, so
-	// it is never picked up twice
+	// resumed is the admission for a turn cut short that runs again as the next turn. resuming is the admission being picked up, from the
+	// moment the pickup starts until its turn ends, so the same admission is never picked up twice
 	resumed, resuming string
 	// Model title to write once the turn ends, when it would share the turn's own local server
 	title func()
-	// Messages the store refused are kept in a file of their own, which the session was told of
+	// Whether the session keeps the messages that the store refused in a separate file. The session got a notice about that file
 	diverted bool
 	// gone is the window that held the session until that window went away. It holds the session again when it comes back and watches
 	// it, unless another window took the session in the meantime. It is empty when no window went away
@@ -251,17 +144,10 @@ type runRemains struct {
 	holder string
 }
 
-// Key of this process among the processes of the settings folder, empty when it has none
+// processKey returns the key for this process among the processes that share the settings folder, or an empty string when this process
+// has no key.
 func (a *Agent) processKey() string {
 	return a.sessions.Key()
-}
-
-// Refusal of a session too long to be run again, as the settings bound it
-func (a *Agent) fits(session *sessionsv1.Session) error {
-	if limit := int64(a.config.GetInt(sessionsconfig.MaxResumeMessages)); limit > 0 && session.GetMessages() > limit {
-		return sessions.TooLong(session.GetMessages(), limit)
-	}
-	return nil
 }
 
 // take returns the run for the session in the record just read, taken for this process, and whether the run was made now: the run this
@@ -297,7 +183,7 @@ func (a *Agent) take(store sessions.Store, session *sessionsv1.Session) (*run, b
 		return nil, false, connect.NewError(connect.CodeFailedPrecondition, "The profile "+profile+" is being renamed or "+
 			"deleted. Try again in a moment.")
 	}
-	// Taking the session never interleaves with a run of it being given up, which would give up the new run's session
+	// Taking the session never interleaves with giving up the session's earlier run, which would give up the new run's session
 	unlock := sync.OnceFunc(a.life.owning.lock(id))
 	defer unlock()
 	if r := a.here(id); r != nil {
@@ -310,7 +196,7 @@ func (a *Agent) take(store sessions.Store, session *sessionsv1.Session) (*run, b
 		}
 		return nil, false, err
 	}
-	// The record as it stands once owned, its settings fixed when it first runs
+	// The record is read again once the session is owned, and the session's settings are fixed when it first runs
 	if read, err := store.Get(a.ctx, id); err == nil {
 		session = read
 	}
@@ -332,33 +218,41 @@ func (a *Agent) take(store sessions.Store, session *sessionsv1.Session) (*run, b
 	r = a.runs[id]
 	made := r == nil
 	if made {
-		// A session run again ends again, as its hooks know it
+		// A session that runs again can end again, and its finalize hooks run for that end too
 		delete(a.ended, id)
 		r = &run{profile: session.GetProfile(), watchers: map[chan *agentv1.WatchResponse]*backlog{},
 			life: runLife{active: time.Now(), route: recordedRoute(session)}, oneshot: session.GetSource() == oneshotSource,
 			delegated: session.GetRelation() == sessions.RelationSubagent,
 			client:    storedClient(session), overrides: sessions.OverridesOf(session), skills: storedSkills(session), shown: shown, stir: a.stir,
 			surface: surfaceOf(session), title: session.GetTitle(), notices: notices, known: session}
+		// A session whose pick was stored as a chosen route or a client's model lock, and whose own settings name no model, resumes on
+		// that pick, so the model that a fallback served last never becomes its model
+		if model, route, ok := storedPick(session); ok {
+			r.model = model
+			if route.Provider != nil {
+				r.provider = *route.Provider
+			}
+		}
 		r.session.Store(&id)
 		// The details that the session's earlier run here left when it was released come back with the new run
 		a.revive(r, id)
-		// Checkpoints put back in its folder since it last did anything are told its agent at its next turn
+		// The agent hears at the next turn about checkpoints restored in the session folder since the session last did anything
 		r.restored = time.Now()
 		if updated := session.GetUpdated(); updated != nil {
 			r.restored = updated.AsTime()
 		}
-		// The accounts the session is on are its record's, also those another process put it on before this one took it over
+		// The session uses the accounts in its record, including accounts that another process put it on before this process took it over
 		r.seat = a.seatOf(store, session, r.sessionID)
 		a.runs[id] = r
 	}
 	a.mu.Unlock()
-	// The run is registered, so a letting go of an earlier run of the session now sees it and keeps the session
+	// The run is registered, so a release of the session's earlier run sees the new run and keeps the session
 	unlock()
 	if !made {
 		return r, false, nil
 	}
-	// An act on the profile that began while the run was made may have stopped the profile's runs before this one was among them, so the
-	// run is let go of again here
+	// An act on the profile that began while the run was made may have stopped the profile's runs before this run was among them, so the
+	// run is released here
 	if halted != nil && halted(session.GetProfile()) {
 		a.close(r, "")
 		return nil, false, connect.NewError(connect.CodeFailedPrecondition, "The profile "+session.GetProfile()+" is being renamed or "+
@@ -376,7 +270,7 @@ func (a *Agent) take(store sessions.Store, session *sessionsv1.Session) (*run, b
 		defer r.mu.Unlock()
 		r.publish(event)
 	})
-	// A goal parked on something that runs on its own is watched again, so the agent goes on once it is over
+	// A goal parked on something that runs on its own is watched again, so the agent continues once that work is over
 	if g := goalOf(session); g != nil && g.Status == agentconfig.GoalActive && g.parked() {
 		a.watchGoal(r)
 	}
@@ -386,8 +280,8 @@ func (a *Agent) take(store sessions.Store, session *sessionsv1.Session) (*run, b
 	if said != "" {
 		a.tell(r, "✓ "+said)
 	}
-	// What the user sent the session before this process last let go of it waits in its queue again, what a process that is gone left
-	// for its turns is taken up, and a model picked for one reply whose reply a restart cut gives way to what the session held before
+	// The messages that the user sent before this process last released the session wait in its queue again, admissions that a gone process
+	// left are taken up, and a model picked for one reply that a restart cut short gives way to the model the session had before
 	a.pickUp(a.ctx, store, r)
 	a.aside(func() { a.async.pending(r) })
 	a.adoptWaits(r.profileName(), id)
@@ -397,7 +291,7 @@ func (a *Agent) take(store sessions.Store, session *sessionsv1.Session) (*run, b
 	return r, true, nil
 }
 
-// Counts one taking of a session of the profile as over
+// taken marks one session taking in the profile as finished.
 func (a *Agent) taken(profile string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -504,7 +398,7 @@ func (a *Agent) reclaim(r *run) {
 	}
 }
 
-// Run of the session the record just read is of, taken for this process as take takes it
+// runOf returns the run for the session in the record just read, and takes the session for this process like take.
 func (a *Agent) runOf(store sessions.Store, session *sessionsv1.Session) (*run, error) {
 	r, _, err := a.take(store, session)
 	return r, err
@@ -555,8 +449,8 @@ func (a *Agent) gate(ctx context.Context, profile, id string) (*run, error) {
 	return r, nil
 }
 
-// Window that holds the session in this process, such as the one a sudo password of its commands is asked of. Empty when this process
-// runs no run of it or the server itself holds it
+// HeldBy returns the window that holds the session in this process, for example the window that asks the user for a sudo password for the
+// session's commands. It returns an empty string when this process has no run for the session or the server itself holds the session.
 func (a *Agent) HeldBy(session string) string {
 	if r := a.here(session); r != nil {
 		return r.heldBy()
@@ -564,12 +458,14 @@ func (a *Agent) HeldBy(session string) string {
 	return ""
 }
 
-// Surface that has the session now, the one that made it when none took it up since
+// surfaceOf returns the surface that has the session now, which is the surface that made the session when no other surface took it up
+// since.
 func surfaceOf(session *sessionsv1.Session) string {
 	return sessions.Surface(session)
 }
 
-// Whether a session the surface has is one a window left behind: one the app or the command line has
+// leftBehind reports whether a session on the surface is a session that a window left behind, which means the app or the command line has
+// the session.
 func leftBehind(surface string) bool {
 	switch surface {
 	case "tui", "cli", "":
@@ -578,7 +474,7 @@ func leftBehind(surface string) bool {
 	return false
 }
 
-// Whether the window of the id still reaches this server. A window this process can't tell of counts as live
+// windowLive reports whether the window with the id still reaches this server. A window unknown to this process counts as live.
 func (a *Agent) windowLive(id string) bool {
 	a.mu.Lock()
 	windows := a.life.windows
@@ -586,8 +482,8 @@ func (a *Agent) windowLive(id string) bool {
 	return windows == nil || windows.Live(id)
 }
 
-// Refusal of a write of the session by the window of the request through another service, as gate would refuse it, without taking the
-// session: a session this process does not run is left to the store's owner check
+// writable refuses a write to the session from the request's window through another service the way gate refuses it, without taking the
+// session. Writes to a session that this process does not run are left to the owner check in the store.
 func (a *Agent) writable(ctx context.Context, id string) error {
 	r := a.here(id)
 	if r == nil {
@@ -604,7 +500,7 @@ func (a *Agent) writable(ctx context.Context, id string) error {
 	return connect.NewError(connect.CodeFailedPrecondition, "This session is open in another window. Clone it to change it here.")
 }
 
-// Whether the window of the request may write the session the run is of, as gate would let it; r.mu held
+// mayWrite reports whether the request's window may write the run's session the way gate allows it. The caller holds r.mu.
 func (a *Agent) mayWrite(r *run, window string, own bool) bool {
 	if r.holder != "" {
 		return r.holder == window && (window != "" || own)
@@ -647,7 +543,7 @@ func (a *Agent) evict(taken *run) {
 	if limit <= 0 {
 		return
 	}
-	// A run's lock is never taken under the agent's, which a turn starting takes under its run's
+	// A run lock is never taken under the agent lock, because a starting turn takes the agent lock under its run lock
 	held := a.held()
 	over := len(held) - limit
 	// The sessions other icebaths that share these settings run count toward the limit too
@@ -724,8 +620,8 @@ func (a *Agent) closeIdle(r *run) bool {
 	return dropped
 }
 
-// Lets go of the session: its run is dropped and its turn stopped, its conversation ends in the store for the boundary reason given, none
-// ending nothing, and once its turn is over the session is given up, so another process may run it
+// close releases the session: it drops the run and stops its turn, ends the session's conversation in the store with the boundary reason
+// given (an empty reason ends nothing), and gives up the session once its turn is over, so another process may run it.
 func (a *Agent) close(r *run, reason string) {
 	id := r.sessionID()
 	a.mu.Lock()
@@ -736,7 +632,7 @@ func (a *Agent) close(r *run, reason string) {
 	}
 }
 
-// Drops the run from those this process runs, a.mu held. Whether it was among them under its id
+// drop removes the run from the runs this process has and reports whether the run was among them under its id. The caller holds a.mu.
 func (a *Agent) drop(r *run) bool {
 	id := r.sessionID()
 	if a.runs[id] != r {
@@ -758,13 +654,14 @@ func (a *Agent) revive(r *run, id string) {
 	r.failed, r.spent, r.life.gone = left.failed, left.spent, left.holder
 }
 
-// Takes what was queued on a run let go of a moment before on to the session's next run, in the background, r.mu held. Nothing moves while
-// icebath shuts down, as the store keeps each message for the process that takes the session next
+// carryQueue moves the messages queued on a run released a moment before to the session's next run, in the background. The caller holds
+// r.mu. No message moves while icebath shuts down, because the store keeps each message for the process that takes the session next.
 func (a *Agent) carryQueue(r *run) {
 	if len(r.queue) == 0 || a.ctx.Err() != nil {
 		return
 	}
-	// What was sent after the run was let go of for want of work goes on in the session's next run, never held there. Leave keeps the rest
+	// Messages sent after the run was released for lack of work continue in the session's next run and are never held there. Leave keeps
+	// the rest
 	if r.idled {
 		for i := range r.queue {
 			if r.queue[i].seq > r.idledSeq {
@@ -775,71 +672,11 @@ func (a *Agent) carryQueue(r *run) {
 	a.aside(func() { a.handOn(r) })
 }
 
-// Moves what waits in the queue of the run let go of to the session's next run, so each message runs once wherever it runs: once the run's
-// admission writes are made, a message the store keeps goes under its record, and one whose record the store refused, as the session was
-// given up first, is recorded again where it goes. What was sent after a run was let go of for want of work goes in its turn in the session
-// taken up again at once. The rest is kept until the session is run again, as leave keeps what a closed session was sent
-func (a *Agent) handOn(r *run) {
-	if err := r.ledger.settled(context.WithoutCancel(a.ctx)); err != nil {
-		return
-	}
-	id := r.sessionID()
-	var stored map[string]bool
-	if store, err := a.store(); err == nil {
-		if pending, err := store.Pending(a.ctx, id); err == nil {
-			stored = map[string]bool{}
-			for _, admission := range pending {
-				stored[admission.GetId()] = true
-			}
-		}
-	}
-	r.mu.Lock()
-	if len(r.queue) == 0 {
-		r.mu.Unlock()
-		return
-	}
-	// Without a reading of the store every message keeps its record, so none is ever run twice
-	if stored != nil {
-		for i := range r.queue {
-			if q := &r.queue[i]; q.admission != "" && !stored[q.admission] {
-				q.admission, q.carried = "", true
-			}
-		}
-	}
-	var kept []queued
-	r.queue = slices.DeleteFunc(r.queue, func(q queued) bool {
-		if q.idle {
-			kept = append(kept, q)
-		}
-		return q.idle
-	})
-	// The rest is kept as a closed session keeps what it was sent. Leave leaves what goes on now in the queue
-	a.leave(r)
-	r.queue = nil
-	r.publishQueue()
-	if len(kept) == 0 {
-		r.mu.Unlock()
-		return
-	}
-	a.mu.Lock()
-	a.left[id] = append(a.left[id], kept...)
-	again := a.runs[id]
-	a.mu.Unlock()
-	r.mu.Unlock()
-	if again != nil {
-		a.restoreLeft(again, nil)
-		return
-	}
-	if _, err := a.run(id); err != nil {
-		log.Warn().Str("session", id).Err(err).Msg("A message sent while the session was being released waits until the session runs again")
-	}
-}
-
 // closed does what releasing a dropped run takes besides the drop (close): it stops the run's turn, ends its watchers, keeps what the run
 // leaves for the session's next run here (runRemains), and releases the session in the store once the turn is over (letGo).
 func (a *Agent) closed(r *run, id, reason string) {
-	// What is kept under the session's id belongs to a newer run of the session once one is made, so it is let go only while none is, in one
-	// step with the taking of the session
+	// The state kept under the session id belongs to the session's newer run once that run is made, so the state is released only while no
+	// newer run exists, in one step with taking the session
 	unlock := a.life.owning.lock(id)
 	r.mu.Lock()
 	left := runRemains{failed: r.failed, spent: r.spent, holder: cmp.Or(r.holder, r.life.gone)}
@@ -875,8 +712,8 @@ func (a *Agent) closed(r *run, id, reason string) {
 	// A turn running stops, and what waits is kept for when the session is run again, here or in the process that takes it
 	r.halts(hooks.StopClosed)
 	a.leave(r)
-	// The windows that watched the run lose its stream and open it again, which shows the session as the store keeps it, or the next run of
-	// it, never a run that no longer goes on
+	// The windows that watched the run lose its stream and open the session again. They then show the stored session or the session's next
+	// run, never a run that has ended
 	for events := range r.watchers {
 		delete(r.watchers, events)
 		close(events)
@@ -896,8 +733,8 @@ func (a *Agent) closed(r *run, id, reason string) {
 	}
 }
 
-// Ends the conversation of the session let go of for the reason given, none ending nothing, then gives it up once its last turn here is
-// over, unless it was run again meanwhile
+// letGo ends the conversation for the released session with the reason given (an empty reason ends nothing), then gives up the session once
+// its last turn here is over, unless the session ran again meanwhile.
 func (a *Agent) letGo(r *run, id, reason string) {
 	ctx := context.WithoutCancel(a.ctx)
 	store, err := a.store()
@@ -924,12 +761,14 @@ func (a *Agent) letGo(r *run, id, reason string) {
 	if again {
 		return
 	}
-	// What the tools kept for the session's last turn is let go with it
+	// The tools release the state they kept for the session's last turn
 	env := &tools.Env{Config: a.settings(r)}
 	if session, err := store.Get(ctx, id); err == nil {
 		env.Cwd = session.GetDirectory()
 	}
-	if a.contexts != nil {
+	// The context engine that runs for the session ends with the messages the model reads. A session without one has nothing to end, and
+	// its messages are not read
+	if a.contexts != nil && a.contexts.Engine(id) != nil {
 		messages, _ := store.Messages(ctx, id, sessions.Model)
 		a.contexts.Close(id, messages)
 	}
@@ -938,7 +777,7 @@ func (a *Agent) letGo(r *run, id, reason string) {
 	if err := store.Disown(ctx, id); err != nil && !errors.Is(err, sessions.ErrNotFound) {
 		log.Warn().Str("session", id).Err(err).Msg("Could not give the session up")
 	}
-	// The memory the session held goes back to the system once everything of it was let go of
+	// The memory that the session used goes back to the system once everything the session had is released
 	if a.contexts != nil {
 		a.contexts.Trim(env.Config, contexts.Trimming{Reason: contexts.TrimClosed, Force: true})
 	}
@@ -1005,7 +844,7 @@ func (a *Agent) attach(r *run, client string) error {
 	return nil
 }
 
-// Puts the low disk question to the session's window, at most once a week from this process
+// advise puts the low disk question to the session's window, at most once a week from this process.
 func (a *Agent) advise(r *run) {
 	a.mu.Lock()
 	due := time.Since(a.life.advised) >= 7*24*time.Hour
@@ -1032,7 +871,7 @@ func (a *Agent) advise(r *run) {
 	a.notify(r, "⚠ "+strings.Join(lines, "\n\n"))
 }
 
-// Title of the session in quotes, or what to call it when it has none
+// named returns the session title in quotes, or the fallback when the session has no title.
 func (a *Agent) named(r *run, fallback string) string {
 	store, err := a.store()
 	if err != nil {
@@ -1088,9 +927,10 @@ func (a *Agent) park(r *run, after time.Duration) {
 		r.mu.Lock()
 		r.life.closing = nil
 		r.mu.Unlock()
-		// Sessions still run as icebath closes are given up by its shutdown, and one a live window holds stays, so what it waits on reaches
-		// the user. It is let go of once that window is gone. A subagent's session is let go of by its task as it ends, and a session whose
-		// background subagents still work stays for their results, its next reply parking it again
+		// Sessions that still run when icebath closes are given up by its shutdown, and a session that a live window holds stays, so the
+		// prompt it waits on reaches the user. The session is released once that window is gone. A subagent's session is released by its
+		// task when the task ends, and a session with background subagents still working stays for their results. Its next reply parks it
+		// again
 		if a.closeIdle(r) || !a.holds(r) {
 			return
 		}
@@ -1104,447 +944,8 @@ func (a *Agent) park(r *run, after time.Duration) {
 	})
 }
 
-// A ledger makes a run's writes to the store in the order they were asked, outside the run's locks, such as its admissions or its notices.
-type ledger struct {
-	mu      sync.Mutex
-	pending []func(ctx context.Context, store sessions.Store)
-	running bool
-	// Closed once the writes asked so far are made, for whoever waits on them. nil while nobody waits
-	quiet chan struct{}
-}
-
-// Waits until the admission writes asked of the run so far are made
-func (l *ledger) settled(ctx context.Context) error {
-	l.mu.Lock()
-	if !l.running {
-		l.mu.Unlock()
-		return nil
-	}
-	if l.quiet == nil {
-		l.quiet = make(chan struct{})
-	}
-	quiet := l.quiet
-	l.mu.Unlock()
-	select {
-	case <-quiet:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-}
-
-// writeAdmission writes the run's admission change after those asked before it, in the background where Close waits for it.
-func (a *Agent) writeAdmission(r *run, write func(ctx context.Context, store sessions.Store)) {
-	a.writeIn(&r.ledger, write, true)
-}
-
-// writeIn makes the write after every earlier write in the ledger, in the background where Close waits for it. While icebath closes, inline
-// makes the writes immediately in the caller, which then has none of the run's locks, and otherwise drops them, because the caller has a
-// lock that a write to the store must never be made under.
-func (a *Agent) writeIn(l *ledger, write func(ctx context.Context, store sessions.Store), inline bool) {
-	l.mu.Lock()
-	l.pending = append(l.pending, write)
-	start := !l.running
-	l.running = true
-	l.mu.Unlock()
-	if !start {
-		return
-	}
-	// settle ends the writes once the ledger is empty, or drops the writes left, and releases whoever waits on them
-	settle := func(drop bool) bool {
-		l.mu.Lock()
-		defer l.mu.Unlock()
-		if drop {
-			l.pending = nil
-		}
-		if len(l.pending) > 0 {
-			return false
-		}
-		l.running = false
-		if l.quiet != nil {
-			close(l.quiet)
-			l.quiet = nil
-		}
-		return true
-	}
-	drain := func() {
-		for !settle(false) {
-			l.mu.Lock()
-			next := l.pending[0]
-			l.pending = l.pending[1:]
-			l.mu.Unlock()
-			if store, err := a.store(); err == nil {
-				next(context.WithoutCancel(a.ctx), store)
-			}
-		}
-	}
-	switch {
-	case a.aside(drain):
-	case inline:
-		drain()
-	default:
-		settle(true)
-	}
-}
-
-// Records the message sent to the session as an admission, so a turn cut short when its process stopped is known to the process that takes
-// the session up. The id it is recorded under
-func (a *Agent) admit(r *run, text string) string {
-	id := "adm_" + strings.ToLower(rand.Text()[:12])
-	session, created := r.sessionID(), timestamppb.Now()
-	a.writeAdmission(r, func(ctx context.Context, store sessions.Store) {
-		admission := &sessionsv1.Admission{Id: id, SessionId: session, Text: text, Created: created}
-		if err := store.Admit(ctx, admission); err != nil {
-			log.Warn().Str("session", session).Err(err).Msg("Could not record the message sent to the session")
-		}
-	})
-	return id
-}
-
-// Settles the record of a message that will not be sent as it was, or whose turn ended, empty for one never recorded
-func (a *Agent) settleAdmission(r *run, admission string) {
-	if admission == "" {
-		return
-	}
-	a.writeAdmission(r, func(ctx context.Context, store sessions.Store) {
-		if err := store.Settle(ctx, admission); err != nil {
-			log.Warn().Str("admission", admission).Err(err).Msg("Could not settle a message sent to the session")
-		}
-	})
-}
-
-// Refusal of a message to a session whose turn was cut short when its process stopped, until it is picked up or dropped. Read outside the
-// run's lock
-func (a *Agent) blocked(ctx context.Context, r *run) error {
-	store, err := a.store()
-	if err != nil {
-		return err
-	}
-	pending, err := store.Pending(ctx, r.sessionID())
-	if err != nil {
-		return err
-	}
-	if !slices.ContainsFunc(pending, func(admission *sessionsv1.Admission) bool { return admission.GetStatus() == "unknown" }) {
-		return nil
-	}
-	return errors.New("A reply in this session was cut off when icebath stopped, so the session waits for you. Send /continue to pick " +
-		"the reply up where it stopped, or /discard to drop it.")
-}
-
-// /continue: the reply icebath was cut off in when it stopped goes on where it stopped, as it does on its own when a fresh one is taken up
-func (a *Agent) Continue(ctx context.Context, id string) (string, error) {
-	store, err := a.store()
-	if err != nil {
-		return "", err
-	}
-	r, err := a.run(id)
-	if err != nil {
-		return "", err
-	}
-	pending, err := store.Pending(ctx, r.sessionID())
-	if err != nil {
-		return "", err
-	}
-	for _, admission := range pending {
-		if admission.GetStatus() != "unknown" {
-			continue
-		}
-		err := a.resume(ctx, store, r, admission)
-		switch {
-		case errors.Is(err, errResuming):
-			return "The interrupted reply is already resuming.", nil
-		case err != nil:
-			return "", errors.New("Couldn't resume the interrupted reply: " + strs.Sentence(err.Error()))
-		}
-		return "Resuming the interrupted reply.", nil
-	}
-	return "This session has no interrupted reply to resume.", nil
-}
-
-// Takes the session for one turn: one turn of it at a time in this process, a place under the limit of sessions working at once, and the
-// admission of the message marked started. The function returned gives them back with the outcome
-func (a *Agent) enter(ctx context.Context, r *run, admission string) (func(outcome string), error) {
-	a.mu.Lock()
-	// A subagent's turn runs inside its parent's, which already holds a place under the limit
-	if limit := a.config.GetInt(sessionsconfig.MaxConcurrent); limit > 0 && len(a.life.turns) >= limit && r.child == nil {
-		count := len(a.life.turns)
-		a.mu.Unlock()
-		a.settleAdmission(r, admission)
-		return nil, fmt.Errorf("icebath is replying in %s, which is its limit.", strs.Count(count, "session"))
-	}
-	id := r.sessionID()
-	a.life.turns[id] = time.Now()
-	a.mu.Unlock()
-	leave := func() {
-		a.mu.Lock()
-		delete(a.life.turns, id)
-		delete(a.life.turns, r.sessionID())
-		a.mu.Unlock()
-	}
-	// The turn of an earlier run of the session, one let go of while it ran, ends before this one begins
-	open, err := a.life.gates.enter(ctx, id)
-	if err != nil {
-		leave()
-		a.settleAdmission(r, admission)
-		return nil, err
-	}
-	if admission != "" {
-		a.writeAdmission(r, func(ctx context.Context, store sessions.Store) {
-			if err := store.Begin(ctx, admission); err != nil {
-				log.Warn().Str("session", id).Err(err).Msg("Could not mark the turn started")
-			}
-		})
-	}
-	return func(outcome string) {
-		open()
-		a.settleAdmission(r, admission)
-		// A turn that ended well supersedes the turns cut short before it, which nothing picks up any more
-		if outcome == "complete" {
-			a.supersede(r, admission)
-		}
-		leave()
-		r.mu.Lock()
-		r.life.active = time.Now()
-		title := r.life.title
-		r.life.title = nil
-		if title != nil {
-			a.aside(title)
-		}
-		if len(r.life.clients) == 0 {
-			a.park(r, a.config.GetDuration(sessionsconfig.KeptAfterReply))
-		}
-		r.mu.Unlock()
-	}, nil
-}
-
-// Settles the turns of the session cut short before the admission of the turn that just ended well, which that turn went past
-func (a *Agent) supersede(r *run, admission string) {
-	session := r.sessionID()
-	a.writeAdmission(r, func(ctx context.Context, store sessions.Store) {
-		pending, err := store.Pending(ctx, session)
-		if err != nil {
-			return
-		}
-		var ended *sessionsv1.Admission
-		for _, p := range pending {
-			if p.GetId() == admission {
-				ended = p
-			}
-		}
-		for _, p := range pending {
-			if p.GetStatus() != "unknown" || ended != nil && !p.GetCreated().AsTime().Before(ended.GetCreated().AsTime()) {
-				continue
-			}
-			if err := store.Settle(ctx, p.GetId()); err != nil {
-				log.Debug().Str("session", session).Err(err).Msg("Could not settle a turn a later one went past")
-			}
-		}
-	})
-}
-
-// Work of a server as it starts: what processes that are gone left behind is taken up. Background subagents they left are told to their
-// sessions, and every session whose process is gone with a message waiting or a turn cut short is taken over and picked up
-func (a *Agent) serve(ctx context.Context) {
-	a.aside(func() { a.async.recover(ctx) })
-	store, err := a.store()
-	if err != nil {
-		log.Warn().Err(err).Msg("Session store unavailable")
-		return
-	}
-	stranded, err := store.Stranded(ctx)
-	if err != nil {
-		log.Warn().Err(err).Msg("Could not read the turns cut short when icebath stopped")
-		return
-	}
-	seen := map[string]bool{}
-	for _, admission := range stranded {
-		// Each session is taken up in the session its conversation goes on in now
-		tip, err := store.Tip(ctx, admission.GetSessionId())
-		if err != nil || tip == "" {
-			tip = admission.GetSessionId()
-		}
-		if seen[tip] {
-			continue
-		}
-		seen[tip] = true
-		session, err := store.Get(ctx, tip)
-		if errors.Is(err, sessions.ErrNotFound) {
-			// A session that is gone takes what was sent to it with it
-			store.Settle(ctx, admission.GetId())
-			continue
-		}
-		if err != nil {
-			continue
-		}
-		// Another process starting now may take it first, which leaves it to that process
-		if _, err := a.runOf(store, session); err != nil && !errors.As(err, new(*sessions.Elsewhere)) {
-			log.Warn().Str("session", tip).Err(err).Msg("Could not take up a session whose icebath stopped")
-		}
-	}
-}
-
-// Picks up what waits for the turns of a session this process just took: messages that waited their turn queue again, held when they are
-// no longer fresh, and a turn cut short goes on when it is fresh and the settings let it, otherwise waits for /continue
-func (a *Agent) pickUp(ctx context.Context, store sessions.Store, r *run) {
-	id := r.sessionID()
-	pending, err := store.Pending(ctx, id)
-	if err != nil {
-		a.restoreLeft(r, nil)
-		return
-	}
-	// What this process kept of the session when it let go of it comes back only while the store still waits on it, as a process that
-	// took the session meanwhile may have sent it
-	waiting := map[string]bool{}
-	for _, admission := range pending {
-		waiting[admission.GetId()] = true
-	}
-	a.restoreLeft(r, func(admission string) bool { return admission == "" || waiting[admission] })
-	if len(pending) == 0 {
-		return
-	}
-	r.mu.Lock()
-	known := map[string]bool{}
-	for _, q := range r.queue {
-		known[q.admission] = true
-	}
-	for _, s := range r.steering {
-		known[s.admission] = true
-	}
-	r.mu.Unlock()
-	settings := a.config.In(r.profileName())
-	enabled := settings.GetBool(sessionsconfig.AutoContinueEnabled)
-	freshness := settings.GetDuration(sessionsconfig.AutoContinueFreshness)
-	for _, admission := range pending {
-		if known[admission.GetId()] {
-			continue
-		}
-		switch admission.GetStatus() {
-		case "queued":
-			// A message that waited its turn is sent again, and held for the user when it is no longer fresh, never dropped
-			fresh := enabled && time.Since(admission.GetCreated().AsTime()) <= freshness
-			if err := a.requeue(r, admission, fresh); err != nil {
-				log.Warn().Str("session", id).Err(err).Msg("Could not queue again a message sent before icebath stopped")
-			}
-		case "unknown":
-			started := admission.GetCreated().AsTime()
-			if admission.GetStarted() != nil {
-				started = admission.GetStarted().AsTime()
-			}
-			if !enabled || time.Since(started) > freshness || admission.GetAttempts() >= int32(settings.GetInt(sessionsconfig.AutoContinueAttempts)) {
-				continue
-			}
-			if err := a.resume(ctx, store, r, admission); err != nil {
-				log.Warn().Str("session", id).Err(err).Msg("Could not resume an interrupted turn")
-			}
-		}
-	}
-}
-
-// Runs a turn cut short again in the session: tool calls it left without results get them, a note tells the model it was interrupted, and
-// the turn goes on
-func (a *Agent) resume(ctx context.Context, store sessions.Store, r *run, admission *sessionsv1.Admission) error {
-	r.mu.Lock()
-	if r.life.resuming == admission.GetId() {
-		r.mu.Unlock()
-		return errResuming
-	}
-	r.life.resuming = admission.GetId()
-	r.mu.Unlock()
-	// A turn that could not be picked up may be tried again
-	picked := false
-	defer func() {
-		if !picked {
-			r.mu.Lock()
-			r.life.resuming = ""
-			r.mu.Unlock()
-		}
-	}()
-	r.writing.Lock()
-	messages, err := store.Messages(ctx, r.sessionID(), sessions.Model)
-	if err != nil {
-		r.writing.Unlock()
-		return err
-	}
-	var missing []*sessionsv1.Message
-	if n := len(messages); n > 0 && messages[n-1].GetRole() == sessionsv1.Role_ROLE_ASSISTANT {
-		for _, call := range messages[n-1].GetToolCalls() {
-			missing = append(missing, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_TOOL, ToolCallId: call.GetId(), ToolName: call.GetName(), Text: "interrupted",
-				Failed: true})
-		}
-	}
-	missing = append(missing, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: resumedNote, Display: "auto_continue"})
-	if err := store.Append(ctx, r.sessionID(), missing...); err != nil {
-		r.writing.Unlock()
-		return err
-	}
-	r.mu.Lock()
-	for _, m := range missing {
-		r.shown = max(r.shown, m.GetId())
-		r.publish(messageEvent(m))
-	}
-	r.mu.Unlock()
-	r.writing.Unlock()
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.life.resumed = admission.GetId()
-	r.again, picked = true, true
-	if r.busy {
-		return nil
-	}
-	return a.start(r)
-}
-
-// Refusal of a turn cut short that is being picked up already
-var errResuming = errors.New("The reply that was cut off goes on already.")
-
-// What became of a turn, as its admission is settled with
-func outcome(ctx context.Context, err error) string {
-	switch {
-	case ctx.Err() != nil:
-		return "stopped"
-	case err != nil:
-		return "error"
-	}
-	return "complete"
-}
-
-// Queues a message again that was waiting its turn when its process stopped, shown as the user typed it: sent in its turn when it is
-// fresh, otherwise held for the user to send or take out
-func (a *Agent) requeue(r *run, admission *sessionsv1.Admission, fresh bool) error {
-	display := a.typedOf(a.ctx, r, admission.GetText())
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.push(queued{text: admission.GetText(), display: display, admission: admission.GetId(), ticket: a.initTurn(r, admission.GetText())})
-	r.publishQueue()
-	if !fresh {
-		r.hold(heldStopped, "")
-	}
-	return a.kick(r)
-}
-
-// What the user typed of a message the agent sends the model in other words, which the queue, the transcript and the title show in its
-// place: the command of a planning turn or of /init, the words spoken after a reply was cut off, the goal a kickoff points back at; empty
-// for a message sent as it was typed
-func (a *Agent) typedOf(ctx context.Context, r *run, text string) string {
-	if typed, ok := planTyped(text); ok {
-		return typed
-	}
-	if typed, ok := initTyped(text); ok {
-		return typed
-	}
-	if typed, ok := strings.CutPrefix(text, speechInterrupted+"\n\n"); ok {
-		return typed
-	}
-	if text == goalAlreadySeenKick {
-		if g, err := a.loadGoal(ctx, r.sessionID()); err == nil && g != nil {
-			return g.Goal
-		}
-	}
-	return ""
-}
-
-// Gives up the sessions this process runs as the server stops, their hooks told it shuts down: none of them ends, and the next process to
-// write one takes it
+// shutdown gives up the sessions this process runs when the server stops, and their hooks hear that it shuts down. None of the sessions
+// ends, and the next process that writes a session takes it.
 func (a *Agent) shutdown() {
 	// Background results claimed for a session but never read go back to the ledger, told by the process that runs the session next
 	if a.async != nil {
@@ -1588,9 +989,9 @@ func (a *Agent) shutdown() {
 	}
 }
 
-// Records the route a step of a turn really runs on, on the session's record, in one write and only when it differs from what the record
-// holds: the provider, the account of it, the model, the address as the settings it was read from write it with every ${NAME} kept, the
-// effort and the speed its requests ask for, and why it runs off the session's own settings. Called outside the run's lock
+// recordRoute records the route that a turn step really runs on in the session record, in one write and only when the route differs from
+// the stored route: the provider, its account, the model, the address in the form its settings write it with every ${NAME} kept, the effort
+// and the speed in its requests, and why the step runs off the session's own settings. The caller does not hold the run's lock.
 func (a *Agent) recordRoute(ctx context.Context, r *run, settings *config.Config, instance provider.Instance, route provider.Route) {
 	model, named, account, address := route.Model, route.Provider, route.Account, route.Shown()
 	effort, from, speed := a.effort(r), r.stands(), ""
@@ -1621,24 +1022,57 @@ func (a *Agent) recordRoute(ctx context.Context, r *run, settings *config.Config
 	}
 }
 
-// What tells one route the session's record keeps from another: its provider, account, model, address, effort, speed and why it runs there
+// recordKey returns the key that separates one route in the session record from another: the provider, account, model, address, effort,
+// speed and why the session runs there.
 func recordKey(named, account, model, address, effort, speed, from string) string {
 	return strings.Join([]string{named, account, model, address, effort, speed, from}, "\x00")
 }
 
-// The route the session's record holds, as recordKey tells it, so a step on the same route writes nothing
+// recordedRoute returns the route stored in the session record, in the recordKey form, so a step on the same route writes nothing.
 func recordedRoute(session *sessionsv1.Session) string {
 	return recordKey(session.GetProvider(), session.GetAccount(), session.GetModel(), session.GetBaseUrl(), session.GetEffort(),
 		session.GetSpeed(), session.GetRouteFrom())
 }
 
-// Keeps a message the store refused for good in a file of the session's own, telling the session once. The store's error otherwise. Called
-// outside the run's lock
+// storedPick returns the model and route a resumed session runs when its model settings hold a chosen route or a model lock and its
+// own settings name no model, and false otherwise
+func storedPick(session *sessionsv1.Session) (string, sessions.RuntimeRoute, bool) {
+	if own := sessions.OverridesOf(session); own != nil && own.Values[agentconfig.Model] != nil {
+		return "", sessions.RuntimeRoute{}, false
+	}
+	var held map[string]json.RawMessage
+	if json.Unmarshal([]byte(session.GetModelConfig()), &held) != nil || held[sessions.ChosenRouteKey] == nil && held[sessions.ModelLockKey] == nil {
+		return "", sessions.RuntimeRoute{}, false
+	}
+	model, route := sessions.ResumeRoute(session)
+	return model, route, model != ""
+}
+
+// divert keeps a message that the store refused for good in a separate file for the session, and tells the session once. It returns the
+// store's error for any other failure, and for a run without a session. A session that the store no longer has keeps no file, and the
+// refusal says so. The file is written under the hold that a delete waits for, so a delete that commits meanwhile removes the file once it
+// is written. The caller holds neither the run's lock nor a hold on the files beside the store.
 func (a *Agent) divert(r *run, err error, message *sessionsv1.Message) error {
 	if !errors.Is(err, sessions.ErrHalted) {
 		return err
 	}
-	path, divertErr := sessions.Divert(a.config.Dir(), r.sessionID(), message)
+	// The id is read before the hold, so no lock of the run is taken while a delete waits for the write. Without an id there is no file
+	// to keep the message in
+	id := r.sessionID()
+	if strings.TrimSpace(id) == "" {
+		return err
+	}
+	path, divertErr := func() (string, error) {
+		// A delete of the session waits for the write, or the write finds the session gone
+		defer a.sessions.Writing()()
+		// A halted store still answers reads. Any other failure to read keeps the message
+		if store, err := a.store(); err == nil {
+			if _, err := store.Get(a.ctx, id); errors.Is(err, sessions.ErrNotFound) {
+				return "", errors.New("The session was deleted, so its messages were not set aside.")
+			}
+		}
+		return sessions.Divert(a.config.Dir(), id, message)
+	}()
 	if divertErr != nil {
 		return errors.Join(err, divertErr)
 	}

@@ -428,13 +428,14 @@ func (b *Boards) openFile(ctx context.Context, slug, folder string) (*sql.DB, os
 	return db, file, nil
 }
 
-// Connection string of a board's file: the pragmas every connection runs, and writes that take the write lock as they begin
-func (b *Boards) source(path string) string {
+// Connection string of a board's file: the pragmas every connection runs, and writes that take the write lock as they begin. The path is
+// escaped, so a folder of any name opens the file in it, and the error tells of a path that can't be made whole
+func (b *Boards) source(path string) (string, error) {
 	wait := max(b.config.GetDuration(kanbanconfig.BusyTimeout).Milliseconds(), 1)
 	pragmas := []string{fmt.Sprintf("busy_timeout(%d)", wait), "foreign_keys(1)", "synchronous(FULL)", "journal_size_limit(8388608)",
 		"wal_autocheckpoint(100)", "secure_delete(1)", "cell_size_check(1)"}
 	query := url.Values{"_pragma": pragmas, "_txlock": {"immediate"}}
-	return "file:" + path + "?" + query.Encode()
+	return sqlitex.URI(path, query.Encode())
 }
 
 // Opens the file of a board and readies it; a *sqlitex.Mismatch for a file of another version of icebath, which the caller moves aside
@@ -452,7 +453,11 @@ func (b *Boards) connect(ctx context.Context, slug, path string) (*sql.DB, error
 			return nil, err
 		}
 	}
-	db, err := sql.Open("sqlite", b.source(path))
+	uri, err := b.source(path)
+	if err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", uri)
 	if err != nil {
 		return nil, err
 	}
@@ -574,7 +579,11 @@ func (b *Boards) examine(ctx context.Context, slug, path string) error {
 		}
 		return plainly(slug, path, err)
 	}
-	probe, err := sql.Open("sqlite", b.source(path))
+	uri, err := b.source(path)
+	if err != nil {
+		return err
+	}
+	probe, err := sql.Open("sqlite", uri)
 	if err != nil {
 		return err
 	}
@@ -604,7 +613,7 @@ func (b *Boards) examine(ctx context.Context, slug, path string) error {
 	}
 	log.Warn().Str("board", slug).Strs("indexes", names).Str("backup", backup).
 		Msg("A board's file failed its integrity check only on its indexes, repairing them with REINDEX")
-	probe, err = sql.Open("sqlite", b.source(path))
+	probe, err = sql.Open("sqlite", uri)
 	if err != nil {
 		return err
 	}

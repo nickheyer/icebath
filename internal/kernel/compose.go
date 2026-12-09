@@ -13,15 +13,11 @@ import (
 	apisecurity "github.com/nickheyer/icebath/v2/internal/api/security"
 	apiserver "github.com/nickheyer/icebath/v2/internal/api/server"
 	apistatus "github.com/nickheyer/icebath/v2/internal/api/status"
-	"github.com/nickheyer/icebath/v2/internal/app"
-	appapp "github.com/nickheyer/icebath/v2/internal/app/app"
 	appbackup "github.com/nickheyer/icebath/v2/internal/app/backup"
-	appdoctor "github.com/nickheyer/icebath/v2/internal/app/doctor"
+	appconfig "github.com/nickheyer/icebath/v2/internal/app/config"
 	appserver "github.com/nickheyer/icebath/v2/internal/app/server"
-	appstatus "github.com/nickheyer/icebath/v2/internal/app/status"
 	appuninstall "github.com/nickheyer/icebath/v2/internal/app/uninstall"
 	"github.com/nickheyer/icebath/v2/internal/approvals"
-	approvalsapp "github.com/nickheyer/icebath/v2/internal/approvals/app"
 	approvalscli "github.com/nickheyer/icebath/v2/internal/approvals/cli"
 	approvalsdoctor "github.com/nickheyer/icebath/v2/internal/approvals/doctor"
 	approvalsmigrate "github.com/nickheyer/icebath/v2/internal/approvals/migrate"
@@ -36,7 +32,6 @@ import (
 	auxiliarysetup "github.com/nickheyer/icebath/v2/internal/auxiliary/setup"
 	auxiliarystatus "github.com/nickheyer/icebath/v2/internal/auxiliary/status"
 	"github.com/nickheyer/icebath/v2/internal/backup"
-	backupapp "github.com/nickheyer/icebath/v2/internal/backup/app"
 	backupdoctor "github.com/nickheyer/icebath/v2/internal/backup/doctor"
 	backupmonitoring "github.com/nickheyer/icebath/v2/internal/backup/monitoring"
 	backuprunner "github.com/nickheyer/icebath/v2/internal/backup/runner"
@@ -46,7 +41,6 @@ import (
 	backupstatus "github.com/nickheyer/icebath/v2/internal/backup/status"
 	backupuninstall "github.com/nickheyer/icebath/v2/internal/backup/uninstall"
 	"github.com/nickheyer/icebath/v2/internal/botdesktop"
-	botdesktopapp "github.com/nickheyer/icebath/v2/internal/botdesktop/app"
 	botdesktopbackup "github.com/nickheyer/icebath/v2/internal/botdesktop/backup"
 	botdesktopdoctor "github.com/nickheyer/icebath/v2/internal/botdesktop/doctor"
 	botdesktopmonitoring "github.com/nickheyer/icebath/v2/internal/botdesktop/monitoring"
@@ -61,9 +55,7 @@ import (
 	checkpointsdoctor "github.com/nickheyer/icebath/v2/internal/checkpoints/doctor"
 	checkpointssetup "github.com/nickheyer/icebath/v2/internal/checkpoints/setup"
 	"github.com/nickheyer/icebath/v2/internal/cli"
-	"github.com/nickheyer/icebath/v2/internal/client"
 	"github.com/nickheyer/icebath/v2/internal/config"
-	configapp "github.com/nickheyer/icebath/v2/internal/config/app"
 	configbackup "github.com/nickheyer/icebath/v2/internal/config/backup"
 	configcli "github.com/nickheyer/icebath/v2/internal/config/cli"
 	configdoctor "github.com/nickheyer/icebath/v2/internal/config/doctor"
@@ -77,7 +69,6 @@ import (
 	contextsstatus "github.com/nickheyer/icebath/v2/internal/contexts/status"
 	"github.com/nickheyer/icebath/v2/internal/credentials"
 	"github.com/nickheyer/icebath/v2/internal/debug"
-	debugapp "github.com/nickheyer/icebath/v2/internal/debug/app"
 	debugmonitoring "github.com/nickheyer/icebath/v2/internal/debug/monitoring"
 	debugrunner "github.com/nickheyer/icebath/v2/internal/debug/runner"
 	debugserver "github.com/nickheyer/icebath/v2/internal/debug/server"
@@ -93,11 +84,9 @@ import (
 	diagnosticsstatus "github.com/nickheyer/icebath/v2/internal/diagnostics/status"
 	diagnosticsuninstall "github.com/nickheyer/icebath/v2/internal/diagnostics/uninstall"
 	"github.com/nickheyer/icebath/v2/internal/doctor"
-	doctorapp "github.com/nickheyer/icebath/v2/internal/doctor/app"
 	doctorserver "github.com/nickheyer/icebath/v2/internal/doctor/server"
 	doctorslash "github.com/nickheyer/icebath/v2/internal/doctor/slash"
 	"github.com/nickheyer/icebath/v2/internal/extensions"
-	extensionsapp "github.com/nickheyer/icebath/v2/internal/extensions/app"
 	extensionsbackup "github.com/nickheyer/icebath/v2/internal/extensions/backup"
 	extensionscli "github.com/nickheyer/icebath/v2/internal/extensions/cli"
 	extensionsdoctor "github.com/nickheyer/icebath/v2/internal/extensions/doctor"
@@ -109,14 +98,12 @@ import (
 	extensionsstatus "github.com/nickheyer/icebath/v2/internal/extensions/status"
 	"github.com/nickheyer/icebath/v2/internal/gateway"
 	"github.com/nickheyer/icebath/v2/internal/gateway/access"
-	accessapp "github.com/nickheyer/icebath/v2/internal/gateway/access/app"
 	accessbackup "github.com/nickheyer/icebath/v2/internal/gateway/access/backup"
 	accessmigrate "github.com/nickheyer/icebath/v2/internal/gateway/access/migrate"
 	accesssecurity "github.com/nickheyer/icebath/v2/internal/gateway/access/security"
 	accessserver "github.com/nickheyer/icebath/v2/internal/gateway/access/server"
 	accessslash "github.com/nickheyer/icebath/v2/internal/gateway/access/slash"
 	accessstatus "github.com/nickheyer/icebath/v2/internal/gateway/access/status"
-	gatewayapp "github.com/nickheyer/icebath/v2/internal/gateway/app"
 	gatewaybackup "github.com/nickheyer/icebath/v2/internal/gateway/backup"
 	gatewaydoctor "github.com/nickheyer/icebath/v2/internal/gateway/doctor"
 	gatewayextensions "github.com/nickheyer/icebath/v2/internal/gateway/extensions"
@@ -139,7 +126,6 @@ import (
 	installstatus "github.com/nickheyer/icebath/v2/internal/install/status"
 	installuninstall "github.com/nickheyer/icebath/v2/internal/install/uninstall"
 	"github.com/nickheyer/icebath/v2/internal/languages"
-	languagesapp "github.com/nickheyer/icebath/v2/internal/languages/app"
 	languagesbackup "github.com/nickheyer/icebath/v2/internal/languages/backup"
 	languagesdoctor "github.com/nickheyer/icebath/v2/internal/languages/doctor"
 	languagesprompt "github.com/nickheyer/icebath/v2/internal/languages/prompt"
@@ -150,7 +136,6 @@ import (
 	languagesstatus "github.com/nickheyer/icebath/v2/internal/languages/status"
 	"github.com/nickheyer/icebath/v2/internal/launch"
 	"github.com/nickheyer/icebath/v2/internal/logs"
-	logsapp "github.com/nickheyer/icebath/v2/internal/logs/app"
 	logsbackup "github.com/nickheyer/icebath/v2/internal/logs/backup"
 	logsdoctor "github.com/nickheyer/icebath/v2/internal/logs/doctor"
 	logsmonitoring "github.com/nickheyer/icebath/v2/internal/logs/monitoring"
@@ -162,7 +147,6 @@ import (
 	mediacachebackup "github.com/nickheyer/icebath/v2/internal/mediacache/backup"
 	mediacacheconfig "github.com/nickheyer/icebath/v2/internal/mediacache/config"
 	"github.com/nickheyer/icebath/v2/internal/memory"
-	memoryapp "github.com/nickheyer/icebath/v2/internal/memory/app"
 	memoryauxiliary "github.com/nickheyer/icebath/v2/internal/memory/auxiliary"
 	memorybackup "github.com/nickheyer/icebath/v2/internal/memory/backup"
 	memorydoctor "github.com/nickheyer/icebath/v2/internal/memory/doctor"
@@ -173,7 +157,6 @@ import (
 	memoryslash "github.com/nickheyer/icebath/v2/internal/memory/slash"
 	memorystatus "github.com/nickheyer/icebath/v2/internal/memory/status"
 	"github.com/nickheyer/icebath/v2/internal/migrate"
-	migrateapp "github.com/nickheyer/icebath/v2/internal/migrate/app"
 	migratebackup "github.com/nickheyer/icebath/v2/internal/migrate/backup"
 	migratedoctor "github.com/nickheyer/icebath/v2/internal/migrate/doctor"
 	migratesecurity "github.com/nickheyer/icebath/v2/internal/migrate/security"
@@ -187,7 +170,6 @@ import (
 	modelsmonitoring "github.com/nickheyer/icebath/v2/internal/models/monitoring"
 	modelsstatus "github.com/nickheyer/icebath/v2/internal/models/status"
 	"github.com/nickheyer/icebath/v2/internal/monitoring"
-	monitoringapp "github.com/nickheyer/icebath/v2/internal/monitoring/app"
 	monitoringbackup "github.com/nickheyer/icebath/v2/internal/monitoring/backup"
 	monitoringdoctor "github.com/nickheyer/icebath/v2/internal/monitoring/doctor"
 	monitoringrunner "github.com/nickheyer/icebath/v2/internal/monitoring/runner"
@@ -210,7 +192,6 @@ import (
 	networkterminal "github.com/nickheyer/icebath/v2/internal/network/terminal"
 	osvconfig "github.com/nickheyer/icebath/v2/internal/osv/config"
 	"github.com/nickheyer/icebath/v2/internal/packages"
-	packagesapp "github.com/nickheyer/icebath/v2/internal/packages/app"
 	packagesbackup "github.com/nickheyer/icebath/v2/internal/packages/backup"
 	packagescli "github.com/nickheyer/icebath/v2/internal/packages/cli"
 	packagesdoctor "github.com/nickheyer/icebath/v2/internal/packages/doctor"
@@ -220,7 +201,6 @@ import (
 	packagesstatus "github.com/nickheyer/icebath/v2/internal/packages/status"
 	packagesuninstall "github.com/nickheyer/icebath/v2/internal/packages/uninstall"
 	"github.com/nickheyer/icebath/v2/internal/pause"
-	pauseapp "github.com/nickheyer/icebath/v2/internal/pause/app"
 	pausebackup "github.com/nickheyer/icebath/v2/internal/pause/backup"
 	pausedoctor "github.com/nickheyer/icebath/v2/internal/pause/doctor"
 	pausemonitoring "github.com/nickheyer/icebath/v2/internal/pause/monitoring"
@@ -230,7 +210,6 @@ import (
 	pauseslash "github.com/nickheyer/icebath/v2/internal/pause/slash"
 	pausestatus "github.com/nickheyer/icebath/v2/internal/pause/status"
 	"github.com/nickheyer/icebath/v2/internal/peers"
-	peersapp "github.com/nickheyer/icebath/v2/internal/peers/app"
 	peersdoctor "github.com/nickheyer/icebath/v2/internal/peers/doctor"
 	peersmonitoring "github.com/nickheyer/icebath/v2/internal/peers/monitoring"
 	peerssecurity "github.com/nickheyer/icebath/v2/internal/peers/security"
@@ -244,7 +223,6 @@ import (
 	powermonitoring "github.com/nickheyer/icebath/v2/internal/power/monitoring"
 	powerstatus "github.com/nickheyer/icebath/v2/internal/power/status"
 	"github.com/nickheyer/icebath/v2/internal/profile"
-	profileapp "github.com/nickheyer/icebath/v2/internal/profile/app"
 	profilebackup "github.com/nickheyer/icebath/v2/internal/profile/backup"
 	profilecli "github.com/nickheyer/icebath/v2/internal/profile/cli"
 	profiledoctor "github.com/nickheyer/icebath/v2/internal/profile/doctor"
@@ -259,13 +237,11 @@ import (
 	projectshooks "github.com/nickheyer/icebath/v2/internal/projects/hooks"
 	projectsstatus "github.com/nickheyer/icebath/v2/internal/projects/status"
 	"github.com/nickheyer/icebath/v2/internal/prompt"
-	promptapp "github.com/nickheyer/icebath/v2/internal/prompt/app"
 	promptcli "github.com/nickheyer/icebath/v2/internal/prompt/cli"
 	promptmonitoring "github.com/nickheyer/icebath/v2/internal/prompt/monitoring"
 	promptserver "github.com/nickheyer/icebath/v2/internal/prompt/server"
 	promptstatus "github.com/nickheyer/icebath/v2/internal/prompt/status"
 	"github.com/nickheyer/icebath/v2/internal/provider"
-	providerapp "github.com/nickheyer/icebath/v2/internal/provider/app"
 	providercli "github.com/nickheyer/icebath/v2/internal/provider/cli"
 	providerdoctor "github.com/nickheyer/icebath/v2/internal/provider/doctor"
 	providermigrate "github.com/nickheyer/icebath/v2/internal/provider/migrate"
@@ -279,7 +255,6 @@ import (
 	referencesserver "github.com/nickheyer/icebath/v2/internal/references/server"
 	referencesstatus "github.com/nickheyer/icebath/v2/internal/references/status"
 	"github.com/nickheyer/icebath/v2/internal/runner"
-	runnerapp "github.com/nickheyer/icebath/v2/internal/runner/app"
 	runnerbackup "github.com/nickheyer/icebath/v2/internal/runner/backup"
 	runnerdoctor "github.com/nickheyer/icebath/v2/internal/runner/doctor"
 	runnermonitoring "github.com/nickheyer/icebath/v2/internal/runner/monitoring"
@@ -290,14 +265,12 @@ import (
 	runnerstatus "github.com/nickheyer/icebath/v2/internal/runner/status"
 	"github.com/nickheyer/icebath/v2/internal/running"
 	"github.com/nickheyer/icebath/v2/internal/secrets"
-	secretsapp "github.com/nickheyer/icebath/v2/internal/secrets/app"
 	secretscli "github.com/nickheyer/icebath/v2/internal/secrets/cli"
 	secretsdoctor "github.com/nickheyer/icebath/v2/internal/secrets/doctor"
 	secretsserver "github.com/nickheyer/icebath/v2/internal/secrets/server"
 	secretsstatus "github.com/nickheyer/icebath/v2/internal/secrets/status"
 	"github.com/nickheyer/icebath/v2/internal/security"
 	securityapi "github.com/nickheyer/icebath/v2/internal/security/api"
-	securityapp "github.com/nickheyer/icebath/v2/internal/security/app"
 	securitydoctor "github.com/nickheyer/icebath/v2/internal/security/doctor"
 	securitymonitoring "github.com/nickheyer/icebath/v2/internal/security/monitoring"
 	securityserver "github.com/nickheyer/icebath/v2/internal/security/server"
@@ -310,7 +283,6 @@ import (
 	serverserver "github.com/nickheyer/icebath/v2/internal/server/server"
 	serverstatus "github.com/nickheyer/icebath/v2/internal/server/status"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
-	sessionsapp "github.com/nickheyer/icebath/v2/internal/sessions/app"
 	sessionsbackup "github.com/nickheyer/icebath/v2/internal/sessions/backup"
 	sessionscli "github.com/nickheyer/icebath/v2/internal/sessions/cli"
 	sessionsdoctor "github.com/nickheyer/icebath/v2/internal/sessions/doctor"
@@ -320,13 +292,11 @@ import (
 	sessionsslash "github.com/nickheyer/icebath/v2/internal/sessions/slash"
 	sessionsstatus "github.com/nickheyer/icebath/v2/internal/sessions/status"
 	"github.com/nickheyer/icebath/v2/internal/setup"
-	setupapp "github.com/nickheyer/icebath/v2/internal/setup/app"
 	setupbackup "github.com/nickheyer/icebath/v2/internal/setup/backup"
 	setupdoctor "github.com/nickheyer/icebath/v2/internal/setup/doctor"
 	setupserver "github.com/nickheyer/icebath/v2/internal/setup/server"
 	setupstatus "github.com/nickheyer/icebath/v2/internal/setup/status"
 	"github.com/nickheyer/icebath/v2/internal/shellpath"
-	shellpathapp "github.com/nickheyer/icebath/v2/internal/shellpath/app"
 	shellpathbackup "github.com/nickheyer/icebath/v2/internal/shellpath/backup"
 	shellpathdoctor "github.com/nickheyer/icebath/v2/internal/shellpath/doctor"
 	shellpathsecurity "github.com/nickheyer/icebath/v2/internal/shellpath/security"
@@ -350,18 +320,15 @@ import (
 	speechstatus "github.com/nickheyer/icebath/v2/internal/speech/status"
 	speechuninstall "github.com/nickheyer/icebath/v2/internal/speech/uninstall"
 	"github.com/nickheyer/icebath/v2/internal/state"
-	stateapp "github.com/nickheyer/icebath/v2/internal/state/app"
 	statebackup "github.com/nickheyer/icebath/v2/internal/state/backup"
 	statecli "github.com/nickheyer/icebath/v2/internal/state/cli"
 	statedoctor "github.com/nickheyer/icebath/v2/internal/state/doctor"
 	statesecurity "github.com/nickheyer/icebath/v2/internal/state/security"
 	statestatus "github.com/nickheyer/icebath/v2/internal/state/status"
 	"github.com/nickheyer/icebath/v2/internal/status"
-	statusapp "github.com/nickheyer/icebath/v2/internal/status/app"
 	statusserver "github.com/nickheyer/icebath/v2/internal/status/server"
 	statusslash "github.com/nickheyer/icebath/v2/internal/status/slash"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
-	terminalapp "github.com/nickheyer/icebath/v2/internal/terminal/app"
 	terminalbackup "github.com/nickheyer/icebath/v2/internal/terminal/backup"
 	terminalcli "github.com/nickheyer/icebath/v2/internal/terminal/cli"
 	terminaldoctor "github.com/nickheyer/icebath/v2/internal/terminal/doctor"
@@ -377,7 +344,6 @@ import (
 	tokenizerspackages "github.com/nickheyer/icebath/v2/internal/tokenizers/packages"
 	tokenizersstatus "github.com/nickheyer/icebath/v2/internal/tokenizers/status"
 	"github.com/nickheyer/icebath/v2/internal/tools"
-	toolsapp "github.com/nickheyer/icebath/v2/internal/tools/app"
 	toolscli "github.com/nickheyer/icebath/v2/internal/tools/cli"
 	toolsdoctor "github.com/nickheyer/icebath/v2/internal/tools/doctor"
 	documentuninstall "github.com/nickheyer/icebath/v2/internal/tools/document/uninstall"
@@ -391,7 +357,6 @@ import (
 	toolsslash "github.com/nickheyer/icebath/v2/internal/tools/slash"
 	toolsstatus "github.com/nickheyer/icebath/v2/internal/tools/status"
 	"github.com/nickheyer/icebath/v2/internal/trajectories"
-	trajectoriesapp "github.com/nickheyer/icebath/v2/internal/trajectories/app"
 	trajectoriesauxiliary "github.com/nickheyer/icebath/v2/internal/trajectories/auxiliary"
 	trajectoriesbackup "github.com/nickheyer/icebath/v2/internal/trajectories/backup"
 	trajectoriesdoctor "github.com/nickheyer/icebath/v2/internal/trajectories/doctor"
@@ -404,14 +369,12 @@ import (
 	trajectoriesuninstall "github.com/nickheyer/icebath/v2/internal/trajectories/uninstall"
 	"github.com/nickheyer/icebath/v2/internal/transport"
 	"github.com/nickheyer/icebath/v2/internal/uninstall"
-	uninstallapp "github.com/nickheyer/icebath/v2/internal/uninstall/app"
 	uninstallbackup "github.com/nickheyer/icebath/v2/internal/uninstall/backup"
 	uninstalldoctor "github.com/nickheyer/icebath/v2/internal/uninstall/doctor"
 	uninstallserver "github.com/nickheyer/icebath/v2/internal/uninstall/server"
 	uninstallslash "github.com/nickheyer/icebath/v2/internal/uninstall/slash"
 	uninstallstatus "github.com/nickheyer/icebath/v2/internal/uninstall/status"
 	"github.com/nickheyer/icebath/v2/internal/update"
-	updateapp "github.com/nickheyer/icebath/v2/internal/update/app"
 	updatebackup "github.com/nickheyer/icebath/v2/internal/update/backup"
 	updatedoctor "github.com/nickheyer/icebath/v2/internal/update/doctor"
 	updatemonitoring "github.com/nickheyer/icebath/v2/internal/update/monitoring"
@@ -421,7 +384,6 @@ import (
 	updatestatus "github.com/nickheyer/icebath/v2/internal/update/status"
 	updateuninstall "github.com/nickheyer/icebath/v2/internal/update/uninstall"
 	"github.com/nickheyer/icebath/v2/internal/vault"
-	vaultapp "github.com/nickheyer/icebath/v2/internal/vault/app"
 	vaultbackup "github.com/nickheyer/icebath/v2/internal/vault/backup"
 	vaultcli "github.com/nickheyer/icebath/v2/internal/vault/cli"
 	vaultdoctor "github.com/nickheyer/icebath/v2/internal/vault/doctor"
@@ -437,10 +399,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Compose constructs every core host, registers built-in plugins and optional modules,
-// and wires cross-feature integrations without starting network listeners or opening stores.
-func Compose(ctx context.Context, end context.CancelFunc, cfg *config.Config, mods ...Module) *Program {
-	prog := &Program{ctx: ctx, end: end, Config: cfg}
+// ComposeHeadless constructs every core host, registers the headless facets for built-in plugins and optional modules, and wires
+// cross-feature integrations without starting network listeners or opening stores. The result serves and runs commands with no frontend.
+// A frontend adds its own facets afterwards and is passed to Start.
+func ComposeHeadless(ctx context.Context, end context.CancelFunc, cfg *config.Config, mods ...Module) *Program {
+	prog := &Program{ctx: ctx, end: end, Config: cfg, mods: mods}
 	prog.initCoreHosts()
 	prog.wireRuntimeAndExtensions()
 	prog.wireDiagnosticsAndLifecycle()
@@ -457,12 +420,12 @@ func Compose(ctx context.Context, end context.CancelFunc, cfg *config.Config, mo
 	}
 	prog.rd.Refresh()
 
-	prog.wireFacetsAndScreens()
+	prog.wireFacets()
 	prog.stopFn = func() error {
 		return errors.Join(
 			prog.up.Close(), prog.sh.Close(), prog.rn.Close(), prog.mh.Close(),
 			prog.Server.Close(), prog.pr.Close(), prog.tl.Close(), prog.tm.Close(),
-			prog.ex.Close(), prog.s.Close(), prog.va.Close(), prog.hk.Close(),
+			prog.ex.Close(), prog.spills.Close(), prog.s.Close(), prog.va.Close(), prog.hk.Close(),
 			prog.Server.End(), prog.nw.Close(), prog.di.Close(), prog.Config.Close(),
 			prog.lg.Close(),
 		)
@@ -480,18 +443,20 @@ func (p *Program) initCoreHosts() {
 	p.lg = logs.New(cfg)
 	p.di = diagnostics.New(cfg)
 	p.pr = profile.New(cfg)
+	// Config files keep the modes a package manager or container decides
+	cfg.KeepModes(func() string { return profile.Settled(cfg).Kept })
 	p.pr.Register(p.lg)
 	p.st = state.New(cfg)
 	p.pr.Register(p.st)
 	p.Server = server.New(cfg)
 
-	p.App = app.New(cfg)
+	// A server keeps the terminal app's settings for remote windows, so the kernel registers their sections with or without a frontend
+	appconfig.Register(cfg)
 	p.c = cli.New()
 	p.p = provider.New(cfg)
 	cfg.Launching(p.p.Registry.LaunchEnv)
-	p.cn = providerapp.New()
 	p.si = providercli.New()
-	p.si.Env(p.App.Getenv)
+	p.si.Env(p.getenv)
 	p.t = transport.New(cfg)
 	p.t.Describe(&p.p.Registry)
 	p.cr = credentials.New()
@@ -508,9 +473,10 @@ func (p *Program) initCoreHosts() {
 
 	p.tl = tools.New(cfg, p.hk)
 	p.s = sessions.New(cfg, p.hk)
+	// A session store asks the profiles whether a profile still exists before it writes a record kept for that profile
+	p.s.Profiling(p.pr.Exists)
 	p.sl = slash.New()
 	p.pm = prompt.New()
-	p.tv = toolsapp.New()
 	p.w = web.New(cfg)
 	p.ax = auxiliary.New(cfg, &p.p.Registry, p.m, p.hk)
 	p.ax.Register(sessions.Titles{})
@@ -518,18 +484,27 @@ func (p *Program) initCoreHosts() {
 
 	p.ap = approvals.New(cfg, p.ax, p.hk)
 	p.tm = terminal.New(cfg, p.hk)
-	p.tm.Managing(p.p.Registry.CredentialEnv)
+	// Commands never get the variables that providers, speech services and secret stores keep their keys, addresses and headers in
+	p.tm.Managing(func(cfg *config.Config) []string {
+		return slices.Concat(p.p.Registry.CredentialEnv(), p.sp.CredentialEnv(cfg), p.sc.CredentialEnv(cfg))
+	})
 	networkterminal.Register(p.tm)
 	p.pr.Spawning(p.tm.ChildEnv)
 
 	p.pk = packages.New(cfg)
 	p.pk.Spawning(p.tm.ChildEnv)
 	p.pk.Sudoing(p.tm.Sudo)
-	p.pg = packagesapp.New()
 	p.sk = skills.New(cfg, &p.tl.Registry, p.pk, p.hk)
+	// Provider key names a skill's child process never receives, which the skills guard raises reads of
+	p.sk.ProviderKeys(func(cfg *config.Config) []string {
+		passed := p.tm.Passthrough(cfg)
+		return slices.DeleteFunc(p.p.Registry.CredentialEnv(), func(name string) bool { return passed[name] })
+	})
 	p.mc = mcp.New()
 	p.cx = contexts.New(cfg, &p.tl.Registry)
 	p.ln = launch.New(cfg)
+	// Launch flags that take a value, which the approval policy rule reads past
+	p.ap.SetLaunch(&p.ln.Registry)
 }
 
 func (p *Program) wireRuntimeAndExtensions() {
@@ -538,12 +513,14 @@ func (p *Program) wireRuntimeAndExtensions() {
 	p.pr.Register(worktrees.Profiles{Worktrees: p.wt})
 	p.pj = projects.New(cfg, p.s, p.tm)
 	p.s.Placing(p.pj.Folder)
+	// An import asks the projects whether the project of a session is one this computer keeps before it files the session under it
+	p.s.Filing(p.pj.Filed)
 	p.pj.Guarding(p.tl.Registry.Unreadable)
 	projectshooks.Register(p.pj, p.hk)
 
 	p.sc = secrets.New(cfg)
 	p.scc = secretscli.New()
-	p.ss = secretsapp.New()
+	p.ssc = sessionscli.New(p.launchSession)
 	p.va = vault.New(cfg)
 	p.pr.Register(p.sc)
 	p.pr.Register(p.va)
@@ -553,6 +530,12 @@ func (p *Program) wireRuntimeAndExtensions() {
 	p.s.OnRelease(p.sk.Release)
 	p.s.OnRelease(p.va.Release)
 	p.s.OnRelease(p.ap.Release)
+	// The saved tool results that removed sessions pointed at go in the background, bound to the program, once no message names them
+	p.s.OnDeleted(func(cfg *config.Config) {
+		if store, err := p.s.Of(cfg); err == nil {
+			p.spills.Collect(p.ctx, cfg, store)
+		}
+	})
 
 	p.br = browser.New(cfg, p.pk)
 	p.bd = botdesktop.New(cfg, p.tm, p.br)
@@ -605,6 +588,8 @@ func (p *Program) wireRuntimeAndExtensions() {
 	p.ga = access.New(cfg)
 	p.pr.Register(p.ga)
 	p.gw = gateway.New(cfg, p.rn, &p.s.Registry, &p.tl.Registry, p.ga, p.tm, p.hk, &p.sl.Registry)
+	// The chat apps forget the chats that route into sessions moved to another profile, which the store carried into that profile's namespace
+	p.s.OnMoved(p.gw.Moved)
 	p.rn.Register(p.gw)
 	p.pr.Register(gateway.Profiles{Gateway: p.gw})
 	p.rn.Screening(p.gw.Unsendable)
@@ -651,7 +636,7 @@ func (p *Program) wireDiagnosticsAndLifecycle() {
 	p.un.Ending(p.end)
 	p.di.Ending(p.end)
 	p.di.Telling(func(_, text string) { p.Server.Notices.Tell("", text) })
-	p.di.Shedding(p.App.Shed)
+	p.di.Shedding(p.shed)
 	p.di.Shedding(p.m.Shed)
 
 	p.dg = debug.New(cfg, p.su)
@@ -693,22 +678,21 @@ func (p *Program) wireDiagnosticsAndLifecycle() {
 
 func (p *Program) buildRegistries() *plugins.Registries {
 	return plugins.New(
-		p.Config, p.Server, p.App, p.c, p.pr, p.p, p.cn, p.si, p.t, p.cr, p.m, p.tl, p.s, p.sl,
-		p.pm, p.tv, p.w, p.ax, p.tm, p.sk, p.mc, p.ap, p.pk, p.cx, p.ln, p.wt, p.pj, p.sc,
-		p.scc, p.ss, p.va, p.br, p.bd, p.dl, p.gn, p.hk, p.sp, p.rn, p.ex, p.mh, p.pg, p.gw,
-		p.ah, p.eh, p.pe, p.dr, p.su, p.au, p.bk, p.un, p.dg, p.lh, p.mo, p.mg, p.tj, p.tk,
-		p.rf, p.ps, p.gr, p.rd, p.fr,
+		p.Config, p.Server, p.c, p.pr, p.p, p.si, p.t, p.cr, p.m, p.tl, p.s, p.sl, p.pm, p.w,
+		p.ax, p.tm, p.sk, p.mc, p.ap, p.pk, p.cx, p.ln, p.wt, p.pj, p.sc, p.scc, p.va, p.br,
+		p.bd, p.dl, p.gn, p.hk, p.sp, p.rn, p.ex, p.mh, p.gw, p.ah, p.eh, p.pe, p.dr, p.su,
+		p.au, p.bk, p.un, p.dg, p.lh, p.mo, p.mg, p.tj, p.tk, p.rf, p.ps, p.gr, p.rd, p.fr,
 	)
 }
 
-func (p *Program) wireFacetsAndScreens() {
-	cfg, srv, a, c := p.Config, p.Server, p.App, p.c
-	pr, pt, cn, si, t, cr, m := p.pr, p.p, p.cn, p.si, p.t, p.cr, p.m
-	tl, s, sl, pm, tv, w, ax := p.tl, p.s, p.sl, p.pm, p.tv, p.w, p.ax
+func (p *Program) wireFacets() {
+	cfg, srv, c := p.Config, p.Server, p.c
+	pr, pt, si, t, cr, m := p.pr, p.p, p.si, p.t, p.cr, p.m
+	tl, s, sl, pm, w, ax := p.tl, p.s, p.sl, p.pm, p.w, p.ax
 	tm, sk, ap, pk, cx, pj := p.tm, p.sk, p.ap, p.pk, p.cx, p.pj
-	sc, scc, ss, va, br, bd := p.sc, p.scc, p.ss, p.va, p.br, p.bd
+	sc, scc, va, br, bd := p.sc, p.scc, p.va, p.br, p.bd
 	dl, gn, hk, sp, rn, ex, mh := p.dl, p.gn, p.hk, p.sp, p.rn, p.ex, p.mh
-	pg, ga, gw, ah, eh, pe := p.pg, p.ga, p.gw, p.ah, p.eh, p.pe
+	ga, gw, ah, eh, pe := p.ga, p.gw, p.ah, p.eh, p.pe
 	dr, su, au, bk, un, up := p.dr, p.su, p.au, p.bk, p.un, p.up
 	sh, mg, dg, lh, mo := p.sh, p.mg, p.dg, p.lh, p.mo
 	tj, rf, ps, gr, rd, fr, st, nw, di, lg := p.tj, p.rf, p.ps, p.gr, p.rd, p.fr, p.st, p.nw, p.di, p.lg
@@ -722,7 +706,6 @@ func (p *Program) wireFacetsAndScreens() {
 
 	pauseslash.Register(sl, ps, cfg, &s.Registry)
 	pauseserver.Register(srv, cfg, ps)
-	pauseapp.Register(a)
 	pausestatus.Register(su, ps)
 	pausedoctor.Register(dr, ps)
 	pausemonitoring.Register(mo, ps)
@@ -730,7 +713,6 @@ func (p *Program) wireFacetsAndScreens() {
 	pausesecurity.Register(au, ga)
 
 	setupserver.Register(srv, cfg, fr)
-	setupapp.Register(a)
 	setupdoctor.Register(dr, fr)
 	setupstatus.Register(su, fr)
 	setupbackup.Register(bk)
@@ -753,7 +735,6 @@ func (p *Program) wireFacetsAndScreens() {
 	referencesmonitoring.Register(mo, rf)
 
 	trajectoriesslash.Register(sl, trajectoriesserver.Register(srv, cfg, tj))
-	trajectoriesapp.Register(a)
 	trajectoriesdoctor.Register(dr, tj)
 	trajectoriesstatus.Register(su, tj)
 	trajectoriessecurity.Register(au)
@@ -762,7 +743,6 @@ func (p *Program) wireFacetsAndScreens() {
 	trajectoriesmonitoring.Register(mo, tj)
 
 	languagesserver.Register(srv, cfg, lh)
-	languagesapp.Register(a)
 	languagesslash.Register(sl, cfg, lh, s)
 	languagesdoctor.Register(dr, lh)
 	languagesstatus.Register(su, lh)
@@ -775,7 +755,6 @@ func (p *Program) wireFacetsAndScreens() {
 
 	monitoringslash.Register(sl, mo, srv)
 	monitoringserver.Register(srv, cfg, mo)
-	monitoringapp.Register(a)
 	monitoringdoctor.Register(dr, mo)
 	monitoringstatus.Register(su, mo)
 	monitoringsecurity.Register(au, mo)
@@ -806,7 +785,6 @@ func (p *Program) wireFacetsAndScreens() {
 
 	dv := doctorserver.Register(srv, cfg, dr)
 	doctorslash.Register(sl, dv)
-	doctorapp.Register(a)
 
 	configdoctor.Register(dr)
 	profiledoctor.Register(dr, pr)
@@ -835,7 +813,6 @@ func (p *Program) wireFacetsAndScreens() {
 	serverdoctor.Register(dr, srv)
 
 	securityserver.Register(srv, cfg, au)
-	securityapp.Register(a)
 	securityslash.Register(sl, cfg, au, ga, &s.Registry)
 	securityapi.Register(ah, au)
 	au.Telling(srv.Notices.Tell)
@@ -862,7 +839,6 @@ func (p *Program) wireFacetsAndScreens() {
 	peerssecurity.Register(au, pe)
 
 	statusserver.Register(srv, cfg, su)
-	statusapp.Register(a)
 	statusslash.Register(sl, su)
 
 	profilestatus.Register(su, pr)
@@ -902,13 +878,11 @@ func (p *Program) wireFacetsAndScreens() {
 	lg.Knowing(status.Logged)
 	srv.Notices.Masking(lg.Hide)
 	logsslash.Register(sl, logsserver.Register(srv, cfg, lg))
-	logsapp.Register(a)
 	logsdoctor.Register(dr, lg)
 	logssecurity.Register(au, lg)
 	logsbackup.Register(bk)
 
 	debugserver.Register(srv, cfg, dg)
-	debugapp.Register(a)
 	debugslash.Register(sl, dg)
 	debugstatus.Register(su, dg)
 
@@ -919,7 +893,6 @@ func (p *Program) wireFacetsAndScreens() {
 	diagnosticsuninstall.Register(un, di)
 
 	uninstallserver.Register(srv, un)
-	uninstallapp.Register(a)
 	uninstallslash.Register(sl, un)
 	uninstalldoctor.Register(dr, un)
 	uninstallstatus.Register(su, un)
@@ -938,7 +911,6 @@ func (p *Program) wireFacetsAndScreens() {
 	backupuninstall.Register(un, bk)
 
 	updateslash.Register(sl, updateserver.Register(srv, cfg, up))
-	updateapp.Register(a, client.InProcess(srv.Services, nil))
 	updatedoctor.Register(dr, up)
 	updatestatus.Register(su, up)
 	updatesecurity.Register(au)
@@ -950,14 +922,12 @@ func (p *Program) wireFacetsAndScreens() {
 
 	shellpathslash.Register(sl, sh)
 	shellpathserver.Register(srv, sh)
-	shellpathapp.Register(a)
 	shellpathdoctor.Register(dr, sh)
 	shellpathstatus.Register(su, sh)
 	shellpathsecurity.Register(au, sh)
 	shellpathbackup.Register(bk)
 
 	migrateslash.Register(sl, migrateserver.Register(srv, cfg, mg))
-	migrateapp.Register(a)
 	migratedoctor.Register(dr, mg)
 	migratestatus.Register(su, mg)
 	migratesecurity.Register(au)
@@ -969,32 +939,27 @@ func (p *Program) wireFacetsAndScreens() {
 	memorymigrate.Register(mg)
 	approvalsmigrate.Register(mg, ap)
 	accessmigrate.Register(mg, ga)
-	sessionsmigrate.Register(mg, s)
+	// The transports tell a landing of another agent's conversations which checkpoints of a provider's own compaction to shed
+	sessionsmigrate.Register(mg, s, &t.Registry)
 	speechmigrate.Register(mg, &sp.Registry)
 
 	memoryserver.Register(srv, cfg, mh)
-	memoryapp.Register(a)
 	memoryslash.Register(sl, mh)
 	runnerserver.Register(srv, cfg, rn)
-	runnerapp.Register(a)
 	runnerslash.Register(sl, cfg, rn, srv, ga, &s.Registry)
 	serverserver.Register(srv)
 	accessserver.Register(srv, cfg, ga)
-	accessapp.Register(a)
 	accessslash.Register(sl, cfg, ga, &s.Registry)
 	gatewayserver.Register(srv, cfg, gw)
-	gatewayapp.Register(a)
 	gatewayslash.Register(sl, gw)
 	apiserver.Register(srv, ah)
 	acpserver.Register(srv, eh)
 
 	peersslash.Register(sl, peersserver.Register(srv, cfg, pe))
-	peersapp.Register(a)
 	peersdoctor.Register(dr, pe)
 	peersstatus.Register(su, pe)
 
 	backupslash.Register(sl, backupserver.Register(srv, cfg, bk))
-	backupapp.Register(a)
 	configbackup.Register(bk)
 	profilebackup.Register(bk)
 	runnerbackup.Register(bk)
@@ -1023,17 +988,11 @@ func (p *Program) wireFacetsAndScreens() {
 	backupsecurity.Register(au, bk)
 
 	statecli.Register(c, st)
-	stateapp.Register(a, st)
 	profileserver.Register(srv, pr)
 	profileslash.Register(sl)
-	profileapp.Register(a)
 	profilecli.Register(c)
 	appserver.Register(srv, cfg)
-	appapp.Register(a)
-	appdoctor.Register(dr)
-	appstatus.Register(su)
 	configserver.Register(srv, cfg, &pt.Registry, credentials.Lifecycle{Providers: &pt.Registry, Credentials: &cr.Registry}, gw)
-	configapp.Register(a)
 	configcli.Register(c)
 
 	providers := providerserver.Register(srv, cfg, pt, t, cr, m)
@@ -1043,43 +1002,33 @@ func (p *Program) wireFacetsAndScreens() {
 	modelsdoctor.Register(dr, m)
 	modelsstatus.Register(su, m)
 	modelsmonitoring.Register(mo, m)
-	providerapp.Register(a, cn)
 	providercli.Register(c, si)
 
-	sessionsserver.Register(srv, cfg, s, pm, &tl.Registry)
-	sessionscli.Register(c, p.launchSession)
+	// The transports tell an import which checkpoints of a provider's own compaction a newer live reply makes dead weight
+	sessionsserver.Register(srv, cfg, s, pm, &tl.Registry, &t.Registry)
+	sessionscli.Register(c, p.ssc)
 	sessionsslash.Register(sl, cfg, s)
 	slashserver.Register(srv, cfg, sl)
 	toolsserver.Register(srv, cfg, tl)
 	toolsslash.Register(sl, tl)
-	toolsapp.Register(a)
 	toolscli.Register(c)
 	promptserver.Register(srv, cfg, pm)
 	promptcli.Register(c)
-	promptapp.Register(a)
 	promptstatus.Register(su, pm)
 	promptmonitoring.Register(mo, pm)
 	terminalserver.Register(srv, cfg, tm)
-	terminalapp.Register(a)
 	terminalcli.Register(c)
 	approvalsserver.Register(srv, ap, cfg, s, tm, &tl.Registry)
 	approvalscli.Register(c)
-	approvalsapp.Register(a)
-	sessionsapp.Register(a)
 	packagesserver.Register(srv, cfg, pk)
 	packagescli.Register(c)
-	packagesapp.Register(a, pg)
 	secretsserver.Register(srv, cfg, sc)
 	secretscli.Register(c, scc)
-	secretsapp.Register(a, ss)
 	vaultserver.Register(srv, cfg, va)
 	vaultcli.Register(c)
-	vaultapp.Register(a)
 	botdesktopserver.Register(srv, cfg, bd)
-	botdesktopapp.Register(a)
 	speechserver.Register(srv, cfg, sp, pr, ap)
 	speechcli.Register(c)
 	extensionsslash.Register(sl, extensionsserver.Register(srv, cfg, ex, dr, dv))
-	extensionsapp.Register(a, tv)
 	extensionscli.Register(c)
 }

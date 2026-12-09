@@ -7,10 +7,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
-// Argument of the web search screen that opens the page of the blocked sites
+// BlockedOf is the web search screen argument that opens the blocked sites page
 const BlockedOf = "blocked"
 
-// Pages inside Web search that a search of Settings finds: the page of each service, and Blocklist
+// servicePages returns the pages inside Web search that a Settings search finds: a page for each service, and Blocklist
 func servicePages(kit *tui.Kit, service webv1connect.WebServiceClient, name string) []tui.Page {
 	var pages []tui.Page
 	if response, err := service.List(kit.Env.Ctx, &webv1.ListRequest{Profile: name}); err == nil {

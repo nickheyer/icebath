@@ -1,13 +1,18 @@
 package api
 
 import (
+	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	apiconfig "github.com/nickheyer/icebath/v2/internal/api/config"
 	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
@@ -36,13 +41,15 @@ func TestSessionsOfAProfile(t *testing.T) {
 		headers.Get("X-Icebath-Session-Id") != id {
 		t.Fatalf("answering in the session gave %d %v", status, said)
 	}
-	if drove := agent.runs(); len(drove) != 1 || drove[0].Session != id || drove[0].Text != "Where to?" || drove[0].Instructions != "Be brief." || !drove[0].Unattended {
+	// The message is admitted for the API client, here with no key id, as the routes are served without the server's key check
+	if drove := agent.runs(); len(drove) != 1 || drove[0].Session != id || drove[0].Text != "Where to?" || drove[0].Instructions != "Be brief." || !drove[0].Unattended ||
+		drove[0].Principal != authority.PrincipalAPI.With("") {
 		t.Fatalf("the agent was asked %+v", drove)
 	}
 	status, _, listed := call(t, http.MethodGet, at+"/api/sessions/"+id+"/messages", nil, nil)
 	messages, _ := listed["data"].([]any)
 	if status != http.StatusOK || listed["session_id"] != id || len(messages) != 2 || messages[0].(map[string]any)["role"] != "user" ||
-		messages[1].(map[string]any)["content"] != "You said: Where to?" || listed["pagination"].(map[string]any)["total"] != float64(2) {
+		messages[1].(map[string]any)["content"] != "You said: Where to?" || listed["pagination"].(map[string]any)["returned"] != float64(2) {
 		t.Fatalf("the messages of the session are %d %v", status, listed)
 	}
 	if _, _, page := call(t, http.MethodGet, at+"/api/sessions/"+id+"/messages?limit=1&order=desc", nil, nil); len(page["data"].([]any)) != 1 ||
@@ -103,6 +110,12 @@ func TestSessionsOfAProfile(t *testing.T) {
 	status, _, got = call(t, http.MethodPatch, at+"/api/sessions/"+id, map[string]any{"title": "Trip to Rome", "pinned": true}, nil)
 	if now := one(got); status != http.StatusOK || now["title"] != "Trip to Rome" || now["pinned"] != true {
 		t.Errorf("changing the session gave %d %v", status, now)
+	}
+	for _, unread := range []bool{true, false} {
+		status, _, got = call(t, http.MethodPatch, at+"/api/sessions/"+id, map[string]any{"unread": unread}, nil)
+		if now := one(got); status != http.StatusOK || now["unread"] != unread {
+			t.Errorf("marking the session unread %v gave %d %v", unread, status, now)
+		}
 	}
 	for what, body := range map[string]map[string]any{"a field nobody changes": {"source": "elsewhere"}, "a flag that is none": {"pinned": "yes"},
 		"a title that says nothing": {"title": "  "}} {
@@ -228,14 +241,223 @@ func TestSessionsOfAProfile(t *testing.T) {
 		t.Errorf("deleting the branch gave %d %v", status, gone)
 	}
 	for _, request := range [][2]string{{http.MethodGet, "/api/sessions/" + branched}, {http.MethodGet, "/api/sessions/" + branched + "/messages"},
-		{http.MethodPost, "/api/sessions/" + branched + "/chat"}, {http.MethodDelete, "/api/sessions/nothing-of-the-kind"}} {
+		{http.MethodPost, "/api/sessions/" + branched + "/chat"}} {
 		if status, _, told := call(t, request[0], at+request[1], map[string]any{"message": "Hi"}, nil); status != http.StatusNotFound ||
 			told["error"].(map[string]any)["code"] != "session_not_found" {
 			t.Errorf("%s %s gave %d %v", request[0], request[1], status, told)
 		}
 	}
+	// A delete of a session the store does not have is done already (upstream delete_session_endpoint)
+	if status, _, told := call(t, http.MethodDelete, at+"/api/sessions/nothing-of-the-kind", nil, nil); status != http.StatusOK ||
+		told["already_absent"] != true || told["deleted"] != false {
+		t.Errorf("deleting a session nobody has gave %d %v", status, told)
+	}
 	if status, _, told := call(t, http.MethodPost, at+"/api/sessions/"+id+"/chat", map[string]any{"message": ""}, nil); status != http.StatusBadRequest ||
 		told["error"].(map[string]any)["code"] != "invalid_message" {
 		t.Errorf("answering nothing gave %d %v", status, told)
+	}
+}
+
+// A change a program makes to a session is receipted: the same change sent again under its request id answers from its receipt and moves
+// no revision, a change under a revision the session moved past is refused with revision_conflict, and a delete sent again after the
+// session went answers the ids its receipt holds (upstream _mutate_session_request and delete_session_endpoint)
+func TestSessionChangesAreReceipted(t *testing.T) {
+	_, _, _, at := answering(t)
+	_, _, made := call(t, http.MethodPost, at+"/api/sessions", map[string]any{"title": "Receipts"}, nil)
+	id, _ := made["session"].(map[string]any)["id"].(string)
+	revision := func() float64 {
+		t.Helper()
+		_, _, got := call(t, http.MethodGet, at+"/api/sessions/"+id, nil, nil)
+		n, ok := got["session"].(map[string]any)["runtime_revision"].(float64)
+		if !ok {
+			t.Fatalf("the session is told without its runtime revision: %v", got)
+		}
+		return n
+	}
+	before := revision()
+	change := map[string]any{"title": "Renamed", "pinned": true, "request_id": "patch-1", "expected_revision": before}
+	status, _, got := call(t, http.MethodPatch, at+"/api/sessions/"+id, change, nil)
+	if now := got["session"].(map[string]any); status != http.StatusOK || now["title"] != "Renamed" || now["pinned"] != true {
+		t.Fatalf("the receipted change gave %d %v", status, got)
+	}
+	after := revision()
+	if after <= before {
+		t.Fatalf("the change left the revision at %v from %v", after, before)
+	}
+	if status, _, got := call(t, http.MethodPatch, at+"/api/sessions/"+id, change, nil); status != http.StatusOK || revision() != after {
+		t.Fatalf("the same change sent again gave %d %v and moved the revision to %v from %v", status, got, revision(), after)
+	}
+	stale := map[string]any{"pinned": false, "request_id": "patch-2", "expected_revision": before}
+	if status, _, told := call(t, http.MethodPatch, at+"/api/sessions/"+id, stale, nil); status != http.StatusConflict ||
+		told["error"].(map[string]any)["code"] != "revision_conflict" {
+		t.Fatalf("a change under a revision the session moved past gave %d %v", status, told)
+	}
+	if status, _, told := call(t, http.MethodPatch, at+"/api/sessions/"+id, map[string]any{"pinned": false, "expected_revision": -1}, nil); status !=
+		http.StatusBadRequest || told["error"].(map[string]any)["field"] != "expected_revision" {
+		t.Fatalf("a revision below 0 gave %d %v", status, told)
+	}
+	status, _, gone := call(t, http.MethodDelete, at+"/api/sessions/"+id+"?request_id=delete-1", nil, nil)
+	if ids, _ := gone["sessions"].([]any); status != http.StatusOK || gone["deleted"] != true || len(ids) != 1 || ids[0] != id {
+		t.Fatalf("the receipted delete gave %d %v", status, gone)
+	}
+	status, _, again := call(t, http.MethodDelete, at+"/api/sessions/"+id+"?request_id=delete-1", nil, nil)
+	if ids, _ := again["sessions"].([]any); status != http.StatusOK || len(ids) != 1 || ids[0] != id {
+		t.Fatalf("the delete sent again after the session went gave %d %v, want the ids of its receipt", status, again)
+	}
+	for _, query := range []string{"", "?request_id=delete-2"} {
+		if status, _, told := call(t, http.MethodDelete, at+"/api/sessions/"+id+query, nil, nil); status != http.StatusOK ||
+			told["already_absent"] != true {
+			t.Errorf("a delete%s of the gone session with no receipt gave %d %v, want it already absent", query, status, told)
+		}
+	}
+}
+
+// A program reads a session a page at a time: the prompts of its timeline, the page that starts at one of them, one message whole, and
+// the stored transcript, polled forward from its cursor (upstream get_session_timeline, get_session_messages_around, get_session_message,
+// session.transcript)
+func TestSessionReadsPage(t *testing.T) {
+	_, _, _, at := answering(t)
+	_, _, made := call(t, http.MethodPost, at+"/api/sessions", map[string]any{"title": "Pages"}, nil)
+	id, _ := made["session"].(map[string]any)["id"].(string)
+	for _, said := range []string{"First", "Second"} {
+		call(t, http.MethodPost, at+"/api/sessions/"+id+"/chat", map[string]any{"message": said}, nil)
+	}
+	status, _, timeline := call(t, http.MethodGet, at+"/api/sessions/"+id+"/timeline", nil, nil)
+	entries, _ := timeline["entries"].([]any)
+	if status != http.StatusOK || timeline["object"] != "icebath.session.timeline" || len(entries) != 2 ||
+		entries[1].(map[string]any)["preview"] != "Second" || timeline["pagination"].(map[string]any)["limit"] != float64(500) {
+		t.Fatalf("the timeline is %d %v", status, timeline)
+	}
+	row := strconv.FormatFloat(entries[1].(map[string]any)["row_id"].(float64), 'f', -1, 64)
+	status, _, around := call(t, http.MethodGet, at+"/api/sessions/"+id+"/prompts/"+row+"/page", nil, nil)
+	data, _ := around["data"].([]any)
+	if status != http.StatusOK || len(data) != 2 || data[0].(map[string]any)["content"] != "Second" ||
+		around["pagination"].(map[string]any)["has_older"] != true {
+		t.Fatalf("the page of the second prompt is %d %v", status, around)
+	}
+	reply := strconv.FormatFloat(data[1].(map[string]any)["id"].(float64), 'f', -1, 64)
+	if status, _, one := call(t, http.MethodGet, at+"/api/sessions/"+id+"/messages/"+reply, nil, nil); status != http.StatusOK ||
+		one["message"].(map[string]any)["content"] != "You said: Second" {
+		t.Fatalf("the reply read whole is %d %v", status, one)
+	}
+	for _, path := range []string{"/messages/999999", "/prompts/999999/page"} {
+		if status, _, told := call(t, http.MethodGet, at+"/api/sessions/"+id+path, nil, nil); status != http.StatusNotFound {
+			t.Errorf("%s gave %d %v", path, status, told)
+		}
+	}
+	status, _, first := call(t, http.MethodGet, at+"/api/sessions/"+id+"/transcript?limit=2", nil, nil)
+	rows, _ := first["rows"].([]any)
+	if status != http.StatusOK || len(rows) != 2 || rows[0].(map[string]any)["content"] != "First" || rows[0].(map[string]any)["row_kind"] !=
+		"message" || first["reset"] != true || first["next_cursor"] == nil {
+		t.Fatalf("the first page of the stored transcript is %d %v", status, first)
+	}
+	cursor, _ := first["next_cursor"].(string)
+	status, _, next := call(t, http.MethodGet, at+"/api/sessions/"+id+"/transcript?limit=2&cursor="+cursor, nil, nil)
+	if rows, _ := next["rows"].([]any); status != http.StatusOK || len(rows) != 2 || rows[0].(map[string]any)["content"] != "Second" ||
+		next["reset"] != false {
+		t.Fatalf("the page polled from the cursor is %d %v", status, next)
+	}
+	for _, query := range []string{"?order=sideways", "?limit=0", "?limit=501", "?cursor=nonsense"} {
+		if status, _, told := call(t, http.MethodGet, at+"/api/sessions/"+id+"/transcript"+query, nil, nil); status != http.StatusBadRequest {
+			t.Errorf("the transcript read %s gave %d %v", query, status, told)
+		}
+	}
+	if _, _, told := call(t, http.MethodGet, at+"/api/sessions/"+id+"/transcript?order=sideways", nil, nil); told["error"].(map[string]any)["detail"] !=
+		"order must be one of: oldest, latest" {
+		t.Errorf("an order of neither kind is told %v", told)
+	}
+}
+
+// The stored transcript shows each image by its type and keeps its bytes only when inline_images asks, while the message read whole
+// carries them, and a compaction row names the count of messages it summarized (upstream session.transcript inline_images,
+// session_transcript_rows compacted_messages)
+func TestSessionTranscriptShowsImagesInlineOnlyWhenAsked(t *testing.T) {
+	a, cfg, _, at := answering(t)
+	_, _, made := call(t, http.MethodPost, at+"/api/sessions", map[string]any{"title": "Pictures"}, nil)
+	id, _ := made["session"].(map[string]any)["id"].(string)
+	store, err := a.runner.Store(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Own(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	defer store.Disown(context.Background(), id)
+	if err := store.Append(t.Context(), id, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "look",
+		Media: []*sessionsv1.Media{{MimeType: "image/png", Data: []byte("png bytes")}}}); err != nil {
+		t.Fatal(err)
+	}
+	url := "data:image/png;base64," + base64.StdEncoding.EncodeToString([]byte("png bytes"))
+	for _, tc := range []struct {
+		query string
+		want  any
+	}{{"", nil}, {"?inline_images=false", nil}, {"?inline_images=true", url}} {
+		status, _, page := call(t, http.MethodGet, at+"/api/sessions/"+id+"/transcript"+tc.query, nil, nil)
+		rows, _ := page["rows"].([]any)
+		if status != http.StatusOK || len(rows) != 1 {
+			t.Fatalf("the transcript read%s is %d %v", tc.query, status, page)
+		}
+		media, _ := rows[0].(map[string]any)["media"].([]any)
+		if len(media) != 1 || media[0].(map[string]any)["mime_type"] != "image/png" || media[0].(map[string]any)["url"] != tc.want {
+			t.Errorf("the transcript read%s tells the image as %v, want the url %v", tc.query, media, tc.want)
+		}
+		message := strconv.FormatFloat(rows[0].(map[string]any)["id"].(float64), 'f', -1, 64)
+		_, _, whole := call(t, http.MethodGet, at+"/api/sessions/"+id+"/messages/"+message, nil, nil)
+		if kept, _ := whole["message"].(map[string]any)["media"].([]any); len(kept) != 1 || kept[0].(map[string]any)["url"] != url {
+			t.Errorf("the message read whole tells the image as %v", kept)
+		}
+	}
+	if told := messageTold(id, &sessionsv1.Message{Id: 9, Role: sessionsv1.Role_ROLE_SYSTEM, Text: "Shipped it.", Display: "compaction",
+		CompactedMessages: 12}); told["compacted_messages"] != int32(12) {
+		t.Errorf("a compaction row is told as %v", told)
+	}
+	if _, told := messageTold(id, &sessionsv1.Message{Id: 10, Role: sessionsv1.Role_ROLE_USER, Text: "plain"})["compacted_messages"]; told {
+		t.Error("a message that is no compaction row is told with a compacted count")
+	}
+}
+
+// A message the store read cut short is told with content_truncated and the size of its whole content in bytes and characters, and a
+// whole message is told with none of the three (upstream TranscriptRow.as_wire_row)
+func TestMessageToldSaysAContentCutShort(t *testing.T) {
+	cut := messageTold("s1", &sessionsv1.Message{Id: 3, Role: sessionsv1.Role_ROLE_TOOL, ToolCallId: "c1", ToolName: "terminal",
+		Text: "the first part", Truncated: true, ContentBytes: 5000, ContentChars: 4200})
+	if cut["content_truncated"] != true || cut["content_bytes"] != int64(5000) || cut["content_chars"] != int64(4200) ||
+		cut["content"] != "the first part" || cut["tool_call_id"] != "c1" {
+		t.Fatalf("a message cut short is told as %v", cut)
+	}
+	whole := messageTold("s1", &sessionsv1.Message{Id: 4, Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "all of it", ContentBytes: 9, ContentChars: 9})
+	for _, key := range []string{"content_truncated", "content_bytes", "content_chars"} {
+		if _, told := whole[key]; told {
+			t.Errorf("a whole message is told with %s: %v", key, whole)
+		}
+	}
+	if whole["content"] != "all of it" || whole["role"] != "assistant" {
+		t.Errorf("a whole message is told as %v", whole)
+	}
+}
+
+// A program reads what the sessions of the profile used over the last days, each list under its name, and the days it asks for are kept
+// between 1 and 365
+func TestUsageAnalyticsOfAProfile(t *testing.T) {
+	_, _, _, at := answering(t)
+	_, _, made := call(t, http.MethodPost, at+"/api/sessions", map[string]any{"title": "Usage"}, nil)
+	started, _ := made["session"].(map[string]any)["started_at"].(float64)
+	status, _, told := call(t, http.MethodGet, at+"/api/analytics/usage", nil, nil)
+	daily, _ := told["daily"].([]any)
+	totals, _ := told["totals"].(map[string]any)
+	if status != http.StatusOK || told["object"] != "icebath.analytics.usage" || told["profile"] != "default" || told["period_days"] != float64(30) ||
+		len(daily) != 1 || daily[0].(map[string]any)["day"] != time.Unix(int64(started), 0).Local().Format(time.DateOnly) ||
+		daily[0].(map[string]any)["sessions"] != float64(1) || totals["total_sessions"] != float64(1) || totals["total_input"] != float64(0) {
+		t.Fatalf("the usage of the profile is %d %v", status, told)
+	}
+	for _, list := range []string{"by_model", "routes", "route_tool_calls", "call_routes", "by_task"} {
+		if _, ok := told[list].([]any); !ok {
+			t.Fatalf("the usage has no list %s: %v", list, told)
+		}
+	}
+	for asked, want := range map[string]float64{"7": 7, "0": 1, "5000": 365, "x": 30} {
+		if _, _, told := call(t, http.MethodGet, at+"/api/analytics/usage?days="+asked, nil, nil); told["period_days"] != want {
+			t.Fatalf("days=%s read %v days, want %v", asked, told["period_days"], want)
+		}
 	}
 }

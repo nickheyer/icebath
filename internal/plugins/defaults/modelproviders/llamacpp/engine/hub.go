@@ -97,15 +97,18 @@ func hubHeaders(cfg *config.Config) map[string]string {
 	return nil
 }
 
-// hubRequest sends a request to Hugging Face in the profile's environment, with the environment's token when it sets one.
+// hubRequest sends a request to Hugging Face in the profile's environment, with the environment's token when it sets one and the address
+// is on Hugging Face's origin, so an address an answer names on another origin never gets the token.
 func hubRequest(ctx context.Context, cfg *config.Config, address string, extra map[string]string) (*http.Response, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
 		return nil, err
 	}
 	request.Header.Set("User-Agent", provider.UserAgent("icebath-local-models"))
-	for name, value := range hubHeaders(cfg) {
-		request.Header.Set(name, value)
+	if httpx.SameBaseOrigin(hub, address) {
+		for name, value := range hubHeaders(cfg) {
+			request.Header.Set(name, value)
+		}
 	}
 	for name, value := range extra {
 		request.Header.Set(name, value)
@@ -130,7 +133,8 @@ func hubRefusal(status int, address string) error {
 }
 
 // hubGet decodes the JSON answer from Hugging Face's API into the value given, and returns the next page's address from the answer's
-// links. The address is empty when the answer does not link a next page.
+// links, a relative link read against the address that answered. The address is empty when the answer does not link a next page, and
+// when the link leaves the origin of the address asked, so a listing never follows a link to another origin.
 func hubGet(ctx context.Context, cfg *config.Config, address string, into any) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -146,7 +150,13 @@ func hubGet(ctx context.Context, cfg *config.Config, address string, into any) (
 	if response.StatusCode != http.StatusOK {
 		return "", hubRefusal(response.StatusCode, address)
 	}
-	return nextPage(response.Header.Get("Link")), json.Unmarshal(data, into)
+	next := ""
+	if link, err := url.Parse(nextPage(response.Header.Get("Link"))); err == nil && link.String() != "" {
+		if page := response.Request.URL.ResolveReference(link).String(); httpx.SameBaseOrigin(address, page) {
+			next = page
+		}
+	}
+	return next, json.Unmarshal(data, into)
 }
 
 // nextPage returns the next page's address from a Link header. It is empty when the header does not give a next page.

@@ -17,7 +17,7 @@ func Register(cfg *config.Config) {
 		Settings: []config.Setting{
 			{Key: TTL, Title: "Lifetime", About: "Maximum Firecrawl browser session duration.",
 				Help: "Sessions use your Firecrawl API key.", Default: 5 * time.Minute, Min: config.Bound(time.Second),
-				Env: []string{"FIRECRAWL_BROWSER_TTL", browserconfig.SessionTimeoutEnv}, Advanced: true},
+				Env: []string{"FIRECRAWL_BROWSER_TTL", browserconfig.SessionTimeoutEnv}, Private: true, Advanced: true},
 		},
 	}})
 }

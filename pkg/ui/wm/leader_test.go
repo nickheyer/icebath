@@ -10,7 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 )
 
-// Card that keeps every message handed to it
+// heard is a card that keeps every message it receives
 type heard struct{ got []tea.Msg }
 
 func (c *heard) Title() string                      { return "heard" }
@@ -20,7 +20,7 @@ func (c *heard) View(int, int) string               { return "" }
 
 // alpha's leader: ctrl+x and then a key, the keys after it spelled after the leader, the leader pressed twice reaching the window as itself,
 // esc and ctrl+g closing the keys, a key after the leader firing what it names, an unknown key closing them with nothing done, and the wait
-// that closes them by itself
+// that closes them automatically
 func TestTheLeaderKey(t *testing.T) {
 	bound := keys.Default()
 	for id, want := range map[string]string{"leader.window.focus.left": "ctrl+x h", "leader.literal": "ctrl+x ctrl+x",
@@ -59,7 +59,7 @@ func TestTheLeaderKey(t *testing.T) {
 		t.Error("the leader's own key was taken after it")
 	}
 	if err := bound.Set("leader.literal", []string{"p"}); err == nil {
-		t.Error("the leader pressed twice took a key of its own")
+		t.Error("the leader pressed twice took a separate key")
 	}
 
 	m := New()
@@ -74,17 +74,17 @@ func TestTheLeaderKey(t *testing.T) {
 	}
 	press("ctrl+x")
 	if m.Leading() || len(card.got) != 1 {
-		t.Fatalf("the leader pressed twice left the keys waiting (%v) and handed the window %v", m.Leading(), card.got)
+		t.Fatalf("the leader pressed twice left the keys waiting (%v) and sent the window %v", m.Leading(), card.got)
 	}
 	if k, ok := card.got[0].(tea.KeyPressMsg); !ok || k.String() != "ctrl+x" {
-		t.Errorf("the leader pressed twice handed the window %v", card.got[0])
+		t.Errorf("the leader pressed twice sent the window %v", card.got[0])
 	}
 	card.got = nil
 	for _, chord := range []string{"y", "esc"} {
 		press("ctrl+x")
 		press(chord)
 		if m.Leading() || len(card.got) != 0 {
-			t.Errorf("%s after the leader left the keys waiting (%v) and handed the window %v", chord, m.Leading(), card.got)
+			t.Errorf("%s after the leader left the keys waiting (%v) and sent the window %v", chord, m.Leading(), card.got)
 		}
 	}
 	press("ctrl+x")
@@ -98,12 +98,12 @@ func TestTheLeaderKey(t *testing.T) {
 	if m.Leading() {
 		t.Error("a click left the keys after the leader waiting")
 	}
-	// The wait closes them once it runs out, a wait of an earlier leader leaving a later one waiting
+	// The wait closes them once it runs out. The wait for an earlier leader leaves a later leader waiting
 	m.SetLeaderWait(time.Second)
 	press("ctrl+x")
 	m.Update(leaderTickMsg{n: m.leader.n - 1})
 	if !m.Leading() {
-		t.Error("the wait of an earlier leader closed the keys of a later one")
+		t.Error("the wait for an earlier leader closed the keys after a later leader")
 	}
 	m.Update(leaderTickMsg{n: m.leader.n})
 	if m.Leading() {

@@ -17,8 +17,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// A row for each agent the server imports from with where it keeps its sessions, one for a file of any of them, then the one that brings
-// back a backup of icebath
+// importJobs returns a job for each agent importer on the server, with the place where that agent keeps its sessions, then a job for a
+// session file from any of those agents, then the job that restores an icebath backup
 func (s *storage) importJobs() []*job {
 	var jobs []*job
 	var titles []string
@@ -35,7 +35,7 @@ func (s *storage) importJobs() []*job {
 		run: func(*cards.List) tea.Cmd { return s.fromBackup() }})
 }
 
-// Lists the conversations the agent kept, newest first, and imports the one picked
+// discover lists the conversations that the agent kept, newest first, and imports the conversation that the user picks
 func (s *storage) discover(importer *sessionsv1.Importer) tea.Cmd {
 	title := importer.GetTitle()
 	s.hub.Busy("Looking for " + title + " sessions...")
@@ -47,22 +47,30 @@ func (s *storage) discover(importer *sessionsv1.Importer) tea.Cmd {
 		if len(conversations) == 0 {
 			return s.hub.Fail("There are no " + title + " sessions in " + fsx.Tilde(found.GetFolder()) + ".")
 		}
-		choices := make([]tui.Choice, len(conversations))
-		for i, f := range conversations {
-			where := ""
-			if f.GetDirectory() != "" {
-				where = ", in " + filepath.Base(f.GetDirectory())
-			}
-			name := cmp.Or(f.GetTitle(), strings.TrimSuffix(filepath.Base(f.GetPath()), filepath.Ext(f.GetPath())))
-			choices[i] = tui.Choice{ID: f.GetPath(), Title: name,
-				Detail: f.GetModified().AsTime().Local().Format("Jan 2 15:04") + where + ", " + strs.Count(int(f.GetMessages()), "message")}
-		}
-		return s.kit.PickFrom(s.hub, title, []string{"icebath only reads these files and never changes them."}, "Import", choices, "",
-			func(choice tui.Choice) tea.Cmd { return s.adopt(choice.ID, importer.GetName()) })
+		return s.kit.PickFrom(s.hub, title, []string{"icebath only reads these files and never changes them."}, "Import",
+			importChoices(conversations), "", func(choice tui.Choice) tea.Cmd { return s.adopt(choice.ID, importer.GetName()) })
 	})
 }
 
-// Asks for the path of a session file of another agent and imports it, asking which agent made it when its path does not say
+// importChoices returns a choice for each conversation another agent kept: its title, or its file name without the extension, then when
+// it changed, the folder it worked in and its message count. The title, the file name and the folder come from a file another agent
+// wrote, so each shows as one line that is safe to draw, as the sessions import command prints them. The choice keeps the path as it is.
+func importChoices(conversations []*sessionsv1.Importable) []tui.Choice {
+	choices := make([]tui.Choice, len(conversations))
+	for i, f := range conversations {
+		where := ""
+		if folder := plain(filepath.Base(f.GetDirectory())); f.GetDirectory() != "" && folder != "" {
+			where = ", in " + folder
+		}
+		name := cmp.Or(plain(f.GetTitle()), plain(strings.TrimSuffix(filepath.Base(f.GetPath()), filepath.Ext(f.GetPath()))))
+		choices[i] = tui.Choice{ID: f.GetPath(), Title: name,
+			Detail: f.GetModified().AsTime().Local().Format("Jan 2 15:04") + where + ", " + strs.Count(int(f.GetMessages()), "message")}
+	}
+	return choices
+}
+
+// fromFile asks for the path to another agent's session file and imports it. When the path does not identify the agent, adopt asks which
+// agent made the file
 func (s *storage) fromFile() tea.Cmd {
 	field := cards.Field{ID: "path", Label: "File", Required: true, Path: cards.PathFile, Help: "A session file from another agent."}
 	return s.kit.Ask(s.hub, "Import a file", field, "Import", func(text string) tea.Cmd {
@@ -70,8 +78,8 @@ func (s *storage) fromFile() tea.Cmd {
 	})
 }
 
-// Stores the conversation of the file as a new session of the profile, unless the profile imported it before, then opens it. A file whose
-// path names no agent, or several, asks which made it first
+// adopt stores the file conversation as a new profile session, unless the profile imported it before, then opens that session. When the
+// file path does not identify exactly one agent, adopt first asks which agent made the file
 func (s *storage) adopt(path, importer string) tea.Cmd {
 	s.hub.Busy("Importing...")
 	return tui.Call(s.hub, func() (*sessionsv1.AdoptResponse, error) {
@@ -94,28 +102,33 @@ func (s *storage) adopt(path, importer string) tea.Cmd {
 	})
 }
 
-// Asks for a JSONL export of icebath, then brings back on a job page the sessions of it the store does not hold yet, into the profile of
-// the page
+// fromBackup asks for an icebath JSONL export, then restores on a job page each session from the export that the store lacks, into the
+// page profile
 func (s *storage) fromBackup() tea.Cmd {
 	field := cards.Field{ID: "path", Label: "File", Required: true, Path: cards.PathFile, Help: "An icebath JSONL export."}
 	return s.kit.Ask(s.hub, "Restore a backup", field, "Restore", func(text string) tea.Cmd {
 		request := &sessionsv1.RestoreRequest{Path: s.path(text), Profile: s.profile}
-		return s.kit.Job(s.hub, "Restoring", func(out tui.Output) tui.Outcome {
-			stream, err := s.service.Restore(s.kit.Env.Ctx, request)
-			if err != nil {
-				return tui.Outcome{Err: err}
-			}
-			defer stream.Close()
-			return Through(stream.Receive, func(response *sessionsv1.RestoreResponse, outcome *tui.Outcome) {
-				switch {
-				case response.GetFailed():
-					outcome.Err = errors.New(response.GetLine())
-				case response.GetLine() != "":
-					out.Line(response.GetLine(), lineTone(response.GetTone()))
-				case response.GetStatus() != "":
-					out.Status(response.GetStatus())
-				}
-			})
-		}, s.load)
+		return s.kit.Job(s.hub, "Restoring", func(out tui.Output) tui.Outcome { return s.restore(request, out) }, s.load)
+	})
+}
+
+// restore restores the sessions in the export that the store lacks and writes each line and status of the restore to out. A line and a
+// status can quote a session title or id from the export file, so each is made safe to draw first.
+func (s *storage) restore(request *sessionsv1.RestoreRequest, out tui.Output) tui.Outcome {
+	stream, err := s.service.Restore(s.kit.Env.Ctx, request)
+	if err != nil {
+		return tui.Outcome{Err: err}
+	}
+	defer stream.Close()
+	return Through(stream.Receive, func(response *sessionsv1.RestoreResponse, outcome *tui.Outcome) {
+		line, status := drawable(response.GetLine()), plain(response.GetStatus())
+		switch {
+		case response.GetFailed():
+			outcome.Err = errors.New(line)
+		case line != "":
+			out.Line(line, lineTone(response.GetTone()))
+		case status != "":
+			out.Status(status)
+		}
 	})
 }

@@ -6,8 +6,9 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
-// Pages inside Browser that a search of Settings finds: the page of each service that opens pages. Listing the services asks each browser
-// that holds pages of its own how it stands, which takes time, so they come as last read while they are read again
+// servicePages lists the Browser pages that a Settings search finds: a page for each service that opens pages. Listing the services asks
+// every browser with its own pages for its state, which takes time, so servicePages returns the pages from the last reading and reads them
+// again in the background.
 func servicePages(kit *tui.Kit, service browserv1connect.BrowserServiceClient, name string) []tui.Page {
 	return tui.Remembered(Screen+":"+name, func() []tui.Page {
 		response, err := service.Services(kit.Env.Ctx, &browserv1.ServicesRequest{Profile: name})

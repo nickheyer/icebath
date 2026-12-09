@@ -91,6 +91,9 @@ type following struct {
 	owed []owed
 	// Numbers of the acts this process made and has not passed yet: they are its own whatever the journal says of who made them
 	own []int64
+	// Release of the hold on what this process writes into the folders of profiles, taken while it follows an act another process has
+	// under way (hold), nil while it holds nothing
+	thaw func()
 }
 
 // How acts of this process went
@@ -111,7 +114,7 @@ func (f *following) position() int64 {
 	return f.applied
 }
 
-// Skips the acts already in the journal, and redoes the shared updates of those not yet settled
+// Skips the acts already in the journal, and redoes the shared updates of those still unsettled
 func (f *following) begin(p *Profiles) {
 	// The version is taken before the read, so an act written between the two moves it again and follow reads it
 	seen, trusted := fsx.Settled(p.journalPath())
@@ -119,12 +122,17 @@ func (f *following) begin(p *Profiles) {
 	if err != nil {
 		log.Warn().Err(err).Msg("The journal of acts on profiles could not be read")
 	}
-	// An act asked and not yet done halts its profile here too, and is followed from there, so its end lets the profile go again
+	// An act asked and still under way halts its profile here too, and is followed from there, so its end lets the profile go again
 	applied := max(j.Next-1, 0)
 	for _, a := range j.Acts {
 		if a.State == actAsked && a.Kind != actCreate {
 			p.Registry.halt(a.Profile)
 			applied = min(applied, a.Seq-1)
+			// What this process writes into the folders of profiles holds still while the process that acts still runs, until the act is
+			// followed here
+			if a.By != "" && running.Live(p.config.Dir(), a.By) {
+				p.hold(a)
+			}
 		}
 	}
 	f.mu.Lock()
@@ -224,7 +232,7 @@ func (p *Profiles) catchUp() {
 	p.journal.mu.Unlock()
 	me := p.Self().Key()
 	blocker := ""
-	for _, a := range j.Acts {
+	for i, a := range j.Acts {
 		if a.Seq <= applied {
 			continue
 		}
@@ -234,14 +242,23 @@ func (p *Profiles) catchUp() {
 			a.State = p.orphaned(a)
 		}
 		if a.State == actAsked {
+			// The acts after it wait for it, as one act runs at a time. An act on several profiles adds an asked act for each, one after
+			// another, and its process waits until every process stopped for the last of them, so each one is stopped here
 			if !mine {
 				blocker = a.By
-			}
-			// The acts after it wait for it, as one act runs at a time
-			if !mine && a.Seq > acked {
-				p.stop(a)
-				acked = a.Seq
-				p.acked(acked)
+				before := acked
+				for _, next := range j.Acts[i:] {
+					if next.State != actAsked || next.By != a.By || slices.Contains(own, next.Seq) {
+						break
+					}
+					if next.Seq > acked {
+						p.stop(next)
+						acked = next.Seq
+					}
+				}
+				if acked > before {
+					p.acked(acked)
+				}
 			}
 			break
 		}
@@ -263,6 +280,11 @@ func (p *Profiles) catchUp() {
 	p.journal.applied, p.journal.acked, p.journal.blocker = applied, max(acked, applied), blocker
 	p.journal.own = slices.DeleteFunc(p.journal.own, func(seq int64) bool { return seq <= applied })
 	p.journal.mu.Unlock()
+	// The hold on what this process writes lasts while an act of a process that still runs is under way, and goes once every act it
+	// stopped for is followed here or the process that made it ended
+	if blocker == "" || !running.Live(p.config.Dir(), blocker) {
+		p.unhold()
+	}
 }
 
 // What became of an act whose process ended before it finished, written once in the journal under its lock: done where the change of its
@@ -303,7 +325,8 @@ func (p *Profiles) orphaned(a act) string {
 	return kept
 }
 
-// Stops what this process runs for the profile of the act, before its folder moves, goes or is written over
+// Stops what this process runs for the profile of the act, before its folder moves, goes or is written over, and then holds still what
+// it writes into the folders of profiles until it followed the act
 func (p *Profiles) stop(a act) {
 	if a.Kind == actCreate {
 		return
@@ -312,6 +335,39 @@ func (p *Profiles) stop(a act) {
 	p.Registry.halt(a.Profile)
 	if err := p.Registry.Stop(a.Profile); err != nil {
 		log.Warn().Str("profile", a.Profile).Err(err).Msg("Some work could not be stopped for a profile that another process is changing")
+	}
+	// The hold comes after the stop, so a run that writes a file as it stops is never held back by it
+	p.hold(a)
+}
+
+// Holds still what this process writes into the folders of profiles while it follows an act of another process, so a line or a tree that
+// a run here writes meanwhile waits and then lands on the profile that has its session once the act is done. One hold covers every act
+// it follows at a time. An act of no known process takes no hold, because nothing settles it once its process ends. No act of this
+// process runs meanwhile: the caller holds p.acting, or is the start of the process
+func (p *Profiles) hold(a act) {
+	if a.Kind == actCreate || a.By == "" {
+		return
+	}
+	p.journal.mu.Lock()
+	held := p.journal.thaw != nil
+	p.journal.mu.Unlock()
+	if held {
+		return
+	}
+	release := p.Registry.freeze([]string{a.Profile})
+	p.journal.mu.Lock()
+	p.journal.thaw = release
+	p.journal.mu.Unlock()
+}
+
+// Lets go of the hold that hold took, which does nothing while there is none
+func (p *Profiles) unhold() {
+	p.journal.mu.Lock()
+	release := p.journal.thaw
+	p.journal.thaw = nil
+	p.journal.mu.Unlock()
+	if release != nil {
+		release()
 	}
 }
 
@@ -389,6 +445,9 @@ func (p *Profiles) act(kind string, names []string, to string, by Asking, check 
 	defer p.Self().Keep("act", false)
 	// Acts of other processes made before this one are followed first, so its place in the journal never moves past one not followed here
 	p.catchUp()
+	// No other act is under way while this one holds the lock, so a hold left from following one ends here, before this act takes the one
+	// hold this process has, which would wait for itself otherwise
+	p.unhold()
 	if check != nil {
 		if err := check(); err != nil {
 			return 0, err
@@ -448,7 +507,14 @@ func (p *Profiles) act(kind string, names []string, to string, by Asking, check 
 			}
 		}
 	}
-	settled, err := work()
+	// What every feature writes into the folders of the profiles holds still while they move, go or are written over, and lets go before
+	// the journal says how the act went. A create moves no folder, so it holds nothing
+	settled, err := func() (bool, error) {
+		if kind != actCreate {
+			defer p.Registry.freeze(names)()
+		}
+		return work()
+	}()
 	state := actDone
 	if err != nil {
 		state = actOff

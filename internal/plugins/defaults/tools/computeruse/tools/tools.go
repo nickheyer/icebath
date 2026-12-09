@@ -94,6 +94,7 @@ func (r *registrant) Tools() []tools.Def {
 		About:   "See a screen and use its mouse and keyboard",
 		Group:   "Computer use",
 		Subject: "action",
+		Shown:   shownTyped,
 		Risks:   risks(),
 		Schema:  schema,
 		Handler: r.handle,

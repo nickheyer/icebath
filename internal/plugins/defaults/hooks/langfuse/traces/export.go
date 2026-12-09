@@ -192,7 +192,7 @@ func (t *Traces) write(cfg *config.Config, target Target, profile string, now bo
 	var batches []*batch
 	for start := 0; start < len(waiting); start += size {
 		end := min(start+size, len(waiting))
-		c := &capturer{mode: target.Capture, chars: target.Chars, depth: target.Depth, known: known, media: target.Media}
+		c := &capturer{mode: target.Capture, chars: target.Chars, depth: target.Depth, known: known, media: target.Media, profile: profile}
 		b := &batch{made: time.Now()}
 		for i := start; i < end; i++ {
 			b.spans = append(b.spans, c.spanOf(waiting[i], traces[i], target))
@@ -578,7 +578,7 @@ func (t *Traces) Test(ctx context.Context, cfg *config.Config) (time.Duration, e
 		tags: []string{"icebath", "langfuse", "test"}, metadata: map[string]string{"profile": profile}, sampled: true}
 	o := &observation{profile: profile, trace: &tr, id: spanID(), parent: spanID(), name: tr.name, kind: "span", start: time.Now(), end: time.Now(),
 		root: true, metadata: map[string]any{"test": true}}
-	c := &capturer{mode: target.Capture, chars: target.Chars, depth: target.Depth}
+	c := &capturer{mode: target.Capture, chars: target.Chars, depth: target.Depth, profile: profile}
 	began := time.Now()
 	_, err := deliver(ctx, cfg, target, []*tracepb.Span{c.spanOf(o, tr, target)})
 	took := time.Since(began)

@@ -21,8 +21,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/sessions/insights"
 	"github.com/nickheyer/icebath/v2/internal/skills"
 	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
+	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
@@ -45,6 +47,9 @@ const (
 	budgetCap   = 600_000
 	budgetUnset = 120_000
 )
+
+// Dollars below which a difference of costs is the rounding of their sums
+const negligible = 1e-9
 
 // Tools every review may call besides the skill tools: reading files and searching them
 var reading = []string{"read_file", "search_files"}
@@ -74,6 +79,16 @@ type review struct {
 	run     *runner.Run
 	cancel  context.CancelFunc
 	done    chan struct{}
+}
+
+// Context the run of the review goes on in: a review whose skill changes the agent makes, one the user attends when they asked for it,
+// where every guard of a review holds and only the gates for reviews nobody asked for stand down
+func (h *review) scoped(ctx context.Context) context.Context {
+	ctx = skills.As(skills.Review(ctx), skills.ActorAgent)
+	if h.Attended {
+		ctx = skills.Attended(ctx)
+	}
+	return ctx
 }
 
 // Counts of a session since its last review: turns since the memory tool last wrote, tool calls since skill_manage last did
@@ -274,7 +289,7 @@ func (r *Reviews) dispatch(ctx context.Context, cfg *config.Config, held *review
 		// As many characters of the session as the budget has tokens, about a quarter of it, leaving room for the review's own calls
 		FromLimit: budget, Text: text, Display: "Reviewing the session for what to keep", Provider: route.Provider, Model: route.Model,
 		Effort: effort, Speed: speed, Settings: map[string]any{toolsconfig.Disabled: r.disabled(cfg, allowed)}, Unattended: true, Hidden: true,
-		Steps: steps, Scope: func(ctx context.Context) context.Context { return skills.As(skills.Review(ctx), skills.ActorAgent) }}
+		Steps: steps, Scope: held.scoped}
 	host := r.registry.Host()
 	// The lock is held until the run is known, so the memory tool asking whose run a session is waits for it
 	r.mu.Lock()
@@ -374,7 +389,7 @@ func (r *Reviews) ended(cfg *config.Config, held *review, run *runner.Run) {
 		if all, err := store.Messages(ctx, session, sessions.Model); err == nil {
 			messages = own(all)
 		}
-		spent(ctx, store, session, held.Session)
+		spent(ctx, store, held.profile, session, held.Session)
 		if _, err := store.Delete(ctx, session); err != nil {
 			log.Debug().Str("session", session).Err(err).Msg("the session of a review was not deleted")
 		}
@@ -433,18 +448,112 @@ func own(messages []*sessionsv1.Message) []*sessionsv1.Message {
 	return nil
 }
 
-// Counts what the review's session spent to the session reviewed, under the review task
-func spent(ctx context.Context, store sessions.Store, fork, reviewed string) {
+// Counts what the review's session spent to the session reviewed, under the review task and kept off that session's own counters, before
+// the review's session is deleted
+func spent(ctx context.Context, store sessions.Store, profile, fork, reviewed string) {
+	// Get reads the session once the usage writer applied every call queued before it, so the counters and the rows below hold them all
 	session, err := store.Get(ctx, fork)
 	if err != nil {
 		return
 	}
-	usage := session.GetUsage()
-	if usage.GetInput() == 0 && usage.GetOutput() == 0 && usage.GetApiCalls() == 0 {
+	rows, err := store.Usages(ctx, []string{fork})
+	if err != nil {
+		log.Debug().Str("session", reviewed).Err(err).Msg("a review was not counted to its session")
 		return
 	}
-	billed := sessions.Billing{Model: session.GetModel(), Provider: session.GetProvider(), BaseURL: session.GetBaseUrl()}
-	if err := store.RecordUsage(ctx, reviewed, billed, memoryconfig.ReviewTask, usage); err != nil {
-		log.Debug().Str("session", reviewed).Err(err).Msg("a review was not counted to its session")
+	for _, call := range carried(session, rows, profile) {
+		if err := store.AuxiliaryUsage(ctx, reviewed, memoryconfig.ReviewTask, call); err != nil {
+			log.Debug().Str("session", reviewed).Err(err).Msg("a review was not counted to its session")
+			return
+		}
 	}
+}
+
+// carried returns the helper calls that put what the review's session spent on the session reviewed, profile being the profile a missing
+// session row is made under. Each usage row of the review's session goes over on the route that served its calls: its own turns', and its
+// helper models', which its own counters leave out. What its counters hold beyond the rows they count goes over on its own model and
+// route, priced as its counters say. Nil when it spent nothing
+func carried(session *sessionsv1.Session, rows []insights.Row, profile string) []sessions.AuxiliaryCall {
+	var out []sessions.AuxiliaryCall
+	// What the rows the review's own counters count add up to
+	var counted insights.Usage
+	for _, row := range rows {
+		if ownRow(row) {
+			counted = sum(counted, row.Usage)
+		}
+		out = append(out, carry(row, profile)...)
+	}
+	usage := session.GetUsage()
+	rest := sessions.AuxiliaryCall{Model: session.GetModel(), Provider: session.GetProvider(), BaseURL: session.GetBaseUrl(),
+		Tokens: sessions.TokenCounts{Input: max(usage.GetInput()-counted.Input, 0), Output: max(usage.GetOutput()-counted.Output, 0),
+			CacheRead: max(usage.GetCacheRead()-counted.CacheRead, 0), CacheWrite: max(usage.GetCacheWrite()-counted.CacheWrite, 0),
+			Reasoning: max(usage.GetReasoning()-counted.Reasoning, 0)},
+		Calls: max(usage.GetApiCalls()-counted.Calls, 0), Estimated: beyond(usage.GetEstimatedCost(), counted.Cost),
+		Actual: beyond(usage.GetActualCost(), counted.Actual), CostStatus: usage.GetCostStatus(), CostSource: usage.GetCostSource(),
+		Profile: profile}
+	if rest.Calls > 0 || rest.Tokens.Any() || rest.Estimated != 0 || rest.Actual != 0 {
+		out = append(out, rest)
+	}
+	return out
+}
+
+// ownRow reports whether a session's own counters count the calls of its usage row: its own turns, the turns a route of the turn such as
+// the voice mode model ran, and a row with no call and no token, which carries what other sessions cost it, such as its subagents. Every
+// other row is a helper model's, whose calls the counters leave out
+func ownRow(row insights.Row) bool {
+	return row.Task == "" || row.Task == speechconfig.VoiceChat || row.Calls == 0 && row.Tokens() == 0 && row.Reasoning == 0
+}
+
+// carry returns the helper calls that put one usage row of the review's session on the session reviewed, on the route that served the
+// row's calls. The calls whose cost was unknown and those a subscription covered go as calls of their own, without tokens, so both counts
+// stay as the row keeps them, and the rest go with every token and cost of the row as calls priced by an estimate. A row with tokens but no
+// call keeps them under the one status it counted them by
+func carry(row insights.Row, profile string) []sessions.AuxiliaryCall {
+	route := sessions.AuxiliaryCall{Model: row.Model, Provider: row.Provider, BaseURL: row.BaseURL, Profile: profile}
+	unpriced := min(row.Unpriced, row.Calls)
+	included := min(row.Included, row.Calls-unpriced)
+	var out []sessions.AuxiliaryCall
+	for _, part := range []struct {
+		calls  int64
+		status string
+	}{{unpriced, insights.Unpriced}, {included, insights.Included}} {
+		if part.calls > 0 {
+			split := route
+			split.Calls, split.CostStatus = part.calls, part.status
+			out = append(out, split)
+		}
+	}
+	whole := route
+	whole.Tokens = sessions.TokenCounts{Input: row.Input, Output: row.Output, CacheRead: row.CacheRead, CacheWrite: row.CacheWrite,
+		Reasoning: row.Reasoning}
+	whole.Calls, whole.Estimated, whole.Actual = row.Calls-unpriced-included, row.Cost, row.Actual
+	switch {
+	case whole.Calls > 0:
+		whole.CostStatus = insights.Estimated
+	case row.Calls > 0:
+		// Every call went over above, so the tokens go with no status, which counts no call of theirs
+	case row.Unpriced > 0:
+		whole.CostStatus = insights.Unpriced
+	case row.Included > 0:
+		whole.CostStatus = insights.Included
+	}
+	if whole.Calls > 0 || whole.Tokens.Any() || whole.Estimated != 0 || whole.Actual != 0 {
+		out = append(out, whole)
+	}
+	return out
+}
+
+// sum returns both usages added counter by counter
+func sum(a, b insights.Usage) insights.Usage {
+	return insights.Usage{Calls: a.Calls + b.Calls, Input: a.Input + b.Input, Output: a.Output + b.Output, CacheRead: a.CacheRead + b.CacheRead,
+		CacheWrite: a.CacheWrite + b.CacheWrite, Reasoning: a.Reasoning + b.Reasoning, Cost: a.Cost + b.Cost, Actual: a.Actual + b.Actual,
+		Unpriced: a.Unpriced + b.Unpriced, Included: a.Included + b.Included}
+}
+
+// beyond returns the dollars a counter holds beyond what its rows add up to, none for less than the rounding of their sum
+func beyond(total, rows float64) float64 {
+	if rest := total - rows; rest > negligible {
+		return rest
+	}
+	return 0
 }

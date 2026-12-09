@@ -13,13 +13,14 @@ import (
 	secretsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/secrets/v1"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Opens the variables a store fills from its references: a row per variable with the reference it is filled from as it is written, enter
-// changing the reference, alt+n adding a variable as a job of two steps, its name then its reference, renaming one in place, and ctrl+d
-// removing one after a question
+// variablesPage opens the variables that a store fills from its references, with a row per variable and its reference text verbatim. Enter
+// changes the reference, alt+n adds a variable in two steps (its name, then its reference), rename renames a variable in place, and ctrl+d
+// removes a variable after a question
 func (p *page) variablesPage(name string) tea.Cmd {
 	source := p.find(name)
 	if source == nil {
@@ -99,8 +100,9 @@ func (p *page) variablesPage(name string) tea.Cmd {
 	return p.hub.Push(view)
 }
 
-// Field of a reference of the store, its line saying where one is found, holding the reference as it is written. Text that names a
-// variable as ${NAME} is left for the store to judge by what it reads as
+// referenceField returns the store reference field with the reference text verbatim. Its help line explains where the store keeps values,
+// and its check accepts text that starts with the store scheme. Text that refers to a variable as ${NAME} also passes, and the store checks
+// that text itself
 func referenceField(source *secretsv1.Source, value string) cards.Field {
 	scheme := source.GetScheme() + "://"
 	return cards.Field{ID: "reference", Label: "Reference", Value: value, Required: true,
@@ -113,7 +115,8 @@ func referenceField(source *secretsv1.Source, value string) cards.Field {
 		}}
 }
 
-// Adds a variable the store fills: its name, then its reference, kept only once the reference is checked
+// addVariable adds a variable that the store fills: its name, then its reference. The variable is saved only after the reference passes the
+// check
 func (p *page) addVariable(name string, view *cards.List) tea.Cmd {
 	source := p.find(name)
 	if source == nil {
@@ -151,9 +154,9 @@ func (p *page) addVariable(name string, view *cards.List) tea.Cmd {
 	})
 }
 
-// Asks for another name of a variable the store fills, kept once it is checked: the settings rename it in place, as they rename any entry
-// of a table, so it keeps its place in the settings file, its comments and its reference as written, and the store fills it under its new
-// name from then on. The table is sent as the page shows it, each reference as written, with the one name changed
+// renameVariable asks for a new name for a variable that the store fills and saves it after the check. The settings rename the entry in
+// place, like any table entry, so it keeps its place in the settings file, its comments and its reference text, and the store fills the
+// variable under the new name after that. The page sends the table with every reference verbatim and only that one name changed
 func (p *page) renameVariable(name string, binding *secretsv1.Binding, view *cards.List) tea.Cmd {
 	source := p.find(name)
 	if source == nil {
@@ -172,7 +175,7 @@ func (p *page) renameVariable(name string, binding *secretsv1.Binding, view *car
 		}
 		value, err := renamedTable(source.GetBindings(), variable, renamed)
 		if err != nil {
-			return p.hub.Fail(tui.Reason(err))
+			return p.hub.Fail(lang.Reason(err))
 		}
 		return p.change(func() (*secretsv1.ChangeResponse, error) {
 			request := &configv1.SetRequest{Key: secretsconfig.Of(name, secretsconfig.Env), Value: value, Profile: p.profile}
@@ -189,7 +192,8 @@ func (p *page) renameVariable(name string, binding *secretsv1.Binding, view *car
 	})
 }
 
-// Why a variable the store fills can't take the name typed, empty when it can: a name no variable can have, or one the store fills already
+// checkRename explains why the typed name cannot replace the variable name: the typed name is not a valid variable name, or the store
+// already fills a variable with that name. It returns an empty string when the typed name is fine
 func checkRename(source *secretsv1.Source, variable, typed string) string {
 	typed = strings.TrimSpace(typed)
 	switch {
@@ -201,8 +205,8 @@ func checkRename(source *secretsv1.Source, variable, typed string) string {
 	return ""
 }
 
-// The variables of a store as YAML with one renamed, every reference as it is written, which the settings take as that one entry renamed in
-// place
+// renamedTable returns the store variables as YAML with one variable renamed and every reference verbatim. The settings apply that table by
+// renaming that one entry in place
 func renamedTable(bindings []*secretsv1.Binding, variable, renamed string) (string, error) {
 	table := make(map[string]any, len(bindings))
 	for _, each := range bindings {
@@ -216,7 +220,7 @@ func renamedTable(bindings []*secretsv1.Binding, variable, renamed string) (stri
 	return string(text), err
 }
 
-// Asks for another reference of a variable the store fills, kept once it is checked
+// changeReference asks for a new reference for a variable that the store fills and saves it after the check
 func (p *page) changeReference(name string, binding *secretsv1.Binding) tea.Cmd {
 	source := p.find(name)
 	if source == nil {

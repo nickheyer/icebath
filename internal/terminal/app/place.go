@@ -12,11 +12,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Row of the page of a place: using it, setting it up, a thing checked, an option, or the row of its advanced options with its cells
+// placeRow is one row on a place page: use, setup, a check, an option, or the advanced options row with its cells.
 type placeRow struct {
 	use, setup bool
 	check      *terminalv1.Check
@@ -25,8 +26,8 @@ type placeRow struct {
 	cells      []string
 }
 
-// Opens the page of a place over the first view: its state as a sentence, Use, Setup, what was checked with what to do about a failed
-// check, then its own options
+// placePage opens a place page over the first view: its state as a sentence, Use, Setup, each check with the fix for a failed check,
+// then the place options.
 func (p *sandbox) placePage(name string) tea.Cmd {
 	place := p.find(name)
 	if place == nil {
@@ -35,7 +36,8 @@ func (p *sandbox) placePage(name string) tea.Cmd {
 	t := p.kit.Env.Theme
 	var shown []placeRow
 	var view *cards.List
-	// A view opened over the page, whose change the checks are read again for once it closes
+	// opened reports whether a view opened over the page. When that view closes, the page reads the checks again because the view may
+	// have changed them.
 	opened := false
 	view = cards.NewList(p.kit.Env, cards.ListSpec{
 		Title: place.GetTitle(),
@@ -130,7 +132,7 @@ func (p *sandbox) placePage(name string) tea.Cmd {
 	return p.hub.Push(view)
 }
 
-// Whether a failed check names the setting that fixes it, which enter on it opens
+// fixable reports whether a failed check identifies the setting that fixes it, which Enter on the check opens.
 func fixable(check *terminalv1.Check) bool { return !check.GetOk() && check.GetSetting() != "" }
 
 // placeState returns the first line of a place's page: its state as a sentence.
@@ -154,7 +156,7 @@ func (p *sandbox) placeState(name string) []string {
 	return lines
 }
 
-// Rows of the page of a place
+// placeRows lists the rows on a place page.
 func (p *sandbox) placeRows(name string) []placeRow {
 	place := p.find(name)
 	if place == nil {
@@ -164,7 +166,7 @@ func (p *sandbox) placeRows(name string) []placeRow {
 	if !place.GetSelected() {
 		rows = append(rows, placeRow{use: true})
 	}
-	// Setting up a place this computer can't run does nothing but fail, so it is offered once the place can run
+	// Setup on a place that this computer cannot run can only fail, so the row appears only when the place can run
 	if place.GetPrepares() && !place.GetMissing() {
 		rows = append(rows, placeRow{setup: true})
 	}
@@ -181,8 +183,8 @@ func (p *sandbox) placeRows(name string) []placeRow {
 	return rows
 }
 
-// Options of a place, those of its own section alone, and the cells of the row of its advanced ones with what it opens. The advanced ones
-// in place, no row, while they are few
+// placeOptions returns the place options from its own section only, and the cells and open command for its advanced options row. While
+// the advanced options are few, they stay in place without a row.
 func (p *sandbox) placeOptions(name string) (shown []*configv1.Setting, advanced []string, open func() tea.Cmd) {
 	place := p.find(name)
 	if place == nil || place.GetSection() == "" {
@@ -215,8 +217,8 @@ func (p *sandbox) placeCells(row placeRow) []string {
 	return row.cells
 }
 
-// Lines under the rows of the page of a place about the row in hand: what using it and setting it up do, what was found of a check and what
-// to do about a failed one, what an option does
+// placeDetail returns the detail lines for the current row on a place page: what Use and Setup do, the check result with the fix for a
+// failed check, or what an option does.
 func (p *sandbox) placeDetail(name string, row placeRow) []string {
 	place := p.find(name)
 	if place == nil {
@@ -230,7 +232,7 @@ func (p *sandbox) placeDetail(name string, row placeRow) []string {
 		return []string{place.GetReadies()}
 	case row.check != nil:
 		var lines []string
-		// What the first line of the page says already is not said again
+		// The check detail is skipped when the first page line already shows the same text
 		if detail := row.check.GetDetail(); detail != "" && detail != place.GetWhy() {
 			lines = append(lines, detail)
 		}
@@ -244,8 +246,9 @@ func (p *sandbox) placeDetail(name string, row placeRow) []string {
 	return []string{"Advanced " + place.GetTitle() + " settings."}
 }
 
-// Gets the place ready on a job page that shows how it goes, carried on to its end when the page is closed. How it ended is the last line
-// of the page while it shows, and the note of the view under it once it closes. The page is read again once it ends
+// prepare sets the place up on a job page that shows the progress and continues to its end when the user closes the page. The last page
+// line shows the result while the page is open, and the note on the view below shows the result after the page closes. The page reloads
+// when the setup ends.
 func (p *sandbox) prepare(name string) tea.Cmd {
 	place := p.find(name)
 	if place == nil {
@@ -256,10 +259,10 @@ func (p *sandbox) prepare(name string) tea.Cmd {
 		out.Status("Starting to set up " + title)
 		stream, err := p.service.Prepare(p.kit.Env.Ctx, &terminalv1.PrepareRequest{Backend: name, Profile: p.profile, Folder: folder})
 		if err != nil {
-			return tui.Outcome{Err: errors.New(title + " is not set up. " + strs.Full(tui.Reason(err)))}
+			return tui.Outcome{Err: errors.New(title + " is not set up. " + strs.Full(lang.Reason(err)))}
 		}
 		defer stream.Close()
-		// The setup ends with a response marked done, so a stream that ends without one ended before the setup did
+		// The setup ends with a response marked done, so a stream that ends without that response stopped before the setup finished
 		done := false
 		outcome := tui.Stream(stream.Receive, func(response *terminalv1.PrepareResponse, outcome *tui.Outcome) {
 			if line := response.GetLine(); line != "" {
@@ -282,8 +285,8 @@ func (p *sandbox) prepare(name string) tea.Cmd {
 	}, func() tea.Cmd { return p.load(nil) })
 }
 
-// How a setup that failed ends on its page: why, in red, and the lines the reason quotes, such as the end of a build's output, dimmed under
-// it rather than run into one note
+// failed ends a failed setup on its page: the reason in red, then the lines that the reason quotes, such as the last lines from a build,
+// dimmed under it instead of merged into one note.
 func failed(out tui.Output, title, reason string) tui.Outcome {
 	head, quoted, _ := strings.Cut(strings.TrimSpace(reason), "\n")
 	if strings.TrimSpace(quoted) == "" {

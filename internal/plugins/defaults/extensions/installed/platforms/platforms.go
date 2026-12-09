@@ -77,7 +77,8 @@ type sections struct {
 }
 
 func Register(registry *gateway.Registry, cfg *config.Config, kinds *extensions.Registry) {
-	kinds.Register(extensions.Parts{Take: []extensions.Kind{{Noun: "chat app", Spec: &protocolv1.ChatApp{}, Grant: grant, Trust: trust}}})
+	kinds.Register(extensions.Parts{Take: []extensions.Kind{{Noun: "chat app", Spec: &protocolv1.ChatApp{}, Grant: grant, Trust: trust,
+		Private: true}}})
 	host := kinds.Host()
 	registry.Register(apps{host: host})
 	cfg.Register(sections{host: host})

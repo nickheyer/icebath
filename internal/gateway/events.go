@@ -9,18 +9,23 @@ import (
 
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
+	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/lang"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How often the commands an app with a menu of its own lists are looked at again for a change
+// How often icebath checks again whether the commands in an app command menu changed
 const menuEvery = time.Minute
 
 // The mark after an emoji that asks for its coloured form, which a reaction may carry or not
 var selector = string(rune(0xFE0F))
 
-// Tells the hooks of the events of chat apps something an app told beside the messages people write, such as a reaction or a message
-// changed, in the background so no hook holds up the chat
+// The author the store keeps a person's reactions under, the one the agent reads them by when it tells them with the next user turn
+const reactionAuthor = "user"
+
+// Passes chat app event hooks an app event besides the messages people write, for example a reaction or an edited message. It runs in
+// the background so no hook holds up the chat
 func (g *Gateway) event(ctx context.Context, link *Link, kind string, payload map[string]any) {
 	if g.hooks == nil || !g.hooks.Has(link.Config, hooks.GatewayPlatformEvent) {
 		return
@@ -29,8 +34,8 @@ func (g *Gateway) event(ctx context.Context, link *Link, kind string, payload ma
 	g.background(func() { g.hooks.Fire(context.WithoutCancel(ctx), link.Config, event) })
 }
 
-// Tells the hooks of each profile this icebath runs that its chat apps start, with the apps the profile turned on and set up, in the
-// background so no hook holds the connections up
+// Notifies the hooks for each profile this icebath runs that its chat apps are starting, with the list of apps the profile has turned
+// on and set up. It runs in the background so no hook holds the connections up
 func (g *Gateway) started(ctx context.Context) {
 	if g.hooks == nil {
 		return
@@ -42,7 +47,7 @@ func (g *Gateway) started(ctx context.Context) {
 		}
 		names := []string{}
 		for _, platform := range g.Platforms(cfg) {
-			if g.wanted(cfg, platform) {
+			if Wanted(cfg, platform) {
 				names = append(names, platform.Name)
 			}
 		}
@@ -51,10 +56,10 @@ func (g *Gateway) started(ctx context.Context) {
 	}
 }
 
-// What comes of a reaction a person set on a message or took off it, where the profile lets the user in there. The bot's own, such as
-// those it set under a prompt, come to nothing. The hooks of the events of chat apps hear of it. One set on an approval prompt that waits
-// for the user answers it in the emoji of an answer the prompt takes, and one set on the question that waits for the user answers it
-// in the keycap of a choice. Another emoji there is told it answers nothing
+// Handles a reaction someone added to a message or removed from it, when the profile admits the user in that chat. The bot ignores
+// reactions it added itself, for example under a prompt. Chat app event hooks receive the reaction. A reaction on an approval prompt
+// waiting for the user answers the prompt when the emoji matches one of its answers, and a reaction on a waiting question answers it when
+// the emoji is a choice keycap. Any other emoji there gets a notice that it answers nothing
 func (g *Gateway) reacted(ctx context.Context, link *Link, message Message) {
 	reaction := message.Reaction
 	if link.self(message.From) || !link.Lets(message.Chat, message.From) {
@@ -62,9 +67,6 @@ func (g *Gateway) reacted(ctx context.Context, link *Link, message Message) {
 	}
 	g.event(ctx, link, "reaction", map[string]any{"chat_id": message.Chat.ID, "thread_id": message.Chat.Thread,
 		"message_id": reaction.Message, "user_id": message.From.ID, "emojis": []string{reaction.Emoji}, "removed": reaction.Removed})
-	if reaction.Removed {
-		return
-	}
 	agent, ok := g.agent()
 	if !ok {
 		return
@@ -95,9 +97,22 @@ func (g *Gateway) reacted(ctx context.Context, link *Link, message Message) {
 	}
 	asking, at := r.asking, r.answered
 	question := asking != nil && at < len(asking.Questions) && r.question != "" && r.question == reaction.Message
-	replied := slices.Contains(r.Replied, reaction.Message)
+	var row int64
+	for _, posted := range r.Replied {
+		if posted.ID == reaction.Message {
+			row = posted.Message
+		}
+	}
 	r.mu.Unlock()
-	// What the chat is told of the reaction concerns the one who set it, and is short
+	// A reaction a user puts on a reply, or takes off it, is stored on the reply's row when the profile lets the agent hear reactions. The
+	// agent is told it at the start of the next user turn and the display shows it on the message. A reaction never starts a reply
+	if row > 0 && link.Config.GetBool(gatewayconfig.ReactionsHeard) {
+		g.storeReaction(ctx, link, session, row, reaction)
+	}
+	if reaction.Removed {
+		return
+	}
+	// The chat notice about the reaction concerns whoever set it, and is short
 	switch {
 	case id != "":
 		if refusal := g.settled(ctx, link, r, agent, session, message.From, id, choice); refusal != "" {
@@ -116,17 +131,49 @@ func (g *Gateway) reacted(ctx context.Context, link *Link, message Message) {
 	case question:
 		g.notice(ctx, link, r, "That reaction is not an answer. React with a choice's keycap, or type its number.",
 			message.From, true)
-	case replied && link.Config.GetBool(gatewayconfig.ReactionsHeard):
-		// The agent is told of a reaction on one of its replies with its next reply, which the reaction does not start
-		who := strs.Filled(message.From.Name, "Someone")
-		note := "[" + who + " reacted with " + reaction.Emoji + " to one of your replies in the chat.]"
-		if err := agent.Send(ctx, session, Said{Text: note, Platform: link.Platform.Name, Note: true}); err != nil {
-			link.Log().Debug().Str("chat", message.Chat.ID).Err(err).Msg("A reaction to a reply was not told to the agent")
-		}
 	}
 }
 
-// Whether the user is the account the connection is signed in as, whose own messages and reactions are nothing to answer
+// storeReaction stores a reaction a user set on a reply, or takes back the one they took off it. The store keeps one reaction for the
+// person on a message, so a new emoji replaces the earlier one, and a removal takes the stored reaction back only when it is the emoji
+// removed, as an app that swaps one emoji for another tells the new one and the removal of the old one in either order. The store takes
+// a reaction set again back, so an emoji the row holds already is left as it is when an app tells the same reaction twice. An emoji with
+// or without the mark that asks for its coloured form is the same emoji
+func (g *Gateway) storeReaction(ctx context.Context, link *Link, session string, row int64, reaction *Reaction) {
+	store, err := g.store(link.Config)
+	if err != nil {
+		return
+	}
+	shown, err := store.Conversation(ctx, session, sessions.Display, true)
+	if err != nil {
+		link.Log().Debug().Int64("message", row).Err(err).Msg("A reaction to a reply was not stored")
+		return
+	}
+	// The emoji the person has on the row now, empty for none
+	held := ""
+	if at := slices.IndexFunc(shown, func(m *sessionsv1.Message) bool { return m.GetId() == row }); at >= 0 {
+		for _, r := range shown[at].GetReactions() {
+			if r.GetAuthor() == reactionAuthor {
+				held = r.GetEmoji()
+			}
+		}
+	}
+	same := held != "" && strings.ReplaceAll(held, selector, "") == strings.ReplaceAll(reaction.Emoji, selector, "")
+	// The removal of an emoji the row does not hold, and an emoji the row holds already, change nothing
+	if reaction.Removed != same {
+		return
+	}
+	// An empty emoji takes the stored reaction back
+	emoji := reaction.Emoji
+	if reaction.Removed {
+		emoji = ""
+	}
+	if _, _, err := store.React(ctx, session, row, emoji, reactionAuthor); err != nil {
+		link.Log().Debug().Int64("message", row).Err(err).Msg("A reaction to a reply was not stored")
+	}
+}
+
+// Whether the user is the account the connection signed in as. Messages and reactions from that account are never answered
 func (l *Link) self(person Person) bool {
 	conn, err := l.connection()
 	if err != nil {
@@ -136,9 +183,9 @@ func (l *Link) self(person Person) bool {
 	return ok && person.ID != "" && identified.Identity().ID == person.ID
 }
 
-// The commands a user may run in the chats of the app, as an app with a menu of commands of its own lists them: those of the server
-// for the profile, but for those turned off on the app, then those the chats answer themselves, each name once, each saying whether it
-// steers the session, their help said in the language
+// The commands a user may run in app chats, in the form an app command menu lists them: the server commands for the profile except
+// those turned off on the app, then the commands the chats answer themselves. Each name appears once, marked as steering the session or
+// not, and with help text in the given language
 func (g *Gateway) menu(link *Link, l *lang.Language) []Command {
 	var out []Command
 	add := func(command Command) {
@@ -149,8 +196,8 @@ func (g *Gateway) menu(link *Link, l *lang.Language) []Command {
 	}
 	if g.commands != nil {
 		for _, command := range g.commands.Commands(link.Config) {
-			// A command of a project is no command of every chat of the app, which a menu offers alike. A chat working in the project still
-			// runs it typed
+			// A project command is not available in every app chat, and a menu shows the same commands to every chat. A chat working in
+			// the project still runs the command when it is typed
 			if !slices.Contains(command.Off, link.Platform.Name) && len(command.Folders) == 0 {
 				add(Command{Name: command.Name, Aliases: command.Aliases, Usage: l.Copy("slash:"+command.Name+":usage", command.Usage),
 					Help: l.Copy("slash:"+command.Name+":help", command.Help), Steers: command.Steers})
@@ -165,8 +212,8 @@ func (g *Gateway) menu(link *Link, l *lang.Language) []Command {
 	return out
 }
 
-// Hands a connection with a menu of commands the commands a user may run in its chats, when they changed since it was last handed
-// them or it never was
+// Gives a connection with a command menu the commands a user may run in its chats, when they changed since the last update or the
+// connection never got them
 func (g *Gateway) publish(ctx context.Context, link *Link) {
 	conn, err := link.connection()
 	if err != nil {
@@ -176,7 +223,7 @@ func (g *Gateway) publish(ctx context.Context, link *Link) {
 	if !ok {
 		return
 	}
-	// The menu speaks the language of the profile, which the app shows every chat
+	// The menu uses the profile language, and the app shows it in every chat
 	commands := g.menu(link, g.language(ctx, link.Config, "", Person{}))
 	var stamp strings.Builder
 	for _, command := range commands {
@@ -206,8 +253,8 @@ func (g *Gateway) publish(ctx context.Context, link *Link) {
 	link.mu.Unlock()
 }
 
-// Hands every connection with a menu of commands the commands as they stand now, each once a little while passed since it was last
-// looked at, so a command a plugin or a skill brought shows there soon
+// Gives every connection with a command menu the current commands, each after a short interval since its last check, so a command that
+// a plugin or a skill added appears there soon
 func (g *Gateway) republish() {
 	g.mu.Lock()
 	links := make([]*Link, 0, len(g.links))

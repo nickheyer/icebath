@@ -15,8 +15,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Opens the trusted projects: the folders whose own skills load, each no longer trusted with enter after the question, the row that adds one
-// asked as a folder, and trusting the project the session works in while it is not
+// trusted opens the trusted projects list. Each trusted folder has its own skills, and enter stops trusting the folder after a question.
+// One row asks for a folder to trust, and another row trusts the session project while that project is not trusted
 func (s *screen) trusted() tea.Cmd {
 	t := s.kit.Env.Theme
 	folders := func() []string { return s.state.GetTrusted() }
@@ -34,7 +34,7 @@ func (s *screen) trusted() tea.Cmd {
 		Rows: func() [][]string {
 			rows := make([][]string, 0, len(folders())+2)
 			for _, folder := range folders() {
-				rows = append(rows, []string{folder, "", ""})
+				rows = append(rows, []string{plain(folder), "", ""})
 			}
 			rows = append(rows, []string{"Add a folder", render.Dim(t.Glyphs.Forward, t), ""})
 			if a := s.trustThis(); a != nil {
@@ -93,8 +93,9 @@ func (s *screen) trusted() tea.Cmd {
 	return s.hub.Push(list)
 }
 
-// Asks the folder of a project to trust, tab completing it, then trusts it, in hand on the list. The server finds the folder, on its
-// computer and by its own home folder, so the row put in hand is the one the server added, whatever path that came to
+// addFolder asks for a project folder to trust, with tab completion, then trusts the folder and selects it on the list. The server resolves
+// the folder on its own computer and against its own home folder, so the selected row is the row that the server added, regardless of the
+// resolved path
 func (s *screen) addFolder(list *cards.List) tea.Cmd {
 	field := cards.Field{Label: "Folder", Path: cards.PathFolder, Check: func(typed string) string {
 		// A folder named through a variable, such as ${PROJECTS}/web, is kept as written and found by the server
@@ -111,9 +112,13 @@ func (s *screen) addFolder(list *cards.List) tea.Cmd {
 	})
 }
 
+// untrusting is the question asked before the trusted folder stops giving its own skills
+func untrusting(folder string) cards.Question {
+	return cards.Question{Text: "Stop trusting " + plain(folder) + "? Its own skills no longer load.", Verb: "Stop trusting"}
+}
+
 // Stops trusting a folder after the question
 func (s *screen) untrust(l *cards.List, folder string) tea.Cmd {
-	l.Confirm(cards.Question{Text: "Stop trusting " + folder + "? Its own skills no longer load.", Verb: "Stop trusting"},
-		func() tea.Cmd { return s.trust(folder, true, nil) })
+	l.Confirm(untrusting(folder), func() tea.Cmd { return s.trust(folder, true, nil) })
 	return nil
 }

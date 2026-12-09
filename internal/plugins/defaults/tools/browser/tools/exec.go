@@ -38,14 +38,13 @@ const (
 	stderrCap = 4000
 )
 
-// Python's whitespace, which ends a URL the code names
-const pySpace = `\t\n\v\f\r\x1c-\x20\x{85}\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}`
-
 var (
 	sessionName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 	unsafeTask  = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
-	codeURL     = regexp.MustCompile(`(?i)https?://[^` + pySpace + `'"\\)]+`)
-	imagePath   = regexp.MustCompile(`(?i)((?:[A-Za-z]:[\\/]|/)[^` + pySpace + `"']+?\.(?:png|jpe?g|webp))`)
+	// A URL the code names, which Python's whitespace ends
+	codeURL = regexp.MustCompile(`(?i)https?://[^` + strs.SpaceClass + `'"\\)]+`)
+	// A screenshot path the code printed, which Python's whitespace ends
+	imagePath = regexp.MustCompile(`(?i)((?:[A-Za-z]:[\\/]|/)[^` + strs.SpaceClass + `"']+?\.(?:png|jpe?g|webp))`)
 )
 
 // Preamble the code runs under, every helper a call over the inherited pipe pair that Go answers
@@ -616,8 +615,8 @@ func (r *registrant) runCode(ctx context.Context, cfg *config.Config, python str
 	if endpoint == "" {
 		return refuse("the browser route has no DevTools endpoint")
 	}
-	if err := s.connect(setup, cfg.Getenv, endpoint); err != nil {
-		return refuse("%s", r.said(cfg, err.Error()))
+	if err := s.connect(setup, cfg.Getenv, endpoint, r.sayer(cfg)); err != nil {
+		return refuse("%s", err)
 	}
 	if err := h.ensureTab(); err != nil {
 		s.disconnect()
@@ -699,7 +698,7 @@ func (r *registrant) execute(ctx context.Context, call *tools.Call) string {
 	dispatch := func() (any, error) {
 		said := r.sayer(cfg)
 		if _, err := r.supervisors.ensure(cfg, cmp.Or(task, "default"), resolveCDP(ctx, cfg.Getenv, rt.cdp, said), said); err != nil {
-			log.Debug().Msgf("browser_exec: CDP supervisor attach failed (non-fatal): %s", said(redactEndpoint(err.Error())))
+			log.Debug().Msgf("browser_exec: CDP supervisor attach failed (non-fatal): %s", said(err.Error()))
 		}
 		proc = r.runCode(ctx, cfg, python, rt, env, code, dir, timeout, name != "" && !rt.private)
 		return nil, nil
@@ -718,7 +717,8 @@ func (r *registrant) execute(ctx context.Context, call *tools.Call) string {
 	if proc.failure != nil {
 		return errorJSON("Failed to launch Python for browser_exec: " + proc.failure.Error())
 	}
-	clean := func(s string) string { return redact.Text(s, false, redact.Ends) }
+	// The code's output masked of the values held for the profile and of every credential shape, whatever its redaction switch says
+	clean := func(s string) string { return redact.Text(cfg.Profile(), s, redact.Mode{Force: true}) }
 	result := map[string]any{"success": proc.code == 0, "exit_code": proc.code, "output": clean(proc.stdout)}
 	if dir != "" {
 		result["workspace"] = dir

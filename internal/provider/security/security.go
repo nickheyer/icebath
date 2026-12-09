@@ -29,8 +29,9 @@ func (c checks) Checks(*config.Config) []security.Check {
 }
 
 // Headers and query parameters of a provider written in the settings file with a secret in them: one whose name says it holds a secret,
-// such as Authorization or X-Api-Key, or whose value reads as a key or token. Anyone who reads the settings file, a backup of it or a
-// report that shows it, reads the secret too. One written as ${NAME} is kept in the vault or the profile's .env and is fine
+// such as Authorization or X-Api-Key, or whose value has the shape of a credential the redaction knows, such as a key, a token or a
+// password in an address. Anyone who reads the settings file, a backup of it or a report that shows it, reads the secret too. One written
+// as ${NAME} is kept in the vault or the profile's .env and is fine
 func (c checks) secrets(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	var out []security.Finding
 	for _, instance := range c.providers.Instances(cfg) {
@@ -44,7 +45,7 @@ func (c checks) secrets(_ context.Context, cfg *config.Config) ([]security.Findi
 					continue
 				}
 				named := redact.SecretName(strings.ReplaceAll(entry, "-", "_")) || provider.Controlled(entry, true) && !provider.Controlled(entry, false)
-				if !named && redact.Text(text, false, redact.Ends) == text {
+				if !named && !redact.Holds(text) {
 					continue
 				}
 				out = append(out, security.Finding{Key: instance.ID + "/" + table.key + "/" + entry, Severity: security.High,

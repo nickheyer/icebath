@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -34,25 +35,26 @@ type HTTPOptions struct {
 	// Names of the headers the server's settings set, lower cased, dropped on a redirect to another origin when strict
 	Configured map[string]bool
 	Strict     bool
-	// TLS verification: true, false, or the path of a CA bundle, as a toggle or as text such as off. nil verifies
+	// TLS verification: true, false, or a CA bundle path, as a toggle or as text such as off. nil verifies
 	SSLVerify any
-	// Client certificate: a path to a PEM holding both, a path with ClientKey, or a list of the certificate and the key. The passphrase of
-	// a key protected by one
+	// Client certificate: a PEM path holding both, a path with ClientKey, or a list of the certificate and the key. Passphrase opens a
+	// protected key
 	ClientCert any
 	ClientKey  any
 	Passphrase string
-	// Longest a connection may take to open, and an answer to start
+	// Time limits to open a connection and for an answer to start
 	ConnectTimeout time.Duration
 	ReadTimeout    time.Duration
 	Auth           Authenticator
-	// Server the options are of, named in errors
+	// Server name that errors show
 	Server string
-	// Environment of the profile the server is for, which names the proxy of its requests and the authorities it trusts: no proxy and
-	// the system's authorities alone when nil
+	// Profile environment, which sets the proxy for the server's requests and the authorities they trust. When nil, requests go direct
+	// and trust only the system authorities
 	Env httpx.Env
 }
 
-// Last 4xx or 5xx a client saw, kept to explain an opaque failure
+// Last 4xx or 5xx a client saw, kept to explain an opaque failure. The client puts URL through Redact and Body through BodyHead before it
+// keeps them, so a person or a model can safely read both
 type HTTPRejection struct {
 	Status int
 	Method string
@@ -60,6 +62,7 @@ type HTTPRejection struct {
 	Body   string
 }
 
+// Describe returns the status, the request and the body head of the rejection in one line, or an empty text when there was none
 func (r HTTPRejection) Describe() string {
 	if r.Status == 0 {
 		return ""
@@ -82,7 +85,17 @@ func (r *rejections) record(resp *http.Response, body []byte) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.last = HTTPRejection{Status: resp.StatusCode, Method: resp.Request.Method, URL: resp.Request.URL.String(), Body: strs.Line(string(body))}
+	r.last = HTTPRejection{Status: resp.StatusCode, Method: resp.Request.Method, URL: Redact(resp.Request.URL.String()), Body: BodyHead(string(body))}
+}
+
+// rejectionChars is how many characters of a refusal body an error shows, the head that upstream's rejection recorder keeps
+const rejectionChars = 300
+
+// BodyHead returns a body that a server sent with a refusal, fit for a person or a model to read: on one line, through Redact, and then
+// cut to rejectionChars characters. Redact runs before the cut, so a cut never leaves part of a secret that the whole secret would have
+// matched
+func BodyHead(body string) string {
+	return strs.Head(Redact(strs.Line(body)), rejectionChars)
 }
 
 func (r *rejections) snapshot() HTTPRejection {
@@ -91,30 +104,23 @@ func (r *rejections) snapshot() HTTPRejection {
 	return r.last
 }
 
-// Client of one remote server: its TLS, proxy, credential boundary on redirects and last refusal
+// Client is the HTTP client for one remote server, with its TLS, its proxy, the credential boundary on redirects and the last refusal
 type Client struct {
 	*http.Client
 	opts     HTTPOptions
-	origin   origin
 	rejected *rejections
 }
 
-type origin struct{ scheme, host, port string }
-
-func originOf(u *url.URL) origin {
-	port := u.Port()
-	if port == "" {
-		port = "80"
-		if strings.EqualFold(u.Scheme, "https") {
-			port = "443"
-		}
-	}
-	return origin{scheme: strings.ToLower(u.Scheme), host: strings.ToLower(u.Hostname()), port: port}
+// originOf returns the scheme, host name and effective port in an address. An address without a port is on port 443 for https and on
+// port 80 for http
+func originOf(u *url.URL) httpx.Origin {
+	return httpx.BaseOrigin(u.String())
 }
 
+// NewClient returns the client for the server in the options. It follows redirects under httpx.Redirecting with keeps, so no credential
+// leaves the first address's origin
 func NewClient(opts HTTPOptions) (*Client, error) {
-	target, err := url.Parse(opts.URL)
-	if err != nil {
+	if _, err := url.Parse(opts.URL); err != nil {
 		return nil, err
 	}
 	env := opts.Env
@@ -136,25 +142,28 @@ func NewClient(opts HTTPOptions) (*Client, error) {
 		MaxIdleConns:          8,
 		IdleConnTimeout:       90 * time.Second,
 	}
-	c := &Client{opts: opts, origin: originOf(target), rejected: &rejections{}}
-	c.Client = &http.Client{Transport: capped{inner: transport}, CheckRedirect: c.redirect}
+	c := &Client{opts: opts, rejected: &rejections{}}
+	c.Client = &http.Client{Transport: capped{inner: transport}, CheckRedirect: httpx.Redirecting(c.keeps)}
 	return c, nil
 }
 
-// Drops Authorization, and when strict every configured header, on a hop to another origin
-func (c *Client) redirect(req *http.Request, via []*http.Request) error {
-	if len(via) >= 10 {
-		return errors.New("Stopped after the server sent icebath on to another address 10 times.")
+// keeps reports whether a redirect hop keeps the request header once the chain has left the first address's origin (httpx.Redirecting).
+// A header that can carry a credential stays with that origin, and so does every header the server's settings set when redirects are
+// strict. Every other header follows the redirect, the way the MCP SDK forwards a server's own headers. A hop off the origin that would
+// send the message again stops at the redirect, which is then the answer, so a message only ever reaches the origin icebath wrote it to
+func (c *Client) keeps(name string) bool {
+	return !credential(name) && !(c.opts.Strict && c.opts.Configured[strings.ToLower(name)])
+}
+
+// credential reports whether a header can carry a credential for the origin it was set for: Authorization, Proxy-Authorization, a
+// cookie, the MCP session id, the Referer, which repeats the address before with any token in its query, or a header with a name that
+// says it holds a secret, such as X-Api-Key or X-Auth-Token
+func credential(name string) bool {
+	switch http.CanonicalHeaderKey(name) {
+	case "Authorization", "Proxy-Authorization", "Cookie", "Cookie2", "Mcp-Session-Id", "Referer":
+		return true
 	}
-	if originOf(req.URL) != c.origin {
-		req.Header.Del("Authorization")
-		if c.opts.Strict {
-			for name := range c.opts.Configured {
-				req.Header.Del(name)
-			}
-		}
-	}
-	return nil
+	return redact.SecretName(strings.ReplaceAll(name, "-", "_"))
 }
 
 // Last 4xx or 5xx this client saw
@@ -181,13 +190,16 @@ type HTTPStatusError struct {
 	Status int
 	Method string
 	URL    string
-	Body   string
+	// Body is the answer body: whole and unchanged from a stateless call, and the head BodyHead gives on a transport
+	Body string
 }
 
+// Error returns the status, the request and the body head for a person or a model to read. The address goes through Redact, because
+// a server may have sent it or a query in it may hold a credential, and the body goes through BodyHead
 func (e *HTTPStatusError) Error() string {
-	detail := fmt.Sprintf("The server answered with HTTP status %d to %s %s", e.Status, e.Method, e.URL)
-	if e.Body != "" {
-		detail += ": " + e.Body
+	detail := fmt.Sprintf("The server answered with HTTP status %d to %s %s", e.Status, e.Method, Redact(e.URL))
+	if body := BodyHead(e.Body); body != "" {
+		detail += ": " + body
 	}
 	return "Server returned an error response (" + detail + ")"
 }
@@ -232,7 +244,7 @@ func StartStreamableHTTP(opts HTTPOptions) (*StreamableHTTP, error) {
 
 func (t *StreamableHTTP) Rejection() HTTPRejection { return t.client.Rejection() }
 
-// Pins the MCP-Protocol-Version header of every later request
+// SetProtocolVersion pins the MCP-Protocol-Version header that every later request carries
 func (t *StreamableHTTP) SetProtocolVersion(v string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -241,7 +253,7 @@ func (t *StreamableHTTP) SetProtocolVersion(v string) {
 	}
 }
 
-// Session id the server assigned, empty for a stateless server
+// SessionID returns the session id the server assigned, or an empty string when the server is stateless
 func (t *StreamableHTTP) SessionID() string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -364,7 +376,7 @@ func (t *StreamableHTTP) Send(ctx context.Context, msg *Message) error {
 		if msg.IsNotification() {
 			return nil
 		}
-		return fmt.Errorf("The server answered with a page of type %s, which is not MCP.", kind)
+		return fmt.Errorf("The server answered with a page of type %s, which is not MCP.", excerpt(kind))
 	}
 }
 

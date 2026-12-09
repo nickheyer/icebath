@@ -96,7 +96,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		pending.Value, pending.Mark = strs.Count(len(staged), "write"), status.Warn
 		pending.Notes = []string{"Review them in /memory."}
 	}
-	if pending.Mark != status.Plain || own.GetBool(memoryconfig.WriteApproval) {
+	if pending.Mark != status.Plain || memoryconfig.Approval(own) {
 		notes.Rows = append(notes.Rows, pending)
 	}
 	return []status.Section{{Name: status.Extensions, Rows: []status.Row{notes, service}}}

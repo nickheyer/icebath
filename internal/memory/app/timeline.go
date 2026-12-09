@@ -18,10 +18,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Keymap context of the views of the journey, whose own keys go between its timeline and its list
+// journeyContext is the keymap context for the journey views. Its own keys switch between the timeline and the list
 const journeyContext = "journey"
 
-// Color of a kind of what happened on the timeline, in the theme
+// happeningColor returns the theme color for a timeline event kind
 func happeningColor(kind string) func(t theme.Theme) color.Color {
 	return func(t theme.Theme) color.Color {
 		switch kind {
@@ -72,7 +72,8 @@ func (p *journeyPage) timeline() *cards.Chart {
 	})
 }
 
-// Marks of the timeline, one for each dated event of the journey read last, made again only once another read came in
+// moments returns the timeline marks, one for each dated event in the last journey read. It builds the marks again only after a newer
+// read arrives
 func (p *journeyPage) moments() []render.Moment {
 	if !p.loaded || p.err != nil {
 		return nil
@@ -122,7 +123,7 @@ func (p *journeyPage) stretchFacts(s render.Stretch) []render.Fact {
 	events := p.eventsOf(s)
 	facts := make([]render.Fact, 0, len(events))
 	for _, event := range events {
-		facts = append(facts, render.Fact{Label: render.When(event.GetAt().AsTime()), Value: event.GetName() + render.Dim(" · "+event.GetWhat(), t)})
+		facts = append(facts, render.Fact{Label: strs.When(event.GetAt().AsTime()), Value: event.GetName() + render.Dim(" · "+event.GetWhat(), t)})
 	}
 	return facts
 }
@@ -136,7 +137,7 @@ func (p *journeyPage) openStretch(s render.Stretch) tea.Cmd {
 	t := p.kit.Env.Theme
 	rows := make([][]string, len(events))
 	for i, event := range events {
-		rows[i] = []string{render.When(event.GetAt().AsTime()), memory.HappeningTitle(event.GetKind()), event.GetName()}
+		rows[i] = []string{strs.When(event.GetAt().AsTime()), memory.HappeningTitle(event.GetKind()), event.GetName()}
 	}
 	list := cards.NewList(p.kit.Env, cards.ListSpec{
 		Title:   s.Label,
@@ -168,7 +169,7 @@ func (p *journeyPage) openStretch(s render.Stretch) tea.Cmd {
 	return p.hub.Push(list)
 }
 
-// Node of the journey read last an event happened to, nil for one it no longer holds
+// nodeOf returns the event's node from the last journey read, or nil when the journey no longer has that node
 func (p *journeyPage) nodeOf(event *memoryv1.JourneyEvent) *memoryv1.Node {
 	if event.GetNode() == "" {
 		return nil

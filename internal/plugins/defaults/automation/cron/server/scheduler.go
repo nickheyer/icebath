@@ -25,6 +25,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
+	"github.com/nickheyer/icebath/v2/internal/sessions/workers"
 	"github.com/nickheyer/icebath/v2/internal/skills"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
@@ -357,7 +359,11 @@ func (s *Scheduler) run(ctx context.Context, cfg *config.Config, id, extra strin
 		Speed: Speed(cfg, job),
 		// The answer is delivered once the run ends, so a message the agent sends to the same place on the way would say it twice
 		Promised: job.Deliver,
+		// The run's turn is a cron execution, and its message is admitted for the scheduler, whichever icebath or person fired the job
+		Worker: string(workers.KindCron), Principal: authority.CronPrincipal,
 		Prepare: func(ctx context.Context, run *runner.Run) (string, *runner.Reply, error) {
+			// The message is admitted under the request id that names the job and this run, the id its attempts have in the ledger of runs
+			run.RequestID = authority.CronRequest(job.ID, run.ID)
 			early, promptText = s.prepare(ctx, cfg, store, job, jobs)
 			if early.status != "" {
 				return "", &runner.Reply{Text: early.answer, Failure: early.failure, Quiet: early.silent}, nil
@@ -409,7 +415,7 @@ func (s *Scheduler) run(ctx context.Context, cfg *config.Config, id, extra strin
 	_, err = store.Update(ctx, job.ID, func(stored *Job) error {
 		stored.LastRunAt = started
 		stored.LastStatus = result.status
-		stored.LastError = result.failure
+		stored.LastError = keptError(cfg, result.failure)
 		stored.LastDeliveryError = ""
 		stored.ManualRunPrompt = ""
 		stored.MonitorState = job.MonitorState
@@ -515,10 +521,19 @@ func (s *Scheduler) prepare(ctx context.Context, cfg *config.Config, store *Stor
 		}
 		monitor = block
 	}
-	if problem := Scan(job.Prompt); problem != "" {
+	if problem := scanPrompt(job.Prompt); problem != "" {
 		return outcome{status: statusError, failure: problem}, ""
 	}
-	return outcome{}, store.prompt(ctx, job, jobs, script, monitor)
+	assembled := store.prompt(ctx, job, jobs, script, monitor)
+	if len(job.Skills) > 0 || script != "" || monitor != "" {
+		var problem string
+		if assembled, problem = scanAssembled(assembled); problem != "" {
+			return outcome{status: statusError, failure: problem}, ""
+		}
+	} else if problem := scanPrompt(assembled); problem != "" {
+		return outcome{status: statusError, failure: problem}, ""
+	}
+	return outcome{}, assembled
 }
 
 // What the job needs that the profile lacks, the skills it loads on the surface its runs are shown on and the toolsets it is held to; empty
@@ -607,7 +622,7 @@ func (s *Scheduler) deliver(cfg *config.Config, ran *runner.Run, job *Job, resul
 			return
 		}
 		if _, err := storeOf(cfg).Update(context.Background(), job.ID, func(stored *Job) error {
-			stored.LastDeliveryError = problems
+			stored.LastDeliveryError = keptError(cfg, problems)
 			return nil
 		}); err != nil {
 			log.Warn().Str("job", job.ID).Err(err).Msg("Could not keep why a scheduled job's result was not delivered")

@@ -9,11 +9,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Page of one program or Python set: what it is, how it stands, what can be done to it and what its feature adds
+// programPage opens the page for one program or Python set: what it is, its state, the actions available for it, and the rows that its
+// feature adds
 func (p *page) programPage(name string) tea.Cmd {
 	t := p.kit.Env.Theme
 	title := name
@@ -62,7 +64,7 @@ func (p *page) programPage(name string) tea.Cmd {
 	return p.hub.Push(view)
 }
 
-// What can be done to one program, by how it stands and what the profile chose of it, then what its feature adds
+// programJobs lists the actions for one program, picked by its state and the profile choices for it, then the rows that its feature adds
 func (p *page) programJobs(name string) []*job {
 	program := p.program(name)
 	if program == nil || program.GetState() == packagesv1.State_STATE_UNSUPPORTED {
@@ -202,7 +204,7 @@ func (p *page) updateOne(l *cards.List, name string) tea.Cmd {
 		return func() tea.Cmd {
 			p.hub.Quiet()
 			if err != nil {
-				return p.hub.Fail(tui.Reason(err))
+				return p.hub.Fail(lang.Reason(err))
 			}
 			for _, newer := range reply.GetPrograms() {
 				if newer.GetFailure() != "" {
@@ -220,7 +222,8 @@ func (p *page) updateOne(l *cards.List, name string) tea.Cmd {
 	})
 }
 
-// Asks before working the Python packages of a set out again, which only the update itself can find, then updates it on a job page
+// updateSet asks for confirmation, then updates the Python packages for a set on a job page. Only the update itself can work out the newer
+// packages, so the question does not list them
 func (p *page) updateSet(l *cards.List, name, title string) tea.Cmd {
 	l.Confirm(cards.Question{Text: "Look for newer Python packages for " + title + " and install them, for every profile on this computer?",
 		Verb: "Update"}, func() tea.Cmd {
@@ -231,7 +234,7 @@ func (p *page) updateSet(l *cards.List, name, title string) tea.Cmd {
 	return nil
 }
 
-// What an update does to a program, as a clause: the version it moves to, or the newer downloads of the version it stays on
+// move returns a clause that describes an update to a program: the move to a newer version, or newer downloads for the same version
 func move(newer *packagesv1.Newer) string {
 	switch name := newer.GetName(); {
 	case newer.GetRebuilt():

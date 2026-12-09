@@ -82,8 +82,11 @@ const bridgeScript = `
 
 var autoAttach = map[string]any{"autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true}
 
-// Page text safe to show, any secret in it masked
-func pageText(text string) string { return redact.Text(text, false, redact.Ends) }
+// Text a page or the browser wrote, safe to show: the values held for the profile and every credential shape masked, whatever its
+// redaction switch says
+func pageText(profile, text string) string {
+	return redact.Text(profile, text, redact.Mode{Force: true})
+}
 
 // A dialog open on some frame's session
 type pendingDialog struct {
@@ -95,8 +98,9 @@ type pendingDialog struct {
 	Bridge string
 }
 
-func (d pendingDialog) view() map[string]any {
-	return map[string]any{"id": d.ID, "type": d.Type, "message": pageText(d.Message), "default_prompt": pageText(d.DefaultPrompt),
+// The dialog as a tool shows it, the text the page wrote masked for the profile
+func (d pendingDialog) view(profile string) map[string]any {
+	return map[string]any{"id": d.ID, "type": d.Type, "message": pageText(profile, d.Message), "default_prompt": pageText(profile, d.DefaultPrompt),
 		"opened_at": d.OpenedAt, "frame_id": d.FrameID}
 }
 
@@ -108,8 +112,9 @@ type dialogRecord struct {
 	FrameID            any
 }
 
-func (r dialogRecord) view() map[string]any {
-	return map[string]any{"id": r.ID, "type": r.Type, "message": pageText(r.Message), "opened_at": r.OpenedAt, "closed_at": r.ClosedAt,
+// The closed dialog as a tool shows it, the text the page wrote masked for the profile
+func (r dialogRecord) view(profile string) map[string]any {
+	return map[string]any{"id": r.ID, "type": r.Type, "message": pageText(profile, r.Message), "opened_at": r.OpenedAt, "closed_at": r.ClosedAt,
 		"closed_by": r.ClosedBy, "frame_id": r.FrameID}
 }
 
@@ -174,16 +179,17 @@ type watched struct {
 	Active  bool
 }
 
-func (w watched) view() map[string]any {
+// What the supervisor saw as a tool shows it, the text pages wrote in dialogs masked for the profile
+func (w watched) view(profile string) map[string]any {
 	pending := make([]any, 0, len(w.Pending))
 	for _, d := range w.Pending {
-		pending = append(pending, d.view())
+		pending = append(pending, d.view(profile))
 	}
 	out := map[string]any{"pending_dialogs": pending, "frame_tree": w.Tree}
 	if len(w.Recent) > 0 {
 		recent := make([]any, 0, len(w.Recent))
 		for _, r := range w.Recent {
-			recent = append(recent, r.view())
+			recent = append(recent, r.view(profile))
 		}
 		out["recent_dialogs"] = recent
 	}
@@ -200,7 +206,10 @@ type supervisor struct {
 	timeout           time.Duration
 	// Environment of the profile the endpoint is reached in, whose proxy and authorities its connections take
 	env httpx.Env
-	// Says the address of the profile's own browser in a text as the settings write it, for what the supervisor logs and answers
+	// Profile that started it, whose held values the dialogs it shows are masked of
+	profile string
+	// Masks an endpoint text and says the address of the profile's own browser in it as the settings write it, for what the supervisor
+	// logs and answers (the registrant's sayer)
 	said func(string) string
 
 	mu      sync.Mutex
@@ -220,20 +229,15 @@ type supervisor struct {
 	ready chan error
 }
 
-func newSupervisor(env httpx.Env, task, cdp, policy string, timeout time.Duration) (*supervisor, error) {
+// A supervisor of the task for the profile on the endpoint, reached in the environment, that masks each endpoint text it logs or answers
+// with said
+func newSupervisor(env httpx.Env, profile, task, cdp, policy string, timeout time.Duration, said func(string) string) (*supervisor, error) {
 	if !slices.Contains([]string{browserconfig.AutoAccept, browserconfig.AutoDismiss, browserconfig.MustRespond}, policy) {
 		return nil, fmt.Errorf("Invalid dialog_policy %q, which must be one of ['auto_accept', 'auto_dismiss', 'must_respond']", policy)
 	}
-	return &supervisor{task: task, cdp: cdp, policy: policy, timeout: timeout, env: env, pending: map[string]pendingDialog{}, dogs: map[string]*time.Timer{},
-		stop: make(chan struct{}), done: make(chan struct{}), ready: make(chan error, 1)}, nil
-}
-
-// Text with the address of the profile's own browser said as the settings write it
-func (s *supervisor) told(text string) string {
-	if s.said == nil {
-		return text
-	}
-	return s.said(text)
+	return &supervisor{task: task, cdp: cdp, policy: policy, timeout: timeout, env: env, profile: profile, said: said,
+		pending: map[string]pendingDialog{}, dogs: map[string]*time.Timer{}, stop: make(chan struct{}), done: make(chan struct{}),
+		ready: make(chan error, 1)}, nil
 }
 
 func (s *supervisor) healthy() bool {
@@ -258,13 +262,12 @@ func (s *supervisor) start(timeout time.Duration, gone func(*supervisor)) error 
 	case err := <-s.ready:
 		if err != nil {
 			s.end(5 * time.Second)
-			return errors.New("CDP supervisor failed to start: " + s.told(redactEndpoint(err.Error())))
+			return errors.New("CDP supervisor failed to start: " + s.said(err.Error()))
 		}
 		return nil
 	case <-time.After(timeout):
 		s.end(5 * time.Second)
-		return fmt.Errorf("CDP supervisor did not attach within %gs (cdp_url=%s...)", timeout.Seconds(),
-			strs.Head(s.told(redactEndpoint(s.cdp)), 80))
+		return fmt.Errorf("CDP supervisor did not attach within %gs (cdp_url=%s...)", timeout.Seconds(), strs.Head(s.said(s.cdp), 80))
 	}
 }
 
@@ -325,8 +328,7 @@ func (s *supervisor) run(gone func(*supervisor)) {
 		if failures < reconnectBudget {
 			return false
 		}
-		log.Warn().Msgf("CDP supervisor %s: stopped after %d failed reconnect attempts: %s", s.task, failures,
-			s.told(redactEndpoint(err.Error())))
+		log.Warn().Msgf("CDP supervisor %s: stopped after %d failed reconnect attempts: %s", s.task, failures, s.said(err.Error()))
 		gone(s)
 		return true
 	}
@@ -342,8 +344,7 @@ func (s *supervisor) run(gone func(*supervisor)) {
 			if spent(err) {
 				return
 			}
-			log.Warn().Msgf("CDP supervisor %s: connect failed (attempt %d/%d): %s", s.task, failures, reconnectBudget,
-				s.told(redactEndpoint(err.Error())))
+			log.Warn().Msgf("CDP supervisor %s: connect failed (attempt %d/%d): %s", s.task, failures, reconnectBudget, s.said(err.Error()))
 			s.sleep(min(backoff, 10*time.Second))
 			backoff = min(backoff*2, 10*time.Second)
 			continue
@@ -384,7 +385,7 @@ func (s *supervisor) run(gone func(*supervisor)) {
 				return
 			}
 			log.Warn().Msgf("CDP supervisor %s: session dropped after %.1fs (attempt %d/%d): %s", s.task, time.Since(since).Seconds(),
-				failures, reconnectBudget, s.told(redactEndpoint(err.Error())))
+				failures, reconnectBudget, s.said(err.Error()))
 		}
 		if s.halted() {
 			return
@@ -859,7 +860,7 @@ func (s *supervisor) answer(action string, prompt *string, id string) map[string
 	if err != nil {
 		return failed(err.Error())
 	}
-	return map[string]any{"ok": true, "dialog": d.view()}
+	return map[string]any{"ok": true, "dialog": d.view(s.profile)}
 }
 
 // List of texts as the tools have always shown it
@@ -1027,11 +1028,10 @@ func (r *supervisors) ensure(cfg *config.Config, task, cdp string, said func(str
 		existing.end(5 * time.Second)
 	}
 	policy, timeout := dialogPolicy(cfg)
-	s, err := newSupervisor(cfg.Getenv, task, cdp, policy, timeout)
+	s, err := newSupervisor(cfg.Getenv, cfg.Profile(), task, cdp, policy, timeout, said)
 	if err != nil {
 		return nil, err
 	}
-	s.said = said
 	gone := func(s *supervisor) {
 		r.mu.Lock()
 		if r.byTask[task] == s {
@@ -1104,6 +1104,6 @@ func (r *registrant) ensureSupervisor(ctx context.Context, cfg *config.Config, k
 		return
 	}
 	if _, err := r.supervisors.ensure(cfg, key, endpoint, r.sayer(cfg)); err != nil {
-		log.Debug().Msgf("CDP supervisor attach for task=%s failed (non-fatal): %s", key, r.said(cfg, redactEndpoint(err.Error())))
+		log.Debug().Msgf("CDP supervisor attach for task=%s failed (non-fatal): %s", key, r.echo(cfg, err.Error()))
 	}
 }

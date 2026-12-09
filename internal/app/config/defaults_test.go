@@ -12,12 +12,12 @@ import (
 	packagesconfig "github.com/nickheyer/icebath/v2/internal/packages/config"
 	profileconfig "github.com/nickheyer/icebath/v2/internal/profile/config"
 	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
-	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
+	"github.com/nickheyer/icebath/v2/pkg/stylefile"
 )
 
-// The style is the setting of Theme, an area of the settings menu of its own, kept once for every profile and listed among the areas of
-// this app right after General. Neither General nor a section folded into it holds the style, and what is folded in of this app is its
-// keyboard alone
+// The style is a Theme setting. Theme is its own area in the settings menu, kept once for every profile and listed among this app's areas
+// right after General. General and the sections folded into it do not include the style, and the only section this app folds into General
+// is its keyboard
 func TestTheStyleIsASettingOfTheTheme(t *testing.T) {
 	cfg := config.New(t.TempDir())
 	t.Cleanup(func() { cfg.Close() })
@@ -32,7 +32,7 @@ func TestTheStyleIsASettingOfTheTheme(t *testing.T) {
 		t.Fatalf("the style setting is in section %q", section.Key)
 	}
 	if setting.Title != "Style" || setting.Picks != appconfig.PickStyle || setting.Slash != "style" ||
-		setting.Default != theme.DefaultName {
+		setting.Default != stylefile.DefaultName {
 		t.Fatalf("the style is %+v", setting)
 	}
 	if section.Title != "Theme" || section.Group != config.GroupApp || !section.Global || !section.Menu() || section.Parent != "" {
@@ -66,8 +66,12 @@ func TestTheStyleIsASettingOfTheTheme(t *testing.T) {
 	for _, setting := range keyboard.Settings {
 		keys = append(keys, setting.Key)
 	}
-	if !slices.Equal(keys, []string{appconfig.Option, appconfig.LeaderWait, appconfig.Keys}) {
-		t.Fatalf("the keyboard holds %v", keys)
+	if !slices.Equal(keys, []string{appconfig.Option, appconfig.Vim, appconfig.LeaderWait, appconfig.Keys}) {
+		t.Fatalf("the keyboard section has the settings %v", keys)
+	}
+	// Vi keys are a switch of the keyboard, off unless the user turns them on, and /keys opens the page that holds it
+	if _, vim, _ := cfg.Setting(appconfig.Vim); vim.Title != "Vi keys" || vim.Default != false || vim.Slash != "keys" {
+		t.Fatalf("the vi keys switch is %+v", vim)
 	}
 }
 

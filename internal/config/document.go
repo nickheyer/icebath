@@ -2,7 +2,10 @@ package config
 
 import (
 	"bytes"
+	"fmt"
+	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -22,20 +25,24 @@ func content(doc *yaml.Node) *yaml.Node {
 	return nil
 }
 
-// Names of every mapping of the document in the order it writes them, by the names on the way to it joined with a zero byte. A mapping an
-// alias stands for is not walked again where the alias is
+// Names of every mapping of the document in the order it writes them, by the names on the way to it joined with a zero byte, an item of a
+// list on the way by its number. A mapping an alias stands for is not walked again where the alias is
 func orderOf(doc *yaml.Node) map[string][]string {
 	out := map[string][]string{}
 	var walk func(node *yaml.Node, at []string)
 	walk = func(node *yaml.Node, at []string) {
-		if node.Kind != yaml.MappingNode {
-			return
-		}
-		joined := strings.Join(at, "\x00")
-		for i := 0; i+1 < len(node.Content); i += 2 {
-			if key := node.Content[i]; !merging(key) {
-				out[joined] = append(out[joined], key.Value)
-				walk(node.Content[i+1], append(slices.Clip(at), key.Value))
+		switch node.Kind {
+		case yaml.SequenceNode:
+			for i, item := range node.Content {
+				walk(item, append(slices.Clip(at), strconv.Itoa(i)))
+			}
+		case yaml.MappingNode:
+			joined := strings.Join(at, "\x00")
+			for i := 0; i+1 < len(node.Content); i += 2 {
+				if key := node.Content[i]; !merging(key) {
+					out[joined] = append(out[joined], key.Value)
+					walk(node.Content[i+1], append(slices.Clip(at), key.Value))
+				}
 			}
 		}
 	}
@@ -85,6 +92,48 @@ func keyAt(mapping *yaml.Node, part string, how match) int {
 		}
 	}
 	return -1
+}
+
+// Names of the mapping, its own in order and then those it takes from others through <<
+func heldNames(mapping *yaml.Node) []string {
+	var written, taken []string
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		if key := mapping.Content[i]; !merging(key) {
+			written = append(written, key.Value)
+			continue
+		}
+		for _, source := range sources(mapping.Content[i+1]) {
+			if source.Kind == yaml.MappingNode {
+				taken = append(taken, heldNames(source)...)
+			}
+		}
+	}
+	return append(written, taken...)
+}
+
+// Place in the mapping of the name that the parts of the path from i on answer to, and how many parts it takes: a run of parts the
+// mapping holds as one name with dots, otherwise the part alone. A name the mapping takes through << is written into it first, so that a
+// change of it stays here. -1 when none answers
+func (p keyPath) keyIn(mapping *yaml.Node, i int) (int, int) {
+	held := heldNames(mapping)
+	name, n, ok := p.answer(i, func(text string, how match) (string, bool) { return pick(held, text, how) })
+	if !ok {
+		return -1, 1
+	}
+	at := keyAt(mapping, name, exact)
+	if at < 0 {
+		unmerged(mapping)
+		at = keyAt(mapping, name, exact)
+	}
+	return at, n
+}
+
+// Whether a node is a mapping or a list that a path can go on into, an alias read as what it stands for
+func container(node *yaml.Node) bool {
+	if node.Kind == yaml.AliasNode {
+		node = node.Alias
+	}
+	return node.Kind == yaml.MappingNode || node.Kind == yaml.SequenceNode
 }
 
 // Copy of a node and everything in it, without the anchors that name them, an alias in it still standing for what it stands for
@@ -263,81 +312,267 @@ func opened(node *yaml.Node) {
 	}
 }
 
-// Puts the value under the path, making the mappings on the way, a value on the way that is no mapping replaced by one, and the value put
-// into what is there as assign keeps it
-func put(mapping *yaml.Node, path keyPath, value *yaml.Node, place *declared) {
-	for i, part := range path.parts {
-		at := keyAt(mapping, part, path.match[i])
-		if at < 0 {
-			// A name the mapping takes through << is written into it first, so the change stays here
-			unmerged(mapping)
-			at = keyAt(mapping, part, path.match[i])
+// Puts the value under the path into what is there, as assign keeps it. On the way, a run of parts the document holds as one name with
+// dots is that name, a list is kept and a part of it is the number of one of its items from 0, and a value that is neither a mapping nor a
+// list is replaced by a mapping, as is a name not there yet. Refused, with nothing changed, for a part that goes into a list without the
+// number of an item it holds, or into an item that holds one value, and with a *PhantomError for a new mapping that would sit beside a
+// name that holds it with a dot, which no read of the key would find
+func put(mapping *yaml.Node, path keyPath, value *yaml.Node, place *declared) error {
+	node := mapping
+	for i := 0; i < len(path.parts); i++ {
+		var next *yaml.Node
+		if node.Kind == yaml.SequenceNode {
+			at, err := path.item(len(node.Content), i)
+			if err != nil {
+				return err
+			}
+			if i < len(path.parts)-1 && !container(node.Content[at]) {
+				return fmt.Errorf("%s holds a single value, so %s can't be written into it.", joinKey(path.parts[:i+1]), path.String())
+			}
+			next = own(node, at)
+		} else {
+			at, n := path.keyIn(node, i)
+			if n > 1 {
+				path = path.merged(i, n)
+			}
+			switch part := path.parts[i]; {
+			case at < 0:
+				if i < len(path.parts)-1 && path.joinable(i) {
+					if held := shadowed(heldNames(node), part, path.match[i]); held != "" {
+						return &PhantomError{Key: path.String(), Part: part, Held: held}
+					}
+				}
+				opened(node)
+				node.Content = append(node.Content, name(part), &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"})
+				at = len(node.Content) - 2
+			case path.match[i] == spelled:
+				node.Content[at].Value = part
+			}
+			next = own(node, at+1)
 		}
-		if at < 0 {
-			opened(mapping)
-			mapping.Content = append(mapping.Content, name(part), &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"})
-			at = len(mapping.Content) - 2
-		} else if path.match[i] == spelled {
-			mapping.Content[at].Value = part
-		}
-		next := own(mapping, at+1)
 		if i == len(path.parts)-1 {
 			assign(next, value, place)
-			return
+			return nil
 		}
-		if next.Kind != yaml.MappingNode {
+		if next.Kind != yaml.MappingNode && next.Kind != yaml.SequenceNode {
 			*next = yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Anchor: next.Anchor, HeadComment: next.HeadComment,
 				LineComment: next.LineComment, FootComment: next.FootComment}
 		}
-		mapping = next
+		node = next
 	}
+	return nil
 }
 
-// Removes the name at the end of the path, the mappings on the way kept even when it leaves them empty. Whether there was one
+// Removes what the path names, followed as put follows it: a name of a mapping with its value, or an item of a list. Each mapping the
+// removal empties goes too, up to the first that keeps a name, that the user wrote a comment or an anchor on, or that reads otherwise
+// than nothing there does (an entry of a table, a table whose default holds entries), so no section is left holding nothing, no note is
+// lost and nothing else changes what it reads as; a list stays, empty or not. Whether there was anything to remove
 func remove(mapping *yaml.Node, path keyPath) bool {
-	for i, part := range path.parts {
-		at := keyAt(mapping, part, path.match[i])
-		if at < 0 {
-			unmerged(mapping)
-			if at = keyAt(mapping, part, path.match[i]); at < 0 {
+	// Each node the path went through, the part of the path that named it (-1 for the top), and the place in it the path went on from: the
+	// place of a name in a mapping, of an item in a list
+	type hop struct {
+		node   *yaml.Node
+		by, at int
+	}
+	var hops []hop
+	node, by := mapping, -1
+	for i := 0; i < len(path.parts); i++ {
+		var at, value int
+		switch node.Kind {
+		case yaml.SequenceNode:
+			item, ok := numbered(path.parts[i])
+			if !ok || item >= len(node.Content) {
 				return false
 			}
-		}
-		if i == len(path.parts)-1 {
-			mapping.Content = slices.Delete(mapping.Content, at, at+2)
-			return true
-		}
-		next := mapping.Content[at+1]
-		if next.Kind == yaml.AliasNode {
-			next = next.Alias
-		}
-		if next.Kind != yaml.MappingNode {
+			at, value = item, item
+		case yaml.MappingNode:
+			var n int
+			if at, n = path.keyIn(node, i); at < 0 {
+				return false
+			}
+			if n > 1 {
+				path = path.merged(i, n)
+			}
+			value = at + 1
+		default:
 			return false
 		}
-		mapping = own(mapping, at+1)
+		hops = append(hops, hop{node: node, by: by, at: at})
+		if i == len(path.parts)-1 {
+			break
+		}
+		if !container(node.Content[value]) {
+			return false
+		}
+		node, by = own(node, value), i
 	}
-	return false
+	if len(hops) == 0 {
+		return false
+	}
+	last := hops[len(hops)-1]
+	cut(last.node, last.at)
+	for k := len(hops) - 1; k > 0; k-- {
+		emptied, above := hops[k], hops[k-1]
+		if emptied.node.Kind != yaml.MappingNode || len(emptied.node.Content) > 0 || path.marked(emptied.by)&stays != 0 ||
+			noted(above.node, above.at, emptied.node) {
+			break
+		}
+		cut(above.node, above.at)
+	}
+	return true
 }
 
-// Gives the name at the end of the path another name in place, the mappings on the way followed as remove follows them: the entry keeps its
-// place among the names beside it, the comments on its name and inside it, its anchor and everything it holds as written, references to
-// variables among them. Where the place takes names in any case, to may spell the same name otherwise. Whether there was a name to rename;
-// an error when the mapping holds another name that to answers to
+// Takes out what is at the place in the node: a name of a mapping with its value, an item of a list
+func cut(node *yaml.Node, at int) {
+	if node.Kind == yaml.MappingNode {
+		node.Content = slices.Delete(node.Content, at, at+2)
+		return
+	}
+	node.Content = slices.Delete(node.Content, at, at+1)
+}
+
+// Whether the user wrote something on a value of their own besides what it holds, so that it stays when it holds nothing: an anchor,
+// which aliases stand for, or a comment before, beside or after it, or on its name in the mapping above it
+func noted(above *yaml.Node, at int, value *yaml.Node) bool {
+	commented := func(node *yaml.Node) bool {
+		return node.HeadComment != "" || node.LineComment != "" || node.FootComment != ""
+	}
+	if value.Anchor != "" || commented(value) {
+		return true
+	}
+	return above.Kind == yaml.MappingNode && commented(above.Content[at])
+}
+
+// Refusal of a write of a value under the path into a tree of settings that would make a mapping beside a name the tree holds with a dot,
+// as put refuses one in a config.yaml: for a store of names alone, such as Remote Config, which makes the mappings on the way itself. nil
+// when the write makes no such mapping
+func phantom(tree map[string]any, path keyPath) error {
+	r := walked(tree, path)
+	if r.found {
+		return nil
+	}
+	at := len(r.names)
+	m, mapping := r.node.(map[string]any)
+	if !mapping || at >= len(r.path.parts)-1 || !r.path.joinable(at) {
+		return nil
+	}
+	if held := shadowed(slices.Sorted(maps.Keys(m)), r.path.parts[at], r.path.match[at]); held != "" {
+		return &PhantomError{Key: r.path.String(), Part: r.path.parts[at], Held: held}
+	}
+	return nil
+}
+
+// A list a path goes into before its last part, in a document of its own: how a store of names alone, such as Remote Config, which writes
+// no item of a list on its own, takes a write inside an item of one, as a write of the whole list under the list's key
+type inList struct {
+	// Key of the list as the tree holds it
+	key keyPath
+	// Document of the mappings on the way to the list as the tree holds them, the list at their end, so that put, remove and rename change
+	// it as they change a config.yaml and say a refusal with the whole key
+	doc, list *yaml.Node
+	// Path in that document
+	path keyPath
+}
+
+// The list the path goes into before its last part, the first the tree holds on its way. false when the path goes into none
+func throughList(tree map[string]any, path keyPath) (inList, bool, error) {
+	var node any = tree
+	for i := 0; i < len(path.parts); i++ {
+		if m, ok := node.(map[string]any); ok {
+			name, n, found := path.answer(i, func(text string, how match) (string, bool) { return pickIn(m, text, how) })
+			if !found {
+				return inList{}, false, nil
+			}
+			if n > 1 {
+				path = path.merged(i, n)
+			}
+			node = m[name]
+			continue
+		}
+		items, list := itemsOf(node)
+		if !list {
+			return inList{}, false, nil
+		}
+		held := resolve(tree, path)
+		in := inList{key: keyPath{parts: slices.Clone(held.parts[:i]), match: slices.Clone(held.match[:i])}, list: &yaml.Node{},
+			doc: &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}}
+		if err := in.list.Encode(items); err != nil {
+			return inList{}, false, err
+		}
+		at := in.doc
+		for k, part := range in.key.parts {
+			in.path.add(part, exact)
+			child := in.list
+			if k < len(in.key.parts)-1 {
+				child = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+			}
+			at.Content = append(at.Content, name(part), child)
+			at = child
+		}
+		for k := i; k < len(path.parts); k++ {
+			in.path.push(path.parts[k], path.match[k], path.marked(k))
+		}
+		return in, true, nil
+	}
+	return inList{}, false, nil
+}
+
+// The whole list with one change made in it where the path goes, as a config.yaml has it made: the value put there, nil taking out what the
+// path names, or with to the name at the end of the path given that name. Whether anything changed: not for a removal or a rename of
+// what the list does not hold. Refused as put and rename refuse the change
+func (l inList) changed(value any, to string) (any, bool, error) {
+	switch {
+	case to != "":
+		renamed, err := rename(l.doc, l.path, to, false)
+		if err != nil || !renamed {
+			return nil, false, err
+		}
+	case value == nil:
+		if !remove(l.doc, l.path) {
+			return nil, false, nil
+		}
+	default:
+		var fresh yaml.Node
+		if err := fresh.Encode(value); err != nil {
+			return nil, false, err
+		}
+		if err := put(l.doc, l.path, &fresh, nil); err != nil {
+			return nil, false, err
+		}
+	}
+	var out any
+	if err := l.list.Decode(&out); err != nil {
+		return nil, false, err
+	}
+	return plain(out), true, nil
+}
+
+// Gives the name at the end of the path another name in place, the mappings and lists on the way followed as remove follows them: the
+// entry keeps its place among the names beside it, the comments on its name and inside it, its anchor and everything it holds as written,
+// references to variables among them. Where the place takes names in any case, to may spell the same name otherwise. Whether there was a
+// name to rename, none for an item of a list; an error when the mapping holds another name that to answers to
 func rename(mapping *yaml.Node, path keyPath, to string, caseless bool) (bool, error) {
-	for i, part := range path.parts {
-		at := keyAt(mapping, part, path.match[i])
-		if at < 0 {
-			unmerged(mapping)
-			if at = keyAt(mapping, part, path.match[i]); at < 0 {
+	for i := 0; i < len(path.parts); i++ {
+		if mapping.Kind == yaml.SequenceNode {
+			item, ok := numbered(path.parts[i])
+			if i == len(path.parts)-1 || !ok || item >= len(mapping.Content) || !container(mapping.Content[item]) {
 				return false, nil
 			}
+			mapping = own(mapping, item)
+			continue
+		}
+		if mapping.Kind != yaml.MappingNode {
+			return false, nil
+		}
+		at, n := path.keyIn(mapping, i)
+		if at < 0 {
+			return false, nil
+		}
+		if n > 1 {
+			path = path.merged(i, n)
 		}
 		if i < len(path.parts)-1 {
-			next := mapping.Content[at+1]
-			if next.Kind == yaml.AliasNode {
-				next = next.Alias
-			}
-			if next.Kind != yaml.MappingNode {
+			if !container(mapping.Content[at+1]) {
 				return false, nil
 			}
 			mapping = own(mapping, at+1)

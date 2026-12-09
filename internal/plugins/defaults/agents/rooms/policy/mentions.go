@@ -9,32 +9,33 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
 )
 
-// A member addressed by its handle after an @, whatever its case
+// mention matches a member address: an @ and then a handle, in any case
 var mention = regexp.MustCompile(`(?i)@([A-Za-z0-9][A-Za-z0-9._:-]*)`)
 
-// Handles that address every member at once, which no member may take
+// everyone lists the handles that address every member at once, which no member may take
 var everyone = map[string]bool{"all": true, "everyone": true}
 
-// A reply that passes: the word pass, in parentheses or not, with a period after it or not, whatever its case and the spaces around it
+// pass matches a reply that passes: the word pass in any case, with or without parentheses around it and a period after it, and with
+// spaces around it
 var pass = regexp.MustCompile(`(?i)^\(?[\s\x{0b}\x{1c}-\x{1f}\x{85}\pZ]*pass[\s\x{0b}\x{1c}-\x{1f}\x{85}\pZ]*\)?\.?$`)
 
-// Whether a text is a pass: nothing at all, or pass as a member writes it to say it has nothing to add
+// Passed reports whether a text passes: an empty text, or the word pass written the way a member writes it to say it has nothing to add
 func Passed(text string) bool {
 	text = strings.TrimFunc(text, blank)
 	return text == "" || pass.MatchString(text)
 }
 
-// Whether the character is space around a text: white space, and the separators of files, groups, records and units
+// blank reports whether the rune counts as space around a text: white space, and the file, group, record and unit separators
 func blank(r rune) bool {
 	return unicode.IsSpace(r) || r >= 0x1c && r <= 0x1f
 }
 
-// Members the texts address by handle, in the order the room seats them: every one for @all or @everyone, and every one when the texts
-// address none and all is true. A handle with stops, colons, underscores or dashes right after it that name nobody with it, as at the end
-// of a sentence, addresses its member too
-func addressed(texts []string, members []room.Member, all bool) []room.Member {
-	seated := make(map[string]bool, len(members))
-	for _, member := range members {
+// addressed returns the members on the roster that the texts address by handle, in roster order: every member for @all or @everyone,
+// and every member when the texts address nobody and all is true. A handle followed by dots, colons, underscores or dashes that make it
+// match nobody, like the period at the end of a sentence, still addresses its member
+func addressed(texts []string, roster []room.Member, all bool) []room.Member {
+	seated := make(map[string]bool, len(roster))
+	for _, member := range roster {
 		seated[strings.ToLower(member.Handle)] = true
 	}
 	named, every := map[string]bool{}, false
@@ -53,10 +54,10 @@ func addressed(texts []string, members []room.Member, all bool) []room.Member {
 		}
 	}
 	if every || (all && len(named) == 0) {
-		return slices.Clone(members)
+		return slices.Clone(roster)
 	}
 	var out []room.Member
-	for _, member := range members {
+	for _, member := range roster {
 		if named[strings.ToLower(member.Handle)] {
 			out = append(out, member)
 		}
@@ -64,8 +65,10 @@ func addressed(texts []string, members []room.Member, all bool) []room.Member {
 	return out
 }
 
-// Members a reply of the discussion addressed that have posted nothing since, in the order the room seats them. A member addressing
-// itself is not counted
+// unaddressed returns the members on the roster that a reply in the discussion addressed and that posted nothing since, in seat order.
+// Every reply is read against the roster that the room seats now, regardless of the roster at the time it was written: the old handle
+// for a member that left the room addresses nobody, and a member that joined later answers to its handle in a reply written before it
+// joined. A member addressing itself does not count
 func unaddressed(replies []room.Event, members []room.Member) []room.Member {
 	cited, posted := map[string]int64{}, map[string]int64{}
 	for _, event := range replies {
@@ -89,13 +92,14 @@ func unaddressed(replies []room.Event, members []room.Member) []room.Member {
 	return out
 }
 
-// Whether the user addressed the member directly in the message the discussion answers, by its handle or every member with @all or
-// @everyone, which makes its reply in the first round one it may not pass on
-func direct(found room.Room, asked room.Message, member room.Member, round int) bool {
+// direct reports whether the user addressed the member directly in the message that the discussion answers, by handle or with @all or
+// @everyone, which makes its first round reply one it may not pass on. The plan and the publication both give the roster that the room
+// seats now, regardless of the roster at the time the message was written
+func direct(members []room.Member, asked room.Message, member room.Member, round int) bool {
 	if round != 0 {
 		return false
 	}
-	return slices.ContainsFunc(addressed([]string{asked.Text}, found.Members, false), func(seat room.Member) bool {
+	return slices.ContainsFunc(addressed([]string{asked.Text}, members, false), func(seat room.Member) bool {
 		return seat.ID == member.ID
 	})
 }

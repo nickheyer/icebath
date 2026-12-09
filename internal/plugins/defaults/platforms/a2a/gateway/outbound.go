@@ -21,7 +21,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/gateway"
 	a2aconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/a2a/config"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -93,12 +93,13 @@ func (r records) append(path string, line []byte) {
 	}
 }
 
-// What the agent said as another agent may read it: the profile's secrets and the email addresses in it masked
+// What the agent said as another agent may read it: the values held for the profile, every secret, a bearer credential standing alone,
+// phone numbers and email addresses masked. Masking that fails sends the marker saying so, never the text
 func (r records) redacted(said string) string {
 	if said == "" {
 		return said
 	}
-	return emailAddress.ReplaceAllLiteralString(terminal.Redact(r.cfg, said, "", true), "[redacted-email]")
+	return emailAddress.ReplaceAllLiteralString(redact.Egress(r.cfg.Profile(), said, false, false), "[redacted-email]")
 }
 
 // The talks whose messages are kept, by their ids

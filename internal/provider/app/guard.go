@@ -9,19 +9,21 @@ import (
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	providerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 )
 
-// Choices of the confirmation of a model the guards warn of
+// useOnce, useAlways and useOther identify the confirmation choices for a model with a guard warning
 const (
 	useOnce   = "once"
 	useAlways = "always"
 	useOther  = "other"
 )
 
-// Asks the guards of the models host about the model of the row before the pick is handed on, and hands it on as the user answers:
-// at once when nothing is said, never when the settings never allow the model, otherwise once the user went ahead, with the token of their
-// confirmation under AskConfirmed. A model picked for a setting is used later where nobody may be asked, so going ahead has the guards
-// stop asking about it. A model picked for a session is asked about this time, or for good
+// guard asks the models host guards about the row model before it calls hand with the pick. The pick passes at once when the guard
+// check fails or returns without warnings, never when the settings never allow the model, and otherwise after the user confirms, with
+// the confirmation token under AskConfirmed. A model picked for a setting runs later when no user can answer, so confirming it stops
+// the guards from asking about that model again. A model picked for a session can be confirmed for this time only, or permanently when
+// the guard allows that
 func (p *picker) guard(row *offer, values map[string]string, hand func(values map[string]string) tea.Cmd) tea.Cmd {
 	if row == nil || row.provider == nil || strings.TrimSpace(row.model) == "" {
 		return hand(values)
@@ -36,7 +38,7 @@ func (p *picker) guard(row *offer, values map[string]string, hand func(values ma
 		return func() tea.Cmd {
 			switch {
 			case err != nil || len(response.GetWarnings()) == 0:
-				// What could not be asked is asked again where the pick takes effect
+				// Without a guard answer or warning, the pick passes on, and the guards check the model again where the pick takes effect
 				return hand(values)
 			case response.GetNever():
 				return p.hub.Fail(response.GetText())
@@ -76,7 +78,7 @@ func (p *picker) affirm(row *offer, values map[string]string, response *provider
 				_, err := p.service.Allow(p.kit.Env.Ctx, &providerv1.AllowRequest{Provider: provider, Model: model, Profile: p.ask.Profile})
 				return func() tea.Cmd {
 					if err != nil {
-						return p.hub.Fail(tui.Reason(err))
+						return p.hub.Fail(lang.Reason(err))
 					}
 					return hand(confirmed())
 				}

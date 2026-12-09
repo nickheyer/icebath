@@ -24,7 +24,7 @@ func TestRenameSendsTheTableAsWritten(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("the table sent is %v", got)
 	}
-	// A name no variable can have and one the store fills already are refused, the name it has now taken
+	// checkRename refuses an invalid variable name and a name that the store already fills, and accepts the variable's current name
 	for typed, ok := range map[string]bool{"OPENAI_API_KEY": true, "API_KEY": true, "OTHER": false, "1BAD": false, "two words": false} {
 		if said := checkRename(source, "API_KEY", typed); (said == "") != ok {
 			t.Fatalf("the name %q is judged %q", typed, said)
@@ -35,9 +35,9 @@ func TestRenameSendsTheTableAsWritten(t *testing.T) {
 func TestReferenceFieldTakesWrittenReferences(t *testing.T) {
 	source := &secretsv1.Source{Label: "1Password", Scheme: "op", Example: "op://Private/OpenAI/credential"}
 	field := referenceField(source, "op://${OP_VAULT}/OpenAI/credential")
-	// The reference in use is offered as it is written
+	// The field offers the reference in use verbatim
 	if field.Value != "op://${OP_VAULT}/OpenAI/credential" {
-		t.Fatalf("the field holds %q", field.Value)
+		t.Fatalf("the field has %q", field.Value)
 	}
 	for typed, ok := range map[string]bool{
 		"op://Private/OpenAI/credential": true,

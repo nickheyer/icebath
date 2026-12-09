@@ -154,7 +154,11 @@ func (b *Boards) aside(ctx context.Context, path string, change func(q sqlitex.Q
 	if !fsx.IsFile(path) {
 		return nil
 	}
-	db, err := sql.Open("sqlite", b.source(path))
+	uri, err := b.source(path)
+	if err != nil {
+		return err
+	}
+	db, err := sql.Open("sqlite", uri)
 	if err != nil {
 		return err
 	}

@@ -2,10 +2,10 @@ package tty
 
 import "slices"
 
-// Most rows a frame tour orders by exact search
+// tourExact is the maximum number of row jobs that tour orders by exact search. A frame with more jobs keeps top to bottom order.
 const tourExact = 8
 
-// job is a row a frame repaints, with the cost its plan was given.
+// job is a row that the frame repaints. plan is the row plan, which includes its cost.
 type job struct {
 	y    int
 	plan rowPlan
@@ -18,20 +18,20 @@ type job struct {
 type Picture struct {
 	// X and Y are the picture's top left cell, W and H the cells it covers.
 	X, Y, W, H int
-	// ID tells pictures apart. A picture with the same ID and cells as a drawn picture shows the same pixels, so it is not drawn again.
+	// ID identifies a picture. A picture with the same ID and cells as a drawn picture shows the same pixels, so it is not drawn again.
 	ID uint64
 	// Cheap marks a picture that costs a few bytes to draw again, such as a kitty placement for a stored image. The rows under a cheap
 	// picture may be scrolled, and the picture is drawn again after the scroll. The rows under any other picture are never scrolled.
 	Cheap bool
-	// Feeds marks a picture that may move the cursor to the row under it when drawn. On the last row that scrolls the screen, so a picture
-	// that feeds is never drawn on the last row.
+	// Feeds marks a picture that may move the cursor to the row under it when drawn. On the last row, that move scrolls the screen, so a
+	// picture that feeds is never drawn on the last row.
 	Feeds bool
 	// Draw appends the bytes that draw the picture with the cursor at its top left cell. Erase appends the bytes that take it down. Erase is
 	// nil when the cells written over the picture cut it, such as sixel and iTerm2 images, and the renderer erases its cells instead.
 	Draw, Erase func([]byte) []byte
 }
 
-// Pictures are what a view shows by screen position, and the colors kitty cells are written in instead of the colors the frame gives them.
+// Pictures lists the pictures that a view places by screen position, and the kitty cell colors that replace the frame colors.
 type Pictures struct {
 	Placed []Picture
 	// Swaps maps the first frame's color to the shown frame's color for each picture in kitty cells. Kitty cells identify their image by their
@@ -90,7 +90,7 @@ func (p Picture) sameCells(o Picture) bool {
 	return p.X == o.X && p.Y == o.Y && p.W == o.W && p.H == o.H
 }
 
-// covers reports whether a frame picture that is not cheap is drawn over the picture's cells, covering it whole.
+// covers reports whether the frame draws a picture that is not cheap on the same cells as d, which covers d in full.
 func (pw *pictureWork) covers(d Picture) bool {
 	for _, p := range pw.want {
 		if !p.Cheap && p.sameCells(d) {
@@ -106,10 +106,10 @@ func (pw *pictureWork) busy() bool { return len(pw.down) > 0 || slices.Contains(
 // drawing reports whether the frame draws a picture.
 func (pw *pictureWork) drawing() bool { return slices.Contains(pw.fresh, true) }
 
-// takeDown takes down the pictures the terminal shows that the frame does not show there: a kitty placement is deleted, and the cells
-// under a sixel or iTerm2 image are erased, unless a picture of the frame that is not cheap is drawn over the same cells and covers it
-// whole. The pen is set whole before the cells are erased, because the cursor save may set another pen before these bytes. It reports
-// whether it set the pen.
+// takeDown takes down each picture that the terminal shows and the frame does not show in the same place. For a picture with Erase, such
+// as a kitty placement, it appends the Erase bytes. For any other picture, such as a sixel or iTerm2 image, it erases the cells under the
+// picture, unless the frame draws a picture that is not cheap over the same cells. Before it erases cells, takeDown writes the full
+// default pen, because the cursor save may set another pen before these bytes. It reports whether it set the pen.
 func (pw *pictureWork) takeDown(s *screen) bool {
 	penned := false
 	for _, d := range pw.down {
@@ -225,7 +225,7 @@ func (pl *planner) paint(s *screen, tgt []want, end cursor, save bool, pw *pictu
 		}
 		prefix = append(prefix, "\x1b7"...)
 		s.out = append(s.out[:mark], append(prefix, s.out[mark:]...)...)
-		// A picture taken down set the pen whole after the prefix, so the model's pen then matches the terminal's pen
+		// When takeDown set the pen, its bytes follow the prefix, so the model pen already matches the terminal pen
 		if !penned {
 			s.pen, s.link, s.penok = pen, 0, true
 		}
@@ -250,7 +250,7 @@ func (pl *planner) paint(s *screen, tgt []want, end cursor, save bool, pw *pictu
 	}
 }
 
-// Reports whether any row plan writes with the pen, the one worth keeping as the saved pen
+// usesPen reports whether any row plan writes with pen, which makes pen worth keeping as the saved pen.
 func usesPen(jobs []job, pen Style) bool {
 	for _, j := range jobs {
 		for _, a := range j.plan.acts {
@@ -262,12 +262,13 @@ func usesPen(jobs []job, pen Style) bool {
 	return false
 }
 
-// Bytes going from the end of one row plan through the whole of another
+// hop returns the byte cost of a move from the given state into a row plan, plus the bytes that the plan writes.
 func (pl *planner) hop(s *screen, from rowState, to rowPlan) int {
 	return motionCost(from.cur, to.entry.x, to.entry.y, s.h) + penCostFrom(from, to.epen, to.elink, s.links) + to.cost - to.lead
 }
 
-// Order of rows, cheapest in motion and pen bytes by Held-Karp up to tourExact rows, top to bottom past that
+// tour returns the job order with the fewest motion and pen bytes, found by Held-Karp search for up to tourExact jobs. The cost includes
+// the final move to end when end has a known position. With more jobs, tour keeps top to bottom order.
 func (pl *planner) tour(s *screen, jobs []job, start rowState, end cursor) []int {
 	n := len(jobs)
 	order := make([]int, n)

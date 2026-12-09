@@ -46,7 +46,8 @@ func TestFitTakesTheWidestBannerABoxHolds(t *testing.T) {
 	}
 }
 
-// Mean color of the pixels of a wordmark that are all there, those nearer the stroke's ink apart from those nearer the letters'
+// inksOf returns the mean colors for the nearly opaque wordmark pixels, split between the pixels nearer the letter ink and the pixels nearer
+// the stroke ink
 func inksOf(t *testing.T, data []byte, letters, stroke color.RGBA) (color.RGBA, color.RGBA) {
 	t.Helper()
 	img, err := decode(data)
@@ -113,7 +114,7 @@ func TestSurfaceTakesTheInksThatStandOutOnIt(t *testing.T) {
 	}
 }
 
-// Cells of the banner between two cells across and two down that hold anything
+// filled counts the cells in box that are not clear
 func filled(cells [][]mosaic.Cell, box image.Rectangle) int {
 	n := 0
 	for y := box.Min.Y; y < box.Max.Y; y++ {
@@ -126,13 +127,14 @@ func filled(cells [][]mosaic.Cell, box image.Rectangle) int {
 	return n
 }
 
-// The cells the wordmark reaches in a banner that many cells across, in a window just as wide, with a cell to spare at each side
+// markCells returns the cells that the wordmark reaches in a banner cols cells across, in a window with the same width, with a spare cell
+// at each side
 func markCells(cols int) image.Rectangle {
 	box := onArt(image.Pt(markWidth, markHeight), cols, cols, Rows(cols))
 	return image.Rect(box.Min.X/mosaic.Sub-1, box.Min.Y/mosaic.Sub, (box.Max.X-1)/mosaic.Sub+2, (box.Max.Y-1)/mosaic.Sub+1)
 }
 
-// The banner of icebath's own that many cells across over the surface, as a window draws it that holds exactly it
+// banner draws the icebath banner cols cells across over the surface in a window that fits the banner exactly
 func banner(t *testing.T, cols int, surface color.RGBA) [][]mosaic.Cell {
 	t.Helper()
 	back, err := Draw(cols, Rows(cols), surface)
@@ -145,7 +147,8 @@ func banner(t *testing.T, cols int, surface color.RGBA) [][]mosaic.Cell {
 	return back.Cells
 }
 
-// The art of icebath's own that many cells across with the name written into it in text, as a banner too narrow for the wordmark has it
+// named composes the icebath art cols cells across with the name written into it in text, the way a banner too narrow for the wordmark
+// draws it
 func named(t *testing.T, cols int, surface color.RGBA) [][]mosaic.Cell {
 	t.Helper()
 	cells, _, err := compose(plan{size: Medium, cols: cols, rows: Rows(cols), across: cols, ownArt: true, named: true}, surface)
@@ -171,10 +174,10 @@ func TestBannerHoldsTheArtWithTheWordmarkInItsOpenSpace(t *testing.T) {
 		// The art leaves the wordmark's place open but for the name written there instead, and the wordmark fills it
 		box := markCells(cols)
 		if n := filled(bare, box); n > len([]rune(Name)) {
-			t.Errorf("the art %d across holds %d cells where the wordmark goes, want only the name written there", cols, n)
+			t.Errorf("the art %d across fills %d cells where the wordmark goes, want only the name written there", cols, n)
 		}
 		if n := filled(cells, box); n < cols/2 {
-			t.Errorf("the banner %d across holds %d cells of its wordmark, want it drawn", cols, n)
+			t.Errorf("the banner %d across fills %d wordmark cells, want the wordmark drawn", cols, n)
 		}
 	}
 }
@@ -210,7 +213,7 @@ func TestLightSurfaceTakesTheDarkWordmark(t *testing.T) {
 		}
 	}
 	if dark < Marked/4 {
-		t.Errorf("the banner on a light surface holds %d dark cells of its wordmark, want its letters dark", dark)
+		t.Errorf("the banner on a light surface has %d dark wordmark cells, want dark wordmark letters", dark)
 	}
 }
 
@@ -222,15 +225,14 @@ func TestSameBannerIsDrawnOnce(t *testing.T) {
 	if &first[0] == &other[0] {
 		t.Error("a banner over another surface is the one drawn before")
 	}
-	// A window of another size that holds the same banner takes the one drawn
+	// A window with one more row fits the same banner and gets the banner already drawn
 	wider, ok := Drawn(Least, Rows(Least)+1, night)
 	if !ok || &wider.Cells[0] != &first[0] {
 		t.Error("a window with a row to spare did not take the banner drawn for one without")
 	}
 }
 
-// Writes a picture of one color, that many pixels across and down, as a PNG file of the name in a folder of the test, and hands back
-// its path
+// painted writes a w by h picture in one color as a PNG file with the given name in a test folder, and returns the file path
 func painted(t *testing.T, name string, w, h int, ink color.NRGBA) string {
 	t.Helper()
 	img := image.NewNRGBA(image.Rect(0, 0, w, h))
@@ -248,7 +250,7 @@ func painted(t *testing.T, name string, w, h int, ink color.NRGBA) string {
 	return path
 }
 
-// Makes pictures of the backdrop what is given for the rest of the test, and what they are by default after it
+// put sets the backdrop picture for each slot for the rest of the test, and restores the default picture after the test
 func put(t *testing.T, picture string, slots ...Slot) {
 	t.Helper()
 	for _, slot := range slots {
@@ -257,7 +259,7 @@ func put(t *testing.T, picture string, slots ...Slot) {
 	}
 }
 
-// The art, or the logo, of every size
+// every returns the art slots, or the logo slots, for every size
 func every(logo bool) []Slot {
 	var slots []Slot
 	for _, size := range Sizes() {
@@ -266,13 +268,15 @@ func every(logo bool) []Slot {
 	return slots
 }
 
-// Whether two colors are the same but for the last step of rounding, as a color is after it was scaled in linear light and brought back
+// near reports whether two colors have the same alpha and differ by at most 2 in each color channel, which covers the rounding error from
+// scaling in linear light and converting back
 func near(a, b color.RGBA) bool {
 	off := func(x, y uint8) bool { return max(x, y)-min(x, y) > 2 }
 	return a.A == b.A && !off(a.R, b.R) && !off(a.G, b.G) && !off(a.B, b.B)
 }
 
-// Whether every cell of the rows is filled with the one color, those the name is written into holding it behind their letter
+// all reports whether every cell is filled with the ink color, either as its background or as the color for a visible glyph, so cells
+// with name letters count when the ink is behind the letter
 func all(cells [][]mosaic.Cell, ink color.RGBA) bool {
 	for _, row := range cells {
 		for _, cell := range row {
@@ -293,11 +297,12 @@ func TestBackdropIsIcebathByDefault(t *testing.T) {
 	for _, size := range Sizes() {
 		art, logo := Default(Slot{Size: size}), Default(Slot{Logo: true, Size: size})
 		if logo != Own || (art == Own) != (size != Small) || (art == None) != (size == Small) {
-			t.Errorf("at size %d the art is %q and the logo %q by default, want icebath's but for the art of the smallest", size, art, logo)
+			t.Errorf("at size %d the default art is %q and the default logo %q, want the icebath picture for both except the Small art", size,
+				art, logo)
 		}
 	}
-	// The smallest size shows icebath's stacked mark alone, its logo with no art to stand on and no room for the wordmark, and the name
-	// alone where the stacked mark does not read either
+	// A small window shows only the icebath stacked mark, because the logo there has no art under it and no room for the wordmark. A
+	// window too small for a readable stacked mark shows only the name
 	back, err := Draw(40, 12, night)
 	if err != nil || back.Cells == nil || back.Named || back.Corner || len(back.Cells) > 12 || len(back.Cells[0]) > 40 {
 		t.Errorf("a small window draws %d rows, the name alone: %v, in its corner: %v, %v, want the stacked mark in its middle",
@@ -307,7 +312,7 @@ func TestBackdropIsIcebathByDefault(t *testing.T) {
 		t.Errorf("a window of 20 by 6 draws %d rows, the name alone: %v, %v, want the name alone", len(back.Cells), back.Named, err)
 	}
 	if !Mark(40, 12) || !Mark(200, 60) {
-		t.Error("the logo is not told as icebath's own by default")
+		t.Error("the default logo is not reported as the icebath logo")
 	}
 }
 
@@ -317,9 +322,9 @@ func TestPictureWithNoneShowsNothing(t *testing.T) {
 		t.Errorf("a small window with no art and no logo draws %d rows, the name: %v, want nothing", len(back.Cells), back.Named)
 	}
 	if Mark(40, 12) {
-		t.Error("a logo that is none is told as icebath's own")
+		t.Error("a logo set to None is reported as the icebath logo")
 	}
-	// The art stands without a logo
+	// The art is drawn without a logo
 	bare := banner(t, Least, night)
 	cols := Least
 	x, y := int(float64(cols)*markLeft+0.5)+1, int(float64(Rows(cols))*nameTop+0.5)
@@ -340,12 +345,12 @@ func TestWordmarksAreAsWideForTheirHeightAsTheRoomForOneIsToldBy(t *testing.T) {
 		}
 		got, want := float64(mark.Bounds().Dx())/float64(mark.Bounds().Dy()), float64(markWidth)/float64(markHeight)
 		if got < want*0.98 || got > want*1.02 {
-			t.Errorf("a wordmark is %v, %.2f times as wide as tall, and room is told for one %.2f times", mark.Bounds().Size(), got, want)
+			t.Errorf("a wordmark is %v, %.2f times as wide as tall, and the wordmark room assumes %.2f times", mark.Bounds().Size(), got, want)
 		}
 	}
 }
 
-// Cells of the rows left of a column that hold anything
+// leftOf counts the cells that are not clear in the columns before x
 func leftOf(cells [][]mosaic.Cell, x int) int {
 	n := 0
 	for _, row := range cells {
@@ -358,8 +363,8 @@ func leftOf(cells [][]mosaic.Cell, x int) int {
 	return n
 }
 
-// The logo is as large as the window has room for, whatever the art: where the art is small for want of rows, the wordmark reaches out
-// of it into the room left of it rather than giving way to the name in text
+// The logo size follows the window room and not the art size. When the art is small because the window is short of rows, the wordmark
+// extends past the art into the free room on its left side rather than giving way to the name in text
 func TestLogoIsSizedByTheRoomOfTheWindowNotByTheArt(t *testing.T) {
 	back, err := Draw(180, 20, night)
 	if err != nil {
@@ -371,21 +376,22 @@ func TestLogoIsSizedByTheRoomOfTheWindowNotByTheArt(t *testing.T) {
 	}
 	cols := len(back.Cells[0])
 	if cols <= art || cols > 180 {
-		t.Fatalf("the backdrop is %d cells across with art of %d in a window of 180, want the logo to reach out left of the art", cols, art)
+		t.Fatalf("the backdrop is %d cells across with art %d cells across in a window of 180, want the logo to extend left past the art",
+			cols, art)
 	}
 	if n := leftOf(back.Cells, cols-art); n < 5 {
-		t.Errorf("%d cells left of the art hold the wordmark, want it drawn there", n)
+		t.Errorf("%d cells on the left side of the art have the wordmark, want the wordmark drawn there", n)
 	}
-	// In a window just as wide as its art the wordmark stands where it stands in icebath's banner, and the backdrop is the art's size
+	// In a window exactly as wide as its art, the wordmark sits where it sits in the icebath banner, and the backdrop has the art size
 	if exact := banner(t, Widest, night); len(exact[0]) != Widest {
-		t.Errorf("a window as wide as its art draws a backdrop %d cells across, want %d", len(exact[0]), Widest)
+		t.Errorf("a window with the art width draws a backdrop %d cells across, want %d", len(exact[0]), Widest)
 	}
 	wide := Widest * mosaic.Sub
 	box := onArt(image.Pt(markWidth, markHeight), Widest, Widest, Rows(Widest))
 	if box.Dx() != wide/2 || box.Min.X != int(float64(wide)*markLeft+0.5) {
-		t.Errorf("the wordmark takes %v of a banner in a window as wide as it, want half of it from its left margin", box)
+		t.Errorf("the wordmark box is %v in a banner with the window width, want half the banner width from the left margin", box)
 	}
-	// A window with no room for the wordmark to read writes the name into the art
+	// A window without room for a readable wordmark writes the name into the art
 	narrow := banner(t, Least, night)
 	cols = Least
 	x, y := int(float64(cols)*markLeft+0.5)+1, int(float64(Rows(cols))*nameTop+0.5)
@@ -403,18 +409,19 @@ func TestLogoOfIcebathWithNoArtIsTheWordmarkWhereItHasRoom(t *testing.T) {
 			t.Fatal(err)
 		}
 		if back.Corner || back.Named || len(back.Cells) == 0 || len(back.Cells[0]) != logoWidest {
-			t.Errorf("a window of %v with no art draws %d rows of the logo, the name: %v, want the wordmark alone, %d cells across",
+			t.Errorf("a window of %v with no art draws %d logo rows, the name: %v, want only the wordmark, %d cells across",
 				room, len(back.Cells), back.Named, logoWidest)
 		}
 	}
-	// Where the wordmark has no room, the stacked mark in the inks of the surface, as large as the room allows where its letters read
+	// Where the wordmark has no room, the logo is the stacked mark in the surface inks, at the maximum size that fits the room while its
+	// letters stay readable
 	for _, surface := range []color.RGBA{night, paper} {
 		back, err := Draw(40, 12, surface)
 		if err != nil || back.Corner || back.Named || len(back.Cells) < stackLeast || len(back.Cells) > 12 || len(back.Cells[0]) > 40 {
-			t.Fatalf("a window of 40 by 12 with no art draws %d rows of the logo, the name: %v, %v, want the stacked mark alone",
+			t.Fatalf("a window of 40 by 12 with no art draws %d logo rows, the name: %v, %v, want only the stacked mark",
 				len(back.Cells), back.Named, err)
 		}
-		// Its letters and its stroke are in the inks of the wordmark the surface takes, a cell of each within a few steps of its ink
+		// The letters and the stroke use the wordmark inks for the surface, with at least one cell close to each ink, within a few color steps
 		letters, stroke := Inks(surface)
 		near := func(a, b color.RGBA) bool {
 			d := func(x, y uint8) int { return max(int(x)-int(y), int(y)-int(x)) }
@@ -428,7 +435,7 @@ func TestLogoOfIcebathWithNoArtIsTheWordmarkWhereItHasRoom(t *testing.T) {
 			}
 		}
 		if !inked || !struck {
-			t.Errorf("the stacked mark on %v holds its letters' ink: %v, its stroke's: %v, want both", surface, inked, struck)
+			t.Errorf("the stacked mark on %v has the letter ink: %v, the stroke ink: %v, want both", surface, inked, struck)
 		}
 	}
 	for _, room := range [][2]int{{20, 6}, {200, 2}} {
@@ -448,7 +455,7 @@ func TestPictureOfAFileIsDrawnAsLargeAsItsWindowAllows(t *testing.T) {
 	}{
 		{w: 200, room: 60, art: Widest, rows: 40, mark: true, what: "a large window"},
 		{w: 100, room: 40, art: 100, rows: 25, what: "a medium window"},
-		{w: 100, room: 20, art: 80, rows: 20, mark: true, what: "a medium window short of rows, with room left of the art"},
+		{w: 100, room: 20, art: 80, rows: 20, mark: true, what: "a medium window short of rows, with room on the left side of the art"},
 		{w: 40, room: 12, art: 40, rows: 10, what: "a small window"},
 	} {
 		back, err := Draw(tc.w, tc.room, night)
@@ -462,8 +469,8 @@ func TestPictureOfAFileIsDrawnAsLargeAsItsWindowAllows(t *testing.T) {
 		if last := back.Cells[tc.rows-1]; !near(last[len(last)-1].Bg, red) {
 			t.Errorf("%s does not draw the picture into its corner", tc.what)
 		}
-		// The wordmark of icebath stands at the art wherever the window has room for it. Where it has not, its name is written on the
-		// picture
+		// The icebath wordmark sits on the art wherever the window has room for the wordmark. Without that room, the icebath name is written
+		// on the picture
 		if tc.mark {
 			if all(back.Cells, red) {
 				t.Errorf("%s draws the picture with no logo, want the wordmark", tc.what)
@@ -476,7 +483,7 @@ func TestPictureOfAFileIsDrawnAsLargeAsItsWindowAllows(t *testing.T) {
 		letters, _ := Inks(night)
 		x, y := int(float64(tc.art)*markLeft+0.5)+1, int(float64(tc.rows)*nameTop+0.5)
 		if got := back.Cells[y][x]; got.Glyph != "i" || got.Fg != letters || !near(got.Bg, red) {
-			t.Errorf("%s holds %+v where the name starts, want its first letter in %v on the color of the picture", tc.what, got, letters)
+			t.Errorf("%s has %+v where the name starts, want its first letter in %v on the picture color", tc.what, got, letters)
 		}
 	}
 }
@@ -498,8 +505,8 @@ func TestEachSizeHasPicturesOfItsOwn(t *testing.T) {
 	if !all(medium.Cells, blue) {
 		t.Error("a medium window does not draw the art of medium windows")
 	}
-	// None was put for small windows: no art goes into the corner, and nothing of the art of the others is drawn, only icebath's logo of
-	// small windows, its stacked mark, alone in the middle
+	// Small windows keep the default art, None, so no art goes into the corner and the art from the other sizes is not drawn. Only the
+	// icebath logo for small windows, its stacked mark, appears in the middle
 	small, err := Draw(40, 12, night)
 	if err != nil {
 		t.Fatal(err)
@@ -534,23 +541,23 @@ func TestArtOfIcebathPutForSmallWindowsIsDrawnSmall(t *testing.T) {
 }
 
 func TestLogoOfAFileStandsOnTheArtAndAloneWhereThereIsNone(t *testing.T) {
-	// A logo with nothing around what it holds, twice as wide as it is tall
+	// A logo with no clear margin, twice as wide as it is tall
 	put(t, painted(t, "logo.png", 80, 40, color.NRGBA(blue)), every(true)...)
 	cells := banner(t, Widest, night)
 	at := onArt(image.Pt(80, 40), Widest, Widest, Rows(Widest))
 	box := image.Rect(at.Min.X/mosaic.Sub+1, at.Min.Y/mosaic.Sub+1, at.Max.X/mosaic.Sub-1, at.Max.Y/mosaic.Sub-1)
 	if box.Dx() < 10 || box.Dy() < 4 {
-		t.Fatalf("the logo takes %v of the banner, too little to see", box)
+		t.Fatalf("the logo box is %v in the banner, too small to see", box)
 	}
 	for cy := box.Min.Y; cy < box.Max.Y; cy++ {
 		for cx := box.Min.X; cx < box.Max.X; cx++ {
 			if got := cells[cy][cx]; !near(got.Bg, blue) || got.Glyph != " " {
-				t.Fatalf("the banner holds %+v at %d,%d, inside where the logo stands, want the logo's color", got, cx, cy)
+				t.Fatalf("the banner has %+v at %d,%d, inside the logo box, want the logo color", got, cx, cy)
 			}
 		}
 	}
 	if bottom := at.Max.Y / mosaic.Sub; bottom > Rows(Widest) {
-		t.Errorf("the logo reaches row %d of a banner of %d", bottom, Rows(Widest))
+		t.Errorf("the logo reaches row %d in a banner %d rows tall", bottom, Rows(Widest))
 	}
 	// A small window has no art by default, so the logo stands alone, in its middle
 	alone, err := Draw(40, 12, night)
@@ -558,7 +565,7 @@ func TestLogoOfAFileStandsOnTheArtAndAloneWhereThereIsNone(t *testing.T) {
 		t.Fatal(err)
 	}
 	if alone.Corner || alone.Named || len(alone.Cells) != 10 || len(alone.Cells[0]) != 40 || !all(alone.Cells, blue) {
-		t.Errorf("a small window draws the logo as %d rows in its corner: %v, want 10 rows of 40 cells of it in its middle",
+		t.Errorf("a small window draws the logo as %d rows in its corner: %v, want 10 logo rows of 40 cells in its middle",
 			len(alone.Cells), alone.Corner)
 	}
 }
@@ -572,11 +579,11 @@ func TestFileThatIsNoPictureShowsNothing(t *testing.T) {
 	slot := Slot{Size: Medium}
 	for path, why := range map[string]string{words: "is not a PNG, JPEG, GIF or WebP picture", gone: "there is no file"} {
 		if err := Probe(path); err == nil || !strings.Contains(err.Error(), why) {
-			t.Errorf("the file %s is said to be wrong with %v, want that it %s", path, err, why)
+			t.Errorf("Probe gives the file %s the error %v, want an error with the text %s", path, err, why)
 		}
 		put(t, path, slot)
 		if err := Check(slot); err == nil || !strings.Contains(err.Error(), why) {
-			t.Errorf("the file %s put as art is said to be wrong with %v, want that it %s", path, err, why)
+			t.Errorf("Check gives the file %s put as art the error %v, want an error with the text %s", path, err, why)
 		}
 		// No art is drawn, so icebath's logo stands alone
 		if back, err := Draw(Least, Rows(Least), night); err != nil || back.Corner || len(back.Cells) == 0 {
@@ -585,10 +592,10 @@ func TestFileThatIsNoPictureShowsNothing(t *testing.T) {
 		}
 	}
 	if err := Probe(painted(t, "art.png", 4, 4, color.NRGBA(red))); err != nil {
-		t.Errorf("a picture is said to be wrong: %v", err)
+		t.Errorf("Probe gives a valid picture an error: %v", err)
 	}
 	if err := Check(Slot{Logo: true, Size: Large}); err != nil {
-		t.Errorf("icebath's own logo is said to be wrong: %v", err)
+		t.Errorf("Check gives the icebath logo an error: %v", err)
 	}
 }
 
@@ -598,13 +605,13 @@ func TestPuttingAPictureLetsGoOfWhatWasDrawn(t *testing.T) {
 	path := painted(t, "art.png", 64, 32, color.NRGBA(red))
 	put(t, path, Slot{Size: Medium})
 	if Serial() == before {
-		t.Error("putting a picture left the count of the pictures put as it was")
+		t.Error("putting a picture left the Put count unchanged")
 	}
 	if _, ok := Drawn(Least, Rows(Least), night); ok {
-		t.Error("a backdrop is told as drawn before its new picture was read")
+		t.Error("a backdrop is reported as drawn before its new picture was read")
 	}
 	if back, err := Draw(Least, Rows(Least), night); err != nil || !all(back.Cells, red) {
-		t.Errorf("the backdrop drawn after a picture was put is not of that picture: %v", err)
+		t.Errorf("the backdrop drawn after a picture was put does not show that picture: %v", err)
 	}
 	// The picture changed in its file shows once it is put again
 	other := painted(t, "art.png", 64, 32, color.NRGBA(blue))
@@ -617,7 +624,7 @@ func TestPuttingAPictureLetsGoOfWhatWasDrawn(t *testing.T) {
 	}
 	Put(Slot{Size: Medium}, path)
 	if back, err := Draw(Least, Rows(Least), night); err != nil || !all(back.Cells, blue) {
-		t.Errorf("the backdrop drawn after the picture was put again is not of the file as it is now: %v", err)
+		t.Errorf("the backdrop drawn after the picture was put again does not show the current file: %v", err)
 	}
 }
 

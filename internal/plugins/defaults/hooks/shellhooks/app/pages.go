@@ -18,8 +18,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Pages inside Hooks that a search of Settings finds: the page of each hook under its event, of each webhook, of long output, and testing
-// an event and checking every hook while there are hooks
+// hookPages lists the pages inside Hooks that a Settings search finds: a page for each hook under its event, for each hook folder and for
+// each webhook, the Long output page, and, while hooks exist, the pages that test an event and check every hook.
 func hookPages(kit *tui.Kit, service hooksv1connect.HooksServiceClient, name string) []tui.Page {
 	listing, err := service.List(kit.Env.Ctx, &hooksv1.ListRequest{Profile: name})
 	if err != nil {
@@ -49,8 +49,8 @@ func hookPages(kit *tui.Kit, service hooksv1connect.HooksServiceClient, name str
 		Argument: sectionOf + hooksconfig.SpillKey, Keys: []string{hooksconfig.SpillKey + "."}})
 }
 
-// Opens a section of the options of the area over its page: its everyday settings, and its advanced ones in place while few, otherwise
-// behind a row of their own
+// sectionPage opens a Hooks settings section over the page. It lists the everyday settings, and lists the advanced settings in place while
+// they are few or behind their own row otherwise.
 func (p *page) sectionPage(key string) tea.Cmd {
 	t := p.kit.Env.Theme
 	info := p.options.Info(key)

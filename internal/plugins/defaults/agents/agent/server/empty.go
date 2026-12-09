@@ -17,6 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/ladder"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/terminal"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -120,7 +121,7 @@ func (a *Agent) blank(ctx context.Context, store sessions.Store, r *run, setting
 	if response.FinishReason == "stop" && reasoning != "" && a.answersInReasoning(ctx, settings, route, b.prefills > 0) {
 		log.Warn().Str("session", r.sessionID()).Str("model", route.Model).
 			Msgf("Reasoning-only clean stop (%d chars), returning the reasoning as the final response", len(reasoning))
-		reply.Text = reasoning
+		reply.Text = terminal.RedactReply(settings, reasoning)
 		a.blanked(r, BlankPromoted)
 		return blankKept, nil
 	}
@@ -130,7 +131,7 @@ func (a *Agent) blank(ctx context.Context, store sessions.Store, r *run, setting
 	if partial != "" {
 		log.Info().Str("session", r.sessionID()).Msgf("Partial stream content delivered (%d chars), used as the final response", len(partial))
 		a.tell(r, "The final message was empty, so the streamed text is used as the answer.")
-		reply.Text = partial
+		reply.Text = terminal.RedactReply(settings, partial)
 		a.blanked(r, BlankStreamed)
 		return blankKept, nil
 	}

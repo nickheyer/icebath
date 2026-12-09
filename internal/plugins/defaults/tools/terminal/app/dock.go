@@ -31,7 +31,7 @@ func (docks) Views() []toolsapp.View { return nil }
 
 // Docks returns the background process dock for a window's conversation. It lists the processes from every session that the conversation
 // went through, so the processes started before a compression continued the conversation in a new session stay in its dock. Every process
-// that ended stays in the dock while the app runs (seen), so no process leaves when the server stops listing it (I2).
+// that ended stays in the dock until its dock TTL passes (seen), even when the server stops listing it (I2).
 func (docks) Docks(conn *connect.Client) []toolsapp.Dock {
 	service := terminalv1connect.NewProcessServiceClient(conn)
 	kept := &seen{ended: map[string]endedProcess{}}
@@ -49,8 +49,8 @@ func (docks) Docks(conn *connect.Client) []toolsapp.Dock {
 	}}}
 }
 
-// seen has every process a dock saw end, by its id, with the session that started it and the moment it ended. It is read and written off
-// the UI loop by every window's dock reading.
+// seen has every process a dock saw end, by its id, with the session that started it and the moment it ended, until its dock TTL passes.
+// It is read and written off the UI loop by every window's dock reading.
 type seen struct {
 	mu    sync.Mutex
 	ended map[string]endedProcess
@@ -112,7 +112,8 @@ func (s *seen) with(sessions []string, listed []*terminalv1.Process, now time.Ti
 	return out
 }
 
-// Background processes of a session as they were listed at a moment, each read once into what its row shows, and the rows as last drawn
+// processes is the background process listing for a window's sessions at one moment. listedAt reads each process once into the fields its
+// row shows, and drawn keeps the rows from the last draw
 type processes struct {
 	list  []row
 	at    time.Time
@@ -146,8 +147,8 @@ type row struct {
 func listedAt(list []*terminalv1.Process, at time.Time) *processes {
 	rows := make([]row, 0, len(list))
 	for _, process := range list {
-		r := row{process: process, command: cmp.Or(strs.Line(process.GetCommand()), "Background process"), status: status(process),
-			last: strs.Line(strs.Last(process.GetOutputTail())), elapsed: time.Duration(process.GetUptimeSeconds()) * time.Second}
+		r := row{process: process, command: cmp.Or(plain(process.GetCommand()), "Background process"), status: status(process),
+			last: lastOutput(process.GetOutputTail()), elapsed: time.Duration(process.GetUptimeSeconds()) * time.Second}
 		if r.status != running {
 			r.ended = at.Add(-time.Duration(process.GetSinceExitSeconds()) * time.Second)
 		}

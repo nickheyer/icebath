@@ -76,6 +76,9 @@ func (r *registrant) Tools() []tools.Def {
 		Search:  tools.Listed,
 		// A script starts any program past the command checks, so it goes with the terminal
 		Runs: tools.RunsCode,
+		// A script's output is long text: a cut keeps the result's JSON object with the output cut short and the status, exit code and time
+		Preview: tools.Preview{Long: true, Bodies: []string{"output", "stdout", "stderr"},
+			Scalars: []string{"exit_code", "success", "ok", "status", "duration_s", "duration_seconds"}},
 	}}
 }
 

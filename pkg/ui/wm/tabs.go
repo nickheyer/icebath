@@ -99,12 +99,12 @@ func (g *Tabs) Init() tea.Cmd {
 // Cards held, in tab order
 func (g *Tabs) Cards() []Card { return append([]Card(nil), g.cards...) }
 
-// Tab shown, kept between runs by the key of its card
+// tabsState keeps the shown tab between runs, identified by its card key.
 type tabsState struct {
 	Tab string `json:"tab,omitempty"`
 }
 
-// Key of the active tab for the next run
+// State returns the active tab card key for the next run.
 func (g *Tabs) State() any {
 	c, _ := g.Active()
 	if c == nil {
@@ -197,7 +197,7 @@ func (g *Tabs) Answers(action string) bool {
 	return true
 }
 
-// Keeps the frame clock running while the tab in front needs it, the tabs behind it showing nothing and moving on whenever the clock runs
+// Awake keeps the frame clock running while the front tab needs it. The tabs behind it show nothing and advance whenever the clock runs.
 func (g *Tabs) Awake() bool { return wakes(g.current()) }
 
 // Lets the keys the active tab passes reach the manager while it takes keys raw
@@ -213,7 +213,7 @@ func (g *Tabs) Status() string {
 	return ""
 }
 
-// Cursor of the active card moved down past the strip and its padding
+// Cursor returns the active card cursor, moved down past the strip and its padding.
 func (g *Tabs) Cursor() *tea.Cursor {
 	c, ok := g.current().(Cursorer)
 	if !ok {
@@ -243,7 +243,7 @@ func (g *Tabs) Origin(x, y int) {
 	}
 }
 
-// Contexts of the active tab, then the tab strip's own unless the tab takes every key raw
+// Contexts returns the active tab contexts, then the tab strip context unless the tab takes every key raw.
 func (g *Tabs) Contexts() []string {
 	out := append([]string(nil), contextsOf(g.current())...)
 	if raw(g.current()) {
@@ -344,7 +344,7 @@ func (g *Tabs) Update(msg tea.Msg) (Card, tea.Cmd) {
 }
 
 // keep stores the card that a tab's update returned in the tab's place. A tab that put another card in its place while it handled the
-// message, as Replace does, stays replaced.
+// message, like Replace does, stays replaced.
 func (g *Tabs) keep(i int, was, next Card) {
 	if next != nil && i < len(g.cards) && g.cards[i] == was {
 		g.cards[i] = next
@@ -620,5 +620,5 @@ func (g *Tabs) Animate(dt float64) bool {
 	return moved
 }
 
-// Buttons of the active tab
+// Hints returns the active tab buttons.
 func (g *Tabs) Hints() []Hint { return hintsOf(g.current()) }

@@ -1,5 +1,3 @@
-// Page of Session storage in the settings menu for one profile: how much it keeps, cleanup, export, the upkeep and repair of the store,
-// imports from other coding agents, and the options of the area
 package app
 
 import (
@@ -20,6 +18,7 @@ import (
 	configapp "github.com/nickheyer/icebath/v2/internal/config/app"
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	sessionscli "github.com/nickheyer/icebath/v2/internal/sessions/cli"
 	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
@@ -27,17 +26,19 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1/sessionsv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen of Session storage
+// Storage is the Session storage screen.
 const Storage = "storage"
 
-// Headings of the page
+// The page headings for the job groups and the options
 const (
 	cleanGroup   = "Cleanup"
 	saveGroup    = "Save"
@@ -46,7 +47,7 @@ const (
 	optionsGroup = "Options"
 )
 
-// Rows a rescue saves at a time unless asked for another number
+// rescueBatch is the default number of rows that a rescue saves at a time.
 const rescueBatch = 1000
 
 func storageScreen(service sessionsv1connect.SessionServiceClient, settings configv1connect.ConfigServiceClient) tui.Screen {
@@ -66,28 +67,31 @@ func storageScreen(service sessionsv1connect.SessionServiceClient, settings conf
 	}
 }
 
-// Argument of Session storage that opens its delete job over the page, as the sessions list's "delete old" does
+// StorageDelete is the Session storage argument that opens the delete job over the page, like the "delete old" action in the
+// sessions list.
 const StorageDelete = "delete"
 
-// The page of the area for one profile, whose sessions every job on it takes
+// storage is the Session storage page in the settings menu for one profile. It shows how much the store keeps and offers cleanup,
+// export, store upkeep and repair, imports from other coding agents, and the session options. Every job on the page works on the
+// sessions for that profile.
 type storage struct {
 	kit      *tui.Kit
 	service  sessionsv1connect.SessionServiceClient
 	settings configv1connect.ConfigServiceClient
-	// Profile the page was opened on, the one in use when empty, which every request names
+	// profile is the profile for the page and every request. Empty selects the profile in use.
 	profile string
 	hub     *cards.Hub
 	list    *cards.List
 	options *configapp.Rows
 	stats   *sessionsv1.StatsResponse
-	// Other agents the server imports the conversations of, read with the stats
+	// importers lists the other agents with conversations that the server imports. The page reads them with the stats.
 	importers []*sessionsv1.Importer
 	loaded    bool
 	err       error
-	// Rows of the jobs under their headings, made as the page opens and again once the agents it imports from were read
+	// jobs lists the job rows under their headings. The page builds them when it opens and again after it reads the importers.
 	jobs []storageRow
 	rows []storageRow
-	// Cells of the rows as handed to the list last, handed again while the rows and their cells read the same
+	// shown keeps the cells last passed to the list. The list gets the same slice again while the rows and their cells are unchanged.
 	shown [][]string
 	// Facts about the storage as last made, with the stats they were made of
 	said struct {
@@ -96,7 +100,7 @@ type storage struct {
 	}
 }
 
-// Row of the page: a job, an option or the row of the advanced options
+// storageRow is one page row: a job, an option or the advanced options row.
 type storageRow struct {
 	job      *job
 	group    string
@@ -217,19 +221,19 @@ func (s *storage) storeFacts() []render.Fact {
 	var from []string
 	for _, count := range s.stats.GetSources() {
 		if count.GetSessions() > 0 {
-			from = append(from, strs.Number(float64(count.GetSessions()))+" from "+cmp.Or(count.GetSource(), "unknown places"))
+			from = append(from, strs.Number(float64(count.GetSessions()))+" from "+cmp.Or(plain(count.GetSource()), "unknown places"))
 		}
 	}
 	database := ""
 	if path := s.stats.GetPath(); path != "" {
-		database = fsx.Tilde(path) + ", " + journalName(s.stats.GetJournalMode())
+		database = plain(fsx.Tilde(path)) + ", " + journalName(plain(s.stats.GetJournalMode()))
 	}
 	s.said.stats, s.said.facts = s.stats, []render.Fact{{Label: "Sessions", Value: strs.Capital(strs.And(from))},
 		{Label: "Database", Value: database}}
 	return s.said.facts
 }
 
-// Rows of the jobs under their headings
+// jobRows returns the job rows under their headings.
 func (s *storage) jobRows() []storageRow {
 	var rows []storageRow
 	for _, group := range []struct {
@@ -243,7 +247,7 @@ func (s *storage) jobRows() []storageRow {
 	return rows
 }
 
-// Rows of the page: the jobs as made, then the options
+// order returns the page rows: the job rows first, then the option rows and the advanced options row.
 func (s *storage) order() []storageRow {
 	rows := slices.Clone(s.jobs)
 	everyday, rare := s.options.Own(sessionsconfig.Key)
@@ -281,7 +285,7 @@ func (s *storage) detail(r storageRow) []string {
 	return nil
 }
 
-// Reads the stats and the agents imported from again, and the options, once a job changed them
+// load reads the stats, the importers and the options again after a job changed them.
 func (s *storage) load() tea.Cmd { return s.read(false) }
 
 // read reads the stats and the agents imported from, and the options. A read the user waits on, as the page opens or they ask for it
@@ -309,7 +313,7 @@ func (s *storage) read(busy bool) tea.Cmd {
 			}
 			if err != nil {
 				// The jobs and options stay listed, and a toast says why the stats could not be read
-				return s.hub.Fail(tui.Reason(err))
+				return s.hub.Fail(lang.Reason(err))
 			}
 			return nil
 		}
@@ -317,8 +321,8 @@ func (s *storage) read(busy bool) tea.Cmd {
 	return tea.Batch(reading, s.options.Load(nil))
 }
 
-// Cells of rows as made now, or those made before when the rows are the same and their cells read the same: the very slice handed back
-// again tells a list that nothing it shows changed, so it sifts, measures and asks for the panes of its rows nothing again
+// same returns cells, or the earlier slice in was when the rows and their cells are unchanged. Getting the same slice back tells a list
+// that nothing on screen changed, so the list skips filtering, measuring and pane requests for its rows.
 func same[R comparable](rows, before []R, cells, was [][]string) [][]string {
 	if was != nil && slices.Equal(rows, before) && slices.EqualFunc(cells, was, func(a, b []string) bool { return slices.Equal(a, b) }) {
 		return was
@@ -338,6 +342,8 @@ func (s *storage) cleanJobs() []*job {
 			}},
 		{title: "Clear tool markers", about: "Clear the bare bracketed markers some local models save as replies", verb: "clear",
 			run: func(*cards.List) tea.Cmd { return s.markers() }},
+		{title: "Fix skill titles", about: "Title again the sessions that opened with a skill, from what the user typed", verb: "find",
+			run: func(*cards.List) tea.Cmd { return s.retitles() }},
 	}
 }
 
@@ -386,7 +392,7 @@ func (s *storage) maintain(title string, request *sessionsv1.MaintainRequest) te
 	})
 }
 
-// Asks on the view in front whether to go on while other icebaths hold the store, then goes on
+// anyway asks on the top view whether to continue while other icebaths hold the store, and calls then when the user confirms.
 func (s *storage) anyway(then func() tea.Cmd) {
 	question := cards.Question{Text: "Run anyway? Another icebath process writing to the database may pause until this finishes.",
 		Verb: "Run"}
@@ -397,8 +403,8 @@ func (s *storage) anyway(then func() tea.Cmd) {
 	s.list.Confirm(question, then)
 }
 
-// Runs a task on the store, telling each line to out in its tone, and how it ended: whether other icebaths holding the store refused it, and
-// whether it found nothing to do, the note of the outcome then saying what it found
+// task runs a task on the store and writes each line to out in its tone. It returns the outcome, whether other icebaths holding the
+// store refused the task, and whether the task found nothing to do. In that last case the outcome note reports what the task found.
 func (s *storage) task(request *sessionsv1.MaintainRequest, out tui.Output) (tui.Outcome, bool, bool) {
 	stream, err := s.service.Maintain(s.kit.Env.Ctx, request)
 	if err != nil {
@@ -407,24 +413,27 @@ func (s *storage) task(request *sessionsv1.MaintainRequest, out tui.Output) (tui
 	defer stream.Close()
 	held, unneeded := false, false
 	outcome := Through(stream.Receive, func(response *sessionsv1.MaintainResponse, outcome *tui.Outcome) {
+		// A line from the store can quote a stored id, title or path, so it is made safe to draw first
+		line := drawable(response.GetLine())
 		switch {
 		case response.GetFailed():
 			held = response.GetHeld()
-			outcome.Err = errors.New(response.GetLine())
+			outcome.Err = errors.New(line)
 		case response.GetUnneeded():
-			unneeded, outcome.Note = true, response.GetLine()
-			if response.GetLine() != "" {
-				out.Line(response.GetLine(), tui.ToneGood)
+			unneeded, outcome.Note = true, line
+			if line != "" {
+				out.Line(line, tui.ToneGood)
 			}
-		case response.GetLine() != "":
-			out.Line(response.GetLine(), lineTone(response.GetTone()))
+		case line != "":
+			out.Line(line, lineTone(response.GetTone()))
 		}
 	})
 	return outcome, held, unneeded
 }
 
-// Lines a task tells, gathered for a question rather than shown on a page, and how it ended: whether other icebaths holding the store refused
-// it, and whether it found nothing to do, the note of the outcome then saying what it found
+// lines runs a task and gathers its lines for a question instead of showing them on a page. It also returns the outcome, whether other
+// icebaths holding the store refused the task, and whether the task found nothing to do. In that last case the outcome note reports what
+// the task found.
 func (s *storage) lines(request *sessionsv1.MaintainRequest) ([]string, tui.Outcome, bool, bool) {
 	var lines []string
 	outcome, held, unneeded := s.task(request, gathered(func(line string) { lines = append(lines, line) }))
@@ -437,14 +446,15 @@ var backups = []tui.Choice{
 	{ID: "none", Title: "No backup", Detail: "Changes the database in place"},
 }
 
-// Asks which sessions of the profile to delete or archive, lists those that match and asks again before it acts. Pinned sessions are
-// never archived, so only a delete offers them. A session a live process runs is never deleted or archived, and the list says how many
-// it left alone
+// bulk asks which profile sessions to delete or archive, lists the matching sessions and asks again before it acts. Pinned sessions are
+// never archived, so only a delete offers them. A delete or archive always skips a session that a live process runs, and the list
+// reports how many sessions it skipped.
 func (s *storage) bulk(prune bool) tea.Cmd {
 	if !prune {
 		return s.conditions(false, "14")
 	}
-	// A delete starts at the days Session storage keeps unused sessions for, read as in use, so days written as ${NAME} are its variable's
+	// A delete starts with the Session storage retention days, read as the value in use, so days written as ${NAME} resolve to the
+	// variable value
 	s.hub.Busy("Reading how long your sessions are kept...")
 	return tui.Call(s.hub, func() (string, error) {
 		return app.Used(s.kit.Env.Ctx, s.settings, sessionsconfig.RetentionDays, s.profile)
@@ -458,7 +468,8 @@ func (s *storage) bulk(prune bool) tea.Cmd {
 	})
 }
 
-// Whole days a setting of a length of time counted in days holds, false when its value reads as none
+// wholeDays returns the whole days in a setting value that is a length of time counted in days. It returns false when the value is
+// empty or not a length.
 func wholeDays(value string) (int, bool) {
 	var decoded any
 	if yaml.Unmarshal([]byte(value), &decoded) != nil || decoded == nil {
@@ -468,7 +479,7 @@ func wholeDays(value string) (int, bool) {
 	return int(length / (24 * time.Hour)), ok
 }
 
-// Asks the conditions of a delete or an archive, the idle one starting at the days given, then lists the sessions that match
+// conditions asks for the delete or archive conditions, then lists the matching sessions. The idle condition starts at idle.
 func (s *storage) conditions(prune bool, idle string) tea.Cmd {
 	verb := "Archive"
 	if prune {
@@ -484,7 +495,7 @@ func (s *storage) conditions(prune bool, idle string) tea.Cmd {
 	return f.Ask("", fields, "Find", func(values map[string]string) tea.Cmd {
 		filter, narrowed, err := s.filtered(values)
 		if err != nil {
-			return s.hub.Fail(tui.Reason(err))
+			return s.hub.Fail(lang.Reason(err))
 		}
 		filter.IncludeArchived, filter.IncludePinned = values["archived"] == "true", values["pinned"] == "true"
 		if !prune && !narrowed {
@@ -515,15 +526,15 @@ func (s *storage) preview(f *tui.Flow, filter *sessionsv1.Filter, prune bool, ve
 		return func() tea.Cmd {
 			s.hub.Quiet()
 			if err != nil {
-				return s.hub.Fail(tui.Reason(err))
+				return s.hub.Fail(lang.Reason(err))
 			}
 			return f.Show(s.matches(f, filter, matches, pinned, owned, prune, verb))
 		}
 	})
 }
 
-// The view of the sessions a delete or an archive takes, with the question before it acts. Its rows, as many as the sessions that match,
-// are made once for each look and day, a session of today showing its time and one of another day its date
+// matches returns the view that lists the sessions for a delete or archive and asks before it acts. It builds one row per matching
+// session once for each look and day, because a session from today shows its time and a session from another day shows its date.
 func (s *storage) matches(f *tui.Flow, filter *sessionsv1.Filter, matches []*sessionsv1.Session, pinned, owned int32, prune bool, verb string) wm.Card {
 	t := s.kit.Env.Theme
 	var rows [][]string
@@ -585,18 +596,20 @@ func (s *storage) matches(f *tui.Flow, filter *sessionsv1.Filter, matches []*ses
 	})
 }
 
-// Columns of a list of sessions: when each was last used, where it came from and its title
+// sessionColumns lays out a session list: the last use time, the session source and the title.
 var sessionColumns = []render.Column{{}, {}, {Flex: 1}}
 
-// The day of the time, which a cell that shows a time today and a date on another day is made again for once it moves on
+// dayOf returns a day number for at. A cell that shows a time today and a date on other days is rebuilt when this number changes.
 func dayOf(at time.Time) int { return at.Year()*1000 + at.YearDay() }
 
-// Cells of a session in a list of them
+// sessionRow returns the list cells for a session. The source and the title are stored text, so each shows as one line that is safe to
+// draw.
 func sessionRow(m *sessionsv1.Session, t theme.Theme) []string {
-	return []string{render.When(m.GetUpdated().AsTime()), m.GetSource(), m.GetTitle()}
+	return []string{strs.When(m.GetUpdated().AsTime()), sessionscli.From(m), sessionscli.Title(m)}
 }
 
-// Deletes or archives what the filter matches and says how many. A delete other icebaths hold up asks whether to go on anyway
+// apply deletes or archives the sessions that the filter matches and reports how many. When other icebaths hold up a delete, it asks
+// whether to delete anyway.
 func (s *storage) apply(f *tui.Flow, l *cards.List, filter *sessionsv1.Filter, prune, force bool) tea.Cmd {
 	s.hub.Busy("Working...")
 	return tui.Async(func() func() tea.Cmd {
@@ -621,18 +634,18 @@ func (s *storage) apply(f *tui.Flow, l *cards.List, filter *sessionsv1.Filter, p
 			s.hub.Quiet()
 			switch {
 			case connect.CodeOf(err) == connect.CodeAborted && !force:
-				l.Confirm(cards.Question{Text: tui.Reason(err) + "\nDelete anyway? Another icebath process writing to the database may pause " +
-					"until this finishes.", Verb: "Delete", Deletes: true}, func() tea.Cmd { return s.apply(f, l, filter, prune, true) })
+				l.Confirm(cards.Question{Text: heldText(err, "Delete anyway? Another icebath process writing to the database may pause until this "+
+					"finishes."), Verb: "Delete", Deletes: true}, func() tea.Cmd { return s.apply(f, l, filter, prune, true) })
 				return nil
 			case err != nil:
-				return s.hub.Fail(tui.Reason(err))
+				return s.hub.Fail(lang.Reason(err))
 			}
 			return tea.Batch(f.End(), s.hub.Done(note), s.load())
 		}
 	})
 }
 
-// Says which replies of the profile a clearing of markers would change, then clears them with a backup first or without one, as picked
+// markers reports which profile replies a marker cleanup would change, then asks whether to back up first and clears the markers.
 func (s *storage) markers() tea.Cmd {
 	s.hub.Busy("Counting...")
 	return tui.Async(func() func() tea.Cmd {
@@ -642,7 +655,7 @@ func (s *storage) markers() tea.Cmd {
 			s.hub.Quiet()
 			switch {
 			case outcome.Err != nil:
-				return s.hub.Fail(tui.Reason(outcome.Err))
+				return s.hub.Fail(lang.Reason(outcome.Err))
 			case unneeded:
 				return s.hub.Done(outcome.Note)
 			}
@@ -653,8 +666,31 @@ func (s *storage) markers() tea.Cmd {
 	})
 }
 
-// Says what a rebuild of the search index would do, then asks how to rebuild it: with the database compacted after, or, when the disk
-// lacks the room for that, without
+// retitles lists each title of a session that opened with a skill that a retitle would change, then asks before it writes them. A title
+// the user gave stays as it is.
+func (s *storage) retitles() tea.Cmd {
+	s.hub.Busy("Reading titles...")
+	return tui.Async(func() func() tea.Cmd {
+		lines, outcome, _, unneeded := s.lines(&sessionsv1.MaintainRequest{Task: sessionsv1.Task_TASK_RETITLE_SKILLS, DryRun: true,
+			Profile: s.profile})
+		return func() tea.Cmd {
+			s.hub.Quiet()
+			switch {
+			case outcome.Err != nil:
+				return s.hub.Fail(lang.Reason(outcome.Err))
+			case unneeded:
+				return s.hub.Done(outcome.Note)
+			}
+			choices := []tui.Choice{{ID: "retitle", Title: "Retitle", Detail: "Writes each title above, leaving the titles you gave as they are"}}
+			return s.kit.PickFrom(s.hub, "Fix skill titles", lines, "Retitle", choices, "retitle", func(tui.Choice) tea.Cmd {
+				return s.maintain("Retitling", &sessionsv1.MaintainRequest{Task: sessionsv1.Task_TASK_RETITLE_SKILLS})
+			})
+		}
+	})
+}
+
+// reindex reports what a search index rebuild would do, then asks how to rebuild the index: with a database compaction afterwards, or
+// without compaction when the disk lacks the room for it.
 func (s *storage) reindex() tea.Cmd {
 	s.hub.Busy("Looking at the search index...")
 	return tui.Async(func() func() tea.Cmd {
@@ -675,11 +711,11 @@ func (s *storage) reindex() tea.Cmd {
 			}
 			switch {
 			case held:
-				s.list.Confirm(cards.Question{Text: tui.Reason(outcome.Err) + "\nRebuild anyway? Another icebath process writing to the database " +
-					"may pause until this finishes.", Verb: "Rebuild"}, func() tea.Cmd { return rebuild(false, true) })
+				s.list.Confirm(cards.Question{Text: heldText(outcome.Err, "Rebuild anyway? Another icebath process writing to the database may pause "+
+					"until this finishes."), Verb: "Rebuild"}, func() tea.Cmd { return rebuild(false, true) })
 				return nil
 			case outcome.Err != nil && leaner.Err != nil:
-				return s.hub.Fail(tui.Reason(outcome.Err))
+				return s.hub.Fail(lang.Reason(outcome.Err))
 			case outcome.Err != nil:
 				s.list.Confirm(cards.Question{Text: strings.Join(lean, " ") + " The disk lacks the room to compact the database after. Rebuild " +
 					"without compacting? The space freed stays in the file until Free space runs.", Verb: "Rebuild"},
@@ -728,7 +764,7 @@ func (s *storage) rescue() tea.Cmd {
 	})
 }
 
-// Why the text is no whole number above zero, empty when it is one
+// positive returns a hint when the text is not a whole number above zero, and an empty string otherwise.
 func positive(text string) string {
 	if n, err := strconv.Atoi(strings.TrimSpace(text)); err != nil || n <= 0 {
 		return "Type a whole number above 0."
@@ -736,13 +772,13 @@ func positive(text string) string {
 	return ""
 }
 
-// Journal modes a database switches between
+// journalModes lists the journal modes for the database.
 var journalModes = []cards.Choice{
 	{Value: "wal", Label: "Write-ahead log", Meaning: "Faster, reading never waits for writing"},
 	{Value: "delete", Label: "Delete", Meaning: "Slower, works on network drives and folders that sync"},
 }
 
-// Journal mode of a database as the page says it, such as a write-ahead log
+// journalName returns the journal mode wording for the page, such as a write-ahead log.
 func journalName(mode string) string {
 	if strings.EqualFold(mode, "wal") {
 		return "a write-ahead log"
@@ -750,8 +786,8 @@ func journalName(mode string) string {
 	return "the " + strings.ToLower(cmp.Or(mode, "delete")) + " journal mode"
 }
 
-// Asks for the journal mode, the other one than the database's in hand, and for the file when another than the session database, then
-// switches it on a job page
+// journal asks for the new journal mode and an optional file other than the session database, then switches the journal mode on a job
+// page. The mode field starts at the mode that the database does not use.
 func (s *storage) journal() tea.Cmd {
 	other := "wal"
 	if strings.EqualFold(s.stats.GetJournalMode(), "wal") {
@@ -773,12 +809,12 @@ func (s *storage) journal() tea.Cmd {
 	})
 }
 
-// Field naming one session of the profile, every one of them when it is left empty
+// oneSession returns a field that picks one profile session by title or ID. An empty field means every profile session.
 func oneSession(help string) []cards.Field {
 	return []cards.Field{{ID: "session", Label: "Session", Help: strings.TrimSpace("One session by its title or id. " + help)}}
 }
 
-// Has the session named, otherwise every session of the profile, build its system prompt again on its next message
+// refresh makes the named session, or every profile session when no session is named, rebuild its system prompt on its next message.
 func (s *storage) refresh() tea.Cmd {
 	f := s.kit.Flow(s.hub, "Rebuild prompts")
 	return f.Ask("", oneSession(""), "Rebuild", func(values map[string]string) tea.Cmd {
@@ -802,8 +838,8 @@ func (s *storage) refresh() tea.Cmd {
 	})
 }
 
-// Finds the system prompts of the session named, otherwise of every session of the profile, that miss what their tools need, then asks
-// before clearing them. A session named has its prompt cleared even when it is whole
+// prompts finds the system prompts that miss what their tools need, in the named session or in every profile session when no session
+// is named, then asks before clearing them. A named session has its prompt cleared even when the prompt is complete.
 func (s *storage) prompts() tea.Cmd {
 	f := s.kit.Flow(s.hub, "Fix prompts")
 	return f.Ask("", oneSession("Its prompt is cleared even when whole."), "Find",
@@ -848,8 +884,8 @@ func (s *storage) prompts() tea.Cmd {
 		})
 }
 
-// Reads a stream of the session service to its end as tui.Stream does, handing each message to take. A stream that ends before its last
-// message, the one that says it is done, failed, as when the server stopped in the middle of it
+// Through reads a session service stream to its end like tui.Stream and passes each message to take. A stream that ends before its
+// final done message failed, for example when the server stopped partway.
 func Through[T interface{ GetDone() bool }](receive func() (T, error), take func(response T, outcome *tui.Outcome)) tui.Outcome {
 	done := false
 	outcome := tui.Stream(receive, func(response T, outcome *tui.Outcome) {
@@ -862,7 +898,7 @@ func Through[T interface{ GetDone() bool }](receive func() (T, error), take func
 	return outcome
 }
 
-// Tone of a line of a task or a save as a job page shows it
+// lineTone converts a task or save line tone to the job page tone.
 func lineTone(tone sessionsv1.Tone) tui.Tone {
 	switch tone {
 	case sessionsv1.Tone_TONE_GOOD:
@@ -875,7 +911,7 @@ func lineTone(tone sessionsv1.Tone) tui.Tone {
 	return tui.TonePlain
 }
 
-// Output that hands each line to a function, for the lines of a task gathered rather than shown
+// gathered is an output that passes each line to a function, for task lines that a caller gathers instead of showing.
 type gathered func(line string)
 
 func (g gathered) Line(text string, _ tui.Tone)          { g(text) }
@@ -890,4 +926,23 @@ func (g gathered) Facts(facts []render.Fact) {
 			g(f.Label + ": " + f.Value)
 		}
 	}
+}
+
+// heldText returns the question that asks whether to go on while other icebaths hold the store: the reason the store gave, which can quote
+// a stored title or path and is made safe to draw, then the question on its own line.
+func heldText(err error, question string) string {
+	return drawable(lang.Reason(err)) + "\n" + question
+}
+
+// drawable returns text from the store, the server or another agent's file that is safe to draw with its line breaks kept.
+// term.SanitizeDisplay removes the escape sequences and control characters that could restyle the screen or hide a line behind a
+// carriage return, and term.StripToolMetadata removes the bidi controls that would turn the text around and the TAG characters a terminal
+// never shows.
+func drawable(text string) string {
+	return term.StripToolMetadata(term.SanitizeDisplay(text))
+}
+
+// plain returns stored text as one line that is safe to draw, as drawable makes it, with every run of spaces and line breaks as one space.
+func plain(text string) string {
+	return strs.Line(drawable(text))
 }

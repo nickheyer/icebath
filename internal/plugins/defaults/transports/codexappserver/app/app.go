@@ -1,5 +1,5 @@
-// The page of the Codex app: the codex program and installing it, the providers of the profile and which of them Codex runs, Codex's own
-// sign-in, the app servers running for sessions, Codex's own plugins and MCP servers, and the options of the area
+// The Codex app page: the codex program and its install, the profile providers and which of them Codex runs, the Codex sign-in, the app
+// servers that run for sessions, the Codex plugins and MCP servers, and the area options
 package app
 
 import (
@@ -21,11 +21,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/clip"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Headings of the page
+// The page group headings
 const (
 	providersGroup = "Providers"
 	signInGroup    = "Codex's own sign-in"
@@ -62,7 +63,7 @@ type page struct {
 	kit      *tui.Kit
 	service  codexappserverv1connect.CodexAppServiceClient
 	settings configv1connect.ConfigServiceClient
-	// Profile the page was opened on, the one in use when empty
+	// profile is the profile for the page. Empty means the active profile
 	profile string
 	hub     *cards.Hub
 	list    *cards.List
@@ -70,17 +71,18 @@ type page struct {
 	status  *codexappserverv1.StatusResponse
 	loaded  bool
 	err     error
-	// Codex's own account as last read, nil until read, and why it could not be
+	// account is the Codex account from the last read, or nil until a read finishes, and unread explains why the last account read failed
 	account *codexappserverv1.AccountResponse
 	unread  string
 	// Rows as last listed
 	rows []row
-	// Reads of the standing asked for and the newest taken, so a read that answers after a later one is dropped
+	// asked counts the status reads requested and heard is the number for the last accepted read, so the page drops a read that answers
+	// after a later read
 	asked, heard int
 }
 
-// Row of the page: the program, a provider, Codex's own account or something done to it, the app servers, Codex's own extras, an option
-// or the row of the advanced options
+// row is a page row: the program, a provider, the Codex account or an action on that account, the app servers, the Codex extras, an
+// option or the advanced options row
 type row struct {
 	program  bool
 	provider *codexappserverv1.Provider
@@ -170,7 +172,7 @@ func (p *page) read(then func() tea.Cmd) tea.Cmd {
 		if err == nil && status.GetSignIn() == codexappconfig.ByCodex && status.GetProblem() == "" {
 			var failure error
 			if account, failure = p.service.Account(ctx, &codexappserverv1.AccountRequest{Profile: p.profile}); failure != nil {
-				unread = tui.Reason(failure)
+				unread = lang.Reason(failure)
 			}
 		}
 		return func() tea.Cmd {
@@ -179,7 +181,7 @@ func (p *page) read(then func() tea.Cmd) tea.Cmd {
 				p.heard = at
 				switch {
 				case err != nil && (p.err == nil || then != nil):
-					failed = p.hub.Fail(tui.Reason(err))
+					failed = p.hub.Fail(lang.Reason(err))
 				case err == nil && unread != "" && (p.unread == "" || then != nil):
 					failed = p.hub.Fail(unread)
 				}
@@ -197,8 +199,8 @@ func (p *page) read(then func() tea.Cmd) tea.Cmd {
 	})
 }
 
-// Rows of the page once read: the program, the providers, Codex's own sign-in while the profile uses it, the app servers, Codex's own
-// extras, then the options and the row of the advanced ones. And the cells of that row when there is one
+// order returns the page rows once read: the program, the providers, the Codex sign-in while the profile uses it, the app servers, the
+// Codex extras, then the options and the advanced options row. It also returns the advanced options row cells when that row exists
 func (p *page) order() ([]row, []string) {
 	if p.status == nil {
 		return nil, nil
@@ -225,7 +227,7 @@ func (p *page) order() ([]row, []string) {
 	return rows, advanced
 }
 
-// What is done to Codex's own sign-in: signing in, in a browser or by a code, and signing out while signed in
+// acts returns the actions for the Codex sign-in: signing in, in a browser or by a code, and signing out while signed in
 func (p *page) acts() []*act {
 	if p.account == nil {
 		return nil
@@ -292,7 +294,7 @@ func (p *page) cells(r row, advanced []string) []string {
 	return advanced
 }
 
-// Lines under the list about the row in hand, never what the row or the first line says
+// detail returns the lines under the list about the current row, never repeating the row text or the first line
 func (p *page) detail(r row) []string {
 	t := p.kit.Env.Theme
 	switch {
@@ -318,7 +320,7 @@ func (p *page) detail(r row) []string {
 	return nil
 }
 
-// What is known of Codex's own account: who is signed in, on what plan, and how much of each limit is used
+// accountLines describes the Codex account: who is signed in, on what plan, and how much of each limit is used
 func (p *page) accountLines() []string {
 	t := p.kit.Env.Theme
 	switch {
@@ -410,7 +412,7 @@ func (p *page) install() tea.Cmd {
 	})
 }
 
-// Has the provider run on the Codex app, or on icebath's own agent again
+// turn moves the provider onto the Codex app, or back onto the icebath agent
 func (p *page) turn(provider *codexappserverv1.Provider) tea.Cmd {
 	on := !provider.GetOn()
 	if on {
@@ -425,7 +427,7 @@ func (p *page) turn(provider *codexappserverv1.Provider) tea.Cmd {
 	})
 }
 
-// Starts a sign-in of Codex's own: the page to open is copied, and the code to type there said, while Codex waits for it to finish
+// signIn starts a Codex sign-in. It copies the sign-in link and shows the code to type there, while Codex waits for the sign-in to finish
 func (p *page) signIn(device bool) tea.Cmd {
 	p.hub.Busy("Starting the sign-in...")
 	return tui.Call(p.hub, func() (*codexappserverv1.SignInResponse, error) {
@@ -453,7 +455,7 @@ func (p *page) signOut(l *cards.List) tea.Cmd {
 	return nil
 }
 
-// Lists the app servers running for sessions of the profile
+// servers lists the app servers that run for the profile sessions
 func (p *page) servers() tea.Cmd {
 	t := p.kit.Env.Theme
 	live := p.status.GetLive()

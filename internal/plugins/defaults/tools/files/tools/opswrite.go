@@ -1,16 +1,22 @@
 package tools
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
 	"unicode/utf8"
 
+	notes "github.com/nickheyer/icebath/v2/internal/memory"
+	"github.com/nickheyer/icebath/v2/internal/skills"
+	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/internal/tools/diff"
 	"github.com/nickheyer/icebath/v2/internal/tools/fuzzy"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
@@ -136,7 +142,7 @@ func (o *ops) atomicWrite(path, content string) run {
 		`if [ -L "$t" ]; then rt="$(readlink -f "$t" 2>/dev/null || realpath "$t" 2>/dev/null || true)"; ` +
 		`[ -n "$rt" ] && { t="$rt"; d="$(dirname "$t")"; }; fi; ` +
 		`mkdir -p "$d"; ` +
-		`tmp="$(mktemp -p "$d" ` + quote(".icebath-tmp.XXXXXX") + ` 2>/dev/null || mktemp "$d/.icebath-tmp.$$.XXXXXX" 2>/dev/null || ` +
+		`tmp="$(mktemp -p "$d" ` + quote(".icebath-tmp."+strings.Repeat("X", 6)) + ` 2>/dev/null || mktemp "$d/.icebath-tmp.$$.` + strings.Repeat("X", 6) + `" 2>/dev/null || ` +
 		`{ tmp="$d/.icebath-tmp.$$"; : > "$tmp" && echo "$tmp"; })"; ` +
 		`[ -n "$tmp" ] || { echo "atomic write: could not create temp file" >&2; exit 1; }; ` +
 		`trap 'rm -f \"$tmp\"' EXIT; ` +
@@ -315,6 +321,9 @@ func (o *ops) writeFile(path, content string, before *string) *writeResult {
 		o.trial.set(o, path, holding(content))
 		return &writeResult{BytesWritten: len(content), sha256: digest([]byte(content))}
 	}
+	if target, ok := o.notesTarget(o.canonical(path)); ok {
+		return o.notesWriteResult(target, o.canonical(path), content)
+	}
 	if bom && !strings.HasPrefix(content, utf8BOM) {
 		content = utf8BOM + content
 	}
@@ -398,8 +407,10 @@ func (o *ops) patchReplace(path, old, new string, all bool) *patchResult {
 	if written.Error != "" {
 		return &patchResult{Error: "Failed to write changes: " + written.Error}
 	}
-	if broken := o.persisted(path, updated); broken != nil {
-		return broken
+	if _, ok := o.notesTarget(o.canonical(path)); !ok {
+		if broken := o.persisted(path, updated); broken != nil {
+			return broken
+		}
 	}
 	var notes []string
 	for _, note := range []string{replaced.Note, fuzzy.BoundaryNote([]string{replaced.Strategy}, "old_string", "")} {
@@ -448,6 +459,9 @@ func (o *ops) remove(target string) string {
 	if o.trial != nil {
 		o.trial.set(o, target, nil)
 		return ""
+	}
+	if noteTarget, ok := o.notesTarget(o.canonical(target)); ok {
+		return o.notesOutcomeError(o.applyNotes(noteTarget, o.canonical(target), ""))
 	}
 	var output string
 	var code int
@@ -512,12 +526,380 @@ func (o *ops) move(from, to string) string {
 		} else if moved.NotFound {
 			moved = nil
 		}
+		if moved != nil && !textual(moved) && o.host && len(moved.data) == 0 {
+			if raw, ok := nativeRead(o.full(from)); ok {
+				moved.data = raw
+			}
+		}
 		o.trial.set(o, to, moved)
 		o.trial.set(o, from, nil)
 		return ""
+	}
+	fromTarget, fromNotes := o.notesTarget(o.canonical(from))
+	toTarget, toNotes := o.notesTarget(o.canonical(to))
+	if fromNotes || toNotes {
+		return o.moveNotes(from, to, fromTarget, fromNotes, toTarget, toNotes)
 	}
 	if result := o.exec("mv "+o.path(from)+" "+o.path(to), "", 0); result.code != 0 {
 		return "Failed to move " + from + " -> " + to + ": " + result.output
 	}
 	return ""
+}
+
+type notesOutcome struct {
+	noChange  bool
+	staged    *notes.Staged
+	stagedMsg string
+	refused   string
+	display   string
+	err       string
+	added     int
+	removed   int
+	file      string
+}
+
+// Target of the agent's notes for the resolved local path, false for any other path or a remote backend
+func (o *ops) notesTarget(resolved string) (string, bool) {
+	if !o.host || o.r.notes == nil || resolved == "" {
+		return "", false
+	}
+	return notes.StoreOf(o.cfg).TargetOf(resolved)
+}
+
+// Whether any resolved path in a patch call belongs to the agent's notes
+func (o *ops) hasNotes(values []string, entry map[string]string) bool {
+	if !o.host || o.r.notes == nil {
+		return false
+	}
+	store := notes.StoreOf(o.cfg)
+	for _, p := range values {
+		if _, ok := store.TargetOf(o.canonical(p)); ok {
+			return true
+		}
+	}
+	for _, p := range entry {
+		if _, ok := store.TargetOf(o.canonical(p)); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// Whether every path changed by a trial belongs to the agent's notes
+func (o *ops) allNotes(t *trial) bool {
+	if t == nil || len(t.order) == 0 {
+		return false
+	}
+	for _, p := range t.order {
+		if _, ok := o.notesTarget(o.canonical(p)); !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// Writes the text as the whole of a file of the agent's notes through the store and the gate of memory: the entries it holds become
+// the ops OpsTo makes, held for the user, refused or applied as the gate says, under the store's scan, limit, lock and mirror
+func (o *ops) applyNotes(target, resolved, text string) notesOutcome {
+	store := notes.StoreOf(o.cfg)
+	file := filepath.Base(store.Path(target))
+	ops := store.OpsTo(target, text)
+	if len(ops) == 0 {
+		return notesOutcome{noChange: true, file: file}
+	}
+	host := o.r.notes.Host()
+	if host == nil {
+		return notesOutcome{err: "The memory gate is unavailable, so nothing was written.", file: file}
+	}
+	var env *tools.Env
+	session := ""
+	if o.call != nil {
+		env, session = o.call.Env, o.call.SessionID
+	}
+	gated, err := host.Gate(o.ctx, o.cfg, env, session, target, ops)
+	switch {
+	case err != nil:
+		return notesOutcome{err: strs.Full(err.Error()), file: file}
+	case gated.Held != nil:
+		return notesOutcome{staged: gated.Held, stagedMsg: gated.Message, display: "The change waits for you on the Memory screen.", file: file}
+	case gated.Refused != "":
+		return notesOutcome{refused: gated.Refused, display: gated.Message, file: file}
+	}
+	result, err := store.Apply(o.ctx, target, ops)
+	switch {
+	case err != nil:
+		return notesOutcome{err: strs.Full(err.Error()), file: file}
+	case !result.OK():
+		return notesOutcome{refused: store.Refused(target, result), display: result.Shown(), file: file}
+	}
+	host.Mirror(o.ctx, o.cfg, session, target, ops)
+	o.trackNotesWrite(store.Path(target), resolved)
+	return notesOutcome{added: len(result.Added), removed: len(result.Removed), file: file}
+}
+
+// Records a store-written notes file in the session's read and write tracking so later writes do not see a stale file
+func (o *ops) trackNotesWrite(storePath, resolved string) {
+	if !o.host || o.track == nil {
+		return
+	}
+	p := fsx.Resolved(storePath)
+	o.r.memory.markBaseline(o.track, p, "")
+	o.edited([]string{p}, map[string]string{p: p})
+	if resolved != "" && resolved != p {
+		o.r.memory.markBaseline(o.track, resolved, "")
+		o.edited([]string{resolved}, map[string]string{resolved: resolved})
+	}
+}
+
+// Returns the JSON tool reply for a write to a notes file
+func (o *ops) notesWrite(target, resolved, text string) string {
+	if o.trial != nil {
+		// A trial gathers what a write would change for its own question; the notes ask theirs when the write runs for real
+		return tools.JSON(map[string]any{"success": true})
+	}
+	out := o.applyNotes(target, resolved, text)
+	switch {
+	case out.noChange:
+		return tools.JSON(map[string]any{"success": true, "message": out.file + " already holds these entries, so nothing changed."})
+	case out.err != "":
+		return failure(out.err)
+	case out.staged != nil:
+		if o.call != nil {
+			o.call.Display = out.display
+		}
+		return tools.JSON(map[string]any{"success": true, "staged": true, "pending_id": out.staged.ID, "message": out.stagedMsg})
+	case out.refused != "":
+		if o.call != nil {
+			o.call.Display = out.display
+		}
+		return failure(out.refused)
+	}
+	return tools.JSON(map[string]any{"success": true, "message": "Saved to " + out.file + " through the memory store: " +
+		strs.Count(out.added, "entry") + " added, " + strs.Count(out.removed, "entry") + " removed."})
+}
+
+func (o *ops) notesOutcomeError(out notesOutcome) string {
+	switch {
+	case out.err != "":
+		return out.err
+	case out.staged != nil:
+		if o.call != nil {
+			o.call.Display = out.display
+		}
+		return out.stagedMsg
+	case out.refused != "":
+		if o.call != nil {
+			o.call.Display = out.display
+		}
+		return out.refused
+	}
+	return ""
+}
+
+func (o *ops) notesWriteResult(target, resolved, content string) *writeResult {
+	if err := o.notesOutcomeError(o.applyNotes(target, resolved, content)); err != "" {
+		return &writeResult{Error: err}
+	}
+	verified := true
+	return &writeResult{BytesWritten: len(content), Verified: &verified, sha256: digest([]byte(content))}
+}
+
+// Applies a patch whose every changed file belongs to the agent's notes
+func (o *ops) patchNotes(t *trial) string {
+	if len(t.order) == 1 {
+		p := t.order[0]
+		resolved := o.canonical(p)
+		target, _ := o.notesTarget(resolved)
+		text := ""
+		if a := t.after[p]; a != nil {
+			text = a.Content
+		}
+		return o.notesWrite(target, resolved, text)
+	}
+	var messages []string
+	stagedID := ""
+	staged := false
+	for _, p := range t.order {
+		resolved := o.canonical(p)
+		target, _ := o.notesTarget(resolved)
+		text := ""
+		if a := t.after[p]; a != nil {
+			text = a.Content
+		}
+		out := o.applyNotes(target, resolved, text)
+		switch {
+		case out.err != "":
+			return failure(out.err)
+		case out.refused != "":
+			if o.call != nil {
+				o.call.Display = out.display
+			}
+			return failure(out.refused)
+		case out.staged != nil:
+			staged, stagedID = true, out.staged.ID
+			messages = append(messages, out.stagedMsg)
+		case out.noChange:
+			messages = append(messages, out.file+" already holds these entries, so nothing changed.")
+		default:
+			messages = append(messages, "Saved to "+out.file+" through the memory store: "+
+				strs.Count(out.added, "entry")+" added, "+strs.Count(out.removed, "entry")+" removed.")
+		}
+	}
+	if staged {
+		if o.call != nil {
+			o.call.Display = "The change waits for you on the Memory screen."
+		}
+		return tools.JSON(map[string]any{"success": true, "staged": true, "pending_id": stagedID, "message": strings.Join(messages, "\n")})
+	}
+	return tools.JSON(map[string]any{"success": true, "message": strings.Join(messages, "\n")})
+}
+
+// Moves when at least one side is a notes file: the source side reads as a delete of its notes, the destination side as a write of the
+// moved text, and the non-notes side moves only once the notes side succeeds
+func (o *ops) moveNotes(from, to, fromTarget string, fromNotes bool, toTarget string, toNotes bool) string {
+	data, failed := o.exactBytes(from)
+	if failed != nil {
+		return "Failed to move " + from + " -> " + to + ": " + failed.output
+	}
+	text := strings.TrimPrefix(string(data), utf8BOM)
+	if toNotes {
+		if err := o.notesOutcomeError(o.applyNotes(toTarget, o.canonical(to), text)); err != "" {
+			return err
+		}
+		if fromNotes {
+			return o.notesOutcomeError(o.applyNotes(fromTarget, o.canonical(from), ""))
+		}
+		return o.remove(from)
+	}
+	if err := o.notesOutcomeError(o.applyNotes(fromTarget, o.canonical(from), "")); err != "" {
+		return err
+	}
+	if written := o.writeFile(to, text, nil); written.Error != "" {
+		return "Failed to move " + from + " -> " + to + ": " + written.Error
+	}
+	return ""
+}
+
+func (o *ops) skillsApproving() bool {
+	return o.host && o.r.skills != nil && skillsconfig.Approval(o.cfg)
+}
+
+func (o *ops) skillScope() *skills.Scope {
+	cwd, session, platform := o.base, "", ""
+	if o.call != nil {
+		session = o.call.SessionID
+		if o.call.Env != nil {
+			cwd, platform = o.call.Env.Cwd, o.call.Env.Platform
+		}
+	}
+	scope := o.r.skills.Scope(o.cfg, cwd)
+	scope.Session, scope.Platform = session, platform
+	return scope
+}
+
+func (o *ops) skillOwnedDirs(t *trial) (*skills.Scope, []string) {
+	scope := o.skillScope()
+	var made []string
+	for _, path := range t.order {
+		if t.after[path] == nil {
+			continue
+		}
+		if owned, ok := scope.Owner(path); ok && owned.File == "SKILL.md" && !fsx.IsFile(filepath.Join(owned.Dir, "SKILL.md")) {
+			made = append(made, owned.Dir)
+		}
+	}
+	return scope, made
+}
+
+func pathInSkill(scope *skills.Scope, made []string, path string) bool {
+	if _, ok := scope.Owner(path); ok {
+		return true
+	}
+	target := fsx.Resolved(path)
+	return slices.ContainsFunc(made, func(dir string) bool { return fsx.Below(target, dir) })
+}
+
+// Trial filtered to changes outside notes files and, when skills.write_approval is on, outside skills, so approveEdits does not ask twice
+func (o *ops) outsidePlanned(t *trial) *trial {
+	if t == nil {
+		return nil
+	}
+	var scope *skills.Scope
+	var made []string
+	if o.skillsApproving() {
+		scope, made = o.skillOwnedDirs(t)
+	}
+	out := &trial{before: map[string]*readResult{}, after: map[string]*readResult{}}
+	for _, path := range t.order {
+		if _, isNote := o.notesTarget(o.canonical(path)); isNote {
+			continue
+		}
+		if scope != nil && pathInSkill(scope, made, path) {
+			continue
+		}
+		out.order = append(out.order, path)
+		out.before[path] = t.before[path]
+		out.after[path] = t.after[path]
+	}
+	return out
+}
+
+func (o *ops) exactText(path string, r *readResult) *string {
+	if r == nil {
+		return nil
+	}
+	if textual(r) {
+		s := r.Content
+		return &s
+	}
+	if len(r.data) > 0 {
+		s := string(bytes.TrimPrefix(r.data, []byte(utf8BOM)))
+		return &s
+	}
+	if o.host {
+		if data, ok := nativeRead(path); ok {
+			s := string(bytes.TrimPrefix(data, []byte(utf8BOM)))
+			return &s
+		}
+	}
+	return nil
+}
+
+func (o *ops) skillChanges(t *trial) []skills.FileChange {
+	changes := make([]skills.FileChange, 0, len(t.order))
+	for _, path := range t.order {
+		full := path
+		if !filepath.IsAbs(full) {
+			full = o.full(full)
+		}
+		changes = append(changes, skills.FileChange{
+			Path:   full,
+			Before: o.exactText(full, t.before[path]),
+			After:  o.exactText(full, t.after[path]),
+		})
+	}
+	return changes
+}
+
+// Runs skills.ApproveFiles once for all skill changes in a trial; returns the tool reply and true when the write must stop (refused or held)
+func (o *ops) approveSkillPlanned(t *trial) (string, bool) {
+	if !o.skillsApproving() || t == nil || len(t.order) == 0 {
+		return "", false
+	}
+	scope, made := o.skillOwnedDirs(t)
+	if !slices.ContainsFunc(t.order, func(path string) bool { return pathInSkill(scope, made, path) }) {
+		return "", false
+	}
+	var env *tools.Env
+	if o.call != nil {
+		env = o.call.Env
+	}
+	gated, err := scope.ApproveFiles(o.ctx, env, o.skillChanges(t))
+	switch {
+	case err != nil, gated.Refused:
+		return failure(gated.Message), true
+	case gated.Held:
+		return tools.JSON(map[string]any{"success": true, "staged": true, "message": gated.Message}), true
+	}
+	return "", false
 }

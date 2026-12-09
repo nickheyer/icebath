@@ -28,26 +28,33 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/runner/v1/runnerv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1/toolsv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen of the jobs
+// Screen is the jobs screen ID
 const Screen = "cron"
 
-const jobsContext = "cron"
+// jobsContext is the keymap context for the jobs list, and attemptContext is the keymap context for the page with one ledger attempt
+const (
+	jobsContext    = "cron"
+	attemptContext = "cron.attempt"
+)
 
 var jobKeys = []keys.Action{
 	{ID: "cron.blueprints", Context: jobsContext, Label: "blueprints", Doc: "Schedule a job from a blueprint", Default: []string{"b"}},
 	{ID: "cron.run", Context: jobsContext, Label: "run", Doc: "Run the selected job now", Default: []string{"r"}},
 	{ID: "cron.pause", Context: jobsContext, Label: "pause", Doc: "Pause or resume the selected job", Default: []string{"p"}},
+	{ID: "cron.session", Context: attemptContext, Label: "session", Doc: "List every attempt in this attempt's session", Default: []string{"s"}},
 }
 
-// What the argument of the screen opens over the list
+// Arguments that open the new job form or the blueprints over the list
 const (
 	argNew        = "new"
 	argBlueprints = "blueprints"
@@ -73,7 +80,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Aliases: []string{"jobs"},
 		Usage:   "[@profile] [new|blueprints]",
 		Actions: jobKeys,
-		Where:   map[string]string{jobsContext: "jobs"},
+		Where:   map[string]string{jobsContext: "jobs", attemptContext: "a job attempt"},
 		Open: func(kit *tui.Kit, argument string) tea.Cmd {
 			name, rest := profile.Split(argument)
 			return (&jobs{kit: kit, service: service, runners: runners, skills: skills, tools: tools, profile: name,
@@ -82,7 +89,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// The list of jobs of one profile, with the suggestions waiting above them
+// One profile's jobs, with the suggestions waiting above them
 type jobs struct {
 	kit     *tui.Kit
 	service cronv1connect.CronServiceClient
@@ -90,7 +97,7 @@ type jobs struct {
 	// skills and tools read what a job's lists pick from
 	skills skillsv1connect.SkillsServiceClient
 	tools  toolsv1connect.ToolServiceClient
-	// Profile the list was opened on, the one in use when empty
+	// Name of the profile to read jobs from, or empty to use the active profile
 	profile     string
 	markdown    *render.Markdown
 	hub         *cards.Hub
@@ -101,13 +108,13 @@ type jobs struct {
 	err         error
 	// Count of the reads asked, and the newest one shown, so a read that answers after a later one is dropped
 	asked, heard int
-	// Count of the times the jobs read changed, and the rows of the list as last made from them
+	// Count of the times the jobs read changed, and the list rows last made from them
 	gen   int
 	table table
 	// The note along the bottom says the jobs are being read, which it stops saying once they are
 	reading bool
-	// Count of the previews of a schedule asked, so the answer to one asked before another, or before the form was sent or closed, is
-	// dropped. And whether the note along the bottom says one is being read
+	// Count of schedule previews asked, so the answer to one asked before another, or before the form was sent or closed, is dropped.
+	// And whether the note along the bottom says one is being read
 	previewed  int
 	previewing bool
 	// Places the jobs deliver to, which say their addresses in words, read with the first list
@@ -116,9 +123,9 @@ type jobs struct {
 	scheduler string
 }
 
-// Rows of a list as last made and what they were made from: the generation of what they show and the look. Rows that tell how long ago
-// something was are made again once a second. Rows made again that read as before are handed back as the rows made before, so the list
-// finds nothing changed, until the minute turns, when they go again so the lines under the list that tell the time are asked for again
+// The list rows as last made, with the generation and the look they were made from. Rows that tell how long ago something was are made
+// again once a second. When rows made again read the same as the rows before, the rows before are given back, so the list finds nothing
+// changed, until the minute turns, when the new rows are given back so the lines under the list that tell the time are asked for again
 type table struct {
 	ok   bool
 	gen  int
@@ -145,7 +152,7 @@ func (t *table) of(gen int, look theme.ID, clocked bool, build func() [][]string
 	return rows
 }
 
-// Rows of the list: suggestions waiting first, then the jobs
+// row returns the suggestion or the job at list row i: suggestions waiting first, then the jobs
 func (j *jobs) row(i int) (*cronv1.Suggestion, *cronv1.Job) {
 	if i >= 0 && i < len(j.suggestions) {
 		return j.suggestions[i], nil
@@ -166,20 +173,10 @@ func (j *jobs) open(argument string) tea.Cmd {
 		Shared:  []string{jobsContext},
 		Primary: "hub.use",
 		Columns: []render.Column{{}, {}, {}},
-		// The rows are made again only once the jobs or the look changed, and once a second for when each runs next, the very rows handed
-		// back while they read the same
+		// The rows are made again only once the jobs or the look changed, and once a second for when each runs next. While they read the
+		// same, the rows made before are given back
 		Rows: func() [][]string {
-			return j.table.of(j.gen, j.kit.Env.Theme.ID(), true, func() [][]string {
-				t := j.kit.Env.Theme
-				rows := make([][]string, 0, len(j.suggestions)+len(j.jobs))
-				for _, g := range j.suggestions {
-					rows = append(rows, []string{g.GetTitle(), render.Dim(g.GetSchedule(), t), render.Dim("Suggested", t)})
-				}
-				for _, job := range j.jobs {
-					rows = append(rows, j.cells(job))
-				}
-				return rows
-			})
+			return j.table.of(j.gen, j.kit.Env.Theme.ID(), true, j.rows)
 		},
 		Group: func(i int) string {
 			g, job := j.row(i)
@@ -206,13 +203,8 @@ func (j *jobs) open(argument string) tea.Cmd {
 		},
 		// The frame's trailer shows the outside scheduler that decides when the jobs run, and is empty when icebath's built-in clock
 		// runs them.
-		Status: func() string {
-			if j.scheduler == "" {
-				return ""
-			}
-			return "Run by " + j.scheduler
-		},
-		Free: map[string]bool{"hub.add": true, "cron.blueprints": true, "hub.refresh": true},
+		Status: j.status,
+		Free:   map[string]bool{"hub.add": true, "cron.blueprints": true, "hub.refresh": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			add, blueprints := wm.Hint{Action: "hub.add", Label: "add"}, wm.Hint{Action: "cron.blueprints"}
 			g, job := j.row(i)
@@ -223,7 +215,7 @@ func (j *jobs) open(argument string) tea.Cmd {
 				return []wm.Hint{add, blueprints}
 			}
 			hints := []wm.Hint{{Action: "hub.use", Label: "open"}, {Action: "cron.run"}}
-			// A job that made all its runs is not paused or resumed, only scheduled again by a change of its schedule
+			// A job that made all its runs is not paused or resumed, only scheduled again by changing its schedule
 			switch job.GetState() {
 			case "scheduled":
 				hints = append(hints, wm.Hint{Action: "cron.pause", Label: "pause"})
@@ -291,7 +283,7 @@ func (j *jobs) open(argument string) tea.Cmd {
 	return tea.Batch(cmd, j.load(then))
 }
 
-// Time of a stamp, zero for none
+// timeOf returns the stamp as a time, or the zero time when the stamp is nil
 func timeOf(stamp *timestamppb.Timestamp) time.Time {
 	if stamp == nil {
 		return time.Time{}
@@ -299,10 +291,45 @@ func timeOf(stamp *timestamppb.Timestamp) time.Time {
 	return stamp.AsTime()
 }
 
-// Cells of a job's row: what it is, when it runs and how it stands
+// drawable returns text from the jobs store, the runner's ledger, a job's run, a plugin's blueprint or the agent's suggestion that is safe
+// to draw with its line breaks kept. term.SanitizeDisplay removes the escape sequences and control characters that could restyle the screen
+// or hide a line behind a carriage return, and term.StripToolMetadata removes the bidi controls that would turn the text around and the TAG
+// characters a terminal never shows.
+func drawable(text string) string {
+	return term.StripToolMetadata(term.SanitizeDisplay(text))
+}
+
+// plain returns such text as one line that is safe to draw, as drawable makes it, with every run of spaces and line breaks as one space.
+func plain(text string) string {
+	return strs.Line(drawable(text))
+}
+
+// rows returns the list rows: the suggestions waiting, then the jobs
+func (j *jobs) rows() [][]string {
+	t := j.kit.Env.Theme
+	rows := make([][]string, 0, len(j.suggestions)+len(j.jobs))
+	for _, g := range j.suggestions {
+		rows = append(rows, []string{plain(g.GetTitle()), render.Dim(plain(g.GetSchedule()), t), render.Dim("Suggested", t)})
+	}
+	for _, job := range j.jobs {
+		rows = append(rows, j.cells(job))
+	}
+	return rows
+}
+
+// status returns the frame's trailer: the outside scheduler that decides when the jobs run, and empty text when icebath's built-in clock
+// runs them
+func (j *jobs) status() string {
+	if j.scheduler == "" {
+		return ""
+	}
+	return "Run by " + plain(j.scheduler)
+}
+
+// cells returns the cells for a job's row: its title, its schedule and its current state
 func (j *jobs) cells(job *cronv1.Job) []string {
 	t := j.kit.Env.Theme
-	next := render.Relative(timeOf(job.GetNextRun()))
+	next := strs.Relative(timeOf(job.GetNextRun()))
 	state := ""
 	switch {
 	case job.GetRunning():
@@ -316,7 +343,7 @@ func (j *jobs) cells(job *cronv1.Job) []string {
 	case job.GetHeldUntil() != nil:
 		state = render.Warm("Held until "+clock(job.GetHeldUntil()), t)
 	case job.GetRetryAt() != nil:
-		state = render.Warm(fmt.Sprintf("Retry %d of %d, %s", job.GetRetryAttempt(), job.GetRetries(), render.Relative(timeOf(job.GetRetryAt()))), t)
+		state = render.Warm(fmt.Sprintf("Retry %d of %d, %s", job.GetRetryAttempt(), job.GetRetries(), strs.Relative(timeOf(job.GetRetryAt()))), t)
 	case job.GetLastStatus() == "error" && next != "":
 		state = render.Warm("Failed last time, next "+next, t)
 	case job.GetLastStatus() == "error":
@@ -324,7 +351,7 @@ func (j *jobs) cells(job *cronv1.Job) []string {
 	case next != "":
 		state = "Next " + next
 	}
-	return []string{job.GetTitle(), render.Dim(job.GetSchedule(), t), state}
+	return []string{plain(job.GetTitle()), render.Dim(plain(job.GetSchedule()), t), state}
 }
 
 // detail returns the lines under the list about a suggestion or a job: what it does, when it runs next, how it last ran and what went
@@ -333,17 +360,17 @@ func (j *jobs) detail(i int) []string {
 	t := j.kit.Env.Theme
 	g, job := j.row(i)
 	if g != nil {
-		return []string{g.GetDescription()}
+		return []string{drawable(g.GetDescription())}
 	}
 	if job == nil {
 		return nil
 	}
 	var lines []string
 	if job.GetMeaning() != "" {
-		lines = append(lines, render.Dim(job.GetMeaning()+" "+runsWords(job.GetNextRuns()), t))
+		lines = append(lines, render.Dim(drawable(job.GetMeaning())+" "+runsWords(job.GetNextRuns()), t))
 	}
 	if last := timeOf(job.GetLastRun()); !last.IsZero() {
-		lines = append(lines, render.Dim(fmt.Sprintf("Last ran %s and %s.", render.Relative(last), job.GetLastSaid()), t))
+		lines = append(lines, render.Dim(fmt.Sprintf("Last ran %s and %s.", strs.Relative(last), plain(job.GetLastSaid())), t))
 	}
 	if streak := job.GetFailureStreak(); streak > 1 {
 		lines = append(lines, render.Warm("It failed its last "+strs.Count(int(streak), "run")+" in a row.", t))
@@ -358,13 +385,13 @@ func (j *jobs) detail(i int) []string {
 		lines = append(lines, render.Dim(said, t))
 	}
 	if job.GetLastError() != "" {
-		lines = append(lines, render.Warm(strs.Full(job.GetLastError()), t))
+		lines = append(lines, render.Warm(strs.Full(drawable(job.GetLastError())), t))
 	}
 	if job.GetLastDeliveryError() != "" {
-		lines = append(lines, render.Warm(strs.Full(job.GetLastDeliveryError()), t))
+		lines = append(lines, render.Warm(strs.Full(drawable(job.GetLastDeliveryError())), t))
 	}
 	if job.GetPausedReason() != "" && job.GetState() == "paused" {
-		lines = append(lines, render.Dim(strs.Full(job.GetPausedReason()), t))
+		lines = append(lines, render.Dim(strs.Full(drawable(job.GetPausedReason())), t))
 	}
 	return lines
 }
@@ -378,8 +405,8 @@ func (j *jobs) facts(i int) []render.Fact {
 		if g.GetSource() == "agent" {
 			from = "The agent suggested it"
 		}
-		return []render.Fact{{Label: "From", Value: from}, {Label: "Schedule", Value: g.GetSchedule()},
-			{Label: "Prompt", Value: render.Untab(strings.TrimSpace(g.GetPrompt()))}}
+		return []render.Fact{{Label: "From", Value: from}, {Label: "Schedule", Value: plain(g.GetSchedule())},
+			{Label: "Prompt", Value: render.Untab(strings.TrimSpace(drawable(g.GetPrompt())))}}
 	}
 	if job == nil {
 		return nil
@@ -389,11 +416,15 @@ func (j *jobs) facts(i int) []render.Fact {
 		session = "One shared session"
 	}
 	if made := timeOf(job.GetCreated()); !made.IsZero() {
-		created = render.Relative(made)
+		created = strs.Relative(made)
 	}
-	return []render.Fact{{Label: "Schedule", Value: job.GetRepeat()}, {Label: "Delivers to", Value: j.places.Said(job.GetDeliver())},
-		{Label: "Skills", Value: strings.Join(job.GetSkills(), ", ")}, {Label: "Model", Value: job.GetModel()}, {Label: "Session", Value: session},
-		{Label: "Created", Value: created}, {Label: "Prompt", Value: render.Untab(strings.TrimSpace(job.GetPrompt()))}}
+	skills := make([]string, len(job.GetSkills()))
+	for i, skill := range job.GetSkills() {
+		skills[i] = plain(skill)
+	}
+	return []render.Fact{{Label: "Schedule", Value: plain(job.GetRepeat())}, {Label: "Delivers to", Value: plain(j.places.Said(job.GetDeliver()))},
+		{Label: "Skills", Value: strings.Join(skills, ", ")}, {Label: "Model", Value: plain(job.GetModel())}, {Label: "Session", Value: session},
+		{Label: "Created", Value: created}, {Label: "Prompt", Value: render.Untab(strings.TrimSpace(drawable(job.GetPrompt())))}}
 }
 
 // load reads the jobs and the waiting suggestions, then runs then. A read that answers after a later read was asked is dropped, and a
@@ -433,7 +464,7 @@ func (j *jobs) load(then func() tea.Cmd) tea.Cmd {
 				j.list.Refresh()
 				// The rows that were read stay, and the list shows the static failed text only when it has no rows.
 				if j.err != nil {
-					cmds = append(cmds, j.hub.Fail(tui.Reason(j.err)))
+					cmds = append(cmds, j.hub.Fail(lang.Reason(j.err)))
 				}
 			}
 			if then != nil {
@@ -446,45 +477,7 @@ func (j *jobs) load(then func() tea.Cmd) tea.Cmd {
 
 // What can be done with a job, picked from a list
 func (j *jobs) menu(job *cronv1.Job) tea.Cmd {
-	choices := []tui.Choice{
-		{ID: "edit", Title: "Edit", Detail: "Change the prompt, schedule and delivery settings"},
-		{ID: "run", Title: "Run", Detail: "Run once now without changing the schedule"},
-		{ID: "context", Title: "Run with context", Detail: "Run once with extra context"},
-	}
-	// A job that made all its runs is scheduled again by a change of its schedule, not resumed
-	switch job.GetState() {
-	case "scheduled":
-		choices = append(choices, tui.Choice{ID: "pause", Title: "Pause", Detail: "Pause scheduled runs"},
-			tui.Choice{ID: "pause_until", Title: "Pause until", Detail: "Pause until a chosen time"})
-	case "paused":
-		choices = append(choices,
-			tui.Choice{ID: "resume", Title: "Resume", Detail: "Resume the schedule and apply the missed-run policy"},
-			tui.Choice{ID: "pause_until", Title: "Resume at", Detail: "Resume automatically at a chosen time"})
-	case "completed":
-		if strings.HasPrefix(job.GetSchedule(), "once") {
-			choices = append(choices, tui.Choice{ID: "pause_until", Title: "Run again at", Detail: "Schedule another run for this one-time job"})
-		}
-	}
-	if job.GetAttach() && job.GetSession() != "" {
-		choices = append(choices, tui.Choice{ID: "session", Title: "Session", Detail: "Open the job's session"})
-	}
-	if job.GetIncident() != nil {
-		choices = append(choices, tui.Choice{ID: "ack", Title: "Acknowledge", Detail: "Silence notifications for the current incident"})
-	}
-	if job.GetHeldBy() != "" {
-		choices = append(choices, tui.Choice{ID: "lift", Title: "Lift delay",
-			Detail: "Run " + job.GetHeldBy() + " jobs again before its limit lifts"})
-	}
-	choices = append(choices,
-		tui.Choice{ID: "incidents", Title: "Incidents", Detail: "View failures, times and notification status"},
-		tui.Choice{ID: "runs", Title: "Runs", Detail: "View saved inputs and outputs"},
-		tui.Choice{ID: "attempts", Title: "Attempts", Detail: "View recorded attempts and results"},
-		tui.Choice{ID: "notes", Title: "Notepad", Detail: "Notes shared across runs"},
-		tui.Choice{ID: "remove", Title: "Remove", Detail: "Delete the job, run history and notes", Group: "Danger"})
-	if job.GetRunning() {
-		choices = slices.Insert(choices, 1, tui.Choice{ID: "cancel", Title: "Stop", Detail: "Stop the current run"})
-	}
-	return j.kit.PickFrom(j.hub, job.GetTitle(), []string{job.GetSchedule() + " · " + j.places.Said(job.GetDeliver())}, "Open", choices, "",
+	return j.kit.PickFrom(j.hub, plain(job.GetTitle()), j.about(job), "Open", j.offered(job), "",
 		func(choice tui.Choice) tea.Cmd {
 			switch choice.ID {
 			case "edit":
@@ -523,7 +516,55 @@ func (j *jobs) menu(job *cronv1.Job) tea.Cmd {
 		})
 }
 
-// Calls the service about a job, saying what goes on meanwhile, then says what came of it and reads the list again
+// about returns the line over a job's choices: its schedule and where it delivers
+func (j *jobs) about(job *cronv1.Job) []string {
+	return []string{plain(job.GetSchedule()) + " · " + plain(j.places.Said(job.GetDeliver()))}
+}
+
+// offered returns what can be done with a job in its state
+func (j *jobs) offered(job *cronv1.Job) []tui.Choice {
+	choices := []tui.Choice{
+		{ID: "edit", Title: "Edit", Detail: "Change the prompt, schedule and delivery settings"},
+		{ID: "run", Title: "Run", Detail: "Run once now without changing the schedule"},
+		{ID: "context", Title: "Run with context", Detail: "Run once with extra context"},
+	}
+	// A job that made all its runs is scheduled again by changing its schedule, not resumed
+	switch job.GetState() {
+	case "scheduled":
+		choices = append(choices, tui.Choice{ID: "pause", Title: "Pause", Detail: "Pause scheduled runs"},
+			tui.Choice{ID: "pause_until", Title: "Pause until", Detail: "Pause until a chosen time"})
+	case "paused":
+		choices = append(choices,
+			tui.Choice{ID: "resume", Title: "Resume", Detail: "Resume the schedule and apply the missed-run policy"},
+			tui.Choice{ID: "pause_until", Title: "Resume at", Detail: "Resume automatically at a chosen time"})
+	case "completed":
+		if strings.HasPrefix(job.GetSchedule(), "once") {
+			choices = append(choices, tui.Choice{ID: "pause_until", Title: "Run again at", Detail: "Schedule another run for this one-time job"})
+		}
+	}
+	if job.GetAttach() && job.GetSession() != "" {
+		choices = append(choices, tui.Choice{ID: "session", Title: "Session", Detail: "Open the job's session"})
+	}
+	if job.GetIncident() != nil {
+		choices = append(choices, tui.Choice{ID: "ack", Title: "Acknowledge", Detail: "Silence notifications for the current incident"})
+	}
+	if job.GetHeldBy() != "" {
+		choices = append(choices, tui.Choice{ID: "lift", Title: "Lift delay",
+			Detail: "Run " + plain(job.GetHeldBy()) + " jobs again before its limit lifts"})
+	}
+	choices = append(choices,
+		tui.Choice{ID: "incidents", Title: "Incidents", Detail: "View failures, times and notification status"},
+		tui.Choice{ID: "runs", Title: "Runs", Detail: "View saved inputs and outputs"},
+		tui.Choice{ID: "attempts", Title: "Attempts", Detail: "View recorded attempts and results"},
+		tui.Choice{ID: "notes", Title: "Notepad", Detail: "Notes shared across runs"},
+		tui.Choice{ID: "remove", Title: "Remove", Detail: "Delete the job, run history and notes", Group: "Danger"})
+	if job.GetRunning() {
+		choices = slices.Insert(choices, 1, tui.Choice{ID: "cancel", Title: "Stop", Detail: "Stop the current run"})
+	}
+	return choices
+}
+
+// call runs a call about a job, showing busy text meanwhile, then shows the answer's message and reads the list again
 func (j *jobs) call(busy string, call func() (*cronv1.JobResponse, error)) tea.Cmd {
 	j.hub.Busy(busy)
 	return tui.Call(j.hub, call, func(response *cronv1.JobResponse) tea.Cmd {
@@ -531,8 +572,8 @@ func (j *jobs) call(busy string, call func() (*cronv1.JobResponse, error)) tea.C
 	})
 }
 
-// Sends what a form asks through the call, the form taking no second send until the answer comes: a failure is said along the bottom with
-// the form kept as it was typed, otherwise then runs with the answer
+// send runs the call for a form and blocks a second send until the answer comes. A failure shows along the bottom and keeps the typed
+// values in the form, and a success runs then with the result
 func send[R any](hub *cards.Hub, form *cards.Form, call func() (R, error), then func(result R) tea.Cmd) tea.Cmd {
 	form.SetBusy(true)
 	return tui.Async(func() func() tea.Cmd {
@@ -540,7 +581,7 @@ func send[R any](hub *cards.Hub, form *cards.Form, call func() (R, error), then 
 		return func() tea.Cmd {
 			form.SetBusy(false)
 			if err != nil {
-				return hub.Fail(tui.Reason(err))
+				return hub.Fail(lang.Reason(err))
 			}
 			return then(result)
 		}
@@ -548,7 +589,7 @@ func send[R any](hub *cards.Hub, form *cards.Form, call func() (R, error), then 
 }
 
 func (j *jobs) run(job *cronv1.Job, context string) tea.Cmd {
-	return j.call("Starting "+job.GetTitle()+"...", func() (*cronv1.JobResponse, error) {
+	return j.call("Starting "+plain(job.GetTitle())+"...", func() (*cronv1.JobResponse, error) {
 		return j.service.Run(j.kit.Env.Ctx, &cronv1.RunRequest{Profile: j.profile, Id: job.GetId(), Context: context})
 	})
 }
@@ -567,9 +608,14 @@ func (j *jobs) toggle(job *cronv1.Job) tea.Cmd {
 	})
 }
 
+// removing is the question asked along the bottom of the list before the job goes
+func removing(job *cronv1.Job) cards.Question {
+	return cards.Question{Text: "Remove " + plain(job.GetTitle()) + "? Its runs and notepad go with it.", Verb: "Remove", Deletes: true}
+}
+
 // Removes the job after the question asked along the bottom of the list
 func (j *jobs) remove(job *cronv1.Job) tea.Cmd {
-	j.list.Confirm(cards.Question{Text: "Remove " + job.GetTitle() + "? Its runs and notepad go with it.", Verb: "Remove", Deletes: true},
+	j.list.Confirm(removing(job),
 		func() tea.Cmd {
 			return tea.Batch(j.hub.PopTo(j.list), j.call("Removing...", func() (*cronv1.JobResponse, error) {
 				return j.service.Remove(j.kit.Env.Ctx, &cronv1.JobRequest{Profile: j.profile, Id: job.GetId()})
@@ -589,7 +635,8 @@ func fromYAML(value string) string {
 	return out
 }
 
-// Length of time a field holds, such as 10m, as seconds. Zero for an empty one, false for text that is no length
+// lengthOf reads a length of time typed in a field, such as 10m, as seconds. Blank text gives zero, and text that is not a length of time
+// gives false
 func lengthOf(text string) (int64, bool) {
 	if text = strings.TrimSpace(text); text == "" {
 		return 0, true
@@ -598,7 +645,7 @@ func lengthOf(text string) (int64, bool) {
 	return int64(length / time.Second), ok
 }
 
-// A length of seconds as a field shows it, such as 10 minutes, empty for none
+// lengthText writes a count of seconds the way a field shows it, such as 10 minutes, or returns empty text when the count is zero or less
 func lengthText(seconds int64) string {
 	if seconds <= 0 {
 		return ""
@@ -636,73 +683,8 @@ func (j *jobs) form(job *cronv1.Job, skills, toolsets []cards.Choice) tea.Cmd {
 	if creating {
 		job = &cronv1.Job{Deliver: runner.FromOrigin}
 	}
-	held := ""
-	switch {
-	case job.GetRestricted() && len(job.GetToolsets()) > 0:
-		held = cards.ItemsValue(job.GetToolsets())
-	case job.GetRestricted():
-		held = cards.ItemsValue([]string{noToolsets.Value})
-	}
-	var others []cards.Choice
-	for _, other := range j.jobs {
-		if other.GetId() != job.GetId() {
-			others = append(others, cards.Choice{Value: other.GetId(), Label: other.GetTitle()})
-		}
-	}
-	repeat := ""
-	if job.GetRepeatTimes() > 0 {
-		repeat = strconv.Itoa(int(job.GetRepeatTimes()))
-	}
-	said := func(value string) string { return j.places.Said(value) }
-	fields := []cards.Field{
-		{ID: "name", Label: "Name", Value: job.GetName()},
-		{ID: "prompt", Label: "Prompt", Value: job.GetPrompt(), Required: creating && len(job.GetSkills()) == 0,
-			Help: "Each run starts fresh, so say everything it needs."},
-		{ID: "schedule", Label: "Schedule", Value: job.GetSchedule(), Required: true},
-		{ID: "deliver", Label: "Deliver", Kind: cards.FieldChoice, Value: job.GetDeliver(), Picked: true, Says: said},
-		{ID: "skills", Label: "Skills", Kind: cards.FieldList, Value: cards.ItemsValue(job.GetSkills()), Choices: skills, Adding: "Add a skill"},
-		{ID: "writable", Label: "Writable folders", Kind: cards.FieldList, Value: cards.ItemsValue(job.GetWritable()), Path: cards.PathFolder,
-			Adding: "Add a folder", Help: "Folders runs may write to."},
-		{ID: "continuity", Label: "Continuity", Kind: cards.FieldBool, Value: strconv.FormatBool(job.GetContinuity()),
-			Help: "Give each run the previous result so it can avoid repeating the same information."},
-		{ID: "attach", Label: "One session", Kind: cards.FieldBool, Value: strconv.FormatBool(job.GetAttach()),
-			Help: "Keep all runs in one session. Open it to read earlier runs or reply."},
-		{ID: "repeat_times", Label: "Runs", Kind: cards.FieldNumber, Value: repeat, More: true},
-		{ID: "failure_deliver", Label: "Failures to", Kind: cards.FieldChoice, Value: job.GetFailureDeliver(), Picked: true, More: true,
-			Says: said},
-		{ID: "model", Label: "Model", Value: job.GetModel(), More: true},
-		{ID: "provider", Label: "Provider", Value: job.GetProvider(), More: true},
-		{ID: "pinned", Label: "Pinned", Kind: cards.FieldBool, Value: strconv.FormatBool(job.GetPinned()), More: true,
-			Help: "Lock the job to the current main model, so later main model changes do not affect it. It never falls back to " +
-				"other models."},
-		{ID: "effort", Label: "Effort", Value: job.GetEffort(), More: true},
-		{ID: "speed", Label: "Speed", Kind: cards.FieldChoice, Value: job.GetSpeed(), Choices: speeds, Unset: true, More: true,
-			Help: "Slow is cheaper, for a job that can wait."},
-		{ID: "limit", Label: "Limit", Value: lengthText(job.GetLimit()), More: true,
-			Help: "Time limit for a run."},
-		{ID: "workdir", Label: "Folder", Value: job.GetWorkdir(), Path: cards.PathFolder, More: true},
-		{ID: "toolsets", Label: "Toolsets", Kind: cards.FieldList, Value: held, Choices: append([]cards.Choice{noToolsets}, toolsets...),
-			More: true, Adding: "Add a toolset", Help: "The only toolsets runs may use."},
-		{ID: "script", Label: "Script", Value: job.GetScript(), More: true,
-			Help: "A script from the profile's scripts folder that runs first. The agent gets its output."},
-		{ID: "interpreter", Label: "Interpreter", Value: job.GetInterpreter(), More: true},
-		{ID: "no_agent", Label: "Agentless", Kind: cards.FieldBool, Value: strconv.FormatBool(job.GetNoAgent()), More: true,
-			Help: "Send the script's output without calling a model. If the output is empty, send nothing."},
-		{ID: "monitor", Label: "Monitor", Value: job.GetMonitor(), More: true,
-			Help: "Run the job only when the monitor output changes."},
-		{ID: "context_from", Label: "Reads", Kind: cards.FieldList, Value: cards.ItemsValue(job.GetContextFrom()), Choices: others, More: true,
-			Adding: "Add a job", Help: "Give each run the latest result from each selected job."},
-		{ID: "catch_up", Label: "Catchup", Kind: cards.FieldChoice, Value: job.GetCatchUp(), Choices: catchUps, Unset: true, More: true,
-			Help: "Choose how to handle missed runs. Leave empty to use the default for scheduled jobs."},
-		{ID: "grace", Label: "Grace", Value: lengthText(job.GetGrace()), More: true,
-			Help: "Skip a run if it is late by more than this amount."},
-		{ID: "timezone", Label: "Zone", Value: job.GetTimezone(), More: true},
-	}
-	if creating {
-		fields = append(fields, cards.Field{ID: "paused", Label: "Start paused", Kind: cards.FieldBool, Value: "false", More: true,
-			Help: "Create the job now. It won't run on its schedule until you resume it."})
-	}
-	title := "Edit " + job.GetTitle()
+	fields := j.fields(job, creating, skills, toolsets)
+	title := "Edit " + plain(job.GetTitle())
 	if creating {
 		title = "New job"
 	}
@@ -728,7 +710,7 @@ func (j *jobs) form(job *cronv1.Job, skills, toolsets []cards.Choice) tea.Cmd {
 			return nil
 		},
 		Done: func(f *cards.Form, values map[string]string) tea.Cmd {
-			// What the form says now replaces a preview still being read
+			// Sending the form drops a preview still being read
 			j.unpreview()
 			changes, problem := j.changes(fields, values, creating)
 			switch {
@@ -753,8 +735,92 @@ func (j *jobs) form(job *cronv1.Job, skills, toolsets []cards.Choice) tea.Cmd {
 	return j.hub.Push(form)
 }
 
-// The changes the form makes of the job: every field that differs from what it opened with, and every field filled in for a new job; or
-// what is wrong with a value
+// fields returns the fields of a job's form, of a new job's when creating. A field opens with the job's stored text made safe to draw, and
+// a field the user leaves as it opened changes nothing (changes). The lists pick from the given skills and toolsets and from the other jobs,
+// and every choice and every item outside the choices reads safe to draw too, while the values the form sends stay as they are stored
+func (j *jobs) fields(job *cronv1.Job, creating bool, skills, toolsets []cards.Choice) []cards.Field {
+	held := ""
+	switch {
+	case job.GetRestricted() && len(job.GetToolsets()) > 0:
+		held = cards.ItemsValue(job.GetToolsets())
+	case job.GetRestricted():
+		held = cards.ItemsValue([]string{noToolsets.Value})
+	}
+	var others []cards.Choice
+	for _, other := range j.jobs {
+		if other.GetId() != job.GetId() {
+			others = append(others, cards.Choice{Value: other.GetId(), Label: plain(other.GetTitle())})
+		}
+	}
+	repeat := ""
+	if job.GetRepeatTimes() > 0 {
+		repeat = strconv.Itoa(int(job.GetRepeatTimes()))
+	}
+	said := func(value string) string { return plain(j.places.Said(value)) }
+	fields := []cards.Field{
+		{ID: "name", Label: "Name", Value: drawable(job.GetName())},
+		{ID: "prompt", Label: "Prompt", Value: drawable(job.GetPrompt()), Required: creating && len(job.GetSkills()) == 0,
+			Help: "Each run starts fresh, so say everything it needs."},
+		{ID: "schedule", Label: "Schedule", Value: drawable(job.GetSchedule()), Required: true},
+		{ID: "deliver", Label: "Deliver", Kind: cards.FieldChoice, Value: job.GetDeliver(), Picked: true, Says: said},
+		{ID: "skills", Label: "Skills", Kind: cards.FieldList, Value: cards.ItemsValue(job.GetSkills()), Choices: safeChoices(skills), Says: plain,
+			Adding: "Add a skill"},
+		{ID: "writable", Label: "Writable folders", Kind: cards.FieldList, Value: cards.ItemsValue(job.GetWritable()), Path: cards.PathFolder,
+			Says: plain, Adding: "Add a folder", Help: "Folders runs may write to."},
+		{ID: "continuity", Label: "Continuity", Kind: cards.FieldBool, Value: strconv.FormatBool(job.GetContinuity()),
+			Help: "Give each run the previous result so it can avoid repeating the same information."},
+		{ID: "attach", Label: "One session", Kind: cards.FieldBool, Value: strconv.FormatBool(job.GetAttach()),
+			Help: "Keep all runs in one session. Open it to read earlier runs or reply."},
+		{ID: "repeat_times", Label: "Runs", Kind: cards.FieldNumber, Value: repeat, More: true},
+		{ID: "failure_deliver", Label: "Failures to", Kind: cards.FieldChoice, Value: job.GetFailureDeliver(), Picked: true, More: true,
+			Says: said},
+		{ID: "model", Label: "Model", Value: drawable(job.GetModel()), More: true},
+		{ID: "provider", Label: "Provider", Value: drawable(job.GetProvider()), More: true},
+		{ID: "pinned", Label: "Pinned", Kind: cards.FieldBool, Value: strconv.FormatBool(job.GetPinned()), More: true,
+			Help: "Lock the job to the current main model, so later main model changes do not affect it. It never falls back to " +
+				"other models."},
+		{ID: "effort", Label: "Effort", Value: drawable(job.GetEffort()), More: true},
+		{ID: "speed", Label: "Speed", Kind: cards.FieldChoice, Value: job.GetSpeed(), Choices: speeds, Unset: true, More: true, Says: plain,
+			Help: "Slow is cheaper, for a job that can wait."},
+		{ID: "limit", Label: "Limit", Value: lengthText(job.GetLimit()), More: true,
+			Help: "Time limit for a run."},
+		{ID: "workdir", Label: "Folder", Value: drawable(job.GetWorkdir()), Path: cards.PathFolder, More: true},
+		{ID: "toolsets", Label: "Toolsets", Kind: cards.FieldList, Value: held, Choices: append([]cards.Choice{noToolsets}, safeChoices(toolsets)...),
+			Says: plain, More: true, Adding: "Add a toolset", Help: "The only toolsets runs may use."},
+		{ID: "script", Label: "Script", Value: drawable(job.GetScript()), More: true,
+			Help: "A script from the profile's scripts folder that runs first. The agent gets its output."},
+		{ID: "interpreter", Label: "Interpreter", Value: drawable(job.GetInterpreter()), More: true},
+		{ID: "no_agent", Label: "Agentless", Kind: cards.FieldBool, Value: strconv.FormatBool(job.GetNoAgent()), More: true,
+			Help: "Send the script's output without calling a model. If the output is empty, send nothing."},
+		{ID: "monitor", Label: "Monitor", Value: drawable(job.GetMonitor()), More: true,
+			Help: "Run the job only when the monitor output changes."},
+		{ID: "context_from", Label: "Reads", Kind: cards.FieldList, Value: cards.ItemsValue(job.GetContextFrom()), Choices: others, Says: plain,
+			More: true, Adding: "Add a job", Help: "Give each run the latest result from each selected job."},
+		{ID: "catch_up", Label: "Catchup", Kind: cards.FieldChoice, Value: job.GetCatchUp(), Choices: catchUps, Unset: true, More: true,
+			Says: plain, Help: "Choose how to handle missed runs. Leave empty to use the default for scheduled jobs."},
+		{ID: "grace", Label: "Grace", Value: lengthText(job.GetGrace()), More: true,
+			Help: "Skip a run if it is late by more than this amount."},
+		{ID: "timezone", Label: "Zone", Value: drawable(job.GetTimezone()), More: true},
+	}
+	if creating {
+		fields = append(fields, cards.Field{ID: "paused", Label: "Start paused", Kind: cards.FieldBool, Value: "false", More: true,
+			Help: "Create the job now. It won't run on its schedule until you resume it."})
+	}
+	return fields
+}
+
+// safeChoices returns choices that another service listed, such as the profile's skills, with each label on one line and each meaning safe
+// to draw. The values stay as they are, because the form sends them
+func safeChoices(choices []cards.Choice) []cards.Choice {
+	out := make([]cards.Choice, len(choices))
+	for i, c := range choices {
+		out[i] = cards.Choice{Value: c.Value, Label: plain(c.Label), Meaning: drawable(c.Meaning)}
+	}
+	return out
+}
+
+// changes returns what the form changes in the job: every field that differs from its first value, and every field filled in for a new
+// job. On a bad value it returns the problem instead
 func (j *jobs) changes(fields []cards.Field, values map[string]string, creating bool) (*cronv1.Changes, string) {
 	changes := &cronv1.Changes{}
 	for _, fd := range fields {
@@ -794,7 +860,7 @@ func (j *jobs) changes(fields []cards.Field, values map[string]string, creating 
 		case "provider":
 			changes.Provider = proto.String(value)
 		case "pinned":
-			// A new job is pinned only when asked. Unpinning is a change of one that is
+			// A new job is pinned only when asked. Only an existing job can be unpinned
 			if creating && value != "true" {
 				continue
 			}
@@ -851,13 +917,12 @@ func (j *jobs) next(job *cronv1.Job) string {
 	if job.GetNextRun() == nil {
 		return "."
 	}
-	return ", next " + render.Relative(timeOf(job.GetNextRun())) + "."
+	return ", next " + strs.Relative(timeOf(job.GetNextRun())) + "."
 }
 
-// Says along the bottom what the schedule as typed in the form means and its next three runs (schedules.go), or why it can't be read in
-// words that name the field, beside a spinner while it is read. The
-// answer to a preview asked before another, or before the form was sent or left, is dropped, and so is one that comes while another view
-// is over the form, which says its own things along the bottom
+// preview says along the bottom what the schedule as typed in the form means and its next three runs (schedules.go), or why it can't be
+// read in words that name the field, beside a spinner while it is read. The answer to a preview asked before another, or before the form
+// was sent or left, is dropped, and so is one that comes while another view is over the form, which says its own things along the bottom
 func (j *jobs) preview(f *cards.Form, schedule, timezone, id string) tea.Cmd {
 	if strings.TrimSpace(schedule) == "" {
 		return nil
@@ -879,7 +944,7 @@ func (j *jobs) preview(f *cards.Form, schedule, timezone, id string) tea.Cmd {
 			}
 			switch {
 			case err != nil:
-				return j.hub.Fail(tui.Reason(err))
+				return j.hub.Fail(lang.Reason(err))
 			case previewed.GetProblem() != "":
 				return j.hub.Fail(strs.Full(previewed.GetProblem()))
 			}
@@ -888,7 +953,7 @@ func (j *jobs) preview(f *cards.Form, schedule, timezone, id string) tea.Cmd {
 	})
 }
 
-// Drops the answer of a preview still being read, and what the note along the bottom says of it
+// unpreview drops the answer to a preview still being read, and clears the note along the bottom about it
 func (j *jobs) unpreview() {
 	j.previewed++
 	if j.previewing {
@@ -899,7 +964,7 @@ func (j *jobs) unpreview() {
 
 // runs lists a job's saved runs. Each run opens to show its input and answer
 func (j *jobs) runs(job *cronv1.Job) tea.Cmd {
-	j.hub.Busy("Reading runs for " + job.GetTitle() + "...")
+	j.hub.Busy("Reading runs for " + plain(job.GetTitle()) + "...")
 	return tui.Call(j.hub, func() (*cronv1.OutputsResponse, error) {
 		return j.service.Outputs(j.kit.Env.Ctx, &cronv1.JobRequest{Profile: j.profile, Id: job.GetId()})
 	}, func(listed *cronv1.OutputsResponse) tea.Cmd {
@@ -910,9 +975,9 @@ func (j *jobs) runs(job *cronv1.Job) tea.Cmd {
 		}
 		choices := make([]tui.Choice, len(outputs))
 		for i, out := range outputs {
-			choices[i] = tui.Choice{ID: out.GetPath(), Title: render.Relative(out.GetAt().AsTime()), Detail: strs.Size(float64(out.GetSize()))}
+			choices[i] = tui.Choice{ID: out.GetPath(), Title: strs.Relative(out.GetAt().AsTime()), Detail: strs.Size(float64(out.GetSize()))}
 		}
-		return j.kit.PickFrom(j.hub, job.GetTitle()+" runs", nil, "Read", choices, "", func(choice tui.Choice) tea.Cmd {
+		return j.kit.PickFrom(j.hub, plain(job.GetTitle())+" runs", nil, "Read", choices, "", func(choice tui.Choice) tea.Cmd {
 			j.hub.Busy("Reading the run...")
 			return tui.Call(j.hub, func() (*cronv1.OutputResponse, error) {
 				return j.service.Output(j.kit.Env.Ctx, &cronv1.OutputRequest{Profile: j.profile, Id: job.GetId(), Path: choice.ID})
@@ -924,8 +989,10 @@ func (j *jobs) runs(job *cronv1.Job) tea.Cmd {
 	})
 }
 
-// Page of a kept run, its markdown drawn again only when the width it is read at or the look changes
+// output returns the page for a saved run under its title. The run's input and answer are the job's prompt and the model's words, made
+// safe to draw before they are read as markdown. Its markdown is drawn again only when the page width or the look changes
 func (j *jobs) output(title, text string) *cards.Page {
+	title, text = plain(title), drawable(text)
 	width := 0
 	var look theme.ID
 	var drawn []string
@@ -938,7 +1005,7 @@ func (j *jobs) output(title, text string) *cards.Page {
 	}})
 }
 
-// The notes of a job: each changed or removed, and new ones added
+// notes opens a job's notepad to change or remove each note and to add new ones
 func (j *jobs) notes(job *cronv1.Job) tea.Cmd {
 	j.hub.Busy("Reading the notepad...")
 	return tui.Call(j.hub, func() (*cronv1.NotesResponse, error) {
@@ -946,37 +1013,62 @@ func (j *jobs) notes(job *cronv1.Job) tea.Cmd {
 	}, func(read *cronv1.NotesResponse) tea.Cmd {
 		j.hub.Quiet()
 		notes := read.GetNotes()
-		choices := []tui.Choice{{ID: "", Title: "Add", Detail: "A key and its value the job's runs read"}}
-		for _, key := range slices.Sorted(maps.Keys(notes)) {
-			choices = append(choices, tui.Choice{ID: key, Title: key, Detail: notes[key], Group: "Notes"})
-		}
-		return j.kit.PickFrom(j.hub, job.GetTitle()+" notepad", nil, "Open",
-			choices, "", func(choice tui.Choice) tea.Cmd {
-				form := cards.NewForm(j.kit.Env, cards.FormSpec{
-					Title: map[bool]string{true: "New note", false: "Note " + choice.ID}[choice.ID == ""],
-					Fields: []cards.Field{
-						{ID: "key", Label: "Key", Value: choice.ID, Required: true},
-						{ID: "value", Label: "Value", Value: notes[choice.ID]},
-					},
-					Submit: "Save",
-					Done: func(f *cards.Form, values map[string]string) tea.Cmd {
-						j.hub.Busy("Saving...")
-						return send(j.hub, f, func() (*cronv1.NotesResponse, error) {
-							// A note given another key is kept under it before the old key goes, so a refused key loses nothing
-							saved, err := j.service.Note(j.kit.Env.Ctx, &cronv1.NoteRequest{Profile: j.profile, Id: job.GetId(), Key: values["key"],
-								Value: values["value"]})
-							if err != nil || choice.ID == "" || strings.TrimSpace(values["key"]) == choice.ID {
-								return saved, err
-							}
-							return j.service.Note(j.kit.Env.Ctx, &cronv1.NoteRequest{Profile: j.profile, Id: job.GetId(), Key: choice.ID})
-						}, func(*cronv1.NotesResponse) tea.Cmd {
-							return tea.Batch(j.hub.PopTo(j.list), j.hub.Done("Notepad saved."))
-						})
-					},
-				})
-				return j.hub.Push(form)
+		return j.kit.PickFrom(j.hub, plain(job.GetTitle())+" notepad", nil, "Open",
+			noteChoices(notes), "", func(choice tui.Choice) tea.Cmd {
+				return j.hub.Push(j.note(job, notes, choice.ID))
 			})
 	})
+}
+
+// noteChoices returns the notepad's choices: adding a note, then each note by its key with its value as the detail, both safe to draw
+func noteChoices(notes map[string]string) []tui.Choice {
+	choices := []tui.Choice{{ID: "", Title: "Add", Detail: "A key and its value the job's runs read"}}
+	for _, key := range slices.Sorted(maps.Keys(notes)) {
+		choices = append(choices, tui.Choice{ID: key, Title: plain(key), Detail: drawable(notes[key]), Group: "Notes"})
+	}
+	return choices
+}
+
+// note returns the form of the job's note under key, or of a new note for an empty key. The key and the value open safe to draw, and a
+// field left as it opened keeps the stored key or value (noteChange)
+func (j *jobs) note(job *cronv1.Job, notes map[string]string, key string) *cards.Form {
+	return cards.NewForm(j.kit.Env, cards.FormSpec{
+		Title: map[bool]string{true: "New note", false: "Note " + plain(key)}[key == ""],
+		Fields: []cards.Field{
+			{ID: "key", Label: "Key", Value: plain(key), Required: true},
+			{ID: "value", Label: "Value", Value: drawable(notes[key])},
+		},
+		Submit: "Save",
+		Done: func(f *cards.Form, values map[string]string) tea.Cmd {
+			typed, value, renamed := noteChange(notes, key, values)
+			j.hub.Busy("Saving...")
+			return send(j.hub, f, func() (*cronv1.NotesResponse, error) {
+				// A note given another key is kept under it before the old key goes, so a refused key loses nothing
+				saved, err := j.service.Note(j.kit.Env.Ctx, &cronv1.NoteRequest{Profile: j.profile, Id: job.GetId(), Key: typed, Value: value})
+				if err != nil || !renamed {
+					return saved, err
+				}
+				return j.service.Note(j.kit.Env.Ctx, &cronv1.NoteRequest{Profile: j.profile, Id: job.GetId(), Key: key})
+			}, func(*cronv1.NotesResponse) tea.Cmd {
+				return tea.Batch(j.hub.PopTo(j.list), j.hub.Done("Notepad saved."))
+			})
+		},
+	})
+}
+
+// noteChange returns the key and the value to save from the values of the form of the note under key, an empty key for a new note, and
+// whether the note moves to another key, which then removes the note under the old key. A key or a value left as the form opened it, safe
+// to draw, keeps the stored key or value, so a note never changes only because the form showed it
+func noteChange(notes map[string]string, key string, values map[string]string) (string, string, bool) {
+	typed, value := values["key"], values["value"]
+	moved := key != "" && strings.TrimSpace(typed) != plain(key)
+	if key != "" && !moved {
+		typed = key
+	}
+	if value == drawable(notes[key]) {
+		value = notes[key]
+	}
+	return typed, value, moved
 }
 
 // Blueprints to start from, each filled in with a form of its slots
@@ -987,42 +1079,57 @@ func (j *jobs) blueprints() tea.Cmd {
 	}, func(listed *cronv1.BlueprintsResponse) tea.Cmd {
 		j.hub.Quiet()
 		byKey := map[string]*cronv1.Blueprint{}
-		var choices []tui.Choice
 		for _, b := range listed.GetBlueprints() {
 			byKey[b.GetKey()] = b
-			detail := b.GetDescription()
-			if b.GetPlugin() != "" {
-				detail = strings.TrimSpace(detail + " From " + b.GetPlugin() + ".")
-			}
-			choices = append(choices, tui.Choice{ID: b.GetKey(), Title: b.GetTitle(), Detail: detail, Group: strs.Capital(b.GetCategory())})
 		}
-		return j.kit.PickFrom(j.hub, "Blueprints", nil, "Fill in", choices, "", func(choice tui.Choice) tea.Cmd {
+		return j.kit.PickFrom(j.hub, "Blueprints", nil, "Fill in", blueprintChoices(listed.GetBlueprints()), "", func(choice tui.Choice) tea.Cmd {
 			return j.fill(byKey[choice.ID])
 		})
 	})
 }
 
-func (j *jobs) fill(b *cronv1.Blueprint) tea.Cmd {
-	fields := []cards.Field{{ID: "_name", Label: "Name", Value: b.GetTitle()}}
+// blueprintChoices returns a choice for each blueprint under its category, with its description and the plugin it comes from as the
+// detail. A plugin wrote every one of these words, so each is made safe to draw
+func blueprintChoices(blueprints []*cronv1.Blueprint) []tui.Choice {
+	choices := make([]tui.Choice, 0, len(blueprints))
+	for _, b := range blueprints {
+		detail := drawable(b.GetDescription())
+		if b.GetPlugin() != "" {
+			detail = strings.TrimSpace(detail + " From " + plain(b.GetPlugin()) + ".")
+		}
+		choices = append(choices, tui.Choice{ID: b.GetKey(), Title: plain(b.GetTitle()), Detail: detail, Group: strs.Capital(plain(b.GetCategory()))})
+	}
+	return choices
+}
+
+// slots returns the fields of a blueprint's form: the new job's name, a field for each slot, and where the job delivers. The plugin's
+// title, labels, help, defaults and options open safe to draw, and the form sends what it shows. An option keeps its value, and a choice
+// field opens on the default option, which reads safe to draw when it is none of the options
+func (j *jobs) slots(b *cronv1.Blueprint) []cards.Field {
+	fields := []cards.Field{{ID: "_name", Label: "Name", Value: drawable(b.GetTitle())}}
 	for _, slot := range b.GetSlots() {
-		field := cards.Field{ID: slot.GetName(), Label: slot.GetLabel(), Value: slot.GetDefault(), Help: slot.GetHelp(), Required: !slot.GetOptional()}
+		field := cards.Field{ID: slot.GetName(), Label: plain(slot.GetLabel()), Value: drawable(slot.GetDefault()), Help: drawable(slot.GetHelp()),
+			Required: !slot.GetOptional()}
 		switch options := slot.GetOptions(); {
 		case len(options) > 0 && slot.GetStrict():
-			// Only the options are taken, so they are picked from
-			field.Kind, field.Unset = cards.FieldChoice, slot.GetOptional()
+			// Only the options are taken, so the field picks from them
+			field.Kind, field.Unset, field.Value, field.Says = cards.FieldChoice, slot.GetOptional(), slot.GetDefault(), plain
 			for _, option := range options {
-				field.Choices = append(field.Choices, cards.Choice{Value: option, Label: strs.Capital(option)})
+				field.Choices = append(field.Choices, cards.Choice{Value: option, Label: strs.Capital(plain(option))})
 			}
 		}
 		fields = append(fields, field)
 	}
-	said := func(value string) string { return j.places.Said(value) }
-	fields = append(fields, cards.Field{ID: "_deliver", Label: "Deliver", Kind: cards.FieldChoice, Value: cmp.Or(b.GetDeliver(), runner.FromOrigin),
+	said := func(value string) string { return plain(j.places.Said(value)) }
+	return append(fields, cards.Field{ID: "_deliver", Label: "Deliver", Kind: cards.FieldChoice, Value: cmp.Or(b.GetDeliver(), runner.FromOrigin),
 		Picked: true, Says: said})
+}
+
+func (j *jobs) fill(b *cronv1.Blueprint) tea.Cmd {
 	form := cards.NewForm(j.kit.Env, cards.FormSpec{
-		Title:  b.GetTitle(),
-		Intro:  []string{b.GetDescription()},
-		Fields: fields,
+		Title:  plain(b.GetTitle()),
+		Intro:  []string{drawable(b.GetDescription())},
+		Fields: j.slots(b),
 		Submit: "Schedule",
 		Pick: func(f *cards.Form, field cards.Field) tea.Cmd {
 			if field.ID != "_deliver" {
@@ -1058,10 +1165,14 @@ func (j *jobs) fill(b *cronv1.Blueprint) tea.Cmd {
 	return j.hub.Push(form)
 }
 
+// suggested returns the lines over a suggestion's choices: what the agent says it does, when it runs and its prompt, each safe to draw
+func suggested(g *cronv1.Suggestion) []string {
+	return []string{drawable(g.GetDescription()), "Runs " + plain(g.GetSchedule()) + ".", drawable(g.GetPrompt())}
+}
+
 // Takes or dismisses a suggestion
 func (j *jobs) suggestion(g *cronv1.Suggestion) tea.Cmd {
-	intro := []string{g.GetDescription(), "Runs " + g.GetSchedule() + ".", g.GetPrompt()}
-	return j.kit.PickFrom(j.hub, g.GetTitle(), intro, "Choose", []tui.Choice{
+	return j.kit.PickFrom(j.hub, plain(g.GetTitle()), suggested(g), "Choose", []tui.Choice{
 		{ID: "accept", Title: "Schedule", Detail: "Create the job (settings can be changed later)"},
 		{ID: "dismiss", Title: "Dismiss", Detail: "Not offered again"},
 	}, "", func(choice tui.Choice) tea.Cmd {

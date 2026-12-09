@@ -15,10 +15,11 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/nickheyer/icebath/v2/pkg/pictures"
 	"github.com/nickheyer/icebath/v2/pkg/ui/tty"
 )
 
-// Way a terminal takes an image
+// Protocol is the way a terminal takes an image
 type Protocol int
 
 const (
@@ -29,19 +30,19 @@ const (
 	ITerm
 )
 
-// Name of the protocol as settings and status lines show it
+// Name of the protocol, which a terminal app reports and a status line shows
 func (p Protocol) String() string {
 	switch p {
 	case KittyCells:
-		return "kitty"
+		return pictures.ProtocolKittyCells
 	case KittyPlaced:
-		return "kitty placed"
+		return pictures.ProtocolKittyPlaced
 	case Sixel:
-		return "sixel"
+		return pictures.ProtocolSixel
 	case ITerm:
-		return "iterm2"
+		return pictures.ProtocolITerm
 	}
-	return "none"
+	return pictures.ProtocolNone
 }
 
 const (
@@ -54,15 +55,15 @@ const (
 	firstID      = 0x2c0000
 )
 
-// What the identity of a terminal lets it be asked and offered before it answers anything
+// traits lists the queries to send a terminal and the image features to expect from it, judged by its identity before it answers anything
 type traits struct {
-	kittyQuery, placeholders, shm, itermSure, itermMaybe, sixelQuery, sizeOnly bool
+	kittyQuery, cells, shm, itermSure, itermMaybe, sixelQuery, sizeOnly bool
 }
 
-// Traits of every terminal named by identity, any other getting the zero traits
+// known maps each terminal identity to its traits. Any other terminal gets the zero traits
 var known = map[string]traits{
-	"kitty":     {kittyQuery: true, placeholders: true, shm: true},
-	"ghostty":   {kittyQuery: true, placeholders: true, shm: true},
+	"kitty":     {kittyQuery: true, cells: true, shm: true},
+	"ghostty":   {kittyQuery: true, cells: true, shm: true},
 	"wezterm":   {kittyQuery: true, itermMaybe: true, sixelQuery: true},
 	"konsole":   {kittyQuery: true, sixelQuery: true},
 	"rio":       {kittyQuery: true},
@@ -100,7 +101,7 @@ type Terminal struct {
 	broken                    [ITerm + 1]bool
 	nextID                    uint32
 	surfaces                  map[uint32]*Surface
-	// Reels by the image id of each of their frames, so a refusal of one marks its protocol broken
+	// Reels by the image id for each frame, so a refused frame marks its reel's protocol broken
 	reels map[uint32]*Reel
 	clock func() time.Time
 	// Pictures the cards show and their layouts (picture.go)
@@ -124,12 +125,12 @@ func NewWith(getenv func(string) string) *Terminal {
 	if t.shm {
 		go shmReap()
 	}
-	t.kitty = t.tmux && t.traits.placeholders
+	t.kitty = t.tmux && t.traits.cells
 	t.wipe = t.Wrap("\x1b_Ga=d,d=R,x=" + strconv.Itoa(firstID) + ",y=" + strconv.FormatUint(math.MaxUint32, 10) + ",q=2\x1b\\")
 	return t
 }
 
-// The terminal as the one identification of the app names it
+// Identity returns how the app identifies the terminal, with tty.Identify
 func (t *Terminal) Identity() tty.Identity { return t.id }
 
 // Queries worth sending at start, nil when none is
@@ -150,8 +151,8 @@ func (t *Terminal) Probed() bool {
 	return t.probed
 }
 
-// Kitty query by identity, cell and window pixel sizes, sixel limits by identity and device attributes last. Nothing through tmux or GNU
-// screen, whose answers would be theirs
+// Kitty query by identity, cell and window pixel sizes, sixel limits by identity and device attributes last. No query goes through tmux
+// or GNU screen, because the multiplexer would answer for the terminal
 func (t *Terminal) probe() string {
 	if t.tmux || t.screen {
 		return ""
@@ -171,7 +172,7 @@ func (t *Terminal) probe() string {
 	return b.String()
 }
 
-// Cell and pixel size queries again, after a resize of a terminal that was asked what it draws
+// Sends the cell and pixel size queries again after a resize, once the terminal was asked what it draws
 func (t *Terminal) Measure() tea.Cmd {
 	if t.tmux || t.screen || !t.Probed() {
 		return nil
@@ -179,7 +180,7 @@ func (t *Terminal) Measure() tea.Cmd {
 	return tea.Raw(sizeQueries)
 }
 
-// What a card repaints for when it changes
+// look has the facts that make a card repaint when they change
 type look struct {
 	proto    Protocol
 	cw, ch   int
@@ -192,7 +193,7 @@ func (t *Terminal) lookLocked() look {
 	return look{t.protocolLocked(), w, h, m, t.shm}
 }
 
-// Takes a terminal answer, reporting whether anything changed that a card should repaint for
+// Takes a terminal answer and reports whether a change in it should make a card repaint
 func (t *Terminal) Update(msg tea.Msg) bool {
 	if m, ok := msg.(uv.KittyGraphicsEvent); ok {
 		return t.graphicsAnswer(m)
@@ -314,7 +315,7 @@ func (t *Terminal) Draws(p Protocol) bool {
 	return t.drawsLocked(p)
 }
 
-// Verified check of one protocol, only kitty cells passing through tmux and none through GNU screen
+// Verified check for one protocol: only kitty cells pass through tmux, and no protocol passes through GNU screen
 func (t *Terminal) drawsLocked(p Protocol) bool {
 	if t.screen {
 		return false
@@ -322,7 +323,7 @@ func (t *Terminal) drawsLocked(p Protocol) bool {
 	_, _, measured := t.cellLocked()
 	switch p {
 	case KittyCells:
-		return t.kitty && t.traits.placeholders && !t.broken[KittyCells]
+		return t.kitty && t.traits.cells && !t.broken[KittyCells]
 	case KittyPlaced:
 		return !t.tmux && t.kitty && !t.broken[KittyPlaced]
 	case ITerm:
@@ -367,7 +368,7 @@ func (t *Terminal) cellLocked() (w, h int, measured bool) {
 	return assumedCellW, assumedCellH, false
 }
 
-// Identity of the terminal, a known name or the lower cased TERM
+// Program returns the terminal's identity: a known name or the lower cased TERM
 func (t *Terminal) Program() string { return t.program }
 
 // Reports whether the terminal multiplexer wraps the session

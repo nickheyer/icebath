@@ -225,7 +225,9 @@ func codexInput(ctx context.Context, job *generation.Job, source string) ([]byte
 }
 
 // postCodex posts to images/edits when there are pictures, to images/generations otherwise, through the environment's proxy. It returns
-// the reply, the backend's id for the request, and the status of a failed request.
+// the reply, the backend's id for the request, and the status of a failed request. The client never follows a redirect, because the
+// request carries the ChatGPT sign-in and the account headers, which belong only to the Codex address. A redirect answer fails with its
+// status.
 func postCodex(ctx context.Context, env httpx.Env, route provider.Route, body map[string]any, images []any) (map[string]any, string, int, error) {
 	path := "images/generations"
 	payload := body
@@ -258,11 +260,17 @@ func postCodex(ctx context.Context, env httpx.Env, route provider.Route, body ma
 	transport.DialContext = httpx.Dialing(&net.Dialer{Timeout: 30 * time.Second})
 	transport.TLSHandshakeTimeout, transport.ResponseHeaderTimeout, transport.ForceAttemptHTTP2 = 30*time.Second, 300*time.Second, true
 	defer transport.CloseIdleConnections()
-	response, err := (&http.Client{Timeout: 300 * time.Second, Transport: transport}).Do(request)
+	client := &http.Client{Timeout: 300 * time.Second, Transport: transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	response, err := client.Do(request)
 	if err != nil {
 		return nil, "", 0, err
 	}
 	defer response.Body.Close()
+	if response.StatusCode >= 300 && response.StatusCode < 400 {
+		return nil, "", response.StatusCode, fmt.Errorf("The Codex images API answered with a redirect, HTTP %d. icebath sends the "+
+			"ChatGPT sign-in only to the Codex address and does not follow a redirect.", response.StatusCode)
+	}
 	raw, err := io.ReadAll(response.Body)
 	if err != nil {
 		return nil, "", 0, err

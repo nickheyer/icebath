@@ -19,24 +19,25 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen that searches what was written in the sessions of a profile, and the keymap context of its list
+// Search is the screen that searches session messages for a profile. searchContext is the keymap context for the search list.
 const (
 	Search        = "search"
 	searchContext = "search"
 )
 
-// Most matches one search lists
+// searchLimit is the maximum number of matches per search request.
 const searchLimit = 100
 
 // How long typing rests before the words are searched
 const searchRest = 200 * time.Millisecond
 
-// Orders of the matches, each followed by the next on the key that changes it: by relevance, newest first, oldest first
+// searchOrders lists the match orders: by relevance, newest first and oldest first. The order key steps to the next order in this list.
 var searchOrders = []struct{ sort, title string }{{"", "best match first"}, {"newest", "newest first"}, {"oldest", "oldest first"}}
 
 func searchScreen(service sessionsv1connect.SessionServiceClient, toolset toolsv1connect.ToolServiceClient) tui.Screen {
@@ -63,34 +64,37 @@ func searchScreen(service sessionsv1connect.SessionServiceClient, toolset toolsv
 	}
 }
 
-// The search over the sessions of one profile
+// search is the session search for one profile.
 type search struct {
 	kit     *tui.Kit
 	service sessionsv1connect.SessionServiceClient
 	tools   toolsv1connect.ToolServiceClient
-	// Titles of the profile's tools by name, which a match a tool gave back is said by, its name for a tool the profile has no more. Read
-	// with the first page holding one, and with the next while they could not be read
+	// titles maps profile tool names to tool titles, which label matches from tool results. A tool that the profile no longer has shows
+	// its name. The titles load with the first page that has a tool match, and again with later pages until a read succeeds.
 	titles map[string]string
-	// Profile whose sessions are searched, the one in use when empty, and the one the server searched, which a match opens on
+	// profile selects the profile to search, and empty selects the profile in use. searched is the profile that the server searched, and
+	// a picked match opens in that profile.
 	profile, searched string
 	hub               *cards.Hub
 	list              *cards.List
 	hits              []*sessionsv1.Hit
-	// Process that runs the session of each match, as the session store names it, read with each page of matches
+	// owners maps each match session ID to the process that runs that session in the session store. The owners load with each page of
+	// matches.
 	owners map[string]*tui.Owner
 	// Order of the matches, one of searchOrders
 	order int
-	// Words of the last search asked, so an answer to older words is dropped, and a count of searches asked the wait reads
+	// asked is the query for the last search, so an answer for older words is dropped. gen counts the searches, and the typing wait
+	// reads it.
 	asked string
 	gen   atomic.Int64
 	busy  bool
 	err   error
 	// The last page of matches was full, so more may follow it
 	more bool
-	// Ends the search under way, which a newer one or the dialog closing stops. nil while none runs
+	// stop cancels the running search when a newer search starts or the dialog closes. It is nil while no search runs.
 	stop context.CancelFunc
-	// Count of the changes of the matches, and the rows and the snippets last made of them with the count, the look and the day they were
-	// made at: a match of today shows its time, one of another day its date
+	// changes counts match changes. made caches the rows and snippets with the change count, sessions version, look and day that
+	// produced them, because a match from today shows its time and a match from another day shows its date.
 	changes int
 	made    struct {
 		ok       bool
@@ -103,7 +107,8 @@ type search struct {
 	}
 }
 
-// Who runs the session of the match when this terminal may not write it, empty when it may
+// runBy returns who runs the match session when this terminal may not write to that session. It returns an empty string when this
+// terminal may write to the session.
 func (s *search) runBy(hit *sessionsv1.Hit) string {
 	return s.kit.RunBy(hit.GetSessionId(), s.owners[hit.GetSessionId()])
 }
@@ -134,17 +139,7 @@ func (s *search) open(words string) tea.Cmd {
 			} else {
 				snippet = Snippet(hit.GetSnippet(), s.kit.Env.Theme)
 			}
-			who := "User"
-			switch hit.GetRole() {
-			case sessionsv1.Role_ROLE_ASSISTANT:
-				who = "Assistant"
-			case sessionsv1.Role_ROLE_TOOL:
-				who = "Tool"
-				if title := cmp.Or(s.titles[hit.GetToolName()], hit.GetToolName()); title != "" {
-					who = title
-				}
-			}
-			lines := []string{who + " in " + s.title(hit), snippet}
+			lines := []string{s.who(hit) + " in " + s.title(hit), snippet}
 			if said := s.runBy(hit); said != "" {
 				lines = append(lines, render.Warm(said+" You can view it or clone it.", s.kit.Env.Theme))
 			}
@@ -202,7 +197,7 @@ func (s *search) open(words string) tea.Cmd {
 	s.hub = s.kit.Hub(Search, s.list)
 	// Who runs each session follows what the server runs while the dialog shows
 	unwatch := s.kit.WatchSessions(func() tea.Cmd { return s.kit.WM.Touch(s.hub) })
-	// A search still running once the dialog closed is stopped, and its answer dropped
+	// Closing the dialog stops a running search and drops its answer
 	s.hub.OnClose(func() tea.Cmd {
 		unwatch()
 		s.gen.Add(1)
@@ -212,18 +207,18 @@ func (s *search) open(words string) tea.Cmd {
 	var first tea.Cmd
 	if words != "" {
 		s.list.Filter(words)
-		// Words handed as the dialog opens are searched at once, as nothing is being typed
+		// Words passed in when the dialog opens are searched at once because the user is not typing
 		first = s.fetch(words, 0, 0)
 	}
 	return tea.Batch(s.kit.WM.ShowOverlay(s.hub), first)
 }
 
-// Searches the words once typing rests, an answer to words typed since dropped
+// search searches the words once typing rests, and drops an answer for words that the user typed after them.
 func (s *search) search(query string) tea.Cmd {
 	return s.fetch(query, 0, searchRest)
 }
 
-// Stops the search under way, if one is
+// end stops the running search, if any.
 func (s *search) end() {
 	if s.stop != nil {
 		s.stop()
@@ -231,9 +226,9 @@ func (s *search) end() {
 	}
 }
 
-// Reads the page of matches of the words that starts at the offset once the wait is over: the first page in place of the matches shown, the
-// next after them. A newer search stops this one: one still waiting for typing to rest asks the server nothing and tells the UI loop nothing,
-// one asked already is cancelled, and an answer to words typed or a page asked for since is dropped
+// fetch reads one page of matches for query from offset after the wait. The first page replaces the shown matches, and a later page
+// follows them. A newer search stops this search. A search still in the typing wait never calls the server or messages the UI loop,
+// a search already sent is cancelled, and an answer for older words or an older page request is dropped.
 func (s *search) fetch(query string, offset int, wait time.Duration) tea.Cmd {
 	query = strings.TrimSpace(query)
 	s.asked = query
@@ -283,14 +278,14 @@ func (s *search) fetch(query string, offset int, wait time.Duration) tea.Cmd {
 			s.hub.Quiet()
 			s.busy = false
 			if err != nil && offset > 0 {
-				return s.hub.Fail(tui.Reason(err))
+				return s.hub.Fail(lang.Reason(err))
 			}
 			s.err = err
 			if err != nil {
 				s.hits = nil
 				s.changes++
 				s.list.Refresh()
-				return s.hub.Fail(tui.Reason(err))
+				return s.hub.Fail(lang.Reason(err))
 			}
 			s.searched = response.GetProfile()
 			if offset == 0 {
@@ -315,7 +310,7 @@ func (s *search) fetch(query string, offset int, wait time.Duration) tea.Cmd {
 	})
 }
 
-// Rows of the matches, made again only once the matches, the look or the day changed
+// rows returns the match rows and rebuilds them only after the matches, the sessions, the look or the day changed.
 func (s *search) rows() [][]string {
 	t := s.kit.Env.Theme
 	day, sessions := dayOf(time.Now()), s.kit.SessionsVersion()
@@ -330,14 +325,14 @@ func (s *search) rows() [][]string {
 		if runner := s.kit.Runner(hit.GetSessionId(), s.owners[hit.GetSessionId()]); runner != "" {
 			title += render.Dim(", "+runner, t)
 		}
-		rows[i] = []string{render.When(hit.GetTime().AsTime()), title, snips[i]}
+		rows[i] = []string{strs.When(hit.GetTime().AsTime()), title, snips[i]}
 	}
 	m.ok, m.changes, m.sessions, m.look, m.day, m.rows, m.snips = true, s.changes, sessions, t.ID(), day, rows, snips
 	return rows
 }
 
-// Processes that run the sessions of the things given, by session id, as the session store names them: read in one list of the
-// profile, none for a store that can't be read. Run off the UI loop
+// Owners returns the processes that run the sessions for things, keyed by session ID, with one session list request for the profile in
+// name. It returns an empty map when the session store cannot be read. Callers run it off the UI loop.
 func Owners[T any](ctx context.Context, service sessionsv1connect.SessionServiceClient, name string, things []T,
 	id func(T) string) map[string]*tui.Owner {
 	var ids []string
@@ -361,7 +356,7 @@ func Owners[T any](ctx context.Context, service sessionsv1connect.SessionService
 	return owners
 }
 
-// The process that runs a session as the kit names it, nil for none
+// OwnerOf converts a session owner to the kit owner type, or returns nil when no process runs the session.
 func OwnerOf(owner *sessionsv1.Owner) *tui.Owner {
 	if owner.GetProcess() == "" {
 		return nil
@@ -369,14 +364,29 @@ func OwnerOf(owner *sessionsv1.Owner) *tui.Owner {
 	return &tui.Owner{Process: owner.GetProcess(), Pid: owner.GetPid(), Purpose: owner.GetPurpose(), Host: owner.GetHost(), Here: owner.GetHere()}
 }
 
-// Title of the session a match is in, its id for one with none
+// title returns the title for the match session, or the session ID when the session has no title. Both are stored text, so the title
+// shows as one line that is safe to draw.
 func (s *search) title(hit *sessionsv1.Hit) string {
-	return cmp.Or(hit.GetTitle(), hit.GetSessionId())
+	return cmp.Or(plain(hit.GetTitle()), plain(hit.GetSessionId()))
 }
 
-// Words around a match on one line, the match itself lit
+// who returns who wrote the match: the user, the assistant, or for a tool result the title of the tool that the profile gives it, else
+// the tool name stored with the result. A tool name is stored text and a tool title can come from an MCP server, so either shows as one
+// line that is safe to draw.
+func (s *search) who(hit *sessionsv1.Hit) string {
+	switch hit.GetRole() {
+	case sessionsv1.Role_ROLE_ASSISTANT:
+		return "Assistant"
+	case sessionsv1.Role_ROLE_TOOL:
+		return cmp.Or(plain(s.titles[hit.GetToolName()]), plain(hit.GetToolName()), "Tool")
+	}
+	return "User"
+}
+
+// Snippet returns the words around a match on one line, with the match highlighted. The words are stored text, so they are made safe to
+// draw before the marks of the match are found.
 func Snippet(text string, t theme.Theme) string {
-	text = strs.Line(text)
+	text = plain(text)
 	var out strings.Builder
 	for {
 		before, rest, found := strings.Cut(text, ">>>")

@@ -11,6 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/gateway/access"
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -84,17 +85,18 @@ func rested(cfg *config.Config, last, now time.Time) (reason, said string) {
 	return "", ""
 }
 
-// Whether the reply the chat's session was writing is cut off and not yet picked up: a turn started and never settled
+// Whether the reply the chat's session was writing is cut off and still waits to be picked up: an input of the ledger whose turn started
+// and never settled. The second answer says that the turn was cut off again while it was picked up, because it started more than once
 func cutTurn(ctx context.Context, store sessions.Store, session string) (bool, bool, error) {
-	pending, err := store.Pending(ctx, session)
+	pending, err := store.Ledger().List(ctx, session, true)
 	if err != nil {
 		return false, false, err
 	}
 	cut, again := false, false
 	for _, admission := range pending {
-		if admission.GetAttempts() > 0 && (admission.GetStatus() == "unknown" || admission.GetStatus() == "started") {
+		if admission.Attempts > 0 && (admission.Status == authority.AdmissionUnknown || admission.Status == authority.AdmissionStarted) {
 			cut = true
-			again = again || admission.GetAttempts() > 1
+			again = again || admission.Attempts > 1
 		}
 	}
 	return cut, again, nil
@@ -196,9 +198,10 @@ func (g *Gateway) fresh(ctx context.Context, link *Link, r *route, store session
 }
 
 // Brings the chat in line with what became of its session since the chat last wrote, before a message is read: a session that was
-// deleted or left for good elsewhere gives way to a new one, one a compression continued in another is followed there, and one the chat
-// let rest for longer than the profile allows, or since before the hour its chats start over at, ends and gives way to a new one. What
-// the chat is told of starting over, empty when it goes on as it was
+// deleted or left for good elsewhere gives way to a new one, one a compression continued in another is followed there, one an orphan
+// repair retired is followed to the session that took the chat's key, and one the chat let rest for longer than the profile allows, or
+// since before the hour its chats start over at, ends and gives way to a new one. What the chat is told of starting over, empty when it
+// goes on as it was
 func (g *Gateway) settle(ctx context.Context, link *Link, r *route, now time.Time) (string, error) {
 	store, err := g.store(link.Config)
 	if err != nil {
@@ -225,6 +228,24 @@ func (g *Gateway) settle(ctx context.Context, link *Link, r *route, now time.Tim
 				return "", g.bind(ctx, link, r, store, tip)
 			}
 			return "", g.fresh(ctx, link, r, store)
+		case session.GetEndReason() == sessions.EndSupersededByRepair:
+			// An orphan repair gave the chat's key to the session the chat went on in, so the chat follows it there. With no such session
+			// left the chat starts over, since the repair retired the one it talked to
+			r.mu.Lock()
+			peer := g.peer(r)
+			r.mu.Unlock()
+			recovered, err := store.Routing().LatestPeer(ctx, r.Profile, r.Platform, peer)
+			if err != nil {
+				return "", err
+			}
+			if recovered == nil || recovered.Session.GetId() == id {
+				return "", g.fresh(ctx, link, r, store)
+			}
+			tip, err := store.Tip(ctx, recovered.Session.GetId())
+			if err != nil {
+				return "", err
+			}
+			return "", g.bind(ctx, link, r, store, tip)
 		case sessions.Boundary(session.GetEndReason()):
 			return "", g.fresh(ctx, link, r, store)
 		}

@@ -3,6 +3,7 @@ package cards
 import (
 	"cmp"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/nickheyer/icebath/v2/pkg/term"
 	"github.com/nickheyer/icebath/v2/pkg/ui/field"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
@@ -87,7 +89,8 @@ type Choice struct {
 	Meaning string
 }
 
-// Field is one form field.
+// Field is one form field. A form shows the label, the help, the unit, the add row's words, each choice's label and meaning and what
+// Says returns as plain words (drawn, named), so a screen may fill them with stored text or with what a service said.
 type Field struct {
 	ID    string
 	Label string
@@ -130,7 +133,9 @@ type Field struct {
 type FormSpec struct {
 	Title string
 	// Intro has the lines above the fields, such as a command's usage line. The lines must not change while the form is open, because
-	// every field sits under them. The request for each field goes in its Help, which shows in the help pane
+	// every field sits under them. The request for each field goes in its Help, which shows in the help pane. A line keeps the colors
+	// its screen painted and loses every other escape sequence and control character (painted), so a screen that quotes stored text in
+	// a line makes that text plain itself where the text's own colors must go too
 	Intro  []string
 	Fields []Field
 	// Submit is the send button's word
@@ -419,19 +424,80 @@ func (f *Form) complete() tea.Cmd {
 	return read
 }
 
-// NewForm builds a form from the spec, with the cursor on its first field.
+// NewForm builds a form from the spec, with the cursor on its first field. The title and the send button's word are kept as one line
+// of plain words, and each intro line as its screen painted it.
 func NewForm(env *Env, spec FormSpec) *Form {
+	spec.Title, spec.Submit = named(spec.Title), named(spec.Submit)
+	intro := make([]string, len(spec.Intro))
+	for i, line := range spec.Intro {
+		intro[i] = painted(line)
+	}
+	spec.Intro = intro
 	f := &Form{env: env, spec: spec, errs: map[string]string{}, told: map[string]string{}, cx: -1, reveal: true}
 	f.place(spec.Fields)
 	f.focus = f.next(-1, 1)
 	return f
 }
 
-// place takes the fields in, with a line editor for each typed field.
+// drawn returns text that a form shows as plain words: without escape sequences and control characters, which could restyle the screen,
+// retitle the window or hide a line behind a carriage return, and without bidirectional controls and Unicode TAG characters, which show
+// one text while they hold another. A form's labels, help, choices and refusals often quote stored text or what a service said.
+func drawn(text string) string {
+	return term.StripToolMetadata(term.SanitizeDisplay(text))
+}
+
+// named returns text as drawn returns it with each line break folded into a space, for a site that has one row: a title, a button's
+// word, a field's label and unit, a choice's label, a list item and a refusal. The spaces inside the text stay, so a label a screen
+// set in columns keeps them.
+func named(text string) string {
+	return strings.ReplaceAll(strings.Trim(drawn(text), "\n"), "\n", " ")
+}
+
+// colored matches one color or text style sequence, the only escape sequence a line that a screen painted keeps
+var colored = regexp.MustCompile(`\x1b\[[0-9;:]*m`)
+
+// painted returns a line that a screen painted with its colors and text styles kept, and with everything else between them as drawn
+// returns it, so the line can color its words and can do nothing else to the screen.
+func painted(line string) string {
+	if !strings.ContainsRune(line, 0x1b) {
+		return drawn(line)
+	}
+	var b strings.Builder
+	at := 0
+	for _, found := range colored.FindAllStringIndex(line, -1) {
+		b.WriteString(drawn(line[at:found[0]]))
+		b.WriteString(line[found[0]:found[1]])
+		at = found[1]
+	}
+	b.WriteString(drawn(line[at:]))
+	return b.String()
+}
+
+// place takes the fields in, with a line editor for each typed field. Every text of a field that the form shows is kept as plain words,
+// on one line where the site has one row and with its line breaks in a note, a help and a meaning. A field's value stays as given: a
+// typed value goes through its editor, and a choice's or a list's value is made plain where it shows.
 func (f *Form) place(fields []Field) {
 	f.fields = slices.Clone(fields)
 	f.edits = make([]*field.Field, len(f.fields))
 	f.kept = map[string]string{}
+	for i := range f.fields {
+		fd := &f.fields[i]
+		fd.Help, fd.Unit, fd.Adding = drawn(fd.Help), named(fd.Unit), named(fd.Adding)
+		if fd.Kind == FieldNote {
+			fd.Label = drawn(fd.Label)
+		} else {
+			fd.Label = named(fd.Label)
+		}
+		if len(fd.Choices) > 0 {
+			fd.Choices = slices.Clone(fd.Choices)
+			for c := range fd.Choices {
+				fd.Choices[c].Label, fd.Choices[c].Meaning = named(fd.Choices[c].Label), drawn(fd.Choices[c].Meaning)
+			}
+		}
+		if says := fd.Says; says != nil {
+			fd.Says = func(value string) string { return drawn(says(value)) }
+		}
+	}
 	for i, fd := range f.fields {
 		if typed(fd.Kind) {
 			f.edits[i] = field.New(fd.Value)
@@ -676,7 +742,7 @@ func (f *Form) SetValue(id, value string) {
 // raised as an error toast, once for each refusal. The refusal clears when the value changes.
 func (f *Form) SetError(id, text string) {
 	f.rev++
-	f.errs[id] = text
+	f.errs[id] = named(text)
 	delete(f.told, id)
 	for i, r := range f.rows() {
 		if r.field >= 0 && f.fields[r.field].ID == id {
@@ -724,7 +790,7 @@ func (f *Form) submit() tea.Cmd {
 			problem = fd.Check(fd.Value)
 		}
 		if problem != "" {
-			f.errs[fd.ID] = problem
+			f.errs[fd.ID] = named(problem)
 			if first == "" {
 				first = fd.ID
 			}
@@ -828,16 +894,16 @@ func (f *Form) openList(fd Field) tea.Cmd {
 	return stack(f, NewItems(f.env, spec))
 }
 
-// itemWords returns how a list field's item reads.
+// itemWords returns how a list field's item reads, as one line of plain words.
 // A choice's label comes first, then what Says makes, then the item itself.
 func itemWords(fd Field, item string) string {
 	if at := slices.IndexFunc(fd.Choices, func(c Choice) bool { return c.Value == item }); at >= 0 && fd.Choices[at].Label != "" {
-		return fd.Choices[at].Label
+		return named(fd.Choices[at].Label)
 	}
 	if fd.Says != nil {
-		return fd.Says(item)
+		return named(fd.Says(item))
 	}
-	return item
+	return named(item)
 }
 
 // Update takes a message. Any message may change the form's content and, through the callbacks it runs, other cards' content, except the
@@ -1529,7 +1595,7 @@ func (f *Form) valueCells(fd Field, cw, gapW int, focused, bad bool) (cells []st
 		} else if fd.Says != nil && label != "" {
 			label = fd.Says(label)
 		}
-		return marked(label)
+		return marked(drawn(label))
 	case FieldList:
 		items := ItemsOf(fd.Value)
 		said := make([]string, len(items))
@@ -1540,7 +1606,7 @@ func (f *Form) valueCells(fd Field, cw, gapW int, focused, bad bool) (cells []st
 	}
 	e := f.editOf(fd.ID)
 	if e == nil {
-		rows := wrapWords(fd.Value, cw)
+		rows := wrapWords(drawn(fd.Value), cw)
 		if bad {
 			for k, row := range rows {
 				rows[k] = render.Paint(alarm, row)
@@ -1748,7 +1814,7 @@ func (f *Form) Hover(x, y int) bool {
 	return false
 }
 
-// Wheels reports whether a wheel turn at the cell scrolls an overflowing pane of the form: its fields or its help pane.
+// Wheels reports whether a wheel turn at the cell scrolls an overflowing form pane: the fields or the help pane.
 func (f *Form) Wheels(x, y int) bool {
 	return f.railed && y >= 0 && y < f.h || f.pane.overflows() && f.pane.covers(y)
 }

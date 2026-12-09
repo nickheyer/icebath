@@ -443,6 +443,8 @@ func (s *Services) submit(ctx context.Context, job *generation.Job, bearer web.X
 }
 
 // send sends one xAI videos API request through the environment's proxy, with a limit on each wait, and returns the status and the body.
+// The client never follows a redirect, because every request carries the xAI key, which belongs only to the xAI address. A redirect
+// answer fails with its status.
 func send(ctx context.Context, env httpx.Env, method, address, key string, body []byte, limit time.Duration) (int, []byte, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -463,11 +465,17 @@ func send(ctx context.Context, env httpx.Env, method, address, key string, body 
 	transport := httpx.Transport(env).Clone()
 	transport.ResponseHeaderTimeout, transport.TLSHandshakeTimeout = limit, limit
 	defer transport.CloseIdleConnections()
-	response, err := (&http.Client{Transport: transport}).Do(request)
+	client := &http.Client{Transport: transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	response, err := client.Do(request)
 	if err != nil {
 		return 0, nil, err
 	}
 	defer response.Body.Close()
+	if response.StatusCode >= 300 && response.StatusCode < 400 {
+		return response.StatusCode, nil, fmt.Errorf("xAI answered with a redirect, HTTP %d. icebath sends the xAI key only to the xAI "+
+			"address and does not follow a redirect.", response.StatusCode)
+	}
 	raw, err := generation.Idle(response.Body, limit, cancel)
 	return response.StatusCode, raw, err
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 
 	"github.com/nickheyer/icebath/v2/internal/api"
+	"github.com/nickheyer/icebath/v2/internal/approvals"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
@@ -26,8 +27,14 @@ func (a *Agent) Answers() Answers {
 func (Answers) Routes() []api.Route { return nil }
 
 // Answers the approval prompt of the id with one of the choices it takes
-func (n Answers) Approve(ctx context.Context, session, id, choice string) error {
-	return Chats{Agent: n.Agent}.Approve(ctx, session, id, choice)
+func (n Answers) Approve(_ context.Context, session, id, choice string) error {
+	var err error
+	if approvals.Canonical(choice) == approvals.Deny {
+		_, err = n.Agent.Deny(session, approvals.Answer{ID: id})
+	} else {
+		_, err = n.Agent.Approve(session, approvals.Answer{ID: id, Choice: choice})
+	}
+	return err
 }
 
 // Answers one question of the set the agent asked

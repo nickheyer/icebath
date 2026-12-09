@@ -10,11 +10,12 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/profile"
 )
 
-// Usage of /stash, which the window answers a mistake with
+// stashUsage is the /stash argument syntax for the command list and for the usage message after a wrong argument
 const stashUsage = "[list|pop [n]|drop [n]|clear]"
 
-// Folder the messages each session's window put aside are kept in: icebath's own, as the ids of sessions are unique across its profiles and
-// what is put aside is of this computer's windows. Empty when icebath has no folder here
+// stashFolder returns the folder for the messages that each session window stashes. The folder sits under the icebath home folder and not
+// under a profile, because session IDs are unique across profiles and the stashed messages belong to the windows on this computer. It
+// returns an empty string when icebath has no home folder on this computer
 func stashFolder() string {
 	root, _, err := profile.Home()
 	if err != nil {
@@ -23,8 +24,8 @@ func stashFolder() string {
 	return filepath.Join(root, "stash")
 }
 
-// Binds the prompt's stash to the session's file while this window may write the session, so only the terminal that runs a session keeps
-// its file. In memory while the window has no session, or another terminal or the server runs it
+// stashIn binds the prompt stash to the session file while this window may write the session, so only the terminal that runs a session
+// keeps its file. The stash stays in memory while the window has no session or while another terminal or the server runs the session
 func (c *chat) stashIn() tea.Cmd {
 	if c.id == "" || c.log.state == nil || !c.log.state.GetMine() {
 		return c.composer.StashIn("", "")
@@ -32,11 +33,13 @@ func (c *chat) stashIn() tea.Cmd {
 	return c.composer.StashIn(c.desk.stashes, c.id)
 }
 
-// /stash: brings back the message put aside, or opens the list of several, as the stash key does on an empty prompt. List opens them,
-// pop brings back the one n back, drop deletes it, clear deletes them all
+// stash runs /stash. With no arguments it restores the stashed message, or opens the stash list when there are several, like the stash
+// key on an empty prompt. list opens the stash list, pop restores the stashed message at position n, drop deletes that message, and clear
+// deletes every stashed message. Without n, pop and drop act on the newest message
 func (c *chat) stash(argument string) (tea.Cmd, bool) {
 	words := strings.Fields(argument)
-	// Place of the message the words name, 0 the newest, with the count of words that may follow the verb
+	// place turns the optional number after the verb into a stash index, where 0 is the newest message, and reports whether the words fit
+	// the verb
 	place := func() (int, bool) {
 		switch len(words) {
 		case 1:

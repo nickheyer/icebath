@@ -185,8 +185,12 @@ type Engine interface {
 	Compressible(messages []*sessionsv1.Message) bool
 	// The messages compressed
 	Compress(ctx context.Context, env *Env, request *Request) (*Result, error)
-	// The messages with old tool results cut down without summarising, and how many were. The same messages and 0 when none was
-	Prune(ctx context.Context, env *Env, messages []*sessionsv1.Message, tokens int) ([]*sessionsv1.Message, int)
+	// The messages with old tool results cut down without summarising, how many were, and the model settings the session stores with them
+	// in the same write: each key with its value, a nil value removing the key. The same messages, 0 and nil when none was
+	Prune(ctx context.Context, env *Env, messages []*sessionsv1.Message, tokens int) ([]*sessionsv1.Message, int, map[string]any)
+	// Told how the messages of the last Prune that cut any down came to an end: whether they were stored, and whether the settings it gave
+	// were stored in the same write
+	Pruned(stored, kept bool)
 	// Messages the request is to carry in place of those given, picked from the session's messages. nil keeps them
 	Select(request, conversation []*sessionsv1.Message, incoming *sessionsv1.Message, budget int) []*sessionsv1.Message
 	// Starts work ahead of the next compression, such as a summary prepared in the background, once the session nears the trigger
@@ -459,9 +463,10 @@ type Base struct{}
 func (Base) Defer(int) bool                          { return false }
 func (Base) Maintain([]*sessionsv1.Message) bool     { return false }
 func (Base) Compressible([]*sessionsv1.Message) bool { return true }
-func (Base) Prune(_ context.Context, _ *Env, messages []*sessionsv1.Message, _ int) ([]*sessionsv1.Message, int) {
-	return messages, 0
+func (Base) Prune(_ context.Context, _ *Env, messages []*sessionsv1.Message, _ int) ([]*sessionsv1.Message, int, map[string]any) {
+	return messages, 0, nil
 }
+func (Base) Pruned(bool, bool) {}
 func (Base) Select(_, _ []*sessionsv1.Message, _ *sessionsv1.Message, _ int) []*sessionsv1.Message {
 	return nil
 }

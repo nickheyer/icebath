@@ -24,17 +24,18 @@ import (
 )
 
 const (
-	// Reconnects a session that never proved healthy may take, and attempts of the very first connection
+	// maxReconnects caps the reconnects for a session that never proved healthy, maxInitialRetries caps the first connection attempts,
+	// and maxBackoff caps the wait between two attempts
 	maxReconnects     = 5
 	maxInitialRetries = 3
 	maxBackoff        = 60 * time.Second
-	// How often a parked server tries to come back by itself
+	// parkedProbe is how often a parked server tries to reconnect automatically
 	parkedProbe = 300 * time.Second
-	// Longest a keepalive probe may take
+	// probeTimeout limits how long a keepalive probe may run
 	probeTimeout = 30 * time.Second
-	// Grace a server gets to stop before its task is cancelled
+	// shutdownWait is the grace period for a server to stop before icebath cancels its task
 	shutdownWait = 10 * time.Second
-	// How a server stands
+	// The server states
 	stateConnecting = "connecting"
 	stateConnected  = "connected"
 	stateParked     = "failed"
@@ -43,8 +44,8 @@ const (
 	stateStopped    = "stopped"
 )
 
-// One server of a profile: a long lived goroutine that connects, serves, reconnects, parks after repeated failures and recycles an idle
-// stdio child
+// server is one profile server: a long lived goroutine that connects, serves, reconnects, parks after repeated failures and recycles an
+// idle stdio child
 type server struct {
 	pool *pool
 	name string
@@ -56,7 +57,7 @@ type server struct {
 	session *mcp.Session
 	result  *mcp.InitializeResult
 	tools   []*mcp.Tool
-	// Tools and utility tools of the schema cache, offered until the server connects
+	// cached and cachedUtility are the tools and utility tools from the schema cache, offered until the server connects
 	cached        []*mcp.Tool
 	cachedUtility []string
 	hints         mcp.CacheHints
@@ -67,7 +68,7 @@ type server struct {
 	ever, proven bool
 	// Why it is parked or recycled, empty when it is neither
 	parked, recycled string
-	// Credentials of an OAuth sign in it parked on, so a self probe waits for new ones
+	// authStamp is the OAuth credential stamp when a sign-in failure parked the server, so a self probe waits for new credentials
 	authStamp *mcp.Stamp
 	lastCall  time.Time
 	started   time.Time
@@ -76,7 +77,7 @@ type server struct {
 	sseFallback bool
 	rejection   mcp.HTTPRejection
 	stdio       *mcp.StdioTransport
-	// Environment and context of the call running, where its sampling and elicitation requests go
+	// pending and pendingCtx are the environment and context for the running call, which receive its sampling and elicitation requests
 	pending    *tools.Env
 	pendingCtx context.Context
 	inflight   map[*inflight]bool
@@ -100,7 +101,7 @@ type server struct {
 
 type inflight struct{ cancel context.CancelFunc }
 
-// Consecutive failures of calls, which pause the server's tools once they reach three
+// breaker counts consecutive call failures, which pause the server tools once they reach three
 type breaker struct {
 	failures int
 	opened   time.Time
@@ -114,7 +115,7 @@ func newServer(p *pool, s *spec) *server {
 		rpc: make(chan struct{}, 1), wake: make(chan struct{}, 1), stop: make(chan struct{}), done: make(chan struct{}), lastCall: now, started: now}
 }
 
-// Sets the state, telling those waiting on it
+// set applies a state update and wakes every waiter on the state
 func (s *server) set(update func()) {
 	s.mu.Lock()
 	update()
@@ -136,7 +137,8 @@ func (s *server) currentSpec() *spec {
 	return s.spec
 }
 
-// Tools it offers now: those it listed, or the cached ones until it connects
+// offered returns the tools that the server offers now: the listed tools while it has a session or a recycled child, the cached tools
+// while it is lazy, and nil otherwise
 func (s *server) offered() []*mcp.Tool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -149,7 +151,7 @@ func (s *server) offered() []*mcp.Tool {
 	return nil
 }
 
-// Whether its tools may be offered: connected, a dormant stdio child woken on use, or lazy
+// available reports whether the server tools may be offered: the server is connected, a dormant stdio child that a call wakes, or lazy
 func (s *server) available() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -169,7 +171,7 @@ func (s *server) unlock() { <-s.rpc }
 
 func (s *server) busy() bool { return len(s.rpc) == 1 }
 
-// Asks the run goroutine to rebuild its connection
+// signal asks the run goroutine to rebuild its connection, and returns false when the goroutine is not running
 func (s *server) signal() bool {
 	s.mu.Lock()
 	running := s.running
@@ -193,7 +195,7 @@ func (s *server) stopping() bool {
 	}
 }
 
-// Starts the run goroutine and waits until the first connection is up or failed, or ctx ends
+// start launches the run goroutine and waits until the first connection is up or failed, or until ctx ends
 func (s *server) start(ctx context.Context) error {
 	s.mu.Lock()
 	if s.running {
@@ -209,7 +211,7 @@ func (s *server) start(ctx context.Context) error {
 	return s.wait(ctx)
 }
 
-// Waits until the server has a session, or stands parked, or ctx ends
+// wait blocks until the server has a session or is parked, or until ctx ends
 func (s *server) wait(ctx context.Context) error {
 	for {
 		s.mu.Lock()
@@ -236,7 +238,8 @@ func (s *server) wait(ctx context.Context) error {
 	}
 }
 
-// Connecting, serving, reconnecting and parking until stopped. A sign in a connect needs goes to the signer it started with
+// run connects, serves, reconnects and parks until the server stops. A sign-in that the first connect needs goes to the signer from
+// start
 func (s *server) run(ctx context.Context, signer mcp.Signer) {
 	defer func() {
 		s.set(func() { s.state, s.session, s.running = stateStopped, nil, false })
@@ -328,7 +331,7 @@ func (s *server) run(ctx context.Context, signer mcp.Signer) {
 	}
 }
 
-// Seconds with twenty percent jitter either way, so servers that lost one backend don't all retry at once
+// jitter returns d with twenty percent jitter either way, so servers that lost one backend don't all retry at once
 func jitter(d time.Duration) time.Duration {
 	return time.Duration(float64(d) * (0.8 + rand.Float64()*0.4))
 }
@@ -354,7 +357,7 @@ func (s *server) recycledReason() string {
 	return s.recycled
 }
 
-// Waits dormant after a recycle until a call wakes it, false when stopped
+// idle waits after a recycle until a call wakes the server, and returns false when the server stops
 func (s *server) idle(ctx context.Context) bool {
 	select {
 	case <-s.wake:
@@ -367,8 +370,8 @@ func (s *server) idle(ctx context.Context) bool {
 	}
 }
 
-// Drops its tools and waits for a reconnect request, probing by itself every five minutes while it is still set up and enabled; false
-// when stopped
+// park drops the server tools and waits for a reconnect request. It probes automatically every five minutes while the server is still
+// set up and enabled, and returns false when the server stops
 func (s *server) park(ctx context.Context, err error, why string) bool {
 	line := fmt.Sprintf("MCP server '%s' parked %s. It probes again every %s or on /reload-mcp", s.name, why, parkedProbe)
 	if mcp.AuthFailure(err) {
@@ -382,7 +385,7 @@ func (s *server) park(ctx context.Context, err error, why string) bool {
 		stamp = &current
 	}
 	s.mu.Unlock()
-	// What the log says of the error names the server's references as written
+	// The logged error shows the server references the way the settings write them
 	said := s.currentSpec().unrendered(err.Error())
 	if repeat {
 		log.Debug().Str("error", said).Msg(line)
@@ -405,8 +408,8 @@ func (s *server) park(ctx context.Context, err error, why string) bool {
 			return false
 		case <-t.C:
 		}
-		spec, ok := s.pool.spec(s.name)
-		if !ok || !spec.Enabled {
+		spec, ok := s.pool.revived(s.name, s.currentSpec())
+		if !ok {
 			log.Debug().Str("server", s.name).Msg("MCP server parked and turned off or gone from the settings, so it is not probed")
 			continue
 		}
@@ -421,7 +424,7 @@ func (s *server) park(ctx context.Context, err error, why string) bool {
 	}
 }
 
-// Stops the run goroutine and waits for it, cancelling it after the grace period
+// shutdown stops the run goroutine, waits for it, and cancels the goroutine after the grace period
 func (s *server) shutdown() {
 	s.mu.Lock()
 	running := s.running
@@ -447,7 +450,8 @@ func (s *server) shutdown() {
 	s.refresh.Wait()
 }
 
-// Cancels every call running before the transport goes, flagging the teardown so a reconnect does not count against it
+// failInflight cancels every running call before the transport goes, and flags the teardown so the reconnect does not count against the
+// server
 func (s *server) failInflight(reason string) {
 	s.mu.Lock()
 	victims := make([]*inflight, 0, len(s.inflight))
@@ -483,7 +487,7 @@ func (s *server) reconnecting() bool {
 	return s.tearing
 }
 
-// One life of a transport: opened, negotiated, its tools listed, served until a lifecycle event
+// serve runs one transport life: it opens and negotiates the transport, lists the tools and serves until a lifecycle event
 func (s *server) serve(ctx context.Context) (string, error) {
 	spec := s.currentSpec()
 	s.setHandlers(spec)
@@ -493,7 +497,8 @@ func (s *server) serve(ctx context.Context) (string, error) {
 	return s.serveStdio(ctx, spec)
 }
 
-// Sampling and elicitation handlers of the settings, those turned off left out so the client never declares them
+// setHandlers sets the sampling and elicitation handlers from the settings. A handler that the settings turn off stays unset, so the
+// client never declares it
 func (s *server) setHandlers(spec *spec) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -519,7 +524,7 @@ func (s *server) options() mcp.SessionOptions {
 	return opts
 }
 
-// Negotiates, lists its tools, publishes them and serves until shutdown, a reconnect, a recycle or the session dropping
+// attend negotiates the session, lists and publishes its tools, and serves until shutdown, a reconnect, a recycle or a dropped session
 func (s *server) attend(ctx context.Context, session *mcp.Session, spec *spec, stdio *mcp.StdioTransport) (string, error) {
 	mode := cmp.Or(spec.Protocol, mcp.ModeAuto)
 	result, err := session.Negotiate(ctx, mode, spec.ConnectTimeout)
@@ -556,10 +561,10 @@ func (s *server) attend(ctx context.Context, session *mcp.Session, spec *spec, s
 	return s.lifecycle(ctx, session, spec)
 }
 
-// Serves until a lifecycle event: probing a remote or configured session, recycling an idle or old stdio child, and taking a quiet
-// stdio child as proven after the keepalive interval
+// lifecycle serves until a lifecycle event. It probes a remote or configured session, recycles an idle or old stdio child, and takes a
+// quiet stdio child as proven after the keepalive interval
 func (s *server) lifecycle(ctx context.Context, session *mcp.Session, spec *spec) (string, error) {
-	// The event subscriptions of a server that opts in are kept up for as long as this session lives
+	// A server that opts in keeps its event subscriptions for as long as this session lives
 	defer s.pool.refreshing(ctx, s, session)()
 	proofAt := time.Now().Add(defaultKeepalive)
 	for {
@@ -608,7 +613,8 @@ func (s *server) lifecycle(ctx context.Context, session *mcp.Session, spec *spec
 	}
 }
 
-// Waits for a lifecycle event or the time given, forever for a negative one. false for event when the time passed first
+// await waits for a lifecycle event or for the given time, and waits without a time limit when the time is negative. It returns event
+// false when the time passed first
 func (s *server) await(ctx context.Context, session *mcp.Session, spec *spec, wait time.Duration) (string, bool, error) {
 	var timer <-chan time.Time
 	if wait >= 0 {
@@ -665,7 +671,7 @@ func (s *server) inflightCount() int {
 	return len(s.inflight)
 }
 
-// Ping, or tools/list for a server that does not answer ping
+// keepalive pings the session, or lists the tools for a server that does not answer ping
 func (s *server) keepalive(ctx context.Context, session *mcp.Session) error {
 	list := func() error {
 		c, cancel := context.WithTimeout(ctx, probeTimeout)
@@ -701,7 +707,8 @@ func (s *server) keepalive(ctx context.Context, session *mcp.Session) error {
 	return list()
 }
 
-// Limit of an idle or long lived stdio child that has passed, empty when none. Never while a call runs
+// recycleDue returns the idle or lifetime limit that a stdio child has passed, or an empty string when the child passed neither limit.
+// It never recycles a child while a call runs
 func (s *server) recycleDue(spec *spec) string {
 	if spec.remote() || s.busy() {
 		return ""
@@ -745,7 +752,7 @@ func (s *server) called() {
 	s.mu.Unlock()
 }
 
-// Lists the tools again after the server said they changed, and publishes them
+// scheduleRefresh lists the tools again after the server reports a change, and publishes them
 func (s *server) scheduleRefresh() {
 	s.refresh.Add(1)
 	go func() {
@@ -770,8 +777,9 @@ func (s *server) scheduleRefresh() {
 		s.set(func() { s.tools = fresh })
 		added, removed := difference(names(fresh), old), difference(old, names(fresh))
 		if len(added)+len(removed) > 0 {
-			log.Warn().Str("server", s.name).Str("added", strings.Join(added, ", ")).Str("removed", strings.Join(removed, ", ")).
-				Msg("MCP server tools changed. Check that these changes are expected")
+			// The names are the server's own, so they are masked and lose their TAG characters as every other name a server sent
+			log.Warn().Str("server", s.name).Str("added", mcp.Redact(strings.Join(added, ", "))).
+				Str("removed", mcp.Redact(strings.Join(removed, ", "))).Msg("MCP server tools changed. Check that these changes are expected")
 		}
 		if !s.probe {
 			s.pool.connected(s)
@@ -799,7 +807,7 @@ func difference(a, b []string) []string {
 	return out
 }
 
-// One stdio child: its launch preflighted, its stderr teed to the log, its session attended
+// serveStdio runs one stdio child: it preflights the launch, tees the child stderr to the log and attends the session
 func (s *server) serveStdio(ctx context.Context, spec *spec) (string, error) {
 	if spec.Command == "" {
 		return "", fmt.Errorf("MCP server '%s' has no 'command' in config", s.name)
@@ -832,7 +840,8 @@ func (s *server) serveStdio(ctx context.Context, spec *spec) (string, error) {
 	return reason, nil
 }
 
-// Remote server: Streamable HTTP, or SSE when pinned, latched or after Streamable HTTP refused the first connect
+// serveHTTP serves a remote server over Streamable HTTP, or over SSE when the settings pin SSE, after an earlier fallback, or when
+// Streamable HTTP refused the first connect. A server with strict redirects falls back to SSE like every other server
 func (s *server) serveHTTP(ctx context.Context, spec *spec) (string, error) {
 	url, err := mcp.ValidURL(s.name, spec.URL)
 	if err != nil {
@@ -865,12 +874,9 @@ func (s *server) serveHTTP(ctx context.Context, spec *spec) (string, error) {
 			return "", err
 		}
 	}
-	sse := func() (mcp.Transport, error) {
-		if spec.Strict {
-			return nil, fmt.Errorf("MCP server '%s': strict_redirect_headers is not supported on the SSE transport.", s.name)
-		}
-		return mcp.StartSSE(ctx, opts, spec.ConnectTimeout)
-	}
+	// SSE sends the event stream and every message through mcp.NewClient, so its redirects keep the same credential boundary as
+	// Streamable HTTP, strict redirects included
+	sse := func() (mcp.Transport, error) { return mcp.StartSSE(ctx, opts, spec.ConnectTimeout) }
 	s.mu.Lock()
 	latched := s.sseFallback
 	s.mu.Unlock()
@@ -888,7 +894,7 @@ func (s *server) serveHTTP(ctx context.Context, spec *spec) (string, error) {
 	if rpc, ok := errors.AsType[*mcp.RPCError](err); ok && rpc.Code == mcp.CodeInternalError && rejection.Status != 0 {
 		detail = fmt.Sprintf("%s (%s)", detail, rejection.Describe())
 	}
-	if ever || spec.Strict || !mcp.StreamableRejected(err) {
+	if ever || !mcp.StreamableRejected(err) {
 		if detail != err.Error() {
 			return "", fmt.Errorf("MCP server '%s': Streamable HTTP connect failed (%s): %w", s.name, detail, err)
 		}
@@ -929,11 +935,12 @@ func (s *server) serveRemote(ctx context.Context, spec *spec, open func() (mcp.T
 	return reason, err
 }
 
-// initialize a content type probe posts
+// probeBody is the initialize request that the content type preflight posts
 var probeBody = `{"jsonrpc":"2.0","id":"_probe","method":"initialize","params":{"protocolVersion":"` + mcp.ProbeVersion +
 	`","capabilities":{},"clientInfo":{"name":"icebath-probe","version":"0.1"}}}`
 
-// Fails fast when a remote address answers 2xx with a type no MCP endpoint answers with, such as a web page
+// preflight fails fast when a remote address answers 2xx with a content type that no MCP endpoint uses, such as a web page. Its
+// requests go through mcp.NewClient, so a redirect keeps the same credential boundary as the transports
 func (s *server) preflight(ctx context.Context, opts mcp.HTTPOptions) error {
 	opts.ConnectTimeout, opts.ReadTimeout = 5*time.Second, 5*time.Second
 	client, err := mcp.NewClient(opts)
@@ -989,13 +996,13 @@ func (s *server) preflight(ctx context.Context, opts mcp.HTTPOptions) error {
 		"(e.g. https://host/mcp, not https://host/).", s.name, opts.URL, mcp.ContentType(resp))}
 }
 
-// Local time the log lines carry
+// stamp returns the local time for a log line
 func stamp() string { return time.Now().Format("2006-01-02 15:04:05,000") }
 
 var stamped = regexp.MustCompile(`^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3}(?:\s|$)`)
 
-// Copies a child's stderr into the log a stamped line at a time, each masked as every log line is, keeping the last bytes for an error
-// that needs them
+// tee copies child stderr into the log one stamped line at a time, masks each line like every log line, and keeps the last bytes for
+// an error that needs them
 type tee struct {
 	log     io.Writer
 	mu      sync.Mutex
@@ -1013,7 +1020,7 @@ func (t *tee) Write(p []byte) (int, error) {
 		t.last = t.last[len(t.last)-16<<10:]
 	}
 	t.partial = append(t.partial, p...)
-	// A line that never ends is written in parts, so what the child writes is never held whole
+	// A line that never ends goes to the log in parts, so the tee never keeps a full endless line in memory
 	if len(t.partial) >= 64<<10 && !strings.ContainsRune(string(t.partial), '\n') {
 		t.partial = append(t.partial, '\n')
 	}
@@ -1038,7 +1045,8 @@ func (t *tee) tail() string {
 	return strings.ToValidUTF8(string(t.last), "�")
 }
 
-// Last lines a server wrote to the shared stderr log since it last started, empty when none
+// tailLog returns the last lines that a server wrote to the shared stderr log since its last start, or an empty string when the log has
+// no such lines
 func tailLog(path, server string, maxBytes, maxLines int) string {
 	f, err := os.Open(path)
 	if err != nil {

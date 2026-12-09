@@ -11,16 +11,18 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Whether a table's entries are things of several named fields, each changed on the entry's own page
+// things reports whether table entries are things with several named fields, which the user changes on the entry page
 func things(setting *configv1.Setting) bool {
 	return slices.ContainsFunc(setting.GetEntry().GetFields(), func(field *configv1.Setting) bool { return field.GetKey() != "" })
 }
 
-// The row that opens the advanced fields of one entry and the list it opens, false when they are too few to go behind a row
+// entryAdvanced returns the row that opens the advanced fields for one entry and the action that opens their list. It returns false when
+// there are too few advanced fields to put behind a row
 func (s *settings) entryAdvanced(table, name string) ([]string, func() tea.Cmd, bool) {
 	own, rare := s.fields(table, name)
 	if !apart(own, rare) {
@@ -29,7 +31,7 @@ func (s *settings) entryAdvanced(table, name string) ([]string, func() tea.Cmd, 
 	return s.advancedCells(rare), func() tea.Cmd { return s.entryBehind(table, name) }, true
 }
 
-// Opens the advanced fields of one entry over the hub
+// entryBehind opens the advanced fields for one entry over the hub
 func (s *settings) entryBehind(table, name string) tea.Cmd {
 	said := s.thingName(table, name)
 	about := "Advanced " + said + " settings"
@@ -39,14 +41,14 @@ func (s *settings) entryBehind(table, name string) tea.Cmd {
 	}))
 }
 
-// Name of one entry of a table as a user reads it
+// thingName returns the table entry name that the user sees
 func (s *settings) thingName(table, name string) string {
 	setting := s.find(table)
 	return s.entryName(setting, setting.GetEntry(), name, true)
 }
 
-// Row of the page of a thing: one of its fields, a group of its fields that opens a page of them, the row of those few people change,
-// renaming it or removing it
+// thingRow is one row on a thing page: one field, a group of fields that opens its own page, the Advanced row for rarely changed fields,
+// the Rename row or the Remove row
 type thingRow struct {
 	setting          *configv1.Setting
 	group            string
@@ -54,12 +56,13 @@ type thingRow struct {
 	rename, removing bool
 }
 
-// Title of a group of the fields of an entry, from the name the group is kept under, as no setting gives it one
+// groupTitle returns the title for a group of entry fields, made from the group key because no setting gives the group a title
 func groupTitle(group string) string {
 	return strs.Capital(strings.ReplaceAll(strings.ReplaceAll(group, "_", " "), "-", " "))
 }
 
-// Page of a group of the fields of one entry, under the path of groups given: its fields as option rows with the controls of their kinds
+// groupPage returns the page for a group of entry fields at the given group path, with each field as an option row with the control for
+// its kind
 func (s *settings) groupPage(table, name string, path []string) *cards.List {
 	said := s.thingName(table, name) + " " + s.kit.Env.Theme.Glyphs.Forward + " " + groupTitle(path[len(path)-1])
 	key := "setting:" + table + ":" + name + ":" + strings.Join(path, ".")
@@ -186,10 +189,10 @@ func (s *settings) thing(setting *configv1.Setting, name string, moved func(to s
 	return list
 }
 
-// Gives a thing another name, its page closing and moved told the new name once it is kept, as renameEntry renames an entry
+// renameThing renames a thing the way renameEntry renames an entry. The thing page closes, and moved receives the new name once it is saved
 func (s *settings) renameThing(setting *configv1.Setting, name string, page *cards.List, moved func(to string)) tea.Cmd {
-	// What the table holds is read once for each value it has, as the name typed is checked against it on every key, and shared: whoever
-	// changes it changes a copy
+	// The table value is decoded once per stored text because each key press checks the typed name against it. The value is shared, so a
+	// caller that changes it must change a copy
 	var read parsed
 	held := func() map[string]any {
 		entries, _ := read.of(s.current(setting).GetValue()).(map[string]any)
@@ -231,7 +234,7 @@ func (s *settings) renameEntry(setting *configv1.Setting, schema *configv1.Entry
 		delete(whole, name)
 		encoded, err := encode(whole)
 		if err != nil {
-			return s.fail(tui.Reason(err))
+			return s.fail(lang.Reason(err))
 		}
 		told := "Renamed " + said + " to " + named(to) + "."
 		at := strings.TrimSuffix(key+"."+path, ".")
@@ -297,12 +300,12 @@ func (s *settings) addThing(setting *configv1.Setting, title string, held func()
 	}
 	values := map[string]any{}
 	finish := func(name string) tea.Cmd {
-		// A field of a group of the thing's fields goes into its group
+		// A dotted field key puts the value inside its group
 		entry := map[string]any{}
 		for key, value := range values {
 			entry = putAt(entry, key, value)
 		}
-		// The settings file keeps no empty entry, so a thing with nothing asked is kept with what its fields hold by default
+		// The settings file does not keep an empty entry, so a thing with no asked fields is saved with the field defaults
 		if len(entry) == 0 {
 			for _, field := range schema.GetFields() {
 				if value := decode(field.GetDefaultValue()); field.GetKey() != "" && value != nil {
@@ -323,7 +326,8 @@ func (s *settings) addThing(setting *configv1.Setting, title string, held func()
 		told = "Added " + said + ", which still needs " + strs.And(titles) + "."
 		return tea.Batch(flow.End(), s.keepEntry(setting, name, entry, told, func() { shown(name) }), open(name))
 	}
-	// Each field with a picker is picked from it, the values it hands back being fields of the entry by their keys
+	// Each field with a picker is picked from that picker. Every answer goes into the entry under its field key, and an empty answer removes
+	// that key
 	var choosing func(name string, at int) tea.Cmd
 	choosing = func(name string, at int) tea.Cmd {
 		if at == len(chosen) {
@@ -446,23 +450,23 @@ func (s *settings) thingSummary(table, name string) string {
 			parts = append(parts, r.setting.GetTitle()+": "+s.shown(r.setting))
 		}
 	}
-	// A thing whose fields are all as by default says how many it has, as the row of a section does
+	// A thing with every field at its default shows the field count, like a section row
 	if len(parts) == 0 && len(every) > 0 {
 		return s.tally(every)
 	}
 	return strings.Join(parts, " · ")
 }
 
-// What resetting a setting writes: null, but for the last field an entry holds the field's default, as the settings file keeps no empty
-// entry and the thing would be gone. A field of a group of the entry's fields is its last field when the entry holds nothing but the group
-// and the group nothing but the field
+// cleared returns the value that resetting a setting writes: null, or the field default when the field is the last field in its entry,
+// because the settings file does not keep an empty entry and the thing would disappear. A field inside a group counts as the last field
+// when the entry has only that group and the group has only that field
 func (s *settings) cleared(setting *configv1.Setting) string {
 	table := s.find(setting.GetEntryOf())
 	if table == nil {
 		return "null"
 	}
-	// The key of the field is the table's key, the name of the entry and the field's key with the groups on the way to it, each spelled as
-	// the settings keep it. The name of an entry whose fields are listed holds no dot
+	// The field key joins the table key, the entry name and the field key path through its groups, and each part keeps the spelling from
+	// the settings file. An entry name with listed fields has no dot
 	rest, below := strings.CutPrefix(setting.GetKey(), table.GetKey()+".")
 	name, field, ok := strings.Cut(rest, ".")
 	if !below || !ok {

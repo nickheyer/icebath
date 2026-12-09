@@ -35,7 +35,7 @@ func (c *buttoned) Contexts() []string   { return c.contexts }
 func (c *buttoned) Typing() bool         { return c.typing }
 func (c *buttoned) MinSize() (int, int)  { return 90, 8 }
 
-// chordsOf returns the keys of the buttons as their legends spell them.
+// chordsOf returns each button key in the form that the button legend shows.
 func chordsOf(keyed []buttonKey) []string {
 	out := make([]string, len(keyed))
 	for i, k := range keyed {
@@ -69,8 +69,9 @@ func TestADialogsButtonsTakeEnterEscYNAndNumbers(t *testing.T) {
 		{Action: "confirm.yes", Label: "yes"}, {Action: "palette.close", Label: "close"}}}
 	m.ShowOverlay(card)
 	m.rest(t)
-	// The first button takes enter, the way out esc and a yes y. A command with a key of its own shows a number on a dialog, like every
-	// button left, and a button keeps the number its card gave it. A word that is no button takes no key
+	// The first button takes enter, the way out takes esc and a yes button takes y. A command with its own key shows a number on a dialog,
+	// like every remaining button, and a button keeps the number that its card gave it. A hint without an action is not a button and does
+	// not take a key
 	want := []string{"enter", "1", "2", "7", "", "y", "esc"}
 	if got := chordsOf(m.buttonKeys(m.overlay, card.hints)); !slices.Equal(got, want) {
 		t.Fatalf("the dialog's buttons take the keys %q, want %q", got, want)
@@ -88,12 +89,12 @@ func TestADialogsButtonsTakeEnterEscYNAndNumbers(t *testing.T) {
 		t.Errorf("a number no button shows fired %v and was typed as %v", card.fired, card.typed)
 	}
 
-	// While the card takes text a number types, so no button shows one. The card has no context that binds y, so y types too
+	// While the card takes text, a number types into it, so no button shows a number. The card has no context that binds y, so y types too
 	card.typing = true
 	m.rest(t)
 	want = []string{"enter", "", "", "", "", "", "esc"}
 	if got := chordsOf(m.buttonKeys(m.overlay, card.hints)); !slices.Equal(got, want) {
-		t.Fatalf("the buttons of a dialog that takes text take the keys %q, want %q", got, want)
+		t.Fatalf("while the dialog takes text, the buttons take the keys %q, want %q", got, want)
 	}
 	card.fired, card.typed = nil, nil
 	m.Update(keys.Press("1"))
@@ -111,8 +112,8 @@ func TestAWindowsButtonShowsItsActionsOwnKey(t *testing.T) {
 	if e == nil || e.card != card {
 		t.Fatal("the window does not have the focus")
 	}
-	// The palette's own key shows on a window of the stage, and never a key after the leader. The first button takes enter only when its
-	// action has no key of the four
+	// The palette's direct key shows on a stage window, and a key after the leader never does. The first button takes enter only when its
+	// action has none of the four keys
 	want := []string{"enter", "1"}
 	if got := chordsOf(m.buttonKeys(e, card.hints)); !slices.Equal(got, want) {
 		t.Fatalf("the window's buttons take the keys %q, want %q", got, want)
@@ -133,7 +134,7 @@ func pressing(m *Model, card *buttoned, chord string) []string {
 
 func TestAButtonShowsTheKeyOfItsSecondAction(t *testing.T) {
 	m := stage(t, 120, 40)
-	// The card runs its first button on the search bar's accept action, as a pick list does
+	// The card runs its first button on the search bar accept action, like a pick list
 	card := &buttoned{contexts: []string{keys.Search}, hints: []Hint{{Action: "test.add", Label: "add", By: "search.accept"},
 		{Action: "test.open", Label: "open"}}}
 	m.ShowOverlay(card)
@@ -143,10 +144,11 @@ func TestAButtonShowsTheKeyOfItsSecondAction(t *testing.T) {
 		t.Fatalf("the buttons take the keys %q, want %q", got, want)
 	}
 	if got := pressing(m, card, "enter"); !slices.Equal(got, []string{"search.accept"}) {
-		t.Errorf("enter fired %v, want the second action of the button that shows enter", got)
+		t.Errorf("enter fired %v, want the second action for the button that shows enter", got)
 	}
 
-	// The key follows the keymap: once the second action has another key, enter is free and the first button takes it as any first button does
+	// The key follows the keymap: once the second action has another key, enter is free and the first button takes enter like any other
+	// first button
 	if err := m.keys.Rebind("search.accept", "ctrl+j"); err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +163,7 @@ func TestAButtonShowsTheKeyOfItsSecondAction(t *testing.T) {
 
 func TestAButtonsSecondActionGivesWayToTheActionThatHasTheKey(t *testing.T) {
 	m := stage(t, 120, 40)
-	// Enter fires the cell's apply action ahead of the search bar's, so the apply button shows enter and the first button does not
+	// Enter fires the cell apply action ahead of the search bar action, so the apply button shows enter and the first button does not
 	card := &buttoned{contexts: []string{keys.Edit, keys.Search}, hints: []Hint{{Action: "test.add", Label: "add", By: "search.accept"},
 		{Action: "edit.apply"}}}
 	m.ShowOverlay(card)
@@ -171,13 +173,13 @@ func TestAButtonsSecondActionGivesWayToTheActionThatHasTheKey(t *testing.T) {
 		t.Fatalf("the buttons take the keys %q, want %q", got, want)
 	}
 	if got := pressing(m, card, "enter"); !slices.Equal(got, []string{"edit.apply"}) {
-		t.Errorf("enter fired %v, want the action of the button that shows enter", got)
+		t.Errorf("enter fired %v, want the action for the button that shows enter", got)
 	}
 }
 
 func TestAButtonShowsNoKeyThatDoesSomethingElseNow(t *testing.T) {
 	m := stage(t, 120, 40)
-	// The card's search bar has enter and esc, as a list's open filter does, so neither shows on a button with another action
+	// The card search bar has enter and esc, like an open list filter, so neither key shows on a button with another action
 	card := &buttoned{contexts: []string{keys.Search}, hints: []Hint{{Action: "edit.apply", Label: "save"},
 		{Action: "palette.close", Label: "close"}}}
 	m.ShowOverlay(card)
@@ -202,16 +204,16 @@ func TestAButtonShowsNoKeyThatTypes(t *testing.T) {
 	if e == nil || e.card != card {
 		t.Fatal("the window does not have the focus")
 	}
-	// The copy action's key is a letter, which types into the card's text while no context of the card binds it
+	// The copy action key is a letter, which types into the card text while no card context binds the letter
 	want := []string{"enter", ""}
 	if got := chordsOf(m.buttonKeys(e, card.hints)); !slices.Equal(got, want) {
-		t.Fatalf("the buttons of a window that takes text take the keys %q, want %q", got, want)
+		t.Fatalf("while the window takes text, the buttons take the keys %q, want %q", got, want)
 	}
 	// With the action's context in force, the letter fires the action and shows on its button. Enter belongs to that context too
 	card.contexts = []string{keys.View}
 	want = []string{"", m.keys.Pressed("view.copy")}
 	if got := chordsOf(m.buttonKeys(e, card.hints)); want[1] == "" || !slices.Equal(got, want) {
-		t.Fatalf("the buttons of a window with the action's context take the keys %q, want %q", got, want)
+		t.Fatalf("with the action context active, the window buttons take the keys %q, want %q", got, want)
 	}
 	if got := pressing(m, card, want[1]); !slices.Equal(got, []string{"view.copy"}) {
 		t.Errorf("%s fired %v, want view.copy", want[1], got)

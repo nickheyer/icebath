@@ -28,8 +28,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The webhooks of every profile: the kinds of webhook and how the events of each reach it, the one listener of this computer that services
-// post to while an icebath holds it, the inbox of the profiles this icebath runs, and what each event does
+// Service keeps the webhooks for every profile: the webhook kinds and how events reach each kind, the one listener on this computer where
+// services post while an icebath has it, the inbox for the profiles this icebath runs, and what each event does
 type Service struct {
 	Registry
 	config *config.Config
@@ -37,25 +37,26 @@ type Service struct {
 	groups *coalescer
 
 	mu sync.Mutex
-	// Listener services post to and the lock it holds, nil unless this icebath holds it
+	// public is the listener where services post, and lease releases its lock. Both are nil unless this icebath has the listener
 	public *http.Server
 	lease  func()
-	// This icebath's inbox, where it takes the events of the profiles it runs, and the locks it holds of each profile's inbox
+	// inbox is this icebath's inbox at inboxAddress, where it takes the events for the profiles it runs. boxes maps each profile that uses
+	// this inbox to the release for its inbox lock
 	inbox        *http.Server
 	inboxAddress string
 	boxes        map[string]func()
-	// Whether a stop of icebath holds the work of a profile, whose events are then kept until it is lifted. nil until it is handed over
-	// (held.go)
+	// pausing reports whether an icebath pause holds the work for a profile. The service keeps the events for that profile until the pause
+	// lifts. It is nil until Pausing sets it
 	pausing func(profile string) bool
 }
 
-// The connect service of the webhooks, which the screens reach them through. It holds the webhooks rather than embedding them, so the
-// server closing its services never closes the webhooks, which the runner host they work for closes
+// service is the connect service that the screens use to reach the webhooks. It points at the webhooks and does not embed them, so the
+// server never closes the webhooks when it closes its services. The runner host closes them
 type service struct {
 	hooks *Service
 }
 
-// Makes the webhooks, serves them to the screens, and gives them back for the runner host
+// Register makes the webhooks, serves them to the screens through the connect service, and returns them for the runner host
 func Register(registry *server.Registry, cfg *config.Config, host *runner.Runner) *Service {
 	hooks := &Service{config: cfg, host: host, boxes: map[string]func(){}}
 	hooks.Registry.host = hooks
@@ -65,7 +66,7 @@ func Register(registry *server.Registry, cfg *config.Config, host *runner.Runner
 	return hooks
 }
 
-// Adds a registrant. A registry nested in the webhooks reaches them through Host
+// Register adds a registrant. A nested registry reaches the webhooks through Host
 func (s *Service) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = s
@@ -77,9 +78,9 @@ func (s *Service) Sources() []runner.Source {
 	return []runner.Source{{Name: Source, Title: "Webhook"}}
 }
 
-// How the one listener of this computer stands for the profile of the settings, as the screens and the report of the install say it:
-// whether it is on, whether an icebath listens and it is this one, where as the settings write it, never with the value of a variable they
-// name, why it could not, the start of every webhook's address, and whether the events of the profile are taken
+// Listener returns the listener state for the profile in cfg, for the screens and the install report: whether the webhooks are on,
+// whether an icebath listens and whether this icebath is the listener, the address the way the settings write it and never a variable
+// value, the problem that stops the listener, the start for every webhook address, and whether an icebath takes the profile events
 func (s *Service) Listener(cfg *config.Config) *webhooksv1.Listener {
 	listening, here, _, written, problem := s.standing()
 	_, inboxed := inboxOf(cfg)
@@ -87,8 +88,8 @@ func (s *Service) Listener(cfg *config.Config) *webhooksv1.Listener {
 		Problem: problem, Base: s.base(), Served: s.host.Claimed(cfg.Profile()) || inboxed}
 }
 
-// Webhooks of the profile of the settings in the order the screens list them, the routes the settings declare among them, each with where
-// it takes its events
+// Hooks returns the webhooks for the profile in cfg in name order, including the routes that the settings declare, and the address
+// where each webhook takes its events
 func (s *Service) Hooks(cfg *config.Config) ([]*Hook, []string, error) {
 	hooks, err := s.routes(context.Background(), cfg)
 	if err != nil {
@@ -116,8 +117,8 @@ func invalid(err error) error {
 	return connect.NewError(connect.CodeInvalidArgument, err.Error())
 }
 
-// Where a user is told the webhook takes its events: the place its kind names, otherwise its address at the listener as the settings write
-// it
+// where returns the place that the user sees for the webhook events: the address from the webhook kind, otherwise the webhook address
+// at the listener the way the settings write it
 func (s *Service) where(cfg *config.Config, hook *Hook) string {
 	if kind := s.of(hook); kind.Address != nil {
 		return kind.Address(cfg, hook)
@@ -125,8 +126,8 @@ func (s *Service) where(cfg *config.Config, hook *Hook) string {
 	return s.base() + path(cfg.Profile(), hook.Name)
 }
 
-// The lines a sender follows to post to the address signed as the webhook takes it: those of the scheme it names, and for a webhook that
-// takes any scheme those of the generic one with a timestamp, which a sender a user writes implements
+// senderLines returns the steps that a sender follows to post signed events to the address with the scheme. A webhook that takes any
+// scheme gets the steps for the generic scheme with a timestamp, which a sender written by the user can follow
 func senderLines(scheme, address string) []string {
 	named, _ := hooksig.Named(scheme)
 	if named.Name == hooksig.Auto {
@@ -135,7 +136,8 @@ func senderLines(scheme, address string) []string {
 	return named.Sender(address)
 }
 
-// The webhook as the screens show it, never with its secret, its address as the settings write it, with what its kind tells of it
+// record returns the webhook for the screens: never its secret, its address the way the settings write it, and the details from its
+// kind
 func (s service) record(ctx context.Context, cfg *config.Config, hook *Hook) *webhooksv1.Hook {
 	kind := s.hooks.of(hook)
 	out := &webhooksv1.Hook{Name: hook.Name, Description: hook.Description, Events: hook.Events, Prompt: hook.Prompt, Skills: hook.Skills,
@@ -183,17 +185,17 @@ func (s service) List(ctx context.Context, request *webhooksv1.ListRequest) (*we
 		response.Hooks = append(response.Hooks, s.record(ctx, cfg, hook))
 	}
 	response.Listener = s.hooks.Listener(cfg)
-	// The kinds a webhook may be of, which its form offers to pick from
+	// The webhook form offers every webhook kind
 	for _, kind := range s.hooks.Kinds() {
 		response.Kinds = append(response.Kinds, &webhooksv1.Kind{Name: kind.Name, Title: kind.Title, About: kind.About, Posted: kind.Posted})
 	}
-	// The schemes of signature a webhook may take, which its form offers to pick from, any of them first
+	// The webhook form offers every signature scheme, with the scheme that accepts any signature first
 	for _, name := range hooksig.Names() {
 		scheme, _ := hooksig.Named(name)
 		response.Schemes = append(response.Schemes, &webhooksv1.Scheme{Name: scheme.Name, Title: scheme.Title, About: scheme.About,
 			Written: scheme.Written, Replayable: scheme.Replayable})
 	}
-	// The jobs a webhook may run, which its form offers to pick from
+	// The webhook form offers every scheduled job that a webhook can run
 	if scheduler, err := s.hooks.host.Scheduler(); err == nil {
 		jobs, err := scheduler.Jobs(ctx, cfg)
 		if err != nil {
@@ -206,7 +208,8 @@ func (s service) List(ctx context.Context, request *webhooksv1.ListRequest) (*we
 	return response, nil
 }
 
-// Checks the webhook as a whole, filling in what it leaves to icebath, such as the id of the job it names, and what its kind asks of it
+// check validates the full webhook and the requirements from its kind, and fills in the values it leaves to icebath, for example the ID
+// for the job that it picks by name
 func (s service) check(ctx context.Context, cfg *config.Config, hook *Hook) error {
 	kind, known := s.hooks.kind(hook.Kind)
 	if !known {
@@ -281,8 +284,8 @@ func (s service) check(ctx context.Context, cfg *config.Config, hook *Hook) erro
 	return nil
 }
 
-// Says what is wrong with the places a webhook delivers to: each kind is the webhook's own, and only a target that takes its rest from
-// the event may have fields of the event in braces, which each event fills in and which are checked then
+// checkDeliver reports the first problem with the delivery targets for a webhook. The target kind must be literal. Only a target that
+// takes the rest of its address from the event may have event fields in braces, and each event fills them in before its own check
 func (s service) checkDeliver(cfg *config.Config, addresses string) error {
 	targets := map[string]runner.Target{}
 	for _, target := range s.hooks.host.Targets(cfg) {
@@ -333,7 +336,7 @@ func (s service) Save(ctx context.Context, request *webhooksv1.SaveRequest) (*we
 		hook.Toolsets = &toolsets
 	}
 	original := normalName(request.GetOriginal())
-	// A route the settings declare changes there, never in the file of the webhooks, and no webhook made here takes its name
+	// A route from the settings changes only in the settings and never in the webhooks file, and no webhook made here can take its name
 	if original != "" {
 		if why := s.hooks.unchangeable(ctx, cfg, original); why != "" {
 			return nil, connect.NewError(connect.CodeFailedPrecondition, why)
@@ -356,24 +359,25 @@ func (s service) Save(ctx context.Context, request *webhooksv1.SaveRequest) (*we
 		}
 		hook.Created = time.Now().UTC()
 		if old != nil {
-			// A webhook a feature keeps stays that feature's, whatever a user changes of it, and the secret before its last rotation is
-			// taken until the overlap ends
+			// A webhook that a feature keeps stays with that feature regardless of the user changes, and the secret from before the last
+			// rotation still works until the overlap ends
 			hook.Created, hook.Secret, hook.Owner = old.Created, old.Secret, old.Owner
 			hook.Previous, hook.PreviousUntil = old.Previous, old.PreviousUntil
 		}
 		kind := s.hooks.of(hook)
 		if old != nil && s.hooks.of(old).Posted != kind.Posted {
-			// A secret a user was shown is never kept to icebath, nor one icebath kept handed out: a webhook that changed how its events
-			// come gets a new one
+			// A secret that the user saw never becomes internal to icebath, and an internal icebath secret never goes to the user. A
+			// webhook that changed how its events arrive gets a new secret
 			hook.Secret, hook.Previous, hook.PreviousUntil = "", "", time.Time{}
 		}
 		switch {
 		case hook.Secret == "" && !hook.Unsigned && kind.Posted:
-			// A webhook made, or one that took signatures up, gets its secret this once
+			// A new webhook, or a webhook that started to check signatures, gets its secret once, in this answer
 			secret = cmp.Or(strings.TrimSpace(request.GetSecret()), strs.Token(32))
 			hook.Secret = secret
 		case hook.Secret == "" && !kind.Posted:
-			// A kind whose events come another way keeps the secret to icebath, which signs what it carries to the webhook
+			// A kind with events that arrive another way keeps the secret internal, and icebath signs each event that it carries to the
+			// webhook
 			hook.Secret = strs.Token(32)
 		}
 		if err := s.check(ctx, cfg, hook); err != nil {
@@ -391,7 +395,7 @@ func (s service) Save(ctx context.Context, request *webhooksv1.SaveRequest) (*we
 			return nil, err
 		}
 	}
-	// What the kind keeps outside the webhooks, such as the subscriptions of Microsoft Graph, follows the webhook
+	// The kind updates the state it keeps outside the webhooks, for example the Microsoft Graph subscriptions
 	if kind := s.hooks.of(hook); kind.Changed != nil {
 		kind.Changed(ctx, cfg, hook.Name)
 	}
@@ -422,14 +426,15 @@ func (s service) Remove(ctx context.Context, request *webhooksv1.NameRequest) (*
 	if err := journalOf(cfg).forget(ctx, name); err != nil {
 		return nil, err
 	}
-	// What the kind kept for the webhook, such as its subscriptions of Microsoft Graph, is let go of
+	// The kind releases the state it kept for the webhook, for example its Microsoft Graph subscriptions
 	if kind := s.hooks.of(removed); kind.Changed != nil {
 		kind.Changed(ctx, cfg, name)
 	}
 	return &webhooksv1.RemoveResponse{}, nil
 }
 
-// Puts what the kind of the webhook keeps for it right now, such as its subscriptions of Microsoft Graph, saying what it did
+// Renew asks the webhook kind to renew its state for the webhook now, for example its Microsoft Graph subscriptions, and returns what
+// the kind did
 func (s service) Renew(ctx context.Context, request *webhooksv1.NameRequest) (*webhooksv1.RenewResponse, error) {
 	cfg, err := server.Profile(ctx, s.hooks.config, request.GetProfile())
 	if err != nil {
@@ -477,7 +482,8 @@ func (s service) Rotate(ctx context.Context, request *webhooksv1.NameRequest) (*
 		if kind := s.hooks.of(rotated); !kind.Posted {
 			return fmt.Errorf("A %s webhook's secret is internal to icebath, so it can't be rotated.", kind.Title)
 		}
-		// The old secret is taken beside the new one as long as the settings say, so the service moves over before it is refused
+		// The old secret still works beside the new secret for the overlap in the settings, so the service can switch before icebath
+		// refuses the old secret
 		rotated.Previous, rotated.PreviousUntil = "", time.Time{}
 		if overlap := cfg.GetDuration(webhooksconfig.Overlap); overlap > 0 {
 			rotated.Previous, rotated.PreviousUntil = rotated.Secret, time.Now().Add(overlap).UTC()
@@ -491,11 +497,15 @@ func (s service) Rotate(ctx context.Context, request *webhooksv1.NameRequest) (*
 	return &webhooksv1.SaveResponse{Hook: s.record(ctx, cfg, rotated), Secret: secret}, nil
 }
 
-// Client that posts a test event to the listener of this computer, never through a proxy
-var testClient = &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{DialContext: httpx.Dial}}
+// testClient posts test events to the listener on this computer and never uses a proxy. It never follows a redirect, because the
+// listener answers every event itself. A redirect would send the signed headers and the test event to an address that icebath never
+// chose, and some schemes put the webhook secret itself in a header
+var testClient = &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{DialContext: httpx.Dial},
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
-// Sends the webhook a test event signed as a sender of its scheme signs: to the listener when an icebath holds it, otherwise straight to
-// the icebath that runs the profile, otherwise to this one
+// Test sends the webhook a test event, signed the way a sender with the webhook scheme signs it. The event goes to the listener when an
+// icebath has it, otherwise straight to the icebath that runs the profile, otherwise to this icebath. A redirect from the listener comes
+// back as the answer, with the redirect status
 func (s service) Test(ctx context.Context, request *webhooksv1.TestRequest) (*webhooksv1.TestResponse, error) {
 	cfg, err := server.Profile(ctx, s.hooks.config, request.GetProfile())
 	if err != nil {
@@ -523,11 +533,12 @@ func (s service) Test(ctx context.Context, request *webhooksv1.TestRequest) (*we
 	header.Set(icebathDelivery, "test-"+strs.Random(8))
 	header.Set("User-Agent", "icebath-test")
 	if !hook.Unsigned {
-		// Signed as a sender of the scheme the webhook takes signs, icebath's own for any
+		// The test signs the event like a sender with the webhook scheme, and with the generic scheme and a timestamp for a webhook that
+		// takes any scheme
 		hooksig.Sign(hook.Scheme, header, []byte(payload), hook.Secret, time.Now())
 	}
 	if listening, _, address, written, _ := s.hooks.standing(); listening {
-		// Sent where the listener listens, and said where the settings write that it does
+		// The test goes to the address where the listener listens, and the user sees the address the way the settings write it
 		target, shown := "http://"+reachable(address)+path(cfg.Profile(), name), "http://"+reachable(written)+path(cfg.Profile(), name)
 		post, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader([]byte(payload)))
 		if err != nil {
@@ -541,17 +552,24 @@ func (s service) Test(ctx context.Context, request *webhooksv1.TestRequest) (*we
 				httpx.Unaddressed(err)))
 		}
 		defer response.Body.Close()
+		note := "Sent to the listener at " + shown + "."
+		if response.StatusCode >= 300 && response.StatusCode < 400 {
+			words := "It answered with a redirect, which the test never follows."
+			if location, err := response.Location(); err == nil {
+				words = "It answered with a redirect to " + location.Redacted() + ", which the test never follows."
+			}
+			return &webhooksv1.TestResponse{Status: int32(response.StatusCode), Answer: words, Note: note}, nil
+		}
 		reply := map[string]any{}
 		json.NewDecoder(io.LimitReader(response.Body, 64<<10)).Decode(&reply)
-		return &webhooksv1.TestResponse{Status: int32(response.StatusCode), Answer: said(reply),
-			Note: "Sent to the listener at " + shown + "."}, nil
+		return &webhooksv1.TestResponse{Status: int32(response.StatusCode), Answer: said(reply), Note: note}, nil
 	}
 	status, reply := s.hooks.route(ctx, cfg, name, header, []byte(payload), true)
 	return &webhooksv1.TestResponse{Status: int32(status), Answer: said(reply),
 		Note: "No icebath listens now, so the test went straight to the webhook."}, nil
 }
 
-// What a webhook answered, in words
+// said returns the webhook reply in words
 func said(reply map[string]any) string {
 	status, _ := reply["status"].(string)
 	reason, _ := reply["reason"].(string)

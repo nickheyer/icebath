@@ -10,7 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 )
 
-// Settings service that shows each value as it is written and answers it raw as what it comes to for use
+// heldValues is a settings service that shows each value in its written form and answers a raw value request with the resolved value
 type heldValues struct {
 	configv1connect.ConfigServiceClient
 	written, used map[string]string
@@ -29,7 +29,8 @@ func (h heldValues) Value(_ context.Context, request *configv1.ValueRequest) (*c
 	return &configv1.ValueResponse{Found: ok, Json: json}, nil
 }
 
-// The model whose efforts are listed is looked up as the settings are read for use, and named as they are written
+// TestSettingsAreReadForUse checks that modelAt looks up the model for the effort list from the resolved settings, and shows the model
+// name in its written form
 func TestSettingsAreReadForUse(t *testing.T) {
 	d := &desk{settings: heldValues{
 		written: map[string]string{agentconfig.Provider: `"${PROVIDER}"`, agentconfig.Model: `"${MODEL}"`},
@@ -39,7 +40,7 @@ func TestSettingsAreReadForUse(t *testing.T) {
 	if name != "acme" || model != "a1" || shown != "${MODEL}" {
 		t.Fatalf("the model is %s %s, named %s", name, model, shown)
 	}
-	// Whether this terminal's sessions are followed reads a toggle written as ${NAME} as the text its variable holds
+	// follow reads the breadcrumb toggle. A toggle written as ${NAME} arrives as the text in its variable, and an empty or null value means on
 	for value, want := range map[string]bool{`"false"`: false, "false": false, `"true"`: true, "true": true, "null": true, "": true} {
 		d.follow(nil, value)
 		if d.crumbs != want {
@@ -48,8 +49,8 @@ func TestSettingsAreReadForUse(t *testing.T) {
 	}
 }
 
-// What a page of a personality says of the personality new chats use names a setting written as ${NAME} as it is written, and its removal
-// leaves such a setting as it is
+// TestPersonalitiesAreToldAsWritten checks the personality page sentences: a personality setting written as ${NAME} shows in its written
+// form, and removing the personality leaves such a setting unchanged
 func TestPersonalitiesAreToldAsWritten(t *testing.T) {
 	if said := personaState("${PERSONA}", "calm"); !strings.Contains(said, "${PERSONA}") {
 		t.Errorf("the page says %q", said)

@@ -14,52 +14,53 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Events /rooms log gives when the words name no count
+// logCount is the number of events that /rooms log shows when the line has no count
 const logCount = 20
 
-// Verbs of /rooms as a usage error names them
+// overview is the verb list that a /rooms usage error shows
 const overview = "[list|show|log|new|send|stop|continue|retry|discard|approve|deny|rename|disband|peers|share|unshare|replica|promote|" +
 	"work|help] ..."
 
-// The commands of /rooms, each with what it does, and how to learn what one takes
-const guide = "**/rooms** — chat with several profiles in one room.\n" +
+// guide is the /rooms help text: each command and what it does, then how to see the syntax for a single command
+const guide = "**/rooms**: chat with several profiles in one room.\n" +
 	"\n" +
-	"  `list [--all]`             List rooms by latest activity; --all includes disbanded rooms\n" +
+	"  `list [--all]`             List rooms by latest activity (--all includes disbanded rooms)\n" +
 	"  `show <room>`              Show members, active replies and pending requests\n" +
 	"  `log <room> [count]`       Show recent events\n" +
-	"  `new <name> <profile>...`    Create a room (use peer/profile for remote members)\n" +
+	"  `new <name> <profile>...`  Create a room (use peer/profile for remote members)\n" +
 	"  `send <room> <text>`       Send a message for members to answer in turn\n" +
 	"  `stop <room>`              Stop active and queued replies and end current discussions\n" +
 	"  `continue <room>`          Resume a paused discussion for another round of replies\n" +
 	"  `retry <room> [member]`    Retry a deferred reply or a stalled room\n" +
-	"  `discard <room> <member>` Discard a deferred reply or one with an unknown outcome\n" +
-	"  `approve <room> [member]` Approve a member's action (use deny to reject it)\n" +
+	"  `discard <room> <member>`  Discard a deferred reply or a reply with an unknown outcome\n" +
+	"  `approve <room> [member]`  Approve a member's action (use deny to reject it)\n" +
 	"  `rename <room> <name>`     Rename a room\n" +
 	"  `disband <room>`           Permanently disband a room\n" +
 	"  `peers [room]`             List peers and room sharing status\n" +
 	"  `share <room> <peer>`      Let a peer's users read and participate in the room\n" +
 	"  `unshare <room> <peer>`    Stop sharing with a peer\n" +
 	"  `replica <room>`           Show a shared room's sync status and pending work\n" +
-	"  `promote <room> [reason]` Take over hosting a room shared by another icebath\n" +
+	"  `promote <room> [reason]`  Take over hosting a room shared by another icebath\n" +
 	"  `work <room>`              Show hosting history and each host's work\n" +
 	"\n" +
 	"Identify rooms by ID or a unique name. Use /rooms help <command> for syntax."
 
-// A verb of /rooms: its name and the names it also answers to, what it takes as /rooms help shows it, and what it does
+// verb is one /rooms verb: its name, its aliases, the usage that /rooms help shows, and the function that runs it
 type verb struct {
 	name    string
 	aliases []string
 	usage   string
-	// Names of the options that stand alone, separated by spaces
+	// flags lists the option names that have no value, separated by spaces
 	flags string
-	// Words of its own after which the rest of the line is its text as typed. None for zero
+	// raw is the number of words that the verb reads before the rest of the line becomes its text, kept verbatim. Zero means the verb
+	// has no such text
 	raw int
-	// It only reads, so a person a chat app limits to some of its commands runs it too
+	// reads reports whether the verb only reads, so a chat app user who is limited to some commands can run it too
 	reads bool
 	run   func(c *call) (string, error)
 }
 
-// One run of a verb: the context, who runs it, the verb, and what it was given in the line as typed
+// call is one verb run: the context, the caller, the verb, and the words and options from the typed line
 type call struct {
 	ctx  context.Context
 	from From
@@ -67,7 +68,7 @@ type call struct {
 	slash.Given
 }
 
-// Verbs of /rooms, each with what it takes and does, in the order /rooms help names them
+// catalog lists the /rooms verbs, with the usage and the function for each verb, in the /rooms help order
 func (v *Verbs) catalog() []verb {
 	return []verb{
 		{name: "list", aliases: []string{"ls"}, usage: "list [--all]", flags: "all", reads: true, run: v.listed},
@@ -102,7 +103,7 @@ func (v *Verbs) Run(ctx context.Context, from From, words string) (string, bool,
 	return said, ok, err
 }
 
-// What the line answers, uncut
+// answered returns the full answer to the line
 func (v *Verbs) answered(ctx context.Context, from From, line string) (string, bool, error) {
 	words, err := strs.Chat(line)
 	if err != nil {
@@ -118,7 +119,7 @@ func (v *Verbs) answered(ctx context.Context, from From, line string) (string, b
 		}
 		return "/rooms " + found.usage, true, nil
 	}
-	// No verb lists the rooms, with the options typed after /rooms
+	// A line without a verb lists the rooms, with the options typed after /rooms
 	name, rest := "list", words
 	if len(words) > 0 && !strings.HasPrefix(words[0].Text, "-") {
 		name, rest = words[0].Text, words[1:]
@@ -139,24 +140,24 @@ func (v *Verbs) answered(ctx context.Context, from From, line string) (string, b
 		return err.Error(), false, nil
 	}
 	said, err := found.run(&call{ctx: ctx, from: from, verb: found, Given: given})
-	// A usage error of the verb is words it did not understand, answered with what it takes
+	// A verb usage error means that the verb did not understand the words, so the answer is the verb usage
 	if usage, kept := slash.Answered(said, err); err != nil && kept == nil {
 		return usage, false, nil
 	}
 	return said, true, err
 }
 
-// Words not understood: what the verb takes, then why the words given don't fit it
+// wrong answers words that the verb did not understand: the verb usage, then why the words do not fit it
 func wrong(usage, why string) (string, bool, error) {
 	return slash.Wrong("rooms", usage, why).Error(), false, nil
 }
 
-// Words that name no verb of /rooms
+// unknown answers a word that is not a /rooms verb
 func unknown(word string) (string, bool, error) {
 	return wrong(overview, fmt.Sprintf("/rooms has no command %s. /rooms help lists the commands.", strs.Typed(word)))
 }
 
-// Verb the word names, by its name or one it also answers to
+// find returns the verb with the word as its name or as one of its aliases, in any letter case
 func (v *Verbs) find(word string) (verb, bool) {
 	word = strings.ToLower(word)
 	for _, found := range v.catalog() {
@@ -167,7 +168,7 @@ func (v *Verbs) find(word string) (verb, bool) {
 	return verb{}, false
 }
 
-// Names of the verbs that only read, which anyone who may run /rooms runs, in the order /rooms help names them
+// readers returns the read-only verb names in the /rooms help order, with help last. Anyone who may run /rooms may run these verbs
 func (v *Verbs) readers() []string {
 	var names []string
 	for _, found := range v.catalog() {
@@ -178,17 +179,24 @@ func (v *Verbs) readers() []string {
 	return append(names, "help")
 }
 
-// The room the word names: by its id, a disbanded one whose log is kept too when asked. Otherwise by its name, when one room that lives has
-// it
+// pick returns the room that the word identifies. It tries the word as a room id first, and that finds a disbanded room with a kept log
+// too when asked, which room.ErrOwner refuses when the caller does not own it. It then tries the word as a room copy id, and last as the
+// name for exactly one live room the caller owns or room copy
 func (v *Verbs) pick(ctx context.Context, word string, disbanded bool) (room.Room, error) {
 	word = strings.TrimSpace(word)
 	if word == "" {
 		return room.Room{}, refuse(room.ErrInvalid, "Give the room's id or name. /rooms lists the rooms.")
 	}
 	found, err := v.store.Room(ctx, word, disbanded)
-	// A word that is no id, or the id of no room, may be the id of a copy of a room another icebath shares, or the name of one
-	if err == nil || !errors.Is(err, room.ErrNoRoom) && !errors.Is(err, room.ErrInvalid) {
-		return found, err
+	if err == nil {
+		if err := v.admits(ctx, found); err != nil {
+			return room.Room{}, err
+		}
+		return found, nil
+	}
+	// A word that is not a valid id, or an id without a room here, may still be the id for a room copy or a room name
+	if !errors.Is(err, room.ErrNoRoom) && !errors.Is(err, room.ErrInvalid) {
+		return room.Room{}, err
 	}
 	if copied, read := v.store.Replica(ctx, word, disbanded); read == nil {
 		return copied.Room, nil
@@ -214,25 +222,20 @@ func (v *Verbs) pick(ctx context.Context, word string, disbanded bool) (room.Roo
 		strs.Or(ids))
 }
 
-// Rooms that live called the name: those called it as it is written, otherwise those called it in any case
+// called returns the live rooms the caller owns and the room copies with exactly the name, or those with the name in any letter case when
+// no exact match exists. A room of another owner, or of none, is never matched
 func (v *Verbs) called(ctx context.Context, name string) ([]room.Room, error) {
 	var exact, folded []room.Room
-	for offset := 0; ; offset += room.PageLimit {
-		listed, err := v.store.List(ctx, false, room.PageLimit, offset)
-		if err != nil {
-			return nil, err
+	if err := v.owned(ctx, false, func(found room.Room) bool {
+		switch {
+		case found.Name == name:
+			exact = append(exact, found)
+		case strings.EqualFold(found.Name, name):
+			folded = append(folded, found)
 		}
-		for _, found := range listed {
-			switch {
-			case found.Name == name:
-				exact = append(exact, found)
-			case strings.EqualFold(found.Name, name):
-				folded = append(folded, found)
-			}
-		}
-		if len(listed) < room.PageLimit {
-			break
-		}
+		return true
+	}); err != nil {
+		return nil, err
 	}
 	replicas, err := v.store.Replicas(ctx, false)
 	if err != nil {
@@ -252,8 +255,8 @@ func (v *Verbs) called(ctx context.Context, name string) ([]room.Room, error) {
 	return folded, nil
 }
 
-// The member of the room the word names: by its handle, with or without the @ before it, otherwise by its id, otherwise by its name, in any
-// case
+// seated returns the room member that the word identifies, in any letter case: by handle with or without a leading @ first, then by id,
+// then by name
 func seated(found room.Room, word string) (room.Member, error) {
 	word = strings.TrimPrefix(strings.TrimSpace(word), "@")
 	for _, field := range []func(room.Member) string{
@@ -275,7 +278,7 @@ func seated(found room.Room, word string) (room.Member, error) {
 		strs.And(handles))
 }
 
-// Usage error of a verb that takes no words but its options when it was given some, nil otherwise
+// bare returns a usage error when a verb that takes only options was given words, and nil otherwise
 func (c *call) bare() error {
 	if len(c.Words) == 0 {
 		return nil
@@ -283,7 +286,7 @@ func (c *call) bare() error {
 	return c.Wrong(fmt.Sprintf("/rooms %s only accepts its options, and %s is not an option.", c.verb.name, strs.Typed(c.Words[0])))
 }
 
-// The room every word of the call names together, a disbanded one whose log is kept too when asked
+// target returns the room that all the call words identify together, including a disbanded room with a kept log when asked
 func (v *Verbs) target(c *call, disbanded bool) (room.Room, error) {
 	if len(c.Words) == 0 {
 		return room.Room{}, c.Wrong("Give the room's id or name.")
@@ -291,7 +294,8 @@ func (v *Verbs) target(c *call, disbanded bool) (room.Room, error) {
 	return v.pick(c.ctx, c.Rest(0), disbanded)
 }
 
-// Lists the rooms, the one that changed last first, each with its members and how its work stands. The disbanded ones too with --all
+// listed lists the rooms, the most recently changed first, with the members and the work state for each room. --all adds the disbanded
+// rooms
 func (v *Verbs) listed(c *call) (string, error) {
 	if err := c.bare(); err != nil {
 		return "", err
@@ -303,7 +307,7 @@ func (v *Verbs) listed(c *call) (string, error) {
 	return roster(states, more, c.Has("all")), nil
 }
 
-// Tells how the room stands: its members, the replies going on and what waits on the user, each with the words that answer it
+// shown describes the room state: its members, the active replies and what waits on the user, each with the command that answers it
 func (v *Verbs) shown(c *call) (string, error) {
 	found, err := v.target(c, true)
 	if err != nil {
@@ -316,7 +320,7 @@ func (v *Verbs) shown(c *call) (string, error) {
 	return described(state), nil
 }
 
-// Tells the newest events of the log of the room, as many as the number after the room asks for, otherwise logCount
+// logged shows the newest room log events: the count given after the room, or logCount when the line has no count
 func (v *Verbs) logged(c *call) (string, error) {
 	words, count, counted := c.Words, logCount, false
 	if n := len(words); n > 1 {
@@ -329,7 +333,8 @@ func (v *Verbs) logged(c *call) (string, error) {
 			logCount))
 	}
 	found, err := v.pick(c.ctx, strings.Join(words, " "), true)
-	// A name that ends in a number names the room whole when the words before the number name none
+	// A room name may end in a number. When the words before the number find no room, the full line is the room name and the count is
+	// the default
 	if counted && errors.Is(err, room.ErrNoRoom) {
 		if whole, failed := v.pick(c.ctx, strings.Join(c.Words, " "), true); failed == nil {
 			found, count, err = whole, logCount, nil
@@ -345,17 +350,56 @@ func (v *Verbs) logged(c *call) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// A read that the byte budget cut short stops before the newest events, and a roster edit among them would give the read the wrong
+	// roster, so the naming starts from the roster at the last event in the read
+	if page.More && len(page.Events) > 0 {
+		if found.Members, err = v.seatedAt(c.ctx, found, page); err != nil {
+			return "", err
+		}
+	}
 	return chronicle(found, page), nil
 }
 
-// Makes a room of the name that seats the profiles named after it
+// seatedAt returns the roster that the room seated at the last event in the read: the roster before the first roster edit after that
+// event, or the current roster when no edit follows that event. A copy of a room that another icebath hosts keeps its log apart from the
+// rooms hosted here, so the edits in a copy come from the copy events after the read
+func (v *Verbs) seatedAt(ctx context.Context, found room.Room, page room.Page) ([]room.Member, error) {
+	rosters, err := v.store.Rosters(ctx, found.ID, page.Events[len(page.Events)-1:])
+	switch {
+	case err == nil:
+		return rosters[0], nil
+	case !errors.Is(err, room.ErrNoRoom) || errors.Is(err, room.ErrExpired):
+		return nil, err
+	}
+	for after := page.Cursor; after < page.Latest; {
+		next, err := v.store.ReplicaEvents(ctx, found.ID, after, room.PageLimit)
+		if err != nil {
+			return nil, err
+		}
+		for _, event := range next.Events {
+			if edit, ok := event.Payload.(room.Membership); ok {
+				return edit.Previous, nil
+			}
+		}
+		// The store refuses an event too large to read, so a read that leaves more to read always moved on. A read that ends the copy
+		// ends the walk, also for a copy that its home sent again shorter since the log was read
+		if !next.More {
+			break
+		}
+		after = next.Cursor
+	}
+	return found.Members, nil
+}
+
+// made creates a room with the first word as its name and seats the profiles in the words after the name
 func (v *Verbs) made(c *call) (string, error) {
 	if len(c.Words) < 2 {
 		return "", c.Wrong("Give the room name, then its member profiles, such as /rooms new review alice bob.")
 	}
 	members := make([]room.Member, len(c.Words)-1)
 	for i, name := range c.Words[1:] {
-		// A word with a slash names a profile of a peer, the peer's own where nothing follows the slash
+		// A word with a slash seats a profile on a peer, written peer/profile. With nothing after the slash, the member is the peer
+		// server's own profile
 		if peer, there, remote := strings.Cut(strings.TrimSpace(name), "/"); remote {
 			members[i] = room.Member{Peer: &room.Peer{Name: peer, Profile: there}}
 			continue
@@ -369,7 +413,7 @@ func (v *Verbs) made(c *call) (string, error) {
 	return welcomed(made, fresh), nil
 }
 
-// Posts the text after the room as a message of the user
+// sent posts the text after the room as a user message
 func (v *Verbs) sent(c *call) (string, error) {
 	if len(c.Words) < 2 {
 		return "", c.Wrong("Give the room, then the message.")
@@ -381,10 +425,10 @@ func (v *Verbs) sent(c *call) (string, error) {
 	if _, _, err := v.Send(c.ctx, c.from, found.ID, "", "", "", c.Text(1), nil); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Sent to %s. The members answer in turn: /rooms log %s tells their replies.", found.Name, found.ID), nil
+	return fmt.Sprintf("Sent to %s. The members answer in turn: /rooms log %s shows their replies.", found.Name, found.ID), nil
 }
 
-// Stops the work of the room
+// halted stops the room work
 func (v *Verbs) halted(c *call) (string, error) {
 	found, err := v.target(c, false)
 	if err != nil {
@@ -397,7 +441,7 @@ func (v *Verbs) halted(c *call) (string, error) {
 	return fmt.Sprintf("Stopped the work in %s. %s", found.Name, stops(stopped, "")), nil
 }
 
-// Lets the discussion of the room that paused last go on
+// continued lets the room discussion that paused last continue
 func (v *Verbs) continued(c *call) (string, error) {
 	found, err := v.target(c, false)
 	if err != nil {
@@ -414,15 +458,15 @@ func (v *Verbs) continued(c *call) (string, error) {
 	if granted, ok := event.Payload.(room.Continuation); ok {
 		left := room.MaxContinues - granted.Grant
 		if left == 0 {
-			return said + " Once it pauses again it goes on no more.", nil
+			return said + " Once it pauses again, Continue cannot resume it.", nil
 		}
-		return said + fmt.Sprintf(" Once it pauses again, Continue lets it go on %s more.", strs.Count(left, "time")), nil
+		return said + fmt.Sprintf(" Once it pauses again, Continue can resume it %s more.", strs.Count(left, "time")), nil
 	}
 	return said, nil
 }
 
-// Has what waits on the user to be tried again tried again: every such reply of the room and its preparation when it stalled, or
-// those of the member or the task named after the room
+// retried retries the pending room work that accepts a retry: every such reply, and the room preparation when the room stalled, or only
+// the work for the member or the task named after the room
 func (v *Verbs) retried(c *call) (string, error) {
 	if len(c.Words) < 1 || len(c.Words) > 2 {
 		return "", c.Wrong("Give the room, then the member to retry. Omit the member to retry every pending reply.")
@@ -439,10 +483,10 @@ func (v *Verbs) retried(c *call) (string, error) {
 		})
 }
 
-// Lets go of what of the member or the task named after the room waits to be tried again or let go
+// discarded discards the pending reply for the member or the task named after the room
 func (v *Verbs) discarded(c *call) (string, error) {
 	if len(c.Words) != 2 {
-		return "", c.Wrong("Give the room, then the member to discard the reply for.")
+		return "", c.Wrong("Give the room, then the member with the reply to discard.")
 	}
 	return v.settle(c, func(waiting Pending) bool { return waiting.Discard }, "discard",
 		func(found room.Room, waiting Pending) (string, error) {
@@ -453,8 +497,9 @@ func (v *Verbs) discarded(c *call) (string, error) {
 		})
 }
 
-// Does the move to what waits on the user in the room that the verb takes: everything for no word after the room, otherwise what of the
-// task or the member the word names. A line for each, what failed among them told too. An error when nothing was done
+// settle runs move on the pending room work that accepts the verb: all such work when no word follows the room, otherwise the work for
+// the task or the member that the word identifies. It answers one line for each item and one line for each failure, and returns an
+// error when every move failed
 func (v *Verbs) settle(c *call, takes func(Pending) bool, what string, move func(room.Room, Pending) (string, error)) (string, error) {
 	found, err := v.pick(c.ctx, c.Words[0], false)
 	if err != nil {
@@ -506,18 +551,18 @@ func (v *Verbs) settle(c *call, takes func(Pending) bool, what string, move func
 	return strings.Join(append(lines, failures...), "\n"), nil
 }
 
-// Lets the member run what its reply asks to, once
+// approved lets the member run the action that its reply asks to run, once
 func (v *Verbs) approved(c *call) (string, error) {
 	return v.answer(c, approvals.Once)
 }
 
-// Refuses the member what its reply asks to run
+// denied refuses the member the action that its reply asks to run
 func (v *Verbs) denied(c *call) (string, error) {
 	return v.answer(c, approvals.Deny)
 }
 
-// Answers the approval the reply of the member named after the room waits on with the choice, the one approval that waits when no member
-// is named
+// answer gives the choice to the open approval for the member named after the room. When the line has no member, it answers the only
+// open approval in the room
 func (v *Verbs) answer(c *call, choice string) (string, error) {
 	if len(c.Words) < 1 || len(c.Words) > 2 {
 		return "", c.Wrong("Give the room, then the member to answer. Omit the member if only one is waiting.")
@@ -559,7 +604,7 @@ func (v *Verbs) answer(c *call, choice string) (string, error) {
 	who, what := memberOf(found, ask.Member), asked(ask)
 	switch {
 	case choice == approvals.Deny && what == "":
-		return "Denied: " + who + " goes on without it.", nil
+		return "Denied: " + who + " continues without it.", nil
 	case choice == approvals.Deny:
 		return fmt.Sprintf("Denied: %s does not run %s.", who, what), nil
 	case what == "":
@@ -568,7 +613,7 @@ func (v *Verbs) answer(c *call, choice string) (string, error) {
 	return fmt.Sprintf("Approved once: %s runs %s.", who, what), nil
 }
 
-// Gives the room the name after it
+// renamed renames the room to the rest of the line after the room
 func (v *Verbs) renamed(c *call) (string, error) {
 	if len(c.Words) < 2 {
 		return "", c.Wrong("Give the room, then its new name.")
@@ -584,7 +629,7 @@ func (v *Verbs) renamed(c *call) (string, error) {
 	return "Renamed to " + renamed.Name + ".", nil
 }
 
-// Disbands the room for good
+// ended disbands the room permanently
 func (v *Verbs) ended(c *call) (string, error) {
 	found, err := v.target(c, true)
 	if err != nil {

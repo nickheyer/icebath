@@ -35,12 +35,13 @@ func (t *ttyState) raw() error {
 	return err
 }
 
-// Input end as it is, the unix input reader polling any descriptor
+// adoptInput leaves the input end unchanged, because the unix input reader can poll any descriptor. The returned undo call does nothing
 func adoptInput(*os.File) (func() error, error) {
 	return func() error { return nil }, nil
 }
 
-// Whether a shell's job control can stop and continue this process group, false for a group the kernel holds orphaned
+// JobControl reports whether a shell's job control can stop and continue this process group. It returns false when the kernel treats the
+// group as orphaned
 func JobControl() bool {
 	pgrp := unix.Getpgrp()
 	sid, err := unix.Getsid(0)
@@ -79,7 +80,7 @@ func stopGroup() error {
 	return restore()
 }
 
-// Failure of the size request of a terminal that hung up, nil for one still there
+// hungUp returns the size request error when the terminal hung up, or nil while the terminal is still connected
 func hungUp(out *os.File) error {
 	_, _, err := term.GetSize(out.Fd())
 	if errors.Is(err, unix.EIO) || errors.Is(err, unix.ENXIO) {

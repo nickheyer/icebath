@@ -4,11 +4,15 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // How a key answers to the names the settings hold, one rule for every scope: a config.yaml, the administrator's, Remote Config and what one
@@ -16,7 +20,12 @@ import (
 // setting or a field of an entry, is matched in any case when no name is spelled exactly so, and is written as it is declared. So is the
 // name of a thing that has sections of its own, such as a provider or a server, whose names a lower case rule makes. The name of an entry
 // of a table and every name inside a group of values answer only to the name spelled exactly, unless the table says that its names ignore
-// case, as HTTP headers do. Anything else that nothing declares answers in any case and keeps the spelling it has
+// case, as HTTP headers do. Anything else that nothing declares answers in any case and keeps the spelling it has.
+//
+// A name may hold dots, as a model or a chat room often does. A dot written \. in a key is a dot of the name its part is, and a backslash
+// before anything else stays as it is. Where the settings hold a name with dots and the key spells it with plain dots, the longest run of
+// the key's parts that the settings hold as one name is that name, so a name with dots that is there already is found however the key is
+// typed, and only a new one needs \. to be made. A part of a key that goes into a list is the number of one of its items, from 0
 
 // How one part of a key answers to the names held
 type match uint8
@@ -31,28 +40,231 @@ const (
 	spelled
 )
 
+// What a part of a key is besides its name and how it answers to names
+type mark uint8
+
+const (
+	// The settings may hold the part together with the parts after it as one name with dots: a name a person typed with plain dots, not
+	// one icebath declares, not one written with \. and not one given whole
+	joins mark = 1 << iota
+	// The mapping the part names stays when a removal below it leaves it holding nothing, as it reads otherwise than nothing there does: an
+	// entry of a table, which is there with no field of its own, and the value of a table setting or field that keepsEmpty says so of
+	stays
+)
+
 // Key as the settings keep it: its parts, and how each answers to the names held
 type keyPath struct {
 	parts []string
 	match []match
+	// What each part is besides, none for the parts a path was made with otherwise
+	marks []mark
+	// Table setting the parts from from on are a path inside, and whether its entries are open as Setting.inside takes it: what says again
+	// how those parts answer once the settings hold some of them as one name. nil for a key inside no table setting
+	table *Setting
+	from  int
+	open  bool
 }
 
+// Key as a person types it: the parts joined by dots, each dot of a part written \.
 func (p keyPath) String() string {
-	return strings.Join(p.parts, ".")
+	return joinKey(p.parts)
 }
 
+// Adds a part taken whole, a name the settings hold as it is and never together with the parts beside it
 func (p *keyPath) add(part string, how match) {
-	p.parts = append(p.parts, part)
-	p.match = append(p.match, how)
+	p.push(part, how, 0)
+}
+
+// Adds a part with what it is besides
+func (p *keyPath) push(part string, how match, marks mark) {
+	// The parts the path was made with otherwise are nothing besides
+	for len(p.marks) < len(p.parts) {
+		p.marks = append(p.marks, 0)
+	}
+	p.parts, p.match, p.marks = append(p.parts, part), append(p.match, how), append(p.marks, marks)
+}
+
+// Adds the parts of a path inside a table setting, with what the table declares of them
+func (p *keyPath) extend(inner keyPath) {
+	from := len(p.parts)
+	for i, part := range inner.parts {
+		p.push(part, inner.match[i], inner.marked(i))
+	}
+	if inner.table != nil {
+		p.table, p.from, p.open = inner.table, from+inner.from, inner.open
+	}
+}
+
+// Copy of the path whose parts can be changed without changing the path
+func (p keyPath) clone() keyPath {
+	out := p
+	out.parts, out.match, out.marks = slices.Clone(p.parts), slices.Clone(p.match), slices.Clone(p.marks)
+	return out
+}
+
+// What the part at i is besides
+func (p keyPath) marked(i int) mark {
+	if i < 0 || i >= len(p.marks) {
+		return 0
+	}
+	return p.marks[i]
+}
+
+// Whether the settings may hold the part at i together with the parts after it as one name
+func (p keyPath) joinable(i int) bool {
+	return p.marked(i)&joins != 0
+}
+
+// Whether a table setting's value reads otherwise once taken out than as a table of nothing: it may be null, or its default holds entries.
+// A removal of its last entry keeps it
+func (s Setting) keepsEmpty() bool {
+	held, _ := s.Default.(map[string]any)
+	return s.Nullable || len(held) > 0
+}
+
+// How many parts from i on the settings may hold as one name: those that may join, one after another. One for a part that joins none
+func (p keyPath) run(i int) int {
+	n := 0
+	for i+n < len(p.parts) && p.joinable(i+n) {
+		n++
+	}
+	return max(n, 1)
+}
+
+// Name that the parts from i on answer to among the names find looks in, and how many parts it takes: the longest run of two or more parts
+// that may join, joined by dots, when a name is held so, otherwise the part alone. Each answers as the first part of it does. false when
+// none answers
+func (p keyPath) answer(i int, find func(name string, how match) (string, bool)) (string, int, bool) {
+	for n := p.run(i); n > 1; n-- {
+		if name, ok := find(strings.Join(p.parts[i:i+n], "."), p.match[i]); ok {
+			return name, n, true
+		}
+	}
+	name, ok := find(p.parts[i], p.match[i])
+	return name, 1, ok
+}
+
+// Path with the n parts from i on taken as one name. Inside a table setting, the parts after the table's key answer as the table declares
+// them with that name in place, so a field of an entry named with dots is the field it is
+func (p keyPath) merged(i, n int) keyPath {
+	out := keyPath{table: p.table, from: p.from, open: p.open}
+	out.parts = slices.Concat(p.parts[:i], []string{strings.Join(p.parts[i:i+n], ".")}, p.parts[i+n:])
+	out.match = slices.Concat(p.match[:i], p.match[i:i+1], p.match[i+n:])
+	// The name stays as the first of its parts did, and joins nothing more
+	out.marks = make([]mark, len(out.parts))
+	for k := range out.marks {
+		switch {
+		case k < i:
+			out.marks[k] = p.marked(k)
+		case k == i:
+			out.marks[k] = p.marked(i) &^ joins
+		default:
+			out.marks[k] = p.marked(k + n - 1)
+		}
+	}
+	if p.table == nil || i < p.from {
+		return out
+	}
+	// A part that ends in a backslash reads back as one with the part after it, and keeps what it was declared as
+	if again := p.table.inside(joinKey(out.parts[p.from:]), p.open); len(again.parts) == len(out.parts)-p.from {
+		copy(out.parts[p.from:], again.parts)
+		copy(out.match[p.from:], again.match)
+		copy(out.marks[p.from:], again.marks)
+	}
+	return out
+}
+
+// Whether a lock of names covers the path: its names start the path, each answering to one part as the part answers to names, or to a
+// run of parts that may join, joined by dots
+func (p keyPath) coveredBy(lock []string) bool {
+	i := 0
+	for _, name := range lock {
+		if i >= len(p.parts) {
+			return false
+		}
+		n, ok := 1, same(name, p.parts[i], p.match[i])
+		for k := p.run(i); !ok && k > 1; k-- {
+			n, ok = k, same(name, strings.Join(p.parts[i:i+k], "."), p.match[i])
+		}
+		if !ok {
+			return false
+		}
+		i += n
+	}
+	return true
 }
 
 // Path of a key icebath registered, every part written as the key spells it
 func registered(key string) keyPath {
 	var path keyPath
-	for part := range strings.SplitSeq(key, ".") {
+	for _, part := range splitKey(key) {
 		path.add(part, spelled)
 	}
 	return path
+}
+
+// Parts of a key as a person types it: split at each dot, a dot written \. kept in its part as a dot of the name, a backslash before
+// anything else kept as it is
+func splitKey(key string) []string {
+	if !strings.Contains(key, `\`) {
+		return strings.Split(key, ".")
+	}
+	var parts []string
+	var part strings.Builder
+	for i := 0; i < len(key); i++ {
+		switch {
+		case key[i] == '\\' && i+1 < len(key) && key[i+1] == '.':
+			part.WriteByte('.')
+			i++
+		case key[i] == '.':
+			parts = append(parts, part.String())
+			part.Reset()
+		default:
+			part.WriteByte(key[i])
+		}
+	}
+	return append(parts, part.String())
+}
+
+// First part of a key as a person types it, its dots as the name holds them, and the rest of the key as it is written. false for a key of
+// one part
+func cutKey(key string) (string, string, bool) {
+	for i := 0; i < len(key); i++ {
+		switch {
+		case key[i] == '\\' && i+1 < len(key) && key[i+1] == '.':
+			i++
+		case key[i] == '.':
+			return strings.ReplaceAll(key[:i], `\.`, "."), key[i+1:], true
+		}
+	}
+	return strings.ReplaceAll(key, `\.`, "."), "", false
+}
+
+// Key of the parts as a person types it, each dot of a part written \. so that splitKey gives the parts back
+func joinKey(parts []string) string {
+	if !slices.ContainsFunc(parts, func(part string) bool { return strings.Contains(part, ".") }) {
+		return strings.Join(parts, ".")
+	}
+	out := make([]string, len(parts))
+	for i, part := range parts {
+		out[i] = escaped(part)
+	}
+	return strings.Join(out, ".")
+}
+
+// Name as one part of a key a person types: each dot of it written \.
+func escaped(name string) string {
+	return strings.ReplaceAll(name, ".", `\.`)
+}
+
+// Parts of a key as a person types it, in order: split at each dot, a dot written \. kept in its part as a dot of the name it is
+func Parts(key string) []string {
+	return splitKey(key)
+}
+
+// Name as one part of a key a person types, so that a name with dots, such as a model's, is not taken for several: each dot written \.
+func Escape(name string) string {
+	return escaped(name)
 }
 
 // Whether two spellings name the same thing as the part answers to names
@@ -91,45 +303,137 @@ func pickIn(m map[string]any, part string, how match) (string, bool) {
 	return pick(slices.Collect(maps.Keys(m)), part, how)
 }
 
+// Walks the path through a tree of settings: in a mapping a run of parts it holds as one name with dots is that name, in a list a part is
+// the number of an item from 0. The path as the tree takes it, each such run one part, and the value at its end, false when the tree holds
+// nothing there, with the node the walk stopped at in its place. Each name the walk went through as the tree holds it is added to names,
+// an item of a list by its number, unless names is nil
+func walkTree(tree any, path keyPath, names *[]string) (keyPath, any, bool) {
+	node := tree
+	for i := 0; i < len(path.parts); i++ {
+		if m, ok := node.(map[string]any); ok {
+			name, n, found := path.answer(i, func(name string, how match) (string, bool) { return pickIn(m, name, how) })
+			if !found {
+				return path, node, false
+			}
+			if n > 1 {
+				path = path.merged(i, n)
+			}
+			if names != nil {
+				*names = append(*names, name)
+			}
+			node = m[name]
+			continue
+		}
+		items, list := itemsOf(node)
+		if !list {
+			return path, node, false
+		}
+		at, ok := numbered(path.parts[i])
+		if !ok || at >= len(items) {
+			return path, node, false
+		}
+		if names != nil {
+			*names = append(*names, strconv.Itoa(at))
+		}
+		node = items[at]
+	}
+	return path, node, true
+}
+
+// Where a path goes in a tree of settings, as walkTree walks it
+type reached struct {
+	// Path as the tree takes it, each run of parts it holds as one name with dots one part
+	path keyPath
+	// Names the path went through as the tree holds them, an item of a list by its number, as far as the tree holds the path
+	names []string
+	// Value at the end of the path, or the node the walk stopped at when the tree holds nothing there: a mapping that holds no name the
+	// next part answers to, a list that has no item it names, or a value that is neither
+	node  any
+	found bool
+}
+
+func walked(tree any, path keyPath) reached {
+	r := reached{names: []string{}}
+	r.path, r.node, r.found = walkTree(tree, path, &r.names)
+	return r
+}
+
 // Value under the path in a tree of settings, false when it holds nothing there
 func lookup(tree map[string]any, path keyPath) (any, bool) {
 	if tree == nil {
 		return nil, false
 	}
-	var node any = tree
-	for i, part := range path.parts {
-		m, ok := node.(map[string]any)
-		if !ok {
-			return nil, false
-		}
-		name, ok := pickIn(m, part, path.match[i])
-		if !ok {
-			return nil, false
-		}
-		node = m[name]
+	_, value, ok := walkTree(tree, path, nil)
+	if !ok {
+		return nil, false
 	}
-	return node, true
+	return value, true
 }
 
-// Path with each part that keeps the spelling held spelled as the tree holds it, as far as the tree holds the path
+// Path as the tree takes it: each run of parts the tree holds as one name with dots taken as one part, the parts after it inside a table
+// setting answering as the table declares them then. What a write reads where it is to go
+func joined(tree map[string]any, path keyPath) keyPath {
+	path, _, _ = walkTree(tree, path, nil)
+	return path
+}
+
+// Path as the tree takes it, as joined gives it, with each part that keeps the spelling held spelled as the tree holds it, as far as the
+// tree holds the path
 func resolve(tree map[string]any, path keyPath) keyPath {
-	out := keyPath{parts: slices.Clone(path.parts), match: slices.Clone(path.match)}
-	var node any = tree
-	for i, part := range path.parts {
-		m, ok := node.(map[string]any)
-		if !ok {
-			break
-		}
-		name, ok := pickIn(m, part, path.match[i])
-		if !ok {
-			break
-		}
-		if path.match[i] == loose {
+	r := walked(tree, path)
+	out := r.path.clone()
+	for i, name := range r.names {
+		if out.match[i] == loose {
 			out.parts[i] = name
 		}
-		node = m[name]
 	}
 	return out
+}
+
+// Number of the item of a list a part names: decimal digits, from 0. false for a part that is not one. A number too long to read names
+// an item past the end of any list
+func numbered(part string) (int, bool) {
+	if part == "" || strings.ContainsFunc(part, func(r rune) bool { return r < '0' || r > '9' }) {
+		return 0, false
+	}
+	at, err := strconv.Atoi(part)
+	if err != nil {
+		return math.MaxInt, true
+	}
+	return at, true
+}
+
+// Place of the item that the part at i names in a list of count items, refused when the part is no number of an item or the list has
+// no such item
+func (p keyPath) item(count, i int) (int, error) {
+	at, ok := numbered(p.parts[i])
+	switch {
+	case !ok:
+		return 0, fmt.Errorf("%s holds a list there, so %s can't be written into it. Give the number of an item, from 0.",
+			joinKey(p.parts[:i]), p.String())
+	case at >= count:
+		return 0, fmt.Errorf("%s has %s, so there is no item %s.", joinKey(p.parts[:i]), strs.Count(count, "item"), p.parts[i])
+	}
+	return at, nil
+}
+
+// Name held beside a part that making the part would shadow: one that starts with the part and a dot, the part matched as it answers to
+// names, which a read of the key would find in place of what is made. Empty for none
+func shadowed(names []string, part string, how match) string {
+	for _, name := range names {
+		if below(name, part, how) {
+			return name
+		}
+	}
+	return ""
+}
+
+// A write that would make a name beside one that holds it with a dot, which no read of the key would ever find
+type PhantomError struct{ Key, Part, Held string }
+
+func (e *PhantomError) Error() string {
+	return fmt.Sprintf(`%s can't be written, because it would make %s beside %s, a name with a dot, and no read of the key would find it. `+
+		`To write a name that has a dot, put a backslash before each of its dots, as in %s.`, e.Key, e.Part, e.Held, escaped(e.Held))
 }
 
 // Copy of a value of tables and lists that can be changed without changing the value
@@ -174,13 +478,14 @@ func plain(value any) any {
 	return value
 }
 
-// Why a name a user types for a thing, such as an entry of a table, can't be one part of a key, nil when it can
+// Why a name a user types for a new thing, such as an entry of a table, can't be one part of a key, nil when it can. A name with a dot is
+// refused, as a key typed with plain dots takes it for several names; where a key is typed, such a name is written with \. for each dot
 func KeyName(name string) error {
 	switch {
 	case strings.TrimSpace(name) == "":
 		return errors.New("Type a name.")
 	case strings.Contains(name, "."):
-		return errors.New("A name can't hold a dot. Use a dash or an underscore instead.")
+		return errors.New(`A name can't hold a dot. Use a dash or an underscore instead. In a key you type, write \. for a dot that is part of a name.`)
 	}
 	return nil
 }
@@ -640,22 +945,24 @@ func findSection(sections []Section, key string, how match) (Section, bool) {
 	return Section{}, false
 }
 
-// Table setting a key below it names a part of, with the path of the part inside the table as the key spells it
+// Table setting a key below it names a part of, with the path of the part inside the table as the key spells it, a dot of a name written
+// \. as in the key
 func (f *finder) under(key string) (Setting, string, bool) {
-	parts := strings.Split(strings.TrimSpace(key), ".")
+	parts := splitKey(strings.TrimSpace(key))
 	for n := len(parts) - 1; n > 0; n-- {
-		if setting, ok := f.settingOnly(strings.Join(parts[:n], ".")); ok {
+		if setting, ok := f.settingOnly(joinKey(parts[:n])); ok {
 			if setting.Kind() != Table {
 				break
 			}
-			return setting, strings.Join(parts[n:], "."), true
+			return setting, joinKey(parts[n:]), true
 		}
 	}
 	return Setting{}, "", false
 }
 
 // Key as the settings keep it: a setting's key as it is registered, a key inside a table setting with the names of its entries as written
-// and its declared fields as declared, any other with the sections it names spelled as registered
+// and its declared fields as declared, any other with the sections it names spelled as registered. A part written with \. is one name with
+// dots, and a name typed with plain dots may be held with the parts after it as one name, as the settings a read or a write goes to hold it
 func (f *finder) path(key string) keyPath {
 	key = strings.TrimSpace(key)
 	if key == "" {
@@ -666,38 +973,52 @@ func (f *finder) path(key string) keyPath {
 	}
 	if table, rest, ok := f.under(key); ok {
 		path := registered(table.Key)
-		inside := table.inside(rest, f.fixedOnly)
-		path.parts, path.match = append(path.parts, inside.parts...), append(path.match, inside.match...)
+		if table.keepsEmpty() {
+			path.marks[len(path.marks)-1] |= stays
+		}
+		path.extend(table.inside(rest, f.fixedOnly))
 		return path
 	}
 	var path keyPath
-	for part := range strings.SplitSeq(key, ".") {
-		path.add(part, loose)
+	for _, part := range splitKey(key) {
+		path.push(part, loose, asName(part))
 	}
-	for n := 1; n <= len(path.parts); n++ {
+	// A name written with \. is no section, nor is any part after it
+	for n := 1; n <= len(path.parts) && !strings.Contains(path.parts[n-1], "."); n++ {
 		section, ok := f.section(strings.Join(path.parts[:n], "."))
 		if !ok {
 			break
 		}
-		path.parts[n-1], path.match[n-1] = section.Key[strings.LastIndex(section.Key, ".")+1:], spelled
+		path.parts[n-1], path.match[n-1], path.marks[n-1] = section.Key[strings.LastIndex(section.Key, ".")+1:], spelled, 0
 	}
 	return path
 }
 
+// What a part a person typed for a name is besides: one the settings may hold with the parts after it as one name, unless it was written
+// with \. and so is one name with dots already
+func asName(part string) mark {
+	if strings.Contains(part, ".") {
+		return 0
+	}
+	return joins
+}
+
 // Parts of a path inside the table's value: the name of an entry as written, answering in any case where the table says that its names
 // ignore case. A declared field of an entry as declared. The names inside a group of values as written. While sections that come and go
-// are made, open, the names inside an entry of a table that declares no fields are declared by nothing known, and answer in any case
+// are made, open, the names inside an entry of a table that declares no fields are declared by nothing known, and answer in any case. The
+// names a person gives may be held with the parts after them as one name with dots, and the path keeps the table to say again how the
+// parts after such a name answer. An entry stays when a removal empties it, as does a field that is a table keepsEmpty says so of
 func (s Setting) inside(rest string, open bool) keyPath {
-	var path keyPath
+	path := keyPath{table: &s, open: open}
 	table, entry, free := &s, (*Entry)(nil), exact
-	for part := range strings.SplitSeq(rest, ".") {
+	for _, part := range splitKey(rest) {
 		switch {
 		case table != nil:
 			how := exact
 			if table.Entry != nil && table.Entry.IgnoreCase {
 				how = spelled
 			}
-			path.add(part, how)
+			path.push(part, how, asName(part)|stays)
 			if open && len(table.Entry.fields()) == 0 {
 				free = loose
 			}
@@ -718,15 +1039,21 @@ func (s Setting) inside(rest string, open bool) keyPath {
 			field, ok := entry.field(part)
 			entry = nil
 			if !ok {
-				path.add(part, free)
+				path.push(part, free, asName(part))
 				continue
 			}
-			path.add(field.Key, spelled)
-			if field.Kind() == Table {
-				table = &field
+			if field.Kind() != Table {
+				path.add(field.Key, spelled)
+				continue
+			}
+			table = &field
+			if field.keepsEmpty() {
+				path.push(field.Key, spelled, stays)
+			} else {
+				path.add(field.Key, spelled)
 			}
 		default:
-			path.add(part, free)
+			path.push(part, free, asName(part))
 		}
 	}
 	return path
@@ -1093,6 +1420,45 @@ func (f *finder) place(path keyPath) *declared {
 	}
 	fixed, moving := f.related(key, true)
 	return schema(fixed, moving).walk(path.parts)
+}
+
+// Default of what is declared at the path: a setting's own, the part of a table setting's default under the path inside it, or for a key
+// above settings, such as a section's, a mapping of the defaults of every setting below it by their keys. nil where nothing declares one.
+// What a session that leaves the user's settings out reads where its layer sets nothing, which defaultBranch takes out of its view
+func (f *finder) defaultAt(path keyPath) any {
+	key := path.String()
+	if setting, ok := f.settingOnly(key); ok {
+		return setting.DefaultValue()
+	}
+	if table, rest, ok := f.under(key); ok {
+		return table.dig(table.DefaultValue(), rest)
+	}
+	fixed, moving := f.related(key, !f.fixedOnly)
+	var out map[string]any
+	for _, section := range slices.Concat(fixed, moving) {
+		for _, setting := range section.Settings {
+			if !below(setting.Key, key, spelled) {
+				continue
+			}
+			if out == nil {
+				out = map[string]any{}
+			}
+			node, parts := out, splitKey(setting.Key[len(key)+1:])
+			for _, part := range parts[:len(parts)-1] {
+				next, ok := node[part].(map[string]any)
+				if !ok {
+					next = map[string]any{}
+					node[part] = next
+				}
+				node = next
+			}
+			node[parts[len(parts)-1]] = setting.DefaultValue()
+		}
+	}
+	if out == nil {
+		return nil
+	}
+	return out
 }
 
 // Tree of everything the sections declare, those that come and go too unless they are being made

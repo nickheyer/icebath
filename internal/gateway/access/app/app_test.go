@@ -15,7 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// A page that read the people of a profile with one app connected and one not
+// read returns a page loaded with the people lists for a profile that has one connected chat app and one app that is not connected
 func read() *page {
 	now := time.Now()
 	return &page{kit: &tui.Kit{Env: &cards.Env{Theme: theme.Plain()}}, loaded: true, listed: &accessv1.ListResponse{
@@ -60,7 +60,7 @@ func TestRowsOfThePeople(t *testing.T) {
 		t.Errorf("a stranger shows as %q", cells)
 	}
 	if detail := strings.Join(p.detail(p.rows[0]), "\n"); !strings.Contains(detail, "Ann with the id 111 wrote on Telegram") {
-		t.Errorf("a stranger is told of as %q", detail)
+		t.Errorf("a stranger is described as %q", detail)
 	}
 	if known := facts(p.rows[0]); len(known) != 2 || !strings.HasPrefix(known[0].Value, "In ") || known[1].Value != "@ann" {
 		t.Errorf("a stranger's facts are %q", known)
@@ -68,7 +68,7 @@ func TestRowsOfThePeople(t *testing.T) {
 	if cells := p.cells(p.rows[3]); cells[0] != "555" || !strings.Contains(cells[1], "Every chat app") {
 		t.Errorf("someone listed for every app shows as %q", cells)
 	}
-	// What can be done with each kind of row, and with none in hand
+	// Each kind of row offers its own actions. With no row selected, the page offers only the actions for the whole page
 	for i, want := range [][]string{
 		{"pairing.approve", "hub.remove", "pairing.block", "pairing.code", "hub.add"},
 		{"hub.use", "hub.remove", "pairing.block", "pairing.code", "hub.add"},

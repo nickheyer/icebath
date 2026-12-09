@@ -14,6 +14,9 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/nickheyer/icebath/v2/internal/mcp"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // File of the profile's folder the event subscriptions are kept in
@@ -381,16 +384,19 @@ func DeliveryID(payload map[string]any) string {
 	return ""
 }
 
-// Why the server ended a subscription, in a line: its message, otherwise no reason given, and its code when it gave one
+// Why the server ended a subscription, in a line: its message, otherwise no reason given, and its code when it gave one. Both are the
+// server's text, so each is masked and loses its TAG characters before the message is cut, as a cut could split a secret the whole
+// message would have shown the patterns
 func Ending(payload map[string]any) string {
 	failure, _ := payload["error"].(map[string]any)
 	reason, _ := failure["message"].(string)
-	if strings.TrimSpace(reason) == "" {
+	reason = mcp.Redact(strs.Line(reason))
+	if reason == "" {
 		reason = "no reason given"
 	}
 	reason = string([]rune(reason)[:min(utf8.RuneCountInString(reason), 200)])
 	if code, ok := failure["code"]; ok && code != nil {
-		reason += fmt.Sprintf(" (code %v)", code)
+		reason += " (code " + mcp.Redact(strs.Line(fmt.Sprint(code))) + ")"
 	}
 	return reason
 }

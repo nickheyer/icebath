@@ -18,13 +18,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 )
 
-// Id of the choice that types a shell the list lacks
+// typeShell is the ID for the choice that lets the user type a shell missing from the list
 const typeShell = "\x00"
 
-// Shells /etc/shells lists that no one types in: those that only refuse a sign-in, the restricted ones, and those that serve one program
+// unusable lists the /etc/shells names that are not interactive shells: shells that only refuse a sign-in, restricted shells, and
+// shells that serve a single program
 var unusable = []string{"nologin", "false", "true", "rbash", "rzsh", "rksh", "rssh", "scponly"}
 
-// The shells this computer lists in /etc/shells that are there and that a user types in, each once
+// shells returns the interactive shells that /etc/shells lists and that exist on this computer. It lists each shell once and sorts the
+// list by shell name.
 func shells() []string {
 	f, err := os.Open("/etc/shells")
 	if err != nil {
@@ -41,8 +43,8 @@ func shells() []string {
 			strings.HasSuffix(name, "-shell") {
 			continue
 		}
-		// One shell listed in two folders that are one, such as /bin and /usr/bin, is listed once. Sh is kept apart from the shell it
-		// may be a link to, as the name a user knows it by
+		// A shell listed in two folders that resolve to the same folder, such as /bin and /usr/bin, appears once. The check resolves
+		// only the folder, so sh stays a separate entry even when it links to another shell, because the user knows it by the name sh
 		if at := filepath.Join(fsx.Resolved(filepath.Dir(line)), name); !seen[at] {
 			seen[at] = true
 			out = append(out, line)
@@ -52,9 +54,9 @@ func shells() []string {
 	return out
 }
 
-// Picker of the shell a terminal window runs: a shell this computer lists, or one typed. The empty key leaves it unset, which runs the
-// login shell. The shells are read off the UI loop, the hub saying so meanwhile, and the list opens once they are read while the hub
-// still shows
+// pickShell opens a picker for the shell that a terminal window runs: a shell that this computer lists, or a typed command. The empty
+// key clears the setting, so the window runs the login shell. pickShell reads the shells off the UI loop while the hub shows a busy
+// message, and opens the list after the read only when the hub is still on screen.
 func pickShell(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 	key := cmp.Or(ask.Key, terminalconfig.Shell)
 	var current string
@@ -70,7 +72,8 @@ func pickShell(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 			}
 			var choices []tui.Choice
 			for _, path := range found {
-				choices = append(choices, tui.Choice{ID: path, Title: filepath.Base(path), Detail: path})
+				// A shell is listed by the file this computer names it in, so its path is made safe to draw
+				choices = append(choices, tui.Choice{ID: path, Title: plain(filepath.Base(path)), Detail: plain(path)})
 			}
 			choices = append(choices, tui.Choice{ID: typeShell, Title: "Type the command", Detail: "A shell this list lacks, or one with options"})
 			return kit.PickAsked(hub, ask, cmp.Or(ask.Title, "Shell"), ask.Intro, "choose", choices, current, func(choice tui.Choice) tea.Cmd {

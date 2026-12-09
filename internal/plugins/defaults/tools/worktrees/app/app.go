@@ -17,14 +17,16 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1/sessionsv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Keymap context of the list of worktrees
+// worktreeContext is the keymap context for the worktree list
 const worktreeContext = "worktree"
 
 var worktreeKeys = []keys.Action{
@@ -47,7 +49,7 @@ func Register(registry *app.Registry, trees ActiveTrees) {
 	registry.Register(screens{trees: trees})
 }
 
-// What each subcommand of /worktree runs
+// handlers maps each /worktree subcommand to the handler it runs
 var handlers = map[string]string{"": "status", "status": "status", "show": "status", "prune": "prune", "gc": "prune", "clean": "prune",
 	"list": "list", "ls": "list", "new": "new", "add": "new", "create": "new"}
 
@@ -74,18 +76,18 @@ func (s screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// The worktrees of the focused session's repository in a list
+// worktree is the worktree list for the focused session repository
 type worktree struct {
 	kit      *tui.Kit
 	service  worktreesv1connect.WorktreeServiceClient
 	sessions sessionsv1connect.SessionServiceClient
 	trees    ActiveTrees
 	session  string
-	// Profile the session runs on, which requests about it name
+	// profile is the session profile, which requests about the session include
 	profile string
 	hub     *cards.Hub
 	list    *cards.List
-	// Folder the session works in, otherwise the terminal's, read once
+	// cwd is the session working folder, or the terminal folder when the session has no folder. It is read once
 	cwd   string
 	audit *worktreesv1.AuditResponse
 	// Whether the folder is in a git repository, known once it was checked
@@ -93,15 +95,15 @@ type worktree struct {
 	loaded bool
 	err    error
 	rows   []entry
-	// Count of the notes of work in flight the list put under it, so a read again on the user's word clears its own note alone
+	// noted counts the in-flight work notes under the list, so a read on user request clears only its own note
 	noted int
-	// Context of the reads made while the list is on screen, which ends as it leaves, and whether a read was dropped because it left,
-	// which is made again once the list is back
+	// reads returns the context for reads made while the list is on screen. That context ends when the list leaves. dropped reports
+	// whether a read stopped because the list left, so the list reads again once it is back
 	reads   func() context.Context
 	dropped bool
 }
 
-// One row of the list: a worktree under .worktrees, one registered elsewhere, or an archive of one
+// entry is one list row: a worktree under .worktrees, a worktree registered elsewhere, or a worktree archive
 type entry struct {
 	tree     *worktreesv1.TreeRecord
 	external *worktreesv1.ExternalTree
@@ -295,12 +297,12 @@ func (w *worktree) reread() tea.Cmd {
 	})
 }
 
-// Whether the worktree at the path is the one the session works in, the active one as the list read it
+// here reports whether the worktree at path is the active worktree from the last list read, where the session works
 func here(active *worktreesv1.Tree, path string) bool {
 	return active != nil && filepath.Clean(active.GetPath()) == filepath.Clean(path)
 }
 
-// Cells of a row: its name, its branch and how it stands, beside the worktree the session works in
+// cells returns the row cells: the name, the branch and the state, which marks the worktree where the session works
 func (w *worktree) cells(e entry, active *worktreesv1.Tree) []string {
 	t := w.kit.Env.Theme
 	switch {
@@ -325,7 +327,7 @@ func (w *worktree) cells(e entry, active *worktreesv1.Tree) []string {
 		}
 		return []string{e.external.GetPath(), render.Dim(e.external.GetBranch(), t), state}
 	}
-	return []string{e.archive.GetName(), render.Dim(e.archive.GetBranch(), t), render.Dim("Archived "+render.When(e.archive.GetCreated().AsTime()), t)}
+	return []string{e.archive.GetName(), render.Dim(e.archive.GetBranch(), t), render.Dim("Archived "+strs.When(e.archive.GetCreated().AsTime()), t)}
 }
 
 // Lines under the list about a row: where it is, how old and large, and why it holds work or can go
@@ -388,7 +390,7 @@ func (w *worktree) read(first tea.Cmd, then func() tea.Cmd, settled func()) tea.
 			audit, err = w.service.Audit(ctx, &worktreesv1.AuditRequest{Directory: cwd, Profile: w.profile})
 		}
 		return func() tea.Cmd {
-			// The list left the screen while its worktrees were read: the read stopped with it and what it answers is no answer, so the
+			// The list left the screen while its worktrees were read: the read stopped with the list and its answer does not count, so the
 			// worktrees are read again once the list is back
 			if ctx.Err() != nil {
 				w.dropped = true
@@ -418,7 +420,7 @@ func (w *worktree) read(first tea.Cmd, then func() tea.Cmd, settled func()) tea.
 			}
 			switch {
 			case told:
-				return w.hub.Fail(tui.Reason(err))
+				return w.hub.Fail(lang.Reason(err))
 			case then != nil && err == nil:
 				return then()
 			}
@@ -427,10 +429,10 @@ func (w *worktree) read(first tea.Cmd, then func() tea.Cmd, settled func()) tea.
 	}))
 }
 
-// Folder the session works in, otherwise the terminal's as the read started, read off the UI loop
+// folder returns the session working folder, otherwise the terminal folder from when the read started. It runs off the UI loop
 func (w *worktree) folder(window string) string {
 	if w.session != "" {
-		// The session alone is asked for, as reading it whole reads every message of it
+		// The request asks for the session record only, because reading the full session reads every message in it
 		if got, err := w.sessions.Resolve(w.kit.Env.Ctx, &sessionsv1.ResolveRequest{Ref: w.session, Profile: w.profile}); err == nil &&
 			got.GetSession().GetDirectory() != "" {
 			return got.GetSession().GetDirectory()
@@ -449,7 +451,7 @@ func (w *worktree) page(title string, lines []string) tea.Cmd {
 		Lines: func(int) []string { return lines }}))
 }
 
-// Pushes the page of what a prune would do over the list, the prune itself on its key there
+// preview pushes a page over the list that shows what a prune would do, and binds the prune key on that page to the prune itself
 func (w *worktree) preview(lines []string) tea.Cmd {
 	title := "Prune preview"
 	return w.hub.Push(cards.NewPage(w.kit.Env, cards.PageSpec{
@@ -467,7 +469,7 @@ func (w *worktree) preview(lines []string) tea.Cmd {
 	}))
 }
 
-// Pages the worktrees as git lists them
+// listed shows the git worktree list on a page
 func (w *worktree) listed() tea.Cmd {
 	if !w.repo {
 		return nil
@@ -490,7 +492,8 @@ func (w *worktree) ask() tea.Cmd {
 	var form *cards.Form
 	form = cards.NewForm(w.kit.Env, cards.FormSpec{
 		Title: "Add a worktree",
-		Intro: []string{"Create a worktree for " + w.audit.GetRepo() + " on a new branch and move this session into it."},
+		Intro: []string{"Create a worktree for " + strs.Line(term.StripToolMetadata(term.SanitizeDisplay(w.audit.GetRepo()))) +
+			" on a new branch and move this session into it."},
 		Fields: []cards.Field{{ID: "name", Label: "Name",
 			Help: "Name for the worktree and its branch."}},
 		Submit: "Add",
@@ -501,8 +504,8 @@ func (w *worktree) ask() tea.Cmd {
 	return w.hub.Push(form)
 }
 
-// Makes a worktree of the session's repository and moves the session and the terminal into it. A worktree the session could not enter is
-// settled again. What happened is paged
+// create makes a worktree in the session repository and moves the session and the terminal into it. When the session cannot enter the
+// worktree, create settles the worktree again. A page shows what happened
 func (w *worktree) create(name string) tea.Cmd {
 	w.busy("Making the worktree...")
 	cwd := w.cwd
@@ -510,7 +513,7 @@ func (w *worktree) create(name string) tea.Cmd {
 		ctx := w.kit.Env.Ctx
 		created, err := w.service.Create(ctx, &worktreesv1.CreateRequest{Directory: cwd, Name: name, Pid: int64(os.Getpid()), Profile: w.profile})
 		if err != nil {
-			return func() tea.Cmd { return w.hub.Fail("Could not make the worktree. " + strs.Full(tui.Reason(err))) }
+			return func() tea.Cmd { return w.hub.Fail("Could not make the worktree. " + strs.Full(lang.Reason(err))) }
 		}
 		if created.GetRepo() == "" {
 			return func() tea.Cmd { return w.hub.Fail("Open a Git repository before creating a worktree.") }
@@ -526,14 +529,14 @@ func (w *worktree) create(name string) tea.Cmd {
 		entered, err := w.service.Enter(ctx, &worktreesv1.EnterRequest{SessionId: w.session, Tree: tree, Profile: w.profile})
 		if err != nil {
 			// The failure is a toast, and the page shows what git and the tidying up printed
-			said := "The worktree was made, but this session could not move into it. " + strs.Full(tui.Reason(err))
-			// A worktree the tidying up left there is put in hand on the list, where it can be pruned
+			said := "The worktree was made, but this session could not move into it. " + strs.Full(lang.Reason(err))
+			// The list selects a worktree that the tidying up left in place, so the user can prune it
 			kept := true
 			if settled, err := w.service.Settle(ctx, &worktreesv1.SettleRequest{Tree: tree, Pid: int64(os.Getpid()), Profile: w.profile}); err == nil {
 				lines = append(lines, settled.GetLines()...)
 				kept = !settled.GetGone()
 			} else {
-				said += " The worktree was not tidied up. " + strs.Full(tui.Reason(err))
+				said += " The worktree was not tidied up. " + strs.Full(lang.Reason(err))
 			}
 			return func() tea.Cmd {
 				w.hub.Quiet()
@@ -585,8 +588,8 @@ func (w *worktree) restore(archive *worktreesv1.Archive) tea.Cmd {
 	})
 }
 
-// Deletes the worktrees and merged branches of the session's repository that hold no work, never the worktree the terminal works in, or
-// says what it would. What happened is paged
+// prune deletes the worktrees and merged branches in the session repository that have no work, and always keeps the worktree where the
+// terminal works. A dry run lists what a prune would delete. A page shows what happened
 func (w *worktree) prune(dryRun bool) tea.Cmd {
 	request := &worktreesv1.PruneRequest{Directory: w.cwd, DryRun: dryRun, Profile: w.profile}
 	if active := w.trees.Active(); active != nil {
@@ -604,7 +607,7 @@ func (w *worktree) prune(dryRun bool) tea.Cmd {
 				return w.hub.Fail("This folder is not inside a git repository, so it has no worktrees.")
 			}
 			if err != nil {
-				return w.hub.Fail("Could not prune. " + strs.Full(tui.Reason(err)))
+				return w.hub.Fail("Could not prune. " + strs.Full(lang.Reason(err)))
 			}
 			w.hub.Quiet()
 			actions := pruned.GetActions()

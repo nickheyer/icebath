@@ -13,37 +13,43 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
+// landers lands the providers from another agent's setup through the provider and credential registries
 type landers struct {
 	providers   *provider.Registry
 	credentials *credentials.Registry
 }
 
-// Providers another agent's setup used: the kind each is, added to the profile when it has none of it, and the key or the sign-in of
-// another program each account uses, the key kept in the profile's .env and never in a settings file, a sign-in kept only once it is
-// found on this computer
+// Register adds the lander for the providers that another agent's setup used. A provider joins the profile with its kind when the profile
+// has no provider with that kind, and each account brings its key or another program's sign-in. A key goes to the profile .env file and
+// never into a settings file, and an account with another program's sign-in stays only when that sign-in is on this computer
 func Register(host *migrate.Migrate, providers *provider.Registry, creds *credentials.Registry) {
 	l := landers{providers: providers, credentials: creds}
 	host.Register(migrate.Landers{{Kind: migrate.Provider{}.Kind(), Plan: l.plan, Land: l.land, Undo: l.undo}})
 }
 
-// Tells which kind a provider of the setup is: the one whose hosts its address is on, otherwise for one with no address the kind of its
-// name, otherwise the one that reads its key from the variable it names, otherwise the one of its name. For an address no kind is on, the
-// kind of an endpoint of one's own. Why for none
+// kind returns the provider kind for a provider from another agent's setup, or an empty kind and the reason when no kind fits. The first
+// choice is a kind that claims the address host, with that host or a parent domain in Hostnames, or with that host in its base URL. For a
+// provider without an address, the kind with the provider name comes next. Then comes the kind that reads its key from the variable that
+// the setup gives, then the kind with the provider name when the provider has no address or the kind takes an address from the user. An
+// address that no kind claims gets the first kind for an endpoint that the user runs. The hosts come from httpx.BaseHost, so a bare
+// host[:port][/path] address counts
 func (l landers) kind(v migrate.Provider) (provider.Spec, string) {
-	host := provider.Hostname(v.Address)
+	host := httpx.BaseHost(v.Address)
 	specs := slices.DeleteFunc(l.providers.Specs(), func(s provider.Spec) bool { return s.Hidden })
 	if host != "" {
+		claims := func(claimed string) bool { return httpx.BaseHostMatches(v.Address, claimed) }
 		for _, spec := range specs {
-			if slices.Contains(spec.Hostnames, host) || spec.BaseURL != "" && provider.Hostname(spec.BaseURL) == host {
+			if slices.ContainsFunc(spec.Hostnames, claims) || spec.BaseURL != "" && httpx.BaseHost(spec.BaseURL) == host {
 				return spec, ""
 			}
 		}
 	}
 	if host == "" {
-		// A kind named outright wins over the kinds that read the same variable
+		// A kind with the provider name wins over the kinds that read the same variable
 		if spec, ok := l.providers.Spec(v.Name); ok && !spec.Hidden {
 			return spec, ""
 		}
@@ -69,7 +75,8 @@ func (l landers) kind(v migrate.Provider) (provider.Spec, string) {
 	return provider.Spec{}, "This build has no provider kind with a custom address."
 }
 
-// The provider of the profile it is: one of its kind at the same address, the first of a kind with an address of its own being none
+// held returns the profile provider that matches the setup provider: a provider with the same kind at the same address, or the first
+// provider with the kind when the kind has a fixed address or the setup provider has no address
 func (l landers) held(cfg *config.Config, spec provider.Spec, v migrate.Provider) (provider.Instance, bool) {
 	for _, instance := range l.providers.Instances(cfg) {
 		if instance.Spec.Name != spec.Name {
@@ -82,7 +89,8 @@ func (l landers) held(cfg *config.Config, spec provider.Spec, v migrate.Provider
 	return provider.Instance{}, false
 }
 
-// Variable the key of the provider is kept in: the one its kind reads, otherwise the one the source named, otherwise one made of its name
+// keyVariable returns the variable for the provider key: the first variable that the kind reads when the kind has a fixed address,
+// otherwise the variable that the setup gave when it is a valid variable name, otherwise a variable made from the provider id
 func keyVariable(spec provider.Spec, v migrate.Provider, id string) string {
 	if names := spec.KeyEnvNames(); len(names) > 0 && !spec.Own() {
 		return names[0]
@@ -93,8 +101,8 @@ func keyVariable(spec provider.Spec, v migrate.Provider, id string) string {
 	return strings.ToUpper(strings.NewReplacer("-", "_", ".", "_").Replace(id)) + "_API_KEY"
 }
 
-// Whether the provider uses the key or the sign-in the thing carries already: an account that reads the variable holding that key, or
-// one that uses that program's sign-in
+// uses reports whether the profile provider already signs in with the key or the sign-in from the setup: through a variable that the kind
+// or an account reads, through a stored account key, or through an account with that program's sign-in
 func (l landers) uses(cfg *config.Config, instance provider.Instance, v migrate.Provider) bool {
 	if v.SignIn != "" {
 		return slices.ContainsFunc(instance.Accounts, func(name string) bool {
@@ -102,7 +110,7 @@ func (l landers) uses(cfg *config.Config, instance provider.Instance, v migrate.
 		})
 	}
 	if v.Key == "" {
-		// A key read from a variable of the environment: the kind reads it, or an account does
+		// The setup reads the key from an environment variable, so the kind or an account must read that variable
 		if v.Variable == "" || slices.Contains(instance.Spec.KeyEnvNames(), v.Variable) {
 			return true
 		}
@@ -124,7 +132,7 @@ func (l landers) uses(cfg *config.Config, instance provider.Instance, v migrate.
 	})
 }
 
-// How the provider signs in, a phrase
+// signs returns a phrase that describes how the provider signs in
 func signs(v migrate.Provider) string {
 	switch {
 	case v.SignIn != "":
@@ -154,7 +162,7 @@ func (l landers) plan(_ context.Context, cfg *config.Config, thing migrate.Thing
 	}
 	fit := migrate.Fit{To: "Providers › " + instance.Label(), Digest: migrate.Digest(instance.Accounts)}
 	if l.uses(cfg, instance, v) {
-		fit.State, fit.Does = migrate.Same, instance.Label()+" signs in so already"
+		fit.State, fit.Does = migrate.Same, instance.Label()+" already signs in this way"
 		return fit
 	}
 	fit.State, fit.Held = migrate.Differs, instance.Label()+" signs in with another key or sign-in"
@@ -163,7 +171,7 @@ func (l landers) plan(_ context.Context, cfg *config.Config, thing migrate.Thing
 	return fit
 }
 
-// API mode of the API the source names, empty to leave it to the kind
+// mode returns the request format for the API that the setup gives, or an empty mode that leaves the format to the kind
 func mode(api string) provider.APIMode {
 	switch strings.ToLower(api) {
 	case "openai", "chat", "chat_completions", "openai-completions", "completions":
@@ -178,7 +186,7 @@ func mode(api string) provider.APIMode {
 	return ""
 }
 
-// Takes back what landing did before it failed: the provider it added, otherwise the account it added
+// rollback undoes a landing that failed: it removes the provider that the landing added, otherwise the account that the landing added
 func (l landers) rollback(ctx context.Context, cfg *config.Config, landed migrate.Landed) {
 	if landed.Did == migrate.Added {
 		l.providers.Remove(ctx, cfg, landed.Name)
@@ -229,7 +237,7 @@ func (l landers) land(ctx context.Context, cfg *config.Config, thing migrate.Thi
 	case v.Key != "":
 		variable := keyVariable(spec, v, instance.ID)
 		if held := cfg.Dotenv()[variable]; held != "" && held != v.Key {
-			// Another key is in the variable the kind reads: this one is kept under a name of its own beside it
+			// Another key is in the variable that the kind reads, so this key goes to a separate variable beside that variable
 			variable = keyVariable(provider.Spec{}, migrate.Provider{}, instance.ID+"-"+migrate.Slug(v.Name, "imported"))
 		}
 		if err := cfg.SaveEnv(variable, v.Key); err != nil {
@@ -243,7 +251,7 @@ func (l landers) land(ctx context.Context, cfg *config.Config, thing migrate.Thi
 			fields[providerconfig.KeyEnv] = variable
 		}
 	case v.Variable != "" && config.EnvName(v.Variable) && !slices.Contains(instance.Spec.KeyEnvNames(), v.Variable):
-		// The program read the key from a variable of the environment: the account reads it from there too
+		// The program read the key from an environment variable, so the account reads the key from that variable too
 		fields[providerconfig.KeyEnv] = v.Variable
 	}
 	if len(fields) > 0 {
@@ -253,7 +261,7 @@ func (l landers) land(ctx context.Context, cfg *config.Config, thing migrate.Thi
 		}
 		landed.Parts = append(landed.Parts, "account:"+name)
 		if v.SignIn != "" {
-			// The sign-in of another program is read where it keeps it: an account that would use one not found is not kept
+			// The account reads another program's sign-in where that program keeps it, so an account with a missing sign-in goes away
 			if current, ok := l.providers.Instance(cfg, instance.ID); ok {
 				if missing := l.credentials.Missing(credentials.Of(current, name)); missing != "" {
 					l.rollback(ctx, cfg, landed)
@@ -267,7 +275,7 @@ func (l landers) land(ctx context.Context, cfg *config.Config, thing migrate.Thi
 	}
 	switch {
 	case held && len(landed.Parts) == 0:
-		// Another thing of the same import added it a moment ago, or it was there with nothing to sign in with
+		// Another item in the same import added the provider a moment ago, or the provider existed without a key or a sign-in
 		landed.Said = instance.Label() + " already exists and was not changed."
 	case landed.Did == migrate.Added:
 		landed.Said = fmt.Sprintf("Added the provider %s, signing in with %s.", instance.Label(), signs(v))
@@ -277,7 +285,8 @@ func (l landers) land(ctx context.Context, cfg *config.Config, thing migrate.Thi
 	return landed, nil
 }
 
-// Removes a provider the import added, or the account and the key it added to one, unless it changed since
+// undo removes a provider that the import added, or the account and the key that the import added to an existing provider, unless the
+// provider accounts changed after the import
 func (l landers) undo(ctx context.Context, cfg *config.Config, landed migrate.Landed, _ migrate.Earlier) (string, error) {
 	if landed.Did != migrate.Added && len(landed.Parts) == 0 {
 		return "The import did not change the provider " + landed.Name + ".", nil

@@ -11,13 +11,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// One tag of banner art written in text: [/] ends the colors in force, any other names them
+// artTag matches one tag in banner art markup. The tag [/] resets the colors, and any other tag can set new colors
 var artTag = regexp.MustCompile(`\[(/?)([^\[\]\n]*)\]`)
 
-// Banner art a style writes in text as rows of cells of one width, as a backdrop is drawn: each grapheme a cell in the colors in force,
-// a grapheme two cells wide followed by a cell that holds nothing, the blank rows at its top and bottom left out. A tag names the color
-// of the text after it as #rrggbb or a part of the style such as accent, and that of its ground after on, until [/]. A tag that names no
-// color is text. Text outside any tag is in the color of the style's text. None for art that holds nothing
+// Text turns the banner art markup from a style into rows of backdrop cells that all have the same width. Each grapheme takes one cell
+// in the active colors, a grapheme two cells wide is followed by a cell with no glyph, and blank rows at the top and the bottom are
+// dropped. A tag gives the text color as #rrggbb or as a style part such as accent, and the ground color after the word "on". The colors
+// apply until [/], the next color tag or the end of the line. A tag with no color word stays in the text unchanged. Text outside any tag
+// uses the style text color. Text returns nil when the art draws nothing
 func Text(markup string, t theme.Theme) [][]mosaic.Cell {
 	var rows [][]mosaic.Cell
 	width := 0
@@ -84,8 +85,8 @@ func Text(markup string, t theme.Theme) [][]mosaic.Cell {
 	return rows
 }
 
-// The colors a tag of banner art names: the text's, then the ground's after on, each #rrggbb or a part of the style. false for a tag
-// that names no color, which is text
+// inks returns the colors that a banner art tag gives: the text color, then the ground color after the word "on", each written as #rrggbb
+// or as a style part. It returns false when a word in the tag is not a color, so the caller keeps the tag as text
 func inks(words string, t theme.Theme) (fg, bg color.RGBA, ok bool) {
 	colorOf := func(word string) (color.RGBA, bool) {
 		if c, ok := theme.RGB(word); ok {
@@ -114,7 +115,7 @@ func inks(words string, t theme.Theme) (fg, bg color.RGBA, ok bool) {
 	return fg, bg, true
 }
 
-// A color as red, green and blue with nothing showing through it, nothing for none
+// opaqueOr returns c as a fully opaque RGB color, or the zero color when c is nil
 func opaqueOr(c color.Color) color.RGBA {
 	if c == nil {
 		return color.RGBA{}

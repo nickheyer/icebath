@@ -13,8 +13,8 @@ import (
 
 type checks struct{}
 
-// Registers the checks of the terminal app: its saved shortcuts, the leader key among them, the notifications of the desktop its terminal
-// shows, and the images its terminals draw. Host terminal configs are never checked or modified proactively.
+// Register adds the terminal app checks: the saved shortcuts, including the leader key, the desktop notifications that the terminal shows,
+// and the images that the terminals draw. Host terminal configs are never checked or modified proactively.
 func Register(host *doctor.Doctor) {
 	host.Register(checks{})
 }
@@ -22,12 +22,12 @@ func Register(host *doctor.Doctor) {
 func (checks) Checks(*config.Config) []doctor.Check {
 	return []doctor.Check{{Name: "app.keys", Title: "Shortcuts", Area: doctor.AreaSettings, Order: 70, Run: shortcuts},
 		{Name: "app.notify", Title: "Terminal notifications", Area: doctor.AreaSystem, Order: 70, Run: notifications},
-		// What images the terminals draw and why (graphics.go)
+		// Reports which images each terminal draws and why (graphics.go)
 		{Name: "app.graphics", Title: "Terminal images", Area: doctor.AreaSystem, Order: 71, Run: graphics}}
 }
 
-// Whether every saved shortcut of the app can be used, the leader key above all: unbound, every key after it is out of reach. A saved
-// shortcut the keys refuse is left out by the app, which says so in its log alone
+// shortcuts checks whether every saved app shortcut can be used, and the leader key most of all: without a leader key, no leader shortcut
+// can be reached. The app skips a saved shortcut that the key map refuses and reports the refusal only in its log
 func shortcuts(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	bound, refused, _, err := app.Shortcuts(cfg)
 	if err != nil {
@@ -56,7 +56,8 @@ func shortcuts(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) 
 	return []doctor.Finding{{Status: doctor.Good, Text: "Every saved shortcut can be used", Detail: "The leader is " + lead}}, nil
 }
 
-// Repair that puts back the default keys of the action, of every action for none, by dropping what the settings keep of them
+// forget returns a repair that restores the default keys for the action by dropping its saved shortcut. An empty action resets every
+// saved shortcut
 func forget(cfg *config.Config, action string) func(context.Context) (string, error) {
 	return func(context.Context) (string, error) {
 		if action == "" {

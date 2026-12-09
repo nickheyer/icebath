@@ -1,5 +1,5 @@
-// Package brand draws the backdrop of a new session in terminal cells: the icebath banner from the art the README shows, the bather in the
-// tub with the wordmark in the open space over the left end of the tub, or the pictures a person put in place of the art and the logo
+// Package brand draws the new session backdrop in terminal cells: the icebath banner from the README art, which shows the bather in the
+// tub with the wordmark in the open space over the left end of the tub, or the pictures that the user sets in place of the art and the logo
 package brand
 
 import (
@@ -29,49 +29,52 @@ import (
 )
 
 const (
-	// Cells across the banner at most and at least: any narrower, and the bather no longer reads
+	// Widest and Least are the maximum and minimum banner widths in cells. Below Least, the bather is no longer recognizable
 	Widest = 160
 	Least  = 72
-	// Cells across a banner of icebath's own from which a window counts as a large one
+	// Marked is the banner width in cells from which a window counts as large
 	Marked = 112
-	// Cells across a logo is drawn at most, and those the wordmark needs for its thin letters to read: with less room than that the
-	// stacked mark is drawn where it reads, otherwise the name is written in text
+	// logoWidest is the maximum logo width in cells, and markLeast is the width the wordmark needs so its thin letters stay readable. With
+	// less room, the stacked mark is drawn where it is readable, and otherwise the name is written in text
 	logoWidest = 80
 	markLeast  = 56
-	// Rows the stacked mark needs for its two lines of letters to read, each as tall as the wordmark's are at the least it is drawn at
+	// stackLeast is the number of rows the stacked mark needs so its two lines of letters stay readable. Each line is then as tall as the
+	// wordmark at its minimum width, markLeast
 	stackLeast = (2*markLeast*markHeight + 2*markWidth - 1) / (2 * markWidth)
 )
 
-// The name as it is written where the wordmark can't be drawn, its letters set apart the way the wordmark sets them, and the stroke in it
+// Name is the icebath name in text for places where the wordmark can't be drawn, with its letters spaced the way the wordmark spaces them.
+// Stroke is the bar inside the name
 const (
 	Name   = "i c e │ b a t h"
 	Stroke = "│"
 )
 
 const (
-	// Pixels across and down the art, which the cells of a banner follow, and across and down a wordmark cut to its letters, which the
-	// room for one is told by
+	// artWidth and artHeight are the art size in pixels, which the banner cells follow. markWidth and markHeight are the wordmark size in
+	// pixels after the cut to its letters, which sets the room a wordmark needs
 	artWidth, artHeight   = 2048, 768
 	markWidth, markHeight = 1820, 288
-	// Where the wordmark stands in the banner, in shares of it: its left edge, its top, and how far across it reaches
+	// The wordmark position in the banner, as a fraction of the banner size: its left edge, its top, and how far across it reaches
 	markLeft, markTop, markAcross = 0.04, 0.2, 0.5
-	// How far down the banner the name is written, level with the middle of the wordmark it stands in for, a cell in from its left edge
+	// nameTop is how far down the banner the name in text is written, as a fraction of the banner height. That row is level with the
+	// middle of the wordmark that the name replaces, and the name starts one cell in from the wordmark left edge
 	nameTop = 0.4
-	// Cover of a pixel, of 255, from which it counts as part of a wordmark rather than the haze around it
+	// trace is the pixel alpha, out of 255, above which a pixel counts as part of a wordmark rather than the haze around it
 	trace = 8
-	// Share of the rows of a banner a logo may take at most, from where it stands down: a picture put in place of the wordmark that is
-	// taller for its width than the wordmark is drawn smaller until it stands within the banner
+	// markDown is the maximum share of banner rows that a logo may take, measured down from the logo top. A picture in place of the
+	// wordmark that is taller for its width than the wordmark is drawn smaller until it fits within the banner
 	markDown = 0.6
-	// Cells across and down a picture of a user's own needs to be drawn at all
+	// leastAcross and leastDown are the minimum size in cells for drawing a picture that the user sets
 	leastAcross, leastDown = 8, 2
-	// Pixels a picture of a user's own may hold at most, as each takes four bytes while it is drawn from
+	// mostPixels is the maximum pixel count for a picture that the user sets, because each pixel takes four bytes while the picture is drawn
 	mostPixels = 64 << 20
 	// How long the pictures read from their files are kept after the last backdrop drawn from them, and how many backdrops are kept
 	keep      = 20 * time.Second
 	keptDrawn = 4
 )
 
-// Size a backdrop is drawn at, by the room a window has for it. Each size has an art and a logo of its own
+// Size is the size class of a backdrop, set by the room that a window has for it. Each size has its own art and logo
 type Size int
 
 const (
@@ -84,7 +87,7 @@ const (
 // The sizes, largest first
 func Sizes() []Size { return []Size{Large, Medium, Small} }
 
-// Cells across and rows a window has room for at the least when it is of the size, none for the smallest
+// Room returns the minimum window room for the size, in cells across and rows. Small has no minimum, so Room returns zeros for Small
 func (s Size) Room() (cols, rows int) {
 	switch s {
 	case Large:
@@ -95,19 +98,20 @@ func (s Size) Room() (cols, rows int) {
 	return 0, 0
 }
 
-// One picture of the backdrop: the art or the logo of a size
+// Slot identifies one backdrop picture: the art or the logo for a size
 type Slot struct {
 	Logo bool
 	Size Size
 }
 
-// What a picture of the backdrop is, when it is not the file of a picture: icebath's, or none at all
+// Own and None are the backdrop picture values that are not file paths. Own selects the icebath picture, and None leaves the slot blank
 const (
 	Own  = "icebath"
 	None = ""
 )
 
-// What a picture of the backdrop is until another is put: icebath's logo at every size, and its art at every size it reads at
+// Default returns the backdrop picture for a slot until the user puts another picture there: the icebath logo at every size, and the
+// icebath art at every size except Small, where the art is not readable
 func Default(slot Slot) string {
 	if !slot.Logo && slot.Size == Small {
 		return None
@@ -115,18 +119,19 @@ func Default(slot Slot) string {
 	return Own
 }
 
-// Inks of the two wordmarks, letters then stroke: the one for dark surfaces and the one for light surfaces
+// The letter and stroke inks for the two wordmarks: the pale wordmark for dark surfaces and the dark wordmark for light surfaces
 var (
 	paleLetters, paleStroke = color.RGBA{R: 0xd9, G: 0xe8, B: 0xee, A: 0xff}, color.RGBA{R: 0xf1, G: 0x03, B: 0x23, A: 0xff}
 	darkLetters, darkStroke = color.RGBA{A: 0xff}, color.RGBA{R: 0x24, G: 0x61, B: 0x86, A: 0xff}
 )
 
-// Reports whether a surface takes the wordmark for dark backgrounds, the one whose letters stand out more against it
+// Reports whether a surface takes the pale wordmark for dark backgrounds, because its letters contrast with the surface at least as much
+// as the dark wordmark letters
 func pale(surface color.Color) bool {
 	return theme.Ratio(paleLetters, surface) >= theme.Ratio(darkLetters, surface)
 }
 
-// Inks the name is written in on a surface, those of the wordmark the surface takes: its letters and its stroke
+// Inks returns the letter and stroke inks for writing the name on a surface, which match the wordmark that the surface takes
 func Inks(surface color.Color) (letters, stroke color.RGBA) {
 	if pale(surface) {
 		return paleLetters, paleStroke
@@ -134,12 +139,13 @@ func Inks(surface color.Color) (letters, stroke color.RGBA) {
 	return darkLetters, darkStroke
 }
 
-// Rows of a banner that many cells across, a cell being twice as tall as it is wide
+// Rows returns the row count for a banner cols cells across, because a cell is twice as tall as it is wide
 func Rows(cols int) int {
 	return int(math.Round(float64(cols) * artHeight / artWidth / 2))
 }
 
-// Cells across and down of the widest banner a box of cells holds, none for a box that holds none
+// Fit returns the width and height in cells for the widest banner, from Least to Widest cells across, that fits in cols by rows cells, or
+// zeros when no banner fits
 func Fit(cols, rows int) (int, int) {
 	across := min(cols, Widest)
 	for across >= Least && Rows(across) > rows {
@@ -151,33 +157,34 @@ func Fit(cols, rows int) (int, int) {
 	return across, Rows(across)
 }
 
-// The pictures of icebath's own as read from their files, the wordmarks cut to their letters, each read the first time a banner needs it
+// sources is the decoded icebath art and the two wordmarks cut to their letters. Each picture is decoded the first time a banner needs it
 type sources struct {
 	art   *image.NRGBA
 	marks [2]*image.NRGBA
 }
 
-// A picture of a user's own by its file, and whether it is cut to what it holds as a logo is
+// pictureOf identifies a picture by its file path. logo marks a picture that is cut to its visible pixels, the way every logo is cut
 type pictureOf struct {
 	path string
 	logo bool
 }
 
-// icebath's stacked mark among the pictures read: no file is named so, as a slot that is icebath's own is never read from a file
+// stacked is the key for the icebath stacked mark among the read pictures. Its path is Own, which no picture file uses, because a slot set
+// to Own is never read from a file
 var stacked = pictureOf{path: Own, logo: true}
 
-// A picture of a user's own as last read: its pixels while backdrops are drawn from it, how many it is across and down, kept after
-// its pixels are let go, and why it could not be read when it could not
+// picture keeps the result from reading a picture file that the user set. img has the pixels while backdrops are drawn from them, size
+// keeps the width and height after the pixels are released, and err explains why the file could not be read
 type picture struct {
 	img  *image.NRGBA
 	size image.Point
 	err  error
 }
 
-// What the backdrops are drawn from. The pictures are held while backdrops are drawn from them and let go a while after the last one, as
-// they take several megabytes. Asked counts the times they were asked for, by which a wait to let them go knows it was overtaken. Put
-// holds what each picture of the backdrop is, the art then the logo, by size, and serial counts the times any of them changed, by which a
-// backdrop drawn before is known to be of other pictures
+// holding keeps the pictures and the picture choices that every backdrop draw uses. The decoded pictures stay in memory while backdrops
+// are drawn from them and are released a while after the last draw, because they take several megabytes. asked counts the requests for
+// the pictures, so a pending release can detect that a newer request superseded it. put has the picture value for each slot by kind, art
+// then logo, and by size. serial counts the changes to put, so a backdrop drawn from older pictures no longer matches its cache key
 type holding struct {
 	mu     sync.Mutex
 	src    sources
@@ -195,7 +202,7 @@ var held = func() *holding {
 	return h
 }()
 
-// Place of a slot among the pictures put
+// at returns the kind and size indexes for a slot in put, with the size clamped to the known sizes
 func (s Slot) at() (kind int, size Size) {
 	if s.Logo {
 		kind = 1
@@ -203,9 +210,9 @@ func (s Slot) at() (kind int, size Size) {
 	return kind, min(max(s.Size, Large), Small)
 }
 
-// Makes a picture of the backdrop icebath's own, none, or the picture of a file. Every backdrop is drawn from the pictures as they are
-// then: what was drawn before is let go of, and a file is read again even when it is the one named before, so a picture changed in its
-// file shows once it is put again
+// Put sets the backdrop picture for a slot to Own, None or a picture file path. Every later backdrop uses the new pictures: Put drops the
+// cached backdrops and forgets the read pictures for the old and new values, so a file is read again even when its path is unchanged, and
+// a picture edited in its file shows after it is put again
 func Put(slot Slot, picture string) {
 	picture = strings.TrimSpace(picture)
 	kind, size := slot.at()
@@ -222,18 +229,18 @@ func Put(slot Slot, picture string) {
 	drawn.mu.Unlock()
 }
 
-// Count of the times a picture of the backdrop was put, which whoever keeps a backdrop keeps it by
+// Serial returns how many times a backdrop picture was put. A caller that caches a backdrop uses this count in the cache key
 func Serial() uint64 {
 	held.mu.Lock()
 	defer held.mu.Unlock()
 	return held.serial
 }
 
-// Whether a picture of the backdrop is the file of a picture, rather than icebath's own or none
+// filed reports whether a backdrop picture value is a file path rather than Own or None
 func filed(picture string) bool { return picture != Own && picture != None }
 
-// Why the file a picture of the backdrop is can't be drawn, nil when it can or the picture is no file. It reads the file, so it is
-// asked off the UI loop
+// Check returns why the picture file for a slot can't be drawn, or nil when it can be drawn or the slot is not set to a file. It reads the
+// file, so callers run it off the UI loop
 func Check(slot Slot) error {
 	kind, size := slot.at()
 	held.mu.Lock()
@@ -246,15 +253,15 @@ func Check(slot Slot) error {
 	return err
 }
 
-// Whether the logo of a window that many cells across with that many rows for a backdrop is icebath's own, which a look with no colors
-// to draw pictures in writes as the name
+// Mark reports whether the logo slot for a window w cells across with room rows for a backdrop is set to Own. A look without the colors to
+// draw pictures writes the icebath name in text in that case
 func Mark(w, room int) bool {
 	held.mu.Lock()
 	defer held.mu.Unlock()
 	return held.put[1][sizeOf(w, room)] == Own
 }
 
-// Size of a window that many cells across with that many rows for a backdrop
+// sizeOf returns the backdrop size for a window w cells across with room rows for a backdrop
 func sizeOf(w, room int) Size {
 	switch across, _ := Fit(w, room); {
 	case across >= Marked:
@@ -265,7 +272,8 @@ func sizeOf(w, room int) Size {
 	return Small
 }
 
-// Keeps the pictures a while longer from now, then lets their pixels go unless they were asked for again. Asked with the pictures held
+// linger keeps the pictures for another keep period, then releases their pixels unless they were requested again. The caller locks
+// held.mu first
 func linger() {
 	held.asked++
 	asked := held.asked
@@ -282,7 +290,7 @@ func linger() {
 	})
 }
 
-// The art of icebath's own, and the wordmark a surface takes when one is wanted
+// pictures returns the icebath art and, when marked is set, the wordmark that the surface takes
 func pictures(surface color.Color, marked bool) (art, mark *image.NRGBA, err error) {
 	held.mu.Lock()
 	defer held.mu.Unlock()
@@ -309,9 +317,9 @@ func pictures(surface color.Color, marked bool) (art, mark *image.NRGBA, err err
 	return held.src.art, held.src.marks[which], nil
 }
 
-// The picture of a file, read from it unless its pixels are held: a PNG, JPEG, GIF or WebP file, a logo cut to what it
-// holds. What it is across and down, or why it can't be read, is kept until the picture is put again. It reads the file, so it is asked
-// off the UI loop
+// custom returns the picture from a PNG, JPEG, GIF or WebP file, and reads the file only when its pixels are not in memory. A logo is cut
+// to its visible pixels. The picture size, or the reason the file can't be read, is kept until the picture is put again. It reads the
+// file, so callers run it off the UI loop
 func custom(of pictureOf) (*image.NRGBA, error) {
 	held.mu.Lock()
 	if pic := held.read[of]; pic != nil && (pic.err != nil || pic.img != nil) {
@@ -324,7 +332,7 @@ func custom(of pictureOf) (*image.NRGBA, error) {
 	var img *image.NRGBA
 	var err error
 	if of == stacked {
-		// icebath's stacked mark is read from the program itself, as its other pictures are, and kept as a file's picture is
+		// The icebath stacked mark is decoded from the embedded assets, like the other icebath pictures, and cached like a file picture
 		img, err = decode(assets.SquareLogo)
 	} else {
 		img, err = load(of.path)
@@ -334,7 +342,7 @@ func custom(of pictureOf) (*image.NRGBA, error) {
 	}
 	held.mu.Lock()
 	defer held.mu.Unlock()
-	// A picture put again while this one was read is read for itself
+	// The result is cached only when no Put changed the pictures during the read
 	if serial == held.serial {
 		if held.read == nil {
 			held.read = map[pictureOf]*picture{}
@@ -349,7 +357,7 @@ func custom(of pictureOf) (*image.NRGBA, error) {
 	return img, err
 }
 
-// Why a file can't be drawn as a picture of the backdrop, nil when it can, as far as its first bytes tell
+// Probe returns why a file can't be drawn as a backdrop picture, judged from its first bytes, or nil when the file can be drawn
 func Probe(path string) error {
 	file, err := opened(path)
 	if err == nil {
@@ -358,7 +366,8 @@ func Probe(path string) error {
 	return err
 }
 
-// The file of a picture, open at its start, once its first bytes say it is a picture icebath draws from
+// opened opens a picture file and returns it at its start after its first bytes show a PNG, JPEG, GIF or WebP picture within the pixel
+// limit
 func opened(path string) (*os.File, error) {
 	file, err := os.Open(fsx.ExpandHome(path))
 	if err != nil {
@@ -385,7 +394,7 @@ func opened(path string) (*os.File, error) {
 	return file, nil
 }
 
-// Picture of a file, the cover of each pixel kept apart from its color
+// load decodes a picture file into non-premultiplied RGBA, which keeps the alpha for each pixel apart from its color
 func load(path string) (*image.NRGBA, error) {
 	file, err := opened(path)
 	if err != nil {
@@ -399,7 +408,7 @@ func load(path string) (*image.NRGBA, error) {
 	return plain(img), nil
 }
 
-// Picture of a PNG file with the cover of each pixel kept apart from its color
+// decode decodes embedded PNG data into non-premultiplied RGBA
 func decode(data []byte) (*image.NRGBA, error) {
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
@@ -408,7 +417,7 @@ func decode(data []byte) (*image.NRGBA, error) {
 	return plain(img), nil
 }
 
-// A picture with the cover of each pixel kept apart from its color, itself when it is kept so already
+// plain returns img as non-premultiplied RGBA, or img itself when it already has that form
 func plain(img image.Image) *image.NRGBA {
 	if plain, ok := img.(*image.NRGBA); ok {
 		return plain
@@ -418,7 +427,7 @@ func plain(img image.Image) *image.NRGBA {
 	return out
 }
 
-// The part of a picture that holds anything, as a picture of its own, the whole of one that holds nothing
+// cut returns a new picture cropped to the box around every pixel with an alpha above trace, or img unchanged when it has no such pixel
 func cut(img *image.NRGBA) *image.NRGBA {
 	b := img.Bounds()
 	box := image.Rectangle{Min: b.Max, Max: b.Min}
@@ -439,10 +448,11 @@ func cut(img *image.NRGBA) *image.NRGBA {
 	return out
 }
 
-// What a backdrop shows in the room a window has for it, worked out from how many pixels its pictures are across and down: the size it
-// is drawn at and the cells across and down it takes, none when it holds no picture. The art, icebath's own or a file, stands at its
-// right over all its rows, that many cells across. The logo is a file, icebath's wordmark or, alone where the wordmark has no room, its
-// stacked mark, in the samples of the backdrop told, or icebath's name in text, written into the art or, with no art, alone
+// plan describes what a backdrop shows in the room a window has for it, worked out from the picture sizes in pixels. size is the backdrop
+// size class, and cols and rows are the backdrop size in cells, or zero when the backdrop has no picture. The art, from icebath or a file,
+// sits at the right edge over every row and is across cells wide. The logo is a file, the icebath wordmark, or the icebath stacked mark
+// when there is no art and no room for the wordmark. mark is the logo box in samples. named reports whether the icebath name is written in
+// text, into the art, or on its own when there is no art
 type plan struct {
 	size       Size
 	cols, rows int
@@ -456,11 +466,11 @@ type plan struct {
 	named      bool
 }
 
-// Whether the backdrop holds art, which goes into the corner of the window. A logo alone stands in its middle
+// banner reports whether the backdrop has art, which goes into the window corner. A logo without art is centered in the window
 func (p plan) banner() bool { return p.art != "" }
 
-// Cells across and down of the largest drawing of a picture that many pixels across and down that a box of cells holds, a cell being
-// twice as tall as it is wide. None for a box too low for the picture at any width
+// fit returns the width and height in cells for the largest drawing of a picture size.X by size.Y pixels that fits in cols by rows cells,
+// with a cell twice as tall as it is wide. It returns zeros when the box is too short for the picture at any width
 func fit(size image.Point, cols, rows int) (int, int) {
 	if size.X < 1 || size.Y < 1 || cols < 1 || rows < 1 {
 		return 0, 0
@@ -481,15 +491,16 @@ func fit(size image.Point, cols, rows int) (int, int) {
 	return across, down(across)
 }
 
-// What the backdrop shows in a window that many cells across with that many rows for it, and the files that are to be read before it
-// can be told. The art is drawn as large as the room allows, and so is the logo, by the room the window has and not by the art: it
-// stands at the art, or alone where there is none. icebath's own logo is its wordmark wherever that has room to read, alone its stacked
-// mark where that reads and the wordmark does not, and its name in text where neither does. A file that can't be read shows nothing.
-// Asked with the pictures held
+// planFor works out the backdrop plan for a window w cells across with room rows for it, and lists the picture files that must be read
+// before the plan is complete. The art is drawn at the maximum size that fits the room. The logo is also drawn at the maximum size that
+// fits the window room, regardless of the art size, and sits on the art or centered in the window when there is no art. The icebath logo
+// is its wordmark wherever the wordmark has room to stay readable. Otherwise it is the stacked mark when there is no art and the stacked
+// mark is readable, and the name in text in every other case. A file that can't be read shows nothing. The caller locks held.mu first
 func planFor(w, room int) (p plan, missing []pictureOf) {
 	p.size = sizeOf(w, room)
 	art, logo := held.put[0][p.size], held.put[1][p.size]
-	// How many pixels the picture of a file is across and down, false for one still to be read or one that can't be
+	// sized returns the pixel size of a picture file. It returns false when the file is still unread or can't be read, and it adds an unread
+	// file to missing
 	sized := func(of pictureOf) (image.Point, bool) {
 		pic := held.read[of]
 		if pic == nil {
@@ -521,7 +532,8 @@ func planFor(w, room int) (p plan, missing []pictureOf) {
 	if !logoReads {
 		return p, nil
 	}
-	// The wordmark needs room for its letters to read, and is the name in text without it. A file is drawn however small
+	// The wordmark needs markLeast cells so its letters stay readable, and the name in text replaces it with less room. A file logo needs
+	// only leastAcross cells
 	least := leastAcross
 	if logo == Own {
 		least = markLeast
@@ -538,13 +550,13 @@ func planFor(w, room int) (p plan, missing []pictureOf) {
 		if !p.banner() {
 			p.cols, p.rows = box.Dx()/mosaic.Sub, box.Dy()/mosaic.Sub
 		} else if box.Min.X < 0 {
-			// The logo reaches out of the art into the room the window has left of it, and the backdrop with it
+			// The logo extends past the left edge of the art into the free window room, and the backdrop widens to include the logo
 			out := (-box.Min.X + mosaic.Sub - 1) / mosaic.Sub
 			p.cols, p.mark = p.cols+out, box.Add(image.Pt(out*mosaic.Sub, 0))
 		}
 	case logo == Own && !p.banner():
-		// With no room for the wordmark and no art under it, icebath's stacked mark, ice over bath, as large as the room allows where its
-		// letters read, otherwise the name in text
+		// With no room for the wordmark and no art under it, the logo is the icebath stacked mark, ice over bath, at the maximum size that
+		// fits the room when its letters stay readable, and otherwise the name in text
 		size, reads := sized(stacked)
 		if len(missing) > 0 {
 			return plan{}, missing
@@ -562,11 +574,12 @@ func planFor(w, room int) (p plan, missing []pictureOf) {
 	return p, nil
 }
 
-// Samples a logo that many pixels across and down takes on art that many cells across and down, in a window that many cells across
-// with the art at its right, from the left edge of the art, which the logo may reach out of to the left. The logo ends where the open
-// space of icebath's art ends, at the left end of the tub, and from there is as wide as the window has room for and a logo is drawn at
-// most, the room the window has left of the art counting as the art's own does. One that would reach further down the art than a logo
-// may is drawn smaller. In a window just as wide as the art it stands where the wordmark stands in icebath's banner
+// onArt returns the logo box in samples for a logo logo.X by logo.Y pixels on art across cells wide and down cells tall, in a window w
+// cells across with the art at its right edge. The box is measured from the left edge of the art, and the logo may extend past that edge
+// to the left. The logo ends where the open space in the icebath art ends, at the left end of the tub. From there it takes the free room,
+// up to logoWidest cells wide, and the window room on the left side of the art counts the same as the open space in the art. A logo that
+// would reach further down the art than markDown allows is drawn smaller. In a window exactly as wide as the art, the logo sits where the
+// wordmark sits in the icebath banner
 func onArt(logo image.Point, w, across, down int) image.Rectangle {
 	wide, tall := across*mosaic.Sub, down*mosaic.Sub
 	end := int(math.Round(float64(wide) * (markLeft + markAcross)))
@@ -583,17 +596,18 @@ func onArt(logo image.Point, w, across, down int) image.Rectangle {
 	return image.Rect(end-dx, top, end, top+dy)
 }
 
-// A backdrop as drawn: its rows of cells, none where it holds no picture, whether it goes into the bottom right corner of the window, as
-// one with art does, rather than into its middle, and whether icebath's name stands alone in text, as its logo does with no art to stand
-// on. The cells are shared with whoever asks for the same backdrop, and are not to be changed
+// Backdrop is a drawn backdrop. Cells has its rows of cells, or nil when the backdrop has no picture. Corner reports whether it goes into
+// the bottom right corner of the window, which a backdrop with art does, rather than into the middle. Named reports whether the backdrop
+// is only the icebath name in text, which happens when the icebath logo has no art under it and no room for a mark. The cells are shared
+// with every caller that asks for the same backdrop, so callers must not change them
 type Backdrop struct {
 	Cells  [][]mosaic.Cell
 	Corner bool
 	Named  bool
 }
 
-// What a backdrop was drawn for: the pictures as they were put, the size, the cells across and down, those across its art, where its
-// logo stands, and the surface it stands on
+// drawnFor is the cache key for a drawn backdrop: the Put serial, the size class, the cells across and down, the art width in cells, the
+// logo box, and the surface color
 type drawnFor struct {
 	serial     uint64
 	size       Size
@@ -603,21 +617,21 @@ type drawnFor struct {
 	surface    color.RGBA
 }
 
-// The backdrops drawn last, oldest first, as a window drawn again at the size it had asks for the same one
+// drawn caches the last keptDrawn backdrops, oldest first, because a window redrawn at the same size asks for the same backdrop again
 var drawn struct {
 	mu    sync.Mutex
 	order []drawnFor
 	cells map[drawnFor][][]mosaic.Cell
 }
 
-// A color as red, green and blue with nothing showing through it
+// opaque returns c as a fully opaque RGB color
 func opaque(c color.Color) color.RGBA {
 	r, g, b, _ := c.RGBA()
 	return color.RGBA{R: uint8(r >> 8), G: uint8(g >> 8), B: uint8(b >> 8), A: 0xff}
 }
 
-// What the backdrop shows in a window that many cells across with that many rows for it, what it is kept by over a surface of the color,
-// and whether it could be told, which it can't while a picture of a user's own is still to be read
+// planned returns the backdrop plan for a window w cells across with room rows for it, the cache key for that plan over the surface color,
+// and whether the plan is complete. The plan is incomplete while a picture file from the user is still unread
 func planned(w, room int, surface color.Color) (plan, drawnFor, bool) {
 	held.mu.Lock()
 	defer held.mu.Unlock()
@@ -626,8 +640,8 @@ func planned(w, room int, surface color.Color) (plan, drawnFor, bool) {
 	return p, key, len(missing) == 0
 }
 
-// The backdrop of a window that many cells across with that many rows for it, over a surface of the color, when it was drawn before and
-// is still kept, or holds no picture at all. It costs a lookup, so it may be asked on the UI loop
+// Drawn returns the backdrop for a window w cells across with room rows for it over the surface color, when that backdrop is still cached
+// from an earlier draw or has no picture at all. It costs only a lookup, so the UI loop may call it
 func Drawn(w, room int, surface color.Color) (Backdrop, bool) {
 	p, key, told := planned(w, room, surface)
 	switch {
@@ -642,9 +656,9 @@ func Drawn(w, room int, surface color.Color) (Backdrop, bool) {
 	return Backdrop{Cells: cells, Corner: p.banner()}, ok
 }
 
-// Draws the backdrop of a window that many cells across with that many rows for it, over a surface of the color: the art of its size in
-// cells, as large as the room allows, and the logo as large as the window has room for, at the left end of the tub of icebath's own
-// art, or alone where there is no art. It reads and scales the pictures, so it is asked off the UI loop
+// Draw draws the backdrop for a window w cells across with room rows for it over the surface color: the art for its size class at the
+// maximum size that fits the room, and the logo at the maximum size that fits the window, at the left end of the tub in the icebath art,
+// or centered when there is no art. It reads and scales the pictures, so callers run it off the UI loop
 func Draw(w, room int, surface color.Color) (Backdrop, error) {
 	for {
 		if back, ok := Drawn(w, room, surface); ok {
@@ -664,7 +678,8 @@ func Draw(w, room int, surface color.Color) (Backdrop, error) {
 		if err != nil {
 			return Backdrop{}, err
 		}
-		// A picture that could be read before and can't be now is drawn without, as the backdrop is then told again
+		// A picture file that was readable before and is unreadable now makes compose fail, so the loop plans the backdrop again without
+		// that picture
 		if again {
 			continue
 		}
@@ -685,8 +700,8 @@ func Draw(w, room int, surface color.Color) (Backdrop, error) {
 	}
 }
 
-// Cells of a backdrop as it was told, over the surface, and whether it is to be told again because a picture of a user's own that
-// could be read can't be any more
+// compose draws the cells for a backdrop plan over the surface. It reports again when a picture file that the user set was readable
+// before but cannot be read now, so the caller must plan the backdrop again
 func compose(p plan, surface color.RGBA) (cells [][]mosaic.Cell, again bool, err error) {
 	var art, mark *image.NRGBA
 	if p.ownArt || p.ownMark {
@@ -712,7 +727,7 @@ func compose(p plan, surface color.RGBA) (cells [][]mosaic.Cell, again bool, err
 			mark = stackedOn(mark, surface)
 		}
 	}
-	// The art stands at the right of the backdrop, which is wider than it where the logo reaches out of it
+	// The art sits at the right edge of the backdrop, which is wider than the art when the logo extends past the art left edge
 	left := p.cols - p.across
 	canvas := mosaic.New(p.cols, p.rows)
 	if art != nil {
@@ -729,12 +744,12 @@ func compose(p plan, surface color.RGBA) (cells [][]mosaic.Cell, again bool, err
 	return cells, false, nil
 }
 
-// The stacked mark in the inks of the wordmark a surface takes, the very letters and stroke the wordmark and the name in text are drawn in
-// there: each pixel the stroke's ink where it is red, as the stroke and the dot of the i are, otherwise the letters'. The mark is drawn as
-// the solid shape of its letters and stroke, a pixel wholly of it where it is half covered or more and none of it below, so no surface
-// shows through a letter of its file that is all but solid, which turns black letters grey on a light surface, and no faint pixel around
-// them covers a cell that holds nothing of the mark. Each sample of a cell averages several pixels of the mark at any size it is drawn at,
-// so its edges stay smooth
+// stackedOn recolors the stacked mark with the letter and stroke inks for the wordmark that the surface takes, which the wordmark and the
+// name in text also use on that surface. A red pixel, like the stroke and the dot on the i, takes the stroke ink, and every other pixel
+// takes the letter ink. The mark is drawn as solid letters and a solid stroke: a pixel with half cover or more is fully opaque, and a
+// pixel below half is clear. So no surface shows through a nearly solid letter in the file, which would turn black letters grey on a light
+// surface, and no faint pixel around the letters covers a cell outside the mark. Each cell sample averages several mark pixels at any
+// drawn size, so the edges stay smooth
 func stackedOn(mark *image.NRGBA, surface color.Color) *image.NRGBA {
 	letters, stroke := Inks(surface)
 	out := image.NewNRGBA(mark.Bounds())
@@ -757,10 +772,10 @@ func stackedOn(mark *image.NRGBA, surface color.Color) *image.NRGBA {
 // nameForms are the name's whole forms, longest first: its letters set apart the way the wordmark sets them, then close together.
 var nameForms = []string{Name, "ice" + Stroke + "bath"}
 
-// write writes the name into row y from column x in the surface's inks, over cells without art: the longest of its forms that fits the row
-// whole from x, and nothing in a row too narrow for every form. With over set, such as on a user's own picture, which may fill every cell,
-// it writes over the art's cells too, each letter on its cell's color, and the blanks between the letters and one cell before and after
-// the name keep only the picture's color.
+// write writes the name into row y from column x in the surface inks, over cells without art. It uses the longest name form that fits in
+// full from x, and writes nothing in a row too narrow for every form. With over set, such as on a picture that the user set, which may
+// fill every cell, it also writes over art cells with each letter on the cell color, and the blanks between the letters and one cell
+// before and after the name keep only the picture color.
 func write(cells [][]mosaic.Cell, x, y int, surface color.RGBA, over bool) {
 	if y < 0 || y >= len(cells) || x < 0 {
 		return
@@ -800,7 +815,8 @@ func write(cells [][]mosaic.Cell, x, y int, surface color.RGBA, over bool) {
 	}
 }
 
-// The one color a cell of a picture comes to, for a letter to stand on: between its two where it has two, none for a cell that holds none
+// ground returns one background color for a letter on a picture cell: the midpoint between the foreground and background colors when the
+// cell has both, and otherwise the single color that the cell has, or the zero color when it has neither
 func ground(cell mosaic.Cell) color.RGBA {
 	switch {
 	case cell.Fg.A == 0:

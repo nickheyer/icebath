@@ -10,11 +10,13 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -32,26 +34,27 @@ import (
 const (
 	noSession  = "No browser session. Call browser_navigate first."
 	dockerHint = "docker run -p 9377:9377 -e CAMOFOX_PORT=9377 jo-inc/camofox-browser"
-	// Timeout that stands for the Startup of the browser
+	// commandTimeout is the timeout value that makes a call wait as long as the browser Startup settings allow a command
 	commandTimeout = 0
 )
 
-// One call's view of a profile's Camofox server
+// scope has everything that one call needs to reach the Camofox server for a profile
 type scope struct {
 	r   *registrant
 	ctx context.Context
 	cfg *config.Config
 	env *tools.Env
-	// Call it runs for, which a screenshot shows the user a thumbnail through. nil outside a call
+	// The running tool call, which shows the user a screenshot thumbnail. It is nil outside a tool call
 	call *tools.Call
 }
 
-// Setting of the profile, trimmed
+// setting returns the profile setting under the key without the spaces around it
 func (s *scope) setting(key string) string { return strings.TrimSpace(s.cfg.GetString(key)) }
 
-// Server address with its trailing slashes dropped, empty when unset
+// url returns the Camofox server address without trailing slashes, or an empty string when the setting is empty
 func (s *scope) url() string { return strings.TrimRight(s.setting(camofoxconfig.URL), "/") }
 
+// authHeaders returns the Authorization header with the API key as a bearer token, or an empty header when the API key is empty
 func (s *scope) authHeaders() http.Header {
 	h := http.Header{}
 	if key := s.setting(camofoxconfig.APIKey); key != "" {
@@ -60,12 +63,12 @@ func (s *scope) authHeaders() http.Header {
 	return h
 }
 
-// Seconds the browser's Startup allows a command, never under five
+// commandTimeout returns the seconds that the browser Startup settings allow a command, and at least five
 func (s *scope) commandTimeout() int64 {
 	return max(int64(s.cfg.GetDuration(browserconfig.CommandTimeout)/time.Second), 5)
 }
 
-// A toggle whose variable, spelled as a boolean, wins over the setting
+// flag reports whether a toggle is on. The variable wins over the setting when its value spells a boolean
 func (s *scope) flag(variable, key string) bool {
 	raw := strings.ToLower(strings.TrimSpace(s.cfg.Getenv(variable)))
 	switch raw {
@@ -80,24 +83,27 @@ func (s *scope) flag(variable, key string) bool {
 	return cast.ToBool(s.cfg.Stored(key))
 }
 
-// Root of the profile's Camofox state, which names its stable identity
+// stateDir returns the folder for the profile's Camofox state. Its path sets the stable identity for the profile
 func (s *scope) stateDir() string {
 	return filepath.Join(s.cfg.ProfileDir(s.cfg.Profile()), "browser_auth", "camofox")
 }
 
+// identity is a Camofox user and the session key for a task
 type identity struct{ userID, sessionKey string }
 
+// uuid5Hex returns the name-based SHA-1 UUID for the name in the URL namespace, in hex without dashes
 func uuid5Hex(name string) string {
 	return strings.ReplaceAll(uuid.NewSHA1(uuid.NameSpaceURL, []byte(name)).String(), "-", "")
 }
 
-// Stable user of the profile and session key of the task
+// managedIdentity returns the stable user for the profile and the session key for the task
 func (s *scope) managedIdentity(task string) identity {
 	root := s.stateDir()
 	return identity{userID: "icebath_" + uuid5Hex("camofox-user:" + root)[:10], sessionKey: "task_" + uuid5Hex("camofox-session:" + root + ":" + cmp.Or(task, "default"))[:16]}
 }
 
-// User and session key set outside, nil when none is
+// identityOverride returns the user and the session key that the settings or their variables give, or nil when the User setting is
+// empty. Without a Tab group setting, the session key comes from the task
 func (s *scope) identityOverride(task string) *identity {
 	userID := s.setting(camofoxconfig.UserID)
 	if userID == "" {
@@ -110,15 +116,18 @@ func (s *scope) identityOverride(task string) *identity {
 	return &identity{userID: userID, sessionKey: key}
 }
 
+// managed reports whether the profile shares one Camofox user across its sessions
 func (s *scope) managed() bool { return s.cfg.GetBool(camofoxconfig.ManagedPersistence) }
 
-// Whether the host is this machine's loopback, the name some systems give it included
+// loopbackHost reports whether the host is a loopback host on this machine, such as localhost, 127.0.0.1 or localhost.localdomain
 func loopbackHost(hostname string) bool {
 	host := strings.ToLower(strings.TrimSpace(hostname))
 	return host != "" && (host == "localhost.localdomain" || httpx.Loopback(host))
 }
 
-// A loopback page address sent to the Docker host alias when that is on, with what the rewrite did
+// rewriteLoopback returns the page address with a loopback host replaced by the Docker host alias when the loopback rewrite is on, and a
+// description of the rewrite. It returns the address unchanged and a nil description when the rewrite is off or the host is not a
+// loopback host
 func (s *scope) rewriteLoopback(raw string) (string, map[string]any, error) {
 	if !s.flag(camofoxconfig.RewriteLoopbackEnv, camofoxconfig.RewriteLoopback) {
 		return raw, nil, nil
@@ -154,14 +163,18 @@ func (s *scope) rewriteLoopback(raw string) (string, map[string]any, error) {
 	return rewritten, map[string]any{"from": hostname, "to": alias, "original_url": raw, "rewritten_url": rewritten}, nil
 }
 
-// A reply of the server
+// reply is an answer from the Camofox server
 type reply struct {
 	status int
 	body   []byte
 	url    string
+	// The redirect address in a 3xx answer, without user info, query and fragment. It is empty when the answer is not a 3xx or has no
+	// usable Location
+	moved string
 }
 
-// A reply with a 4xx or 5xx status, its text carrying the server's own explanation
+// httpError is the error for an answer that a call cannot use: a 4xx or 5xx status with the explanation from the server in its text, or a
+// redirect that the call did not follow
 type httpError struct {
 	status int
 	text   string
@@ -170,6 +183,7 @@ type httpError struct {
 
 func (e *httpError) Error() string { return e.text }
 
+// statusIn reports whether err is an httpError with one of the statuses
 func statusIn(err error, statuses ...int) bool {
 	var he *httpError
 	if !errors.As(err, &he) {
@@ -183,13 +197,38 @@ func statusIn(err error, statuses ...int) bool {
 	return false
 }
 
-// A request that never reached the server: no connection, a refused or timed out connect, a proxy or TLS failure
+// connectionError is the error for a request without an answer from the server: no connection, a refused or timed out connection, a
+// proxy or TLS failure, or a connection that closed before the answer
 type connectionError struct{ err error }
 
 func (e *connectionError) Error() string { return e.err.Error() }
 func (e *connectionError) Unwrap() error { return e.err }
 
-// Request address of an http or https address with a host, otherwise why it can't be sent
+// connecting, waiting and answered are the stages that the latest request in a call reaches: looking for a connection, waiting for the
+// answer after the request went out, and reading the answer
+const (
+	connecting int32 = iota
+	waiting
+	answered
+)
+
+// unanswered returns the error for a call without a reply, from the stage that its latest request reached. The error stays unchanged
+// when the context canceled the call, when the server answered, such as a redirect chain past the limit or a redirect address that cannot
+// be parsed, and when the request timed out after it went out. Any other failure means that the server never answered, and the error
+// becomes a connectionError
+func unanswered(err error, stage int32) error {
+	timeout := false
+	if failed, ok := errors.AsType[net.Error](err); ok {
+		timeout = failed.Timeout()
+	}
+	if errors.Is(err, context.Canceled) || stage == answered || stage == waiting && timeout {
+		return err
+	}
+	return &connectionError{err}
+}
+
+// prepare returns the request address for an http or https address with a host. Any other address returns an error that tells the user
+// how to fix it
 func prepare(raw string) (*url.URL, error) {
 	u, err := url.Parse(raw)
 	if err != nil {
@@ -207,7 +246,7 @@ func prepare(raw string) (*url.URL, error) {
 	return u, nil
 }
 
-// Body read with every pause between bytes held to the limit
+// readIdle reads the body and fails when a pause between two reads lasts longer than the limit
 func readIdle(body io.ReadCloser, limit time.Duration) ([]byte, error) {
 	timer := time.AfterFunc(limit, func() { body.Close() })
 	defer timer.Stop()
@@ -224,15 +263,15 @@ func readIdle(body io.ReadCloser, limit time.Duration) ([]byte, error) {
 		}
 		if err != nil {
 			if !timer.Stop() {
-				return nil, fmt.Errorf("read timed out after %ds", int(limit.Seconds()))
+				return nil, fmt.Errorf("The Camofox answer stopped arriving for %d seconds, so icebath stopped reading it.", int(limit.Seconds()))
 			}
 			return nil, err
 		}
 	}
 }
 
-// Address of Camofox as the settings write it, every ${NAME} kept, which an error says in the place of the address it comes to. Empty when
-// none is set
+// shownURL returns the Camofox address the way the settings write it, with every ${NAME} kept, so an error shows it in place of the
+// expanded address. It returns an empty string when the setting is empty
 func (s *scope) shownURL() string {
 	if s.url() == "" {
 		return ""
@@ -240,8 +279,27 @@ func (s *scope) shownURL() string {
 	return strings.TrimRight(strings.TrimSpace(cast.ToString(s.cfg.Written(camofoxconfig.URL))), "/")
 }
 
-// One HTTP call, the connect and each read held to the timeout. Direct skips proxies and redirects. An error says the address of Camofox
-// as the settings write it
+// said returns the address with the written Camofox address from shownURL in place of the expanded Camofox address at its start
+func (s *scope) said(address string) string {
+	if used, shown := s.url(), s.shownURL(); used != "" && shown != "" {
+		if rest, ok := strings.CutPrefix(address, used); ok {
+			return shown + rest
+		}
+	}
+	return address
+}
+
+// shownTarget returns the address without its user info, query and fragment, so an error never shows a credential from the address
+func shownTarget(u *url.URL) string {
+	shown := *u
+	shown.User, shown.RawQuery, shown.ForceQuery, shown.Fragment, shown.RawFragment = nil, "", false, "", ""
+	return shown.String()
+}
+
+// send makes one HTTP call to the Camofox server and holds the connection and each read to the timeout. A direct call skips the proxy and
+// refuses every redirect. Any other call follows redirects under httpx.Redirect, so the API key, the request body and the credentials in
+// the address stay on the Camofox origin. A 3xx answer that the call did not follow comes back with its redirect address in moved. An
+// error shows the Camofox address the way the settings write it
 func (s *scope) send(method, raw string, headers http.Header, params url.Values, body any, timeout int64, direct bool) (answer *reply,
 	err error) {
 	defer func() { err = httpx.Said(err, s.url(), s.shownURL()) }()
@@ -264,7 +322,18 @@ func (s *scope) send(method, raw string, headers http.Header, params url.Values,
 		}
 		reader = bytes.NewReader(payload)
 	}
-	req, err := http.NewRequestWithContext(s.ctx, method, u.String(), reader)
+	// The latest request's stage decides whether a failure counts as a connection failure, which needs a request without an answer
+	var stage atomic.Int32
+	ctx := httptrace.WithClientTrace(s.ctx, &httptrace.ClientTrace{
+		GetConn: func(string) { stage.Store(connecting) },
+		WroteRequest: func(info httptrace.WroteRequestInfo) {
+			if info.Err == nil {
+				stage.Store(waiting)
+			}
+		},
+		GotFirstResponseByte: func() { stage.Store(answered) },
+	})
+	req, err := http.NewRequestWithContext(ctx, method, u.String(), reader)
 	if err != nil {
 		return nil, err
 	}
@@ -275,43 +344,40 @@ func (s *scope) send(method, raw string, headers http.Header, params url.Values,
 		req.Header.Set("Content-Type", "application/json")
 	}
 	limit := time.Duration(timeout) * time.Second
-	// The profile's proxy and authorities, the dial and the wait for an answer bounded by the request's own limit
+	// The transport has the profile's proxy and authorities, and the request's own limit bounds the dial and the wait for an answer
 	transport := httpx.Transport(s.cfg.Getenv).Clone()
 	defer transport.CloseIdleConnections()
 	transport.DialContext = httpx.Dialing(&net.Dialer{Timeout: limit, KeepAlive: 30 * time.Second})
 	transport.TLSHandshakeTimeout, transport.ResponseHeaderTimeout = limit, limit
-	client := &http.Client{Transport: transport}
+	client := &http.Client{Transport: transport, CheckRedirect: httpx.Redirect}
 	if direct {
 		transport.Proxy = nil
 		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		if strings.Contains(err.Error(), "awaiting response headers") || errors.Is(err, context.Canceled) {
-			return nil, err
-		}
-		var ue *url.Error
-		if errors.As(err, &ue) && !strings.Contains(err.Error(), "stopped after 10 redirects") {
-			return nil, &connectionError{err}
-		}
-		return nil, err
+		return nil, unanswered(err, stage.Load())
 	}
 	defer resp.Body.Close()
 	data, err := readIdle(resp.Body, limit)
 	if err != nil {
 		return nil, err
 	}
-	return &reply{status: resp.StatusCode, body: data, url: resp.Request.URL.String()}, nil
+	answer = &reply{status: resp.StatusCode, body: data, url: resp.Request.URL.String()}
+	if location, failed := resp.Location(); failed == nil && resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		answer.moved = shownTarget(location)
+	}
+	return answer, nil
 }
 
-// Decoded body, invalid UTF-8 replaced first
+// decode reads the body as JSON after it replaces invalid UTF-8
 func decode(body []byte) (any, error) {
 	var v any
 	err := json.Unmarshal([]byte(strings.ToValidUTF8(string(body), "�")), &v)
 	return v, err
 }
 
-// The server's error, code and recovery of an error reply, empty when it has none
+// errorDetail returns the error, code and recovery fields from an error reply, or an empty string when the reply has no such field
 func errorDetail(body []byte) string {
 	v, err := decode(body)
 	obj, ok := v.(map[string]any)
@@ -327,16 +393,28 @@ func errorDetail(body []byte) string {
 	return strings.Join(parts, ", ")
 }
 
-// Text of a failed status as HTTP clients have always phrased it
-func statusText(r *reply) string {
+// statusText returns the text for a failed status in the form that the requests library gives, such as 404 Client Error: Not Found for
+// url: http://localhost:9377/tabs, with the Camofox address the way the settings write it
+func (s *scope) statusText(r *reply) string {
 	kind := "Client"
 	if r.status >= 500 {
 		kind = "Server"
 	}
-	return fmt.Sprintf("%d %s Error: %s for url: %s", r.status, kind, http.StatusText(r.status), r.url)
+	return fmt.Sprintf("%d %s Error: %s for url: %s", r.status, kind, http.StatusText(r.status), s.said(r.url))
 }
 
-// Authenticated request to the server, a 4xx or 5xx an *httpError with the server's explanation
+// unfollowed returns the text for a 3xx answer that the call did not follow. A direct call never follows a redirect, and any other call
+// stops before it sends the request body to another origin
+func (s *scope) unfollowed(r *reply) string {
+	if r.moved == "" {
+		return fmt.Sprintf("Camofox at %s answered %d %s with no redirect address. Check the address on the Camofox page in /browser.",
+			s.said(r.url), r.status, http.StatusText(r.status))
+	}
+	return fmt.Sprintf("Camofox at %s answered %d %s and pointed to %s, which icebath did not follow. If the server moved there, set "+
+		"that address on the Camofox page in /browser.", s.said(r.url), r.status, http.StatusText(r.status), r.moved)
+}
+
+// request sends a request with the API key to the server. An answer with a 3xx, 4xx or 5xx status returns an *httpError
 func (s *scope) request(method, path string, timeout int64, params url.Values, body any, direct bool) (*reply, error) {
 	if timeout == commandTimeout {
 		timeout = s.commandTimeout()
@@ -345,12 +423,15 @@ func (s *scope) request(method, path string, timeout int64, params url.Values, b
 	if err != nil {
 		return nil, err
 	}
-	if r.status >= 400 {
-		msg := statusText(r)
+	switch {
+	case r.status >= 400:
+		msg := s.statusText(r)
 		if detail := errorDetail(r.body); detail != "" {
 			msg += " (" + detail + ")"
 		}
 		return nil, &httpError{status: r.status, text: msg, body: r.body}
+	case r.status >= 300:
+		return nil, &httpError{status: r.status, text: s.unfollowed(r), body: r.body}
 	}
 	return r, nil
 }
@@ -379,11 +460,13 @@ func (s *scope) delete(path string, timeout int64) (any, error) {
 	return decode(r.body)
 }
 
+// connectionMessage returns the tool error for a Camofox server that does not answer, with the address the way the settings write it
 func (s *scope) connectionMessage() string {
-	return fmt.Sprintf("Cannot connect to Camofox at %s. Is the server running? Start with: npm start (in camofox-browser dir) or: %s", s.url(), dockerHint)
+	return fmt.Sprintf("Cannot connect to Camofox at %s. Is the server running? Start with: npm start (in camofox-browser dir) or: %s", s.shownURL(), dockerHint)
 }
 
-// Field of a decoded object, def when missing. An error for a value that is no object
+// field returns the value under the key in a decoded object, or def when the object has no such key. It returns an error when the value
+// is not an object
 func field(v any, key string, def any) (any, error) {
 	if o, ok := v.(map[string]any); ok {
 		if val, has := o[key]; has {
@@ -391,10 +474,10 @@ func field(v any, key string, def any) (any, error) {
 		}
 		return def, nil
 	}
-	return nil, fmt.Errorf("expected an object, got %T", v)
+	return nil, errors.New("The Camofox server answered with JSON that is not an object.")
 }
 
-// Address a health reply advertises a VNC viewer at, nil for none
+// vncFromHealth returns the VNC viewer address on the server host that a health reply gives, or nil when the reply has no usable VNC port
 func vncFromHealth(server string, body []byte) *string {
 	v, err := decode(body)
 	if err != nil {
@@ -423,7 +506,7 @@ func vncFromHealth(server string, body []byte) *string {
 	return &out
 }
 
-// Whether the server answers /health, its VNC address noted once
+// available reports whether the server answers 200 to /health, and keeps the VNC address from the first such answer for each server
 func (s *scope) available() bool {
 	server := s.url()
 	if server == "" {
@@ -443,7 +526,7 @@ func (s *scope) available() bool {
 	return r.status == 200
 }
 
-// VNC address of the server, empty when it shows none
+// vncURL returns the VNC viewer address that the server gives, or an empty string when the server has no VNC viewer
 func (s *scope) vncURL() string {
 	server := s.url()
 	s.r.vncMu.Lock()
@@ -460,7 +543,7 @@ func (s *scope) vncURL() string {
 	return ""
 }
 
-// One task's Camofox session, its tab guarded for tools running at once
+// session is the Camofox session for one task. A mutex guards its tab, because tools can run at the same time
 type session struct {
 	userID, sessionKey string
 	adopt              bool
@@ -482,14 +565,18 @@ func (ss *session) setTab(v any) {
 
 func (ss *session) hasTab() bool { return config.Truthy(ss.tab()) }
 
+// slot identifies a session by profile and task
 type slot struct{ profile, task string }
 
 func (s *scope) slot(task string) slot { return slot{s.cfg.Profile(), cmp.Or(task, "default")} }
 
+// tabPath returns the server path for an action on the session's tab
 func tabPath(ss *session, suffix string) string { return "/tabs/" + text(ss.tab()) + "/" + suffix }
 
+// userParams returns the query with the session's user ID
 func userParams(ss *session) url.Values { return url.Values{"userId": {ss.userID}} }
 
+// listTabs returns the tabs that the server lists for the session's user
 func (s *scope) listTabs(ss *session, timeout int64) ([]any, error) {
 	data, err := s.get("/tabs", userParams(ss), timeout)
 	if err != nil {
@@ -503,7 +590,8 @@ func (s *scope) listTabs(ss *session, timeout int64) ([]any, error) {
 	return list, nil
 }
 
-// Takes up the open tab of the session's key, never another session's
+// adopt takes over the open tab with the session key when the session may adopt a tab and has no tab yet. It never takes a tab from
+// another session
 func (s *scope) adopt(ss *session) *session {
 	if ss.hasTab() || !ss.adopt || s.url() == "" {
 		return ss
@@ -529,7 +617,8 @@ func (s *scope) adopt(ss *session) *session {
 	return ss
 }
 
-// Session of a task, made with the identity set outside, the profile's stable one or a fresh one, in that order
+// session returns the session for the task. A new session takes the user from the settings, then the stable user for the profile, then
+// a fresh user
 func (s *scope) session(task string) *session {
 	key := s.slot(task)
 	s.r.mu.Lock()
@@ -561,7 +650,8 @@ func (s *scope) session(task string) *session {
 	return s.adopt(ss)
 }
 
-// After a 404 or 410 for the tab, whether a live tab of the session is tracked again
+// resync reports whether the session tracks a live tab again after a 404 or 410 for its tab. It keeps the tracked tab when the server
+// still lists it, and otherwise takes the newest tab with the session key
 func (s *scope) resync(ss *session) bool {
 	tabs, err := s.listTabs(ss, 5)
 	if err != nil {
@@ -594,7 +684,7 @@ func (s *scope) resync(ss *session) bool {
 	return true
 }
 
-// Session of a task with a tab, one opened at the address when none is tracked
+// ensureTab returns the session for the task with a tab, and opens a tab at the address when the session has no tab
 func (s *scope) ensureTab(task, at string) (*session, error) {
 	ss := s.session(task)
 	if !ss.hasTab() {
@@ -611,6 +701,7 @@ func (s *scope) ensureTab(task, at string) (*session, error) {
 	return ss, nil
 }
 
+// drop forgets the task's session and returns it
 func (s *scope) drop(task string) *session {
 	key := s.slot(task)
 	s.r.mu.Lock()
@@ -620,13 +711,15 @@ func (s *scope) drop(task string) *session {
 	return ss
 }
 
+// tracked returns the task's session without making a new session
 func (s *scope) tracked(task string) *session {
 	s.r.mu.Lock()
 	defer s.r.mu.Unlock()
 	return s.r.sessions[s.slot(task)]
 }
 
-// Forgets the session of a stable identity here alone, false for a fresh one the caller closes on the server
+// softCleanup reports whether the task's session has a stable user. When it does, softCleanup forgets the session here and the server
+// keeps that user's profile. A fresh user stays, and the caller deletes that user on the server
 func (s *scope) softCleanup(task string) bool {
 	if s.managed() || s.identityOverride(task) != nil {
 		s.drop(task)
@@ -636,7 +729,8 @@ func (s *scope) softCleanup(task string) bool {
 	return false
 }
 
-// Forgets the task's session and deletes it on the server, the failure said
+// closeSession forgets the task's session and deletes it on the server. It returns the failure text, or an empty string when the delete
+// worked
 func (s *scope) closeSession(task string) string {
 	ss := s.drop(task)
 	if ss == nil {
@@ -648,7 +742,7 @@ func (s *scope) closeSession(task string) string {
 	return ""
 }
 
-// Ends the task's session: a stable identity keeps its server profile, a fresh one is deleted
+// cleanupTask ends the task's session. A stable user keeps its profile on the server, and the server deletes a fresh user
 func (s *scope) cleanupTask(task string) {
 	if s.softCleanup(task) {
 		return
@@ -658,7 +752,7 @@ func (s *scope) cleanupTask(task string) {
 	}
 }
 
-// How the profile's sessions pick their Camofox user
+// identityMode returns the text that describes how the sessions in the profile pick their Camofox user
 func (s *scope) identityMode() string {
 	switch {
 	case s.identityOverride("") != nil:
@@ -669,6 +763,7 @@ func (s *scope) identityMode() string {
 	return "A new user for each session"
 }
 
+// text returns the JSON value in text form. A nil value gives an empty string
 func text(v any) string {
 	switch x := v.(type) {
 	case nil:

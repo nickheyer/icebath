@@ -1,7 +1,7 @@
-// Ways to sign the accounts of model providers in that the code of the extensions of a profile brings, each offered among the ways to
-// connect the accounts of the providers it names: its flow runs in the extension, in the server, one step at a time, each step relayed to
-// the window that runs it, and what it grants is kept in the account, never in the extension's files. Its accounts are renewed through it
-// before their key expires, checked through it when a user checks them, and signed out at the provider through it as they go
+// Sign-in methods that a profile's extensions bring for model provider accounts. Each method is offered among the ways to connect an
+// account for the providers it lists. Its flow runs in the extension, inside the server, one step at a time, and each step is relayed to
+// the window that started it. The granted key is kept in the account, never in the extension's files. The extension also renews an account
+// before its key expires, checks it when a user asks, and signs it out at the provider when the account is removed
 package signins
 
 import (
@@ -28,7 +28,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/extensions"
 	"github.com/nickheyer/icebath/v2/internal/monitoring"
 	"github.com/nickheyer/icebath/v2/internal/provider"
-	providerapp "github.com/nickheyer/icebath/v2/internal/provider/app"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
@@ -37,28 +36,28 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Kind of the sign-ins of extensions, as a call names it
+// Kind name that calls use for extension sign-ins
 var kind = extensions.KindOf(&protocolv1.SignInMethod{})
 
 const (
-	// Longest one step of a sign-in may take in the extension, such as a poll of a device code that waits for the user
+	// Time limit for one sign-in step in the extension, for example a device code poll that waits for the user
 	stepLimit = 2 * time.Minute
-	// Longest a browser may take to come back, and a renewal, a check or a sign-out
+	// Time limit for a browser to come back, and the limit for a renewal, a check or a sign-out
 	browserWait = 10 * time.Minute
 	quick       = 30 * time.Second
 	// A key this close to expiring is renewed before it is used
 	renewAhead = 5 * time.Minute
-	// Code a sign-in fails with when the port of its redirect is taken
+	// Failure code for a sign-in when its redirect port is taken
 	busy = "signin_callback_busy"
 )
 
-// Folder of the profile the certificates of the https redirects of sign-ins are kept in, which no backup holds
+// Profile folder for the certificates that https sign-in redirects use. Backups leave it out
 const certs = "signins/certs"
 
-// Event of each call of a sign-in of an extension
+// Event name for each call to an extension sign-in
 const called = "icebath.extensions.signin.call"
 
-// Calls of a sign-in, as the measures name them
+// Call names for a sign-in in the measures
 var calls = []string{"start", "renew", "check", "out"}
 
 type signins struct {
@@ -66,20 +65,20 @@ type signins struct {
 	config   *config.Config
 	measures *monitoring.Registry
 	mu       sync.Mutex
-	// Sign-ins under way, by id
+	// Running sign-ins, by id
 	flights map[string]*flight
-	// What each account signed in by an extension held as it was last read, by profile, provider and account, so it can be signed out
-	// at the provider once the account is gone
+	// Last read sign-in data for each account an extension signed in, by profile, provider and account. The provider signs the account
+	// out with it after the account is removed
 	seen map[string]held
 }
 
-func Register(srv *server.Registry, cfg *config.Config, ways *providerapp.Registry, accounts *credentials.Registry, providers *provider.Registry,
-	kept *backup.Registry, kinds *extensions.Registry, measures *monitoring.Registry) {
+func Register(srv *server.Registry, cfg *config.Config, accounts *credentials.Registry, providers *provider.Registry, kept *backup.Registry,
+	kinds *extensions.Registry, measures *monitoring.Registry) {
 	kinds.Register(extensions.Parts{Take: []extensions.Kind{{Noun: "sign-in method", Spec: &protocolv1.SignInMethod{}, Grant: "signin",
-		Trust: "Signs you in to model providers: makes the sign-ins of their accounts, which it can renew and use to act as you there."}}})
+		Trust:   "Signs you in to model providers: makes the sign-ins for their accounts, which it can renew and use to act as you there.",
+		Private: true}}})
 	s := &signins{host: kinds.Host(), config: cfg, measures: measures, flights: map[string]*flight{}, seen: map[string]held{}}
 	srv.Register(s)
-	ways.Register(connectors{})
 	accounts.Register(s)
 	providers.Follow(s)
 	kept.Register(s)
@@ -110,12 +109,12 @@ func (s *signins) methods(profile string) []method {
 	return out
 }
 
-// Name of a method as an account names it, the extension then the method
+// Method name in the form accounts keep: the extension, then the method
 func (m method) id() string {
 	return m.extension.Name + "/" + cmp.Or(m.spec.GetName(), m.key)
 }
 
-// The method an account names, as the extensions of the profile bring it now
+// Finds the method an account refers to among the methods the profile's extensions bring
 func (s *signins) method(profile, id string) (method, bool) {
 	for _, m := range s.methods(profile) {
 		if m.id() == id {
@@ -130,7 +129,7 @@ func (s *signins) Methods(ctx context.Context, request *signinsv1.MethodsRequest
 	if err != nil {
 		return nil, err
 	}
-	// The extensions of a profile looked at first are started for it, so the ways they bring are there to list
+	// A profile's extensions are started the first time the profile is listed, so the sign-ins they bring can be shown
 	if len(s.host.Known(cfg.Profile())) == 0 {
 		s.host.Settled(ctx, cfg)
 	}
@@ -142,8 +141,8 @@ func (s *signins) Methods(ctx context.Context, request *signinsv1.MethodsRequest
 	return out, nil
 }
 
-// A sign-in under way: what the window answers it with, what stops it, the redirect the server waits at for its browser, and the number of
-// the question asked last, the only one an answer is taken for
+// A running sign-in: the channel for the window's answers, the function that stops it, the redirect where the server waits for its
+// browser, and the number for the newest question. Only an answer to that question is accepted
 type flight struct {
 	answers  chan string
 	stop     context.CancelFunc
@@ -152,7 +151,7 @@ type flight struct {
 	question int32
 }
 
-// Numbers the question the step asks, as the one its answer must name
+// Numbers the question a step asks. An answer must give the same number
 func (f *flight) asks(step *signinsv1.Step) *signinsv1.Step {
 	if step.GetAsk() == "" {
 		return step
@@ -164,8 +163,8 @@ func (f *flight) asks(step *signinsv1.Step) *signinsv1.Step {
 	return step
 }
 
-// Listens for the browser of a sign-in at the loopback address the extension named: any free port for one that names none or 0, otherwise
-// the port it names, over TLS for an https one
+// Listens for a sign-in's browser at the loopback address the extension gave. An address with no port, or with port 0, gets any free
+// port. Any other address keeps its port, and an https address is served over TLS
 func listen(address, title, certs string) (*credentials.Callback, error) {
 	parsed, err := url.Parse(strings.TrimSpace(address))
 	if err == nil && parsed.Scheme == "http" && (parsed.Port() == "" || parsed.Port() == "0") {
@@ -200,7 +199,7 @@ func (s *signins) run(ctx context.Context, cfg *config.Config, request *signinsv
 	stream signinsv1connect.SignInServiceStartServerStream) (*structpb.Struct, string, error) {
 	m, ok := s.method(cfg.Profile(), request.GetExtension()+"/"+request.GetMethod())
 	if !ok || !slices.Contains(m.spec.GetProviders(), request.GetProvider()) {
-		return nil, "", fmt.Errorf("The extension %s brings no sign-in %s for %s. Turn it on in /extensions.", request.GetExtension(),
+		return nil, "", fmt.Errorf("The extension %s does not bring a sign-in %s for %s. Turn it on in /extensions.", request.GetExtension(),
 			request.GetMethod(), request.GetProvider())
 	}
 	guest, err := s.host.Up(cfg, m.extension.Name)
@@ -226,7 +225,7 @@ func (s *signins) run(ctx context.Context, cfg *config.Config, request *signinsv
 			f.back.Close()
 		}
 		f.mu.Unlock()
-		// A flow left before it granted anything is told so in the extension, which lets go of what it holds of it
+		// A flow that ends before it granted a key is cancelled in the extension, so the extension can free its state
 		if !done && step.GetFlow() != "" {
 			halt, cancel := context.WithTimeout(context.Background(), quick)
 			defer cancel()
@@ -282,7 +281,7 @@ func (s *signins) run(ctx context.Context, cfg *config.Config, request *signinsv
 			f.mu.Unlock()
 			redirect, answer.Code = "", code
 		}
-		// What the window answered a question no longer asked is let go of, so the next question waits for its own answer
+		// An answer the window sent for an earlier question is dropped, so the next question waits for its own answer
 		select {
 		case <-f.answers:
 		default:
@@ -293,14 +292,14 @@ func (s *signins) run(ctx context.Context, cfg *config.Config, request *signinsv
 	}
 }
 
-// What a wait for the browser came to
+// Result when the wait for the browser ends
 type waited struct {
 	code string
 	err  error
 }
 
-// Waits for the browser to come back with the code of the sign-in, asking the user meanwhile to say when the browser says they are
-// signed in, or to paste the address it ended on when that page does not load as the browser can't reach this computer
+// Waits for the browser to come back with the sign-in code. Meanwhile it asks the user to press enter when the browser says they are
+// signed in, or to paste the final address when that page does not load because the browser can't reach this computer
 func (s *signins) browser(ctx context.Context, stream signinsv1connect.SignInServiceStartServerStream, f *flight, back *credentials.Callback,
 	id, state, title string) (string, error) {
 	codes := make(chan waited, 1)
@@ -329,11 +328,11 @@ func (s *signins) browser(ctx context.Context, stream signinsv1connect.SignInSer
 	}
 }
 
-// What the account keeps of a sign-in that granted it: its key, the sign-in it came from, what the extension keeps to renew it and when
-// the key expires
+// Account fields for a granted sign-in: its key, the method that gave it, the data the extension needs for a renewal, and the time the
+// key expires
 func (s *signins) granted(m method, granted *protocolv1.SignInGranted) (*structpb.Struct, string, error) {
 	if strings.TrimSpace(granted.GetApiKey()) == "" {
-		return nil, "", errors.New("The sign-in gave no key, so nothing was kept.")
+		return nil, "", errors.New("The sign-in did not give a key, so nothing was kept.")
 	}
 	fields := map[string]any{providerconfig.APIKeyField: granted.GetApiKey(), providerconfig.SignIn: m.id()}
 	if kept := granted.GetKept(); len(kept) > 0 {
@@ -355,14 +354,14 @@ func (s *signins) Answer(_ context.Context, request *signinsv1.AnswerRequest) (*
 	f := s.flights[request.GetId()]
 	s.mu.Unlock()
 	if f == nil {
-		return nil, connect.NewError(connect.CodeNotFound, "That sign-in is no longer under way.")
+		return nil, connect.NewError(connect.CodeNotFound, "That sign-in is no longer running.")
 	}
 	if pasted := strings.TrimSpace(request.GetPasted()); pasted != "" {
 		f.mu.Lock()
 		back := f.back
 		f.mu.Unlock()
 		if back == nil {
-			return nil, connect.NewError(connect.CodeFailedPrecondition, "That sign-in waits for no browser now.")
+			return nil, connect.NewError(connect.CodeFailedPrecondition, "That sign-in is not waiting for a browser now.")
 		}
 		if err := back.Deliver(pasted); err != nil {
 			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
@@ -383,7 +382,7 @@ func (s *signins) Answer(_ context.Context, request *signinsv1.AnswerRequest) (*
 	return &signinsv1.AnswerResponse{}, nil
 }
 
-// Stops a sign-in, which ends its stream as stopped. One no longer under way is left as it is
+// Stops a sign-in, which ends its stream with a stopped result. A sign-in that already ended is not touched
 func (s *signins) Cancel(_ context.Context, request *signinsv1.CancelRequest) (*signinsv1.CancelResponse, error) {
 	s.mu.Lock()
 	f := s.flights[request.GetId()]
@@ -394,7 +393,7 @@ func (s *signins) Cancel(_ context.Context, request *signinsv1.CancelRequest) (*
 	return &signinsv1.CancelResponse{}, nil
 }
 
-// What an account signed in by an extension holds: the method by its name, its key, what the extension keeps and when the key expires
+// Sign-in data an extension account keeps: the method name, the key, the extension's own data and the time the key expires
 type held struct {
 	method  string
 	key     string
@@ -406,7 +405,8 @@ type held struct {
 	profile  string
 }
 
-// What the account holds of a sign-in of an extension, false for one signed in some other way. Kept for its sign-out
+// Reads the account's extension sign-in data and remembers it for the sign-out. The second result is false when the account signed in
+// another way
 func (s *signins) held(account credentials.Account) (held, bool) {
 	if account.Name == "" {
 		return held{}, false
@@ -436,7 +436,7 @@ func (h held) carried() *protocolv1.SignInHeld {
 	return &protocolv1.SignInHeld{ApiKey: h.key, Kept: h.kept, Provider: h.provider, Settings: h.settings}
 }
 
-// Credential of an account a sign-in of an extension signed in: the key it keeps, until when, and how it signs in
+// Credential for an account that an extension sign-in signed in: its key, the key's expiry and its sign-in type
 func (s *signins) Credential(account credentials.Account) (credentials.Credential, bool) {
 	h, ok := s.held(account)
 	if !ok || h.key == "" {
@@ -445,7 +445,7 @@ func (s *signins) Credential(account credentials.Account) (credentials.Credentia
 	return credentials.Credential{APIKey: h.key, Origin: credentials.Saved, Expires: h.expires, Auth: provider.AuthOAuth}, true
 }
 
-// Whether the key of an account a renewing sign-in gave expires soon enough to be renewed first
+// Whether an account's key from a renewing sign-in expires soon enough to be renewed first
 func (s *signins) Due(account credentials.Account) bool {
 	h, ok := s.held(account)
 	if !ok || h.expires.IsZero() || time.Until(h.expires) > renewAhead {
@@ -493,8 +493,8 @@ func (s *signins) Renew(ctx context.Context, account credentials.Account) (bool,
 		providerconfig.SignInKept: cmp.Or(kept, account.Fields.GetString(providerconfig.SignInKept)), providerconfig.SignInExpires: granted.GetExpires()})
 }
 
-// What the account's sign-in is beyond its key: the way it signed in and until when, and, as a user checks it, who it is and whether it
-// still holds as the extension says
+// Details for the account's sign-in beyond its key: the method and the expiry. When a user checks the account, the extension also says who
+// signed in and whether the sign-in is still valid
 func (s *signins) Report(ctx context.Context, account credentials.Account) ([]credentials.Detail, bool) {
 	h, ok := s.held(account)
 	if !ok {
@@ -527,8 +527,8 @@ func (s *signins) Report(ctx context.Context, account credentials.Account) ([]cr
 	return details, true
 }
 
-// Signs out at the provider the accounts signed in by a sign-in of an extension that were removed, or whose provider was, as they were
-// last read, through the extension that signed them in when it ends sign-ins
+// Signs removed accounts out at the provider when an extension sign-in signed them in. It also covers accounts with a removed provider.
+// It uses the data last read for each account and the extension that signed it in, when that extension ends sign-ins
 func (s *signins) Follow(ctx context.Context, cfg *config.Config, change provider.Change) ([]string, error) {
 	if change.To != "" {
 		return nil, nil
@@ -559,7 +559,7 @@ func (s *signins) Follow(ctx context.Context, cfg *config.Config, change provide
 	return out, nil
 }
 
-// Asks a sign-in method of an extension of the profile one thing, its code started again when it stopped
+// Sends a request to a sign-in method from the profile's extensions. The extension's code is started again when it stopped
 func (s *signins) call(ctx context.Context, profile string, m method, request, result proto.Message) error {
 	guest, err := s.host.Up(s.host.Config(profile), m.extension.Name)
 	if err != nil {
@@ -568,7 +568,7 @@ func (s *signins) call(ctx context.Context, profile string, m method, request, r
 	return guest.Call(ctx, kind, m.key, request, result, quick)
 }
 
-// The certificates of the https redirects of sign-ins, which are of this computer and made again when missing
+// The certificates for https sign-in redirects stay out of backups, because they belong to this computer and are made again when missing
 func (*signins) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{{Path: certs, Kind: backup.Never}}
 }
@@ -588,13 +588,13 @@ func (s *signins) told(what string, began time.Time, err error) {
 }
 
 func (*signins) Happenings() []monitoring.Happening {
-	return []monitoring.Happening{{Name: called, About: "A call of a sign-in an extension brings", Severity: monitoring.Info,
+	return []monitoring.Happening{{Name: called, About: "A call to a sign-in an extension brings", Severity: monitoring.Info,
 		Labels: []monitoring.Label{{Name: "call", Values: calls}, {Name: "outcome", Values: []string{"ok", "failed"}}},
 		Values: []string{"duration"}}}
 }
 
 func (*signins) Metrics() []monitoring.Metric {
 	labels := []monitoring.Label{{Name: "call", Values: calls}, {Name: "outcome", Values: []string{"ok", "failed"}}}
-	return []monitoring.Metric{{Name: "icebath.extensions.signin.calls", About: "Calls of the sign-ins extensions bring", Unit: "{call}",
+	return []monitoring.Metric{{Name: "icebath.extensions.signin.calls", About: "Calls to the sign-ins extensions bring", Unit: "{call}",
 		Kind: monitoring.Counter, Labels: labels, From: called}}
 }

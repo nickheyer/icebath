@@ -32,11 +32,11 @@ func TestRowIsWrittenWithItsColorsWhereTheyChange(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 	if got := inked(row[:1]); got != " " {
-		t.Errorf("a row that holds nothing is written %q, want a space with no colors", got)
+		t.Errorf("a blank row without colors is written %q, want a space with no colors", got)
 	}
 }
 
-// A banner of that many rows, each one cell of a picture
+// Returns a banner with the given number of rows, each row a single picture cell
 func tall(rows int) [][]mosaic.Cell {
 	cells := make([][]mosaic.Cell, rows)
 	for row := range cells {
@@ -59,13 +59,13 @@ func TestSplashRisesOnceForEachSession(t *testing.T) {
 		t.Fatal("the splash never comes to rest")
 	}
 	if frames > 120 {
-		t.Errorf("the splash rises for %d frames, want it at rest within two seconds", frames)
+		t.Errorf("the splash rises for %d frames, want it settled within two seconds", frames)
 	}
 	if s.bands != riseBands {
 		t.Errorf("the splash rests with %d of its %d bands showing", s.bands, riseBands)
 	}
 	if s.step(1.0 / 60) {
-		t.Error("a splash at rest says its rows changed")
+		t.Error("a settled splash reports that its rows changed")
 	}
 	s.show(0)
 	if s.playing {
@@ -82,7 +82,7 @@ func TestChatIsDrawnAgainOnlyAsABandOfTheSplashComes(t *testing.T) {
 	look := theme.Taro()
 	cells := tall(24)
 	s.show(0)
-	// What the terminal was last sent of each row, and how often each row was sent again
+	// The last text sent to the terminal for each row, and the number of times each row was sent
 	shown := make([]string, len(cells))
 	sent := make([]int, len(cells))
 	draws := 0
@@ -107,10 +107,10 @@ func TestChatIsDrawnAgainOnlyAsABandOfTheSplashComes(t *testing.T) {
 		}
 		before := slices.Clone(shown)
 		take()
-		// The rows come from the last one up, and a row that came stays as it is
+		// Rows arrive from the last row up, and a row that arrived stays unchanged
 		first := slices.IndexFunc(shown, func(line string) bool { return line != "" })
 		if first < 0 {
-			t.Fatal("the splash says a band came and shows no row")
+			t.Fatal("the splash reports a new band, but every row is empty")
 		}
 		for row := range shown {
 			if row >= first && shown[row] == "" {
@@ -148,13 +148,13 @@ func TestSplashRestsAtOnceWithMotionOff(t *testing.T) {
 	}
 	for row := range 10 {
 		if !s.risen(row, 10) {
-			t.Errorf("row %d has not risen at rest", row)
+			t.Errorf("row %d has not risen after the splash settled", row)
 		}
 	}
 }
 
 func TestBannerIsDrawnOnceForTheSizeAWindowComesToRestAt(t *testing.T) {
-	// A surface no other test draws a banner over, so what is kept of it is this test's alone
+	// This test uses a surface that no other test uses for a banner, so the cached banners for that surface belong only to this test
 	look := theme.Taro()
 	look.Surface = color.RGBA{R: 0x07, G: 0x13, B: 0x29, A: 0xff}
 	told := make(chan tea.Msg, 16)
@@ -174,7 +174,7 @@ func TestBannerIsDrawnOnceForTheSizeAWindowComesToRestAt(t *testing.T) {
 	}
 	select {
 	case <-told:
-		t.Fatal("the chat was told of more than one banner for one change of size")
+		t.Fatal("the chat received more than one banner for one size change")
 	case <-time.After(4 * settle):
 	}
 	for _, w := range sizes[:len(sizes)-1] {
@@ -186,15 +186,15 @@ func TestBannerIsDrawnOnceForTheSizeAWindowComesToRestAt(t *testing.T) {
 	if _, drawn := brand.Drawn(rest, 60, look.Surface); !drawn {
 		t.Fatalf("no banner was drawn for %d cells across, the size the window rests at", rest)
 	}
-	// A chat that opens at a size a banner was drawn for takes it as it is kept, with nothing drawn and nothing told
+	// A chat that opens at a size with a drawn banner takes the cached banner unchanged, without drawing or sending anything
 	other := &chat{kit: c.kit}
 	cells, corner, pictured := other.intro.picture(other, look, rest, 60)
 	if len(cells) == 0 || !corner || !pictured || len(cells[0]) != rest {
-		t.Fatalf("a chat opened at a size drawn before shows %d rows of a banner, want the one kept", len(cells))
+		t.Fatalf("a chat opened at a size drawn before shows %d banner rows, want the cached banner", len(cells))
 	}
 	select {
 	case <-told:
-		t.Error("a banner taken as it is kept was told to the chat as if it had been drawn")
+		t.Error("a cached banner reached the chat as if it had been drawn")
 	case <-time.After(4 * settle):
 	}
 }
@@ -209,10 +209,10 @@ func TestRowsAtRestAreDrawnOnceAndPlacedInTheWindow(t *testing.T) {
 		t.Fatalf("got %q, want %q", lines, want)
 	}
 	if s.rest[0] != lines[0] || s.rest[1] != lines[1] {
-		t.Error("the rows at rest are not kept")
+		t.Error("the settled rows are not cached")
 	}
 	if moved := s.draw(look, cells, 12, 3, false); !strings.HasPrefix(moved[0], "   \x1b[") {
-		t.Errorf("the rows in a window of another width are %q, want them placed again", moved)
+		t.Errorf("the rows in a window with another width are %q, want them placed again", moved)
 	}
 }
 
@@ -227,7 +227,7 @@ func TestNameAloneIsWrittenInTheInksOfTheSurface(t *testing.T) {
 		switch cell.Glyph {
 		case " ":
 			if !cell.Clear() {
-				t.Errorf("a space of the name holds %+v, want nothing", cell)
+				t.Errorf("a space in the name has %+v, want a clear cell", cell)
 			}
 		case brand.Stroke:
 			if cell.Fg != stroke || cell.Bg.A != 0 {

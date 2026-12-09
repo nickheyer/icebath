@@ -148,7 +148,7 @@ func TestALongChatIsShortenedBeforeAReply(t *testing.T) {
 	tidier := &tidying{echo: agent, length: Length{Messages: 40, Tokens: 90, Window: 100, Shortens: true}, ends: make(chan Tidied, 1)}
 	streak := func() int {
 		t.Helper()
-		streaks, err := store.HygieneStreaks(g.ctx, own)
+		streaks, err := store.Coordination().HygieneStreaks(g.ctx, own)
 		if err != nil {
 			t.Fatal(err)
 		}

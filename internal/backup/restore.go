@@ -75,6 +75,33 @@ func (e *UntrustedError) Error() string {
 		"continue. Add the key to Trusted keys in /settings to restore its backups without asking."
 }
 
+// Registrant whose databases hand out numbers that must never be handed out twice, such as the epochs of the processes that write a store
+// and the sequence of what it admitted, so a restore of an older copy keeps them from going back
+type Floorer interface {
+	// Raises the numbers the database at staged hands out next to those the database at live handed out, where those of live are higher.
+	// staged is a private copy a restore writes over live, which is what at names, and live may not be there yet. It reports whether it
+	// raised any. A live database whose numbers can't be read refuses the restore with the error, because a restore over it could hand a
+	// number out again. Nothing for what the feature does not keep
+	Floor(ctx context.Context, cfg *config.Config, at Kept, staged, live string) (bool, error)
+}
+
+// Registrant whose databases hold records of more than one sort a user counts, such as the sessions of a store and their messages, so a
+// restore that leaves fewer of any sort says so
+type Tallier interface {
+	// How many records of each sort the database at the path holds, which is what at names, in the order a user reads them. False for what
+	// the feature does not keep, or a database that can't be counted
+	Tally(ctx context.Context, at Kept, path string) ([]Tally, bool)
+}
+
+// How many records of one sort a database holds, and what they are in the plural
+type Tally struct {
+	N    int64
+	What string
+}
+
+// How long the restore of a database waits for the connections that hold it
+const restoreWait = 30 * time.Second
+
 // One member a restore writes, and where
 type writing struct {
 	entry Entry
@@ -313,6 +340,16 @@ func existing(dir string) string {
 	}
 }
 
+// What the writes of one restore share: the snapshot of what it writes over, whose copy of each database is taken again right before the
+// restore first changes that database, and the records each database it wrote holds
+type putting struct {
+	// Folder and manifest of the snapshot of what the restore writes over, the manifest nil when there is none or it does not read
+	undo     string
+	manifest *Manifest
+	// Records of each sort each database written holds, by its member, counted in the copy written
+	after map[string][]Tally
+}
+
 // Writes the members back while the profiles are held: a snapshot of what it writes over first, the features that hold their files let
 // go of them, every member written, then every icebath of this computer told to take them up again
 func (b *Backup) putBack(ctx context.Context, src source, m *Manifest, writes []writing, scope Scope, progress Progress, out *Outcome) error {
@@ -322,6 +359,13 @@ func (b *Backup) putBack(ctx context.Context, src source, m *Manifest, writes []
 		return fmt.Errorf("A snapshot of what the restore writes over could not be taken, so nothing was restored: %s", strs.Sentence(err.Error()))
 	}
 	out.Undo = undo
+	u := &putting{undo: b.snapshotDir(undo), after: map[string][]Tally{}}
+	if u.undo != "" {
+		if u.manifest, _, err = b.read(folder{dir: u.undo}); err != nil {
+			log.Warn().Err(err).Str("snapshot", undo).Msg("The snapshot taken before a restore does not read, so its copies of the databases " +
+				"are not taken again right before the restore changes them")
+		}
+	}
 	if err := b.release(scope); err != nil {
 		log.Warn().Err(err).Msg("A feature could not release its files before a restore. It reloads them afterwards")
 	}
@@ -344,18 +388,18 @@ func (b *Backup) putBack(ctx context.Context, src source, m *Manifest, writes []
 			return err
 		}
 		progress("", i, len(writes))
-		if why := b.put(ctx, src, w, trusted, !m.Secrets); why != "" {
+		if why := b.put(ctx, src, w, trusted, !m.Secrets, u); why != "" {
 			out.Failed = append(out.Failed, w.entry.Name+": "+why)
 			continue
 		}
 		out.Written++
 	}
 	progress("", len(writes), len(writes))
-	after := b.counts(ctx, writes)
 	for name, was := range before {
-		if now, ok := after[name]; ok && now.n < was.n {
-			out.Fewer = append(out.Fewer, fmt.Sprintf("%s has %s now, %s before.", name, strs.Count(int(now.n), strs.Singular(now.what)),
-				strs.Thousands(was.n)))
+		if now, ok := u.after[name]; ok {
+			if fewer := shrunk(name, was, now); fewer != "" {
+				out.Fewer = append(out.Fewer, fewer)
+			}
 		}
 	}
 	slices.Sort(out.Fewer)
@@ -364,38 +408,62 @@ func (b *Backup) putBack(ctx context.Context, src source, m *Manifest, writes []
 	return nil
 }
 
-// How many records a store holds, and what they are
-type tally struct {
-	n    int64
-	what string
-}
-
-// Records each database the restore writes holds now, by its member, as the features that count them count
-func (b *Backup) counts(ctx context.Context, writes []writing) map[string]tally {
-	counters := capable[Counter](&b.Registry)
-	out := map[string]tally{}
-	if len(counters) == 0 {
-		return out
-	}
+// Records of each sort each database the restore writes holds now, by its member, as the features that count them count
+func (b *Backup) counts(ctx context.Context, writes []writing) map[string][]Tally {
+	out := map[string][]Tally{}
 	for _, w := range writes {
 		if !w.entry.Database || !fsx.IsFile(w.at) {
 			continue
 		}
 		_, at := b.placed(w.entry)
-		for _, counter := range counters {
-			if n, what, ok := counter.Count(ctx, at, w.at); ok {
-				out[w.entry.Name] = tally{n: n, what: what}
-				break
-			}
+		if found, ok := b.tally(ctx, at, w.at); ok {
+			out[w.entry.Name] = found
 		}
 	}
 	return out
 }
 
+// How many records of each sort the database at the path holds, which is what at names, as the feature that keeps it counts them: by
+// every sort for a feature that counts more than one, by one sort for one that counts one. False when no feature counts it
+func (b *Backup) tally(ctx context.Context, at Kept, path string) ([]Tally, bool) {
+	for _, tallier := range capable[Tallier](&b.Registry) {
+		if found, ok := tallier.Tally(ctx, at, path); ok && len(found) > 0 {
+			return found, true
+		}
+	}
+	for _, counter := range capable[Counter](&b.Registry) {
+		if n, what, ok := counter.Count(ctx, at, path); ok {
+			return []Tally{{N: n, What: what}}, true
+		}
+	}
+	return nil, false
+}
+
+// The sentence that says the database of the member holds fewer records of some sort now than before, every sort it counts named with
+// both counts, such as "shared/sessions.db has 3 sessions and 40 messages now, 4 and 52 before." Empty when no sort holds fewer
+func shrunk(name string, was, now []Tally) string {
+	var nows, befores []string
+	fewer := false
+	for _, before := range was {
+		at := slices.IndexFunc(now, func(t Tally) bool { return t.What == before.What })
+		if at < 0 {
+			continue
+		}
+		fewer = fewer || now[at].N < before.N
+		nows = append(nows, strs.Count(int(now[at].N), strs.Singular(now[at].What)))
+		befores = append(befores, strs.Thousands(before.N))
+	}
+	if !fewer {
+		return ""
+	}
+	return fmt.Sprintf("%s has %s now, %s before.", name, strs.And(nows), strs.And(befores))
+}
+
 // put writes one member over its location and returns why it failed, empty when it succeeded: a database into the file in use through
-// SQLite, a link when it stays in its part or the backup is trusted, a file from a backup without keys with the current file's
-// credentials restored, and any other file through a temporary file beside it that replaces it.
-func (b *Backup) put(ctx context.Context, src source, w writing, trusted, bare bool) string {
+// SQLite, with the numbers it hands out kept from going back and the copy of it the snapshot of what the restore writes over holds taken
+// again right before it changes, a link when it stays in its part or the backup is trusted, a file from a backup without keys with the
+// current file's credentials restored, and any other file through a temporary file beside it that replaces it.
+func (b *Backup) put(ctx context.Context, src source, w writing, trusted, bare bool, u *putting) string {
 	if err := os.MkdirAll(filepath.Dir(w.at), 0o700); err != nil {
 		return strs.Sentence(err.Error())
 	}
@@ -414,7 +482,8 @@ func (b *Backup) put(ctx context.Context, src source, w writing, trusted, bare b
 		return strs.Sentence(err.Error())
 	}
 	stagedPath := staged.Name()
-	defer os.Remove(stagedPath)
+	// The journals SQLite keeps beside a staged database once it reads or raises it go with it
+	defer sqlitex.Remove(stagedPath)
 	digest := sha256.New()
 	_, err = io.Copy(io.MultiWriter(staged, digest), r)
 	if err == nil {
@@ -451,10 +520,15 @@ func (b *Backup) put(ctx context.Context, src source, w writing, trusted, bare b
 		}
 	}
 	if w.entry.Database {
-		if err := sqlitex.Restore(ctx, stagedPath, w.at, 30*time.Second); err != nil {
+		_, at := b.placed(w.entry)
+		// The copy written is counted, not the file in use, which another icebath may write again once the restore is through
+		written, counted := b.tally(ctx, at, stagedPath)
+		if err := b.restoreDatabase(ctx, w.entry, stagedPath, w.at, func() error { return b.retake(ctx, u, w.at) }); err != nil {
 			return strs.Sentence(err.Error())
 		}
-		sqlitex.Remove(stagedPath)
+		if counted {
+			u.after[w.entry.Name] = written
+		}
 		if kindOf(w.entry.Kind) == Secret {
 			os.Chmod(w.at, 0o600)
 		}
@@ -473,6 +547,178 @@ func (b *Backup) put(ctx context.Context, src source, w writing, trusted, bare b
 		os.Chtimes(w.at, w.entry.Modified, w.entry.Modified)
 	}
 	return ""
+}
+
+// restoreDatabase writes the database at staged, a private copy of what a backup holds of the member, over the database at live through
+// SQLite, page by page into the file in place so the processes that hold it read the restored pages. Every feature that keeps the numbers
+// of the database from going back raises those of staged first to the ones live handed out. Right before live first changes, while the
+// restore holds its write lock so no other connection can commit to it, before runs, and the numbers are raised again to any live handed
+// out since: such a change of staged makes SQLite start its copy over from the first page, so the pages that land hold the raised numbers.
+// A before that fails, like a floor that can't be read, stops the restore with live unchanged. staged is changed, so it is never a copy a
+// user keeps
+func (b *Backup) restoreDatabase(ctx context.Context, e Entry, staged, live string, before func() error) error {
+	cfg, at := b.placed(e)
+	floorers := capable[Floorer](&b.Registry)
+	floor := func() error {
+		for _, floorer := range floorers {
+			if _, err := floorer.Floor(ctx, cfg, at, staged, live); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := floor(); err != nil {
+		return err
+	}
+	return sqlitex.RestoreWith(ctx, staged, live, restoreWait, func() error {
+		if before != nil {
+			if err := before(); err != nil {
+				return err
+			}
+		}
+		return floor()
+	})
+}
+
+// restoreCopy restores the database at from over the database at live as restoreDatabase does, through a private copy of the bytes of from
+// staged beside live under the name a restore stages with, which goes whatever happens. from itself is only read as bytes, never opened
+// through SQLite, so a snapshot it lies in stays as its manifest names it, with no journal left beside it
+func (b *Backup) restoreCopy(ctx context.Context, e Entry, from, live string, before func() error) error {
+	if err := os.MkdirAll(filepath.Dir(live), 0o700); err != nil {
+		return err
+	}
+	staged, err := os.CreateTemp(filepath.Dir(live), "."+strs.Head(filepath.Base(live), 50)+"."+strconv.Itoa(os.Getpid())+"-*.restore")
+	if err != nil {
+		return err
+	}
+	stagedPath := staged.Name()
+	defer sqlitex.Remove(stagedPath)
+	in, err := os.Open(from)
+	if err == nil {
+		_, err = io.Copy(staged, in)
+		in.Close()
+	}
+	if err == nil {
+		err = staged.Sync()
+	}
+	if closeErr := staged.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	return b.restoreDatabase(ctx, e, stagedPath, live, before)
+}
+
+// retake copies the database at live into the snapshot of what the restore writes over, in place of the copy the snapshot took a moment
+// before, so the snapshot holds every commit the database acknowledged until the restore changed it. It runs while the restore holds the
+// write lock of live, which a reader of SQLite reads past. A database the snapshot holds no copy of, such as one over its size limit, stays
+// out of it, and so does one no longer there or one SQLite finds damaged, which keeps the copy the snapshot took. The copy is taken whole
+// through SQLite beside the earlier one, its digest and size go into the manifest, and the manifest is sealed again. The earlier copy goes
+// aside first, so a step that fails puts it, the manifest and the signature back and leaves the snapshot as it was
+func (b *Backup) retake(ctx context.Context, u *putting, live string) error {
+	if u == nil || u.manifest == nil {
+		return nil
+	}
+	target := fsx.Resolved(live)
+	at := slices.IndexFunc(u.manifest.Members, func(e Entry) bool {
+		place, ok := b.livePath(e.Name)
+		return ok && e.Database && e.Link == "" && fsx.Resolved(place) == target
+	})
+	if at < 0 {
+		return nil
+	}
+	dst := folder{dir: u.undo}.path(u.manifest.Members[at].Name)
+	dir, base, pid := filepath.Dir(dst), filepath.Base(dst), strconv.Itoa(os.Getpid())
+	fresh, aside := filepath.Join(dir, "."+base+"."+pid+".fresh"), filepath.Join(dir, "."+base+"."+pid+".aside")
+	sqlitex.Remove(fresh)
+	defer sqlitex.Remove(fresh)
+	if !fsx.IsFile(live) {
+		return nil
+	}
+	if err := sqlitex.Copy(ctx, live, fresh, copyWait); err != nil {
+		// A file whose bytes SQLite finds wrong holds no commit to keep, and the restore exists to replace it
+		if ctx.Err() == nil && sqlitex.Check(ctx, live, true, true, checkLimit).Valid == sqlitex.Bad {
+			log.Warn().Err(err).Str("database", live).Msg("A damaged database could not be copied again into the snapshot taken before a " +
+				"restore, which keeps the copy it took")
+			return nil
+		}
+		return fmt.Errorf("The copy of %s in the snapshot %s could not be taken again: %s", live, filepath.Base(u.undo), strs.Sentence(err.Error()))
+	}
+	digest, size, err := digestOf(fresh)
+	if err != nil {
+		return err
+	}
+	next := *u.manifest
+	next.Members = slices.Clone(u.manifest.Members)
+	next.Members[at].Digest, next.Members[at].Size = digest, size
+	if info, err := os.Lstat(live); err == nil {
+		next.Members[at].Modified = info.ModTime().UTC()
+	}
+	manifest, signature, err := b.seal(&next)
+	if err != nil {
+		return err
+	}
+	manifestPath, signaturePath := filepath.Join(u.undo, manifestName), filepath.Join(u.undo, signatureName)
+	oldManifest, err := os.ReadFile(manifestPath)
+	if err != nil {
+		return err
+	}
+	oldSignature, err := os.ReadFile(signaturePath)
+	if err != nil {
+		return err
+	}
+	// The journals a read of the earlier copy left beside it belong to that copy and to none that takes its name
+	for _, journal := range sqlitex.Journals(dst) {
+		os.Remove(journal)
+	}
+	if err := fsx.Retry(func() error { return os.Rename(dst, aside) }); err != nil {
+		return err
+	}
+	back := func() {
+		if err := fsx.Retry(func() error { return os.Rename(aside, dst) }); err != nil {
+			log.Error().Err(err).Str("snapshot", u.undo).Str("copy", aside).Msg("A copy in the snapshot taken before a restore could not be " +
+				"put back after taking it again failed. It is kept beside its place")
+		}
+	}
+	if err := fsx.Retry(func() error { return os.Rename(fresh, dst) }); err != nil {
+		back()
+		return err
+	}
+	if err := fsx.Write(manifestPath, manifest, 0o600); err != nil {
+		os.Remove(dst)
+		back()
+		return err
+	}
+	if err := fsx.Write(signaturePath, signature, 0o600); err != nil {
+		os.Remove(dst)
+		back()
+		if err := fsx.Write(manifestPath, oldManifest, 0o600); err != nil {
+			log.Error().Err(err).Str("snapshot", u.undo).Msg("The manifest of the snapshot taken before a restore could not be put back")
+		}
+		if err := fsx.Write(signaturePath, oldSignature, 0o600); err != nil {
+			log.Error().Err(err).Str("snapshot", u.undo).Msg("The signature of the snapshot taken before a restore could not be put back")
+		}
+		return err
+	}
+	os.Remove(aside)
+	u.manifest = &next
+	return nil
+}
+
+// digestOf returns the SHA-256 of the file at path, hex, and its size
+func digestOf(path string) (string, int64, error) {
+	in, err := os.Open(path)
+	if err != nil {
+		return "", 0, err
+	}
+	defer in.Close()
+	digest := sha256.New()
+	n, err := io.Copy(digest, in)
+	if err != nil {
+		return "", 0, err
+	}
+	return hexOf(digest), n, nil
 }
 
 // Permissions a file written back gets: those of the file it replaces when there is one, otherwise those it had, never more than its owner

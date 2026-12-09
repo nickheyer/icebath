@@ -26,11 +26,14 @@ func (v *Verbs) copyOf(ctx context.Context, id string, disbanded bool) (room.Rep
 	return copied, err == nil, err
 }
 
-// The room of the id as this installation hosts it, for a change of it: ErrAuthority, with who took it over, for one another icebath
-// hosts by now
+// The room of the id as this installation hosts it, for a change of it by its owner: room.ErrOwner for a room the caller does not own,
+// and ErrAuthority, with who took it over, for one another icebath hosts by now
 func (v *Verbs) own(ctx context.Context, id string, disbanded bool) (room.Room, error) {
 	found, err := v.store.Room(ctx, id, disbanded)
 	if err != nil {
+		return room.Room{}, err
+	}
+	if err := v.admits(ctx, found); err != nil {
 		return room.Room{}, err
 	}
 	authority, err := v.store.Authority(ctx)

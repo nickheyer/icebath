@@ -163,6 +163,29 @@ func (r *Registry) Engine(cfg *config.Config, name string) (Engine, bool) {
 	return Engine{}, false
 }
 
+// Variables the voices and the recognizers of the profile read their keys from, then the Picovoice access key when a wake engine of the
+// profile needs it, each once in the order met: what the terminal keeps from every command of the profile
+func (r *Registry) CredentialEnv(cfg *config.Config) []string {
+	var names []string
+	add := func(variables ...string) {
+		for _, name := range variables {
+			if name = strings.TrimSpace(name); name != "" && !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+		}
+	}
+	for _, voice := range r.Voices(cfg) {
+		add(voice.Setup.Keys...)
+	}
+	for _, recognizer := range r.Recognizers(cfg) {
+		add(recognizer.Setup.Keys...)
+	}
+	if slices.ContainsFunc(r.Engines(cfg), func(engine Engine) bool { return engine.Key }) {
+		add(speechconfig.AccessKeyEnv)
+	}
+	return names
+}
+
 // Names of the chat apps upload limits can be set for, with what a user calls each: the entry that covers every app not named on
 // its own, the apps speech knows the limits of, and every other chat app the registrants that connect apps say there is, what an app
 // says of itself standing over what speech calls it

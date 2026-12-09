@@ -1,6 +1,6 @@
-// Page of Desktop in the settings menu: the profile's own hidden desktop, its state as a sentence, the acts that apply to it now
-// (start and stop, taking it over and handing it back, a screenshot, installing its programs and the image of its sandbox), and its
-// options
+// Package app draws the Desktop page in the settings menu: the profile's hidden agent desktop, its state as a sentence, the acts that apply
+// to the desktop at the moment (start and stop, take control and give it back, a screenshot, install its programs, choose its sandbox
+// image), and its options.
 package app
 
 import (
@@ -27,17 +27,18 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen of Desktop, the page of its area
+// Screen is the Desktop page ID. The settings menu opens this page for the desktop settings area.
 const Screen = "desktop"
 
-// What /desktop takes after its name
+// subcommands lists the words accepted after /desktop.
 const subcommands = "status, start, stop, take, release, shot, install, switch or keep"
 
-// Acts of the agent desktop, each a row while it applies
+// The act constants identify the agent desktop actions. Each act has a row on the page while the act applies.
 const (
 	actStart   = "start"
 	actStop    = "stop"
@@ -49,13 +50,14 @@ const (
 	actKeep    = "keep"
 )
 
-// Names of the acts as their rows say them
+// actTitles maps each act to the title on its row.
 var actTitles = map[string]string{actStart: "Start", actStop: "Stop", actTake: "Take", actRelease: "Release", actShot: "Screenshot",
 	actInstall: "Install", actSwitch: "Switch", actKeep: "Keep"}
 
 type screens struct {
 	mu sync.Mutex
-	// Id this app takes the desktop under, random and kept for its life, so only it hands back what it took
+	// Random ID that this app sends when it takes control of the desktop. It stays the same for the app's life, so only this app can give
+	// back the control it took
 	viewer string
 }
 
@@ -105,16 +107,16 @@ type view struct {
 	status   *botdesktopv1.Screen
 	loaded   bool
 	err      error
-	// Count of the states of the desktop taken, from a read, an act or the watch, so a read that answers after a newer one was taken leaves
-	// that one in place
+	// Number of desktop states that the page has stored from a read, an act or the watch. A read that answers after a newer state was
+	// stored leaves the newer state in place
 	taken uint64
-	// Ends the watch of the desktop as the page leaves the screen, nil while nothing watches
+	// Ends the desktop watch when the page leaves the screen. It is nil while no watch runs
 	stop context.CancelFunc
 	// reading is the number of the busy note that a reread shows until both reads answer
 	reading int
 }
 
-// Row of the page: an act that applies now, or an option
+// row is a page row: an act that applies now, or an option.
 type row struct {
 	act     string
 	setting *configv1.Setting
@@ -165,7 +167,7 @@ func (v *view) open(argument string) tea.Cmd {
 		},
 		Empty: func() string { return tui.Waiting(v.loaded, v.err, "") },
 		Free:  map[string]bool{"hub.refresh": true},
-		// Back in view after the page left the screen, which ended its watch: the desktop is read again and watched again
+		// When the page returns to the screen after leaving it, which ended its watch, the page reads the desktop again and starts a new watch
 		OnFocus: func(*cards.List) tea.Cmd {
 			if v.hub == nil || v.stop != nil {
 				return nil
@@ -221,7 +223,7 @@ func (v *view) follow() {
 	v.watch(watched)
 }
 
-// Runs the act the command names, nothing more for the state
+// run runs the act that the command argument selects. For the status word, the page only shows the state.
 func (v *view) run(argument string) tea.Cmd {
 	fields := strings.Fields(argument)
 	if len(fields) == 0 {
@@ -281,10 +283,10 @@ func (v *view) state(s *botdesktopv1.Screen) string {
 // Whether a user drives the desktop
 func human(s *botdesktopv1.Screen) bool { return s.GetLease().GetHolder() == "human" }
 
-// Whether the desktop runs in the sandbox of the agent's commands, where its programs come with the image
+// sandboxed reports whether the desktop runs in the sandbox that runs the agent's commands, where the sandbox image provides its programs.
 func sandboxed(s *botdesktopv1.Screen) bool { return strings.HasPrefix(s.GetPlacement(), "terminal") }
 
-// Acts that apply to the desktop as it stands, each a row
+// acts returns the acts that apply to the desktop in its current state, with a row for each act.
 func (v *view) acts() []string {
 	s := v.status
 	switch {
@@ -404,7 +406,7 @@ func memory(mb int32) string {
 	return strs.Size(float64(mb) * 1024 * 1024)
 }
 
-// Programs the agent desktop lacks as one list, the words for them when none is named
+// lacking joins the missing program names into one list, or returns a general phrase when the list is empty.
 func lacking(names []string) string {
 	if len(names) == 0 {
 		return "programs it lacks"
@@ -425,7 +427,7 @@ func (v *view) load(then func() tea.Cmd) tea.Cmd {
 		v.hub.Over(v.reading)
 		switch {
 		case failed != nil && v.options.Err() == nil:
-			return v.hub.Fail(strs.Full(tui.Reason(failed)))
+			return v.hub.Fail(strs.Full(lang.Reason(failed)))
 		case failed != nil || then == nil:
 			return nil
 		}
@@ -444,8 +446,8 @@ func (v *view) reread() tea.Cmd {
 	return v.load(nil)
 }
 
-// Reads how the desktop stands, then draws the page again and hands settled whether it could be read, when there is one to hand it to. A
-// state taken meanwhile, from an act or the watch, is newer than what the read answers, which then leaves it in place
+// read reads the desktop state, draws the page again and, when settled is set, passes the read error to settled. A state stored meanwhile
+// from an act or the watch is newer than the read answer, so the read leaves that state in place.
 func (v *view) read(settled func(err error) tea.Cmd) tea.Cmd {
 	ctx, taken, service, name := v.kit.Env.Ctx, v.taken, v.service, v.profile
 	return tui.Async(func() func() tea.Cmd {
@@ -464,16 +466,16 @@ func (v *view) read(settled func(err error) tea.Cmd) tea.Cmd {
 	})
 }
 
-// Keeps a state of the desktop as the newest
+// take stores a desktop state as the latest state and counts the store.
 func (v *view) take(status *botdesktopv1.Screen) {
 	v.status = status
 	v.taken++
 }
 
-// Takes the status an act answered, saying what was done, or why it failed
+// show stores the status that an act returned and shows a note about what was done, or the reason the act failed.
 func (v *view) show(status *botdesktopv1.Screen, err error, note string) tea.Cmd {
 	if err != nil {
-		return v.hub.Fail(strs.Full(tui.Reason(err)))
+		return v.hub.Fail(strs.Full(lang.Reason(err)))
 	}
 	if status != nil {
 		v.take(status)
@@ -485,7 +487,7 @@ func (v *view) show(status *botdesktopv1.Screen, err error, note string) tea.Cmd
 	return v.hub.Done(note)
 }
 
-// Does an act. One the desktop does not offer now says why and does nothing
+// do runs an act. An act that the desktop does not offer at the moment shows a note and does nothing else.
 func (v *view) do(act string, force bool, reason string) tea.Cmd {
 	if v.status != nil && !slices.Contains(v.acts(), act) && !(act == actStop && v.status.GetRunning()) && !(act == actRelease && force) {
 		return v.hub.Say(actTitles[act]+" does not apply to the agent desktop now.", cards.NoteInfo)
@@ -581,8 +583,8 @@ func (v *view) do(act string, force bool, reason string) tea.Cmd {
 	return nil
 }
 
-// How the install ended, as the end of its page says it: the programs installed, or why not, with the log of all the package manager
-// printed named and offered to copy
+// ended sets the toast note at the end of the install page: the programs are installed, or the reason the install did not finish. After a
+// failure, the toast also points to the log file with the full package manager output and offers to copy the log path.
 func ended(done *botdesktopv1.InstallDone, outcome *tui.Outcome) {
 	switch code := done.GetCode(); code {
 	case 0:
@@ -614,7 +616,7 @@ func (v *view) install() tea.Cmd {
 			case *botdesktopv1.InstallEvent_Command:
 				out.Line("Installing with "+kind.Command, tui.ToneDim)
 				out.Status("Installing")
-			// What the package manager prints is the progress, the whole of it kept in a log when the install fails
+			// Each package manager output line is the progress, and the server keeps the full output in a log when the install fails
 			case *botdesktopv1.InstallEvent_Line:
 				if text := strs.Line(kind.Line); text != "" {
 					out.Status("Installing: " + text)
@@ -640,14 +642,15 @@ func (v *view) install() tea.Cmd {
 	})
 }
 
-// Form of one field asking the sudo password the install waits on. Leaving it stops the install
+// password opens a one-field form for the sudo password that the install needs. Cancelling the form sends an empty password, which stops
+// the install.
 func (v *view) password(id string) tea.Cmd {
 	answer := func(password string) tea.Cmd {
 		return tui.Async(func() func() tea.Cmd {
 			_, err := v.service.Password(v.kit.Env.Ctx, &botdesktopv1.PasswordRequest{Id: id, Password: password})
 			return func() tea.Cmd {
 				if err != nil {
-					return v.hub.Fail(strs.Full(tui.Reason(err)))
+					return v.hub.Fail(strs.Full(lang.Reason(err)))
 				}
 				return nil
 			}
@@ -669,8 +672,8 @@ func (v *view) password(id string) tea.Cmd {
 	return v.hub.Push(form)
 }
 
-// Follows the changes of the desktop until the page closes: a start or stop and a change of hands, each said as it comes. A watch the
-// server ended, such as one a restart of it cut, taken up again a moment later so the page never shows a state gone stale
+// watch follows desktop changes until the page closes, and each start, stop and change of control shows when it arrives. When the server
+// ends a watch, for example because the server restarted, the page starts a new watch a moment later so it never shows a stale state.
 func (v *view) watch(ctx context.Context) {
 	go func() {
 		for ctx.Err() == nil {
@@ -683,10 +686,10 @@ func (v *view) watch(ctx context.Context) {
 	}()
 }
 
-// Wait before a watch that ended is taken up again
+// rewatch is the wait before the page starts a new watch after a watch ends.
 const rewatch = 2 * time.Second
 
-// Follows one watch of the desktop until it ends
+// watchOnce follows one desktop watch until the watch ends.
 func (v *view) watchOnce(ctx context.Context) {
 	stream, err := v.service.Watch(ctx, &botdesktopv1.WatchRequest{Profile: v.profile})
 	if err != nil {

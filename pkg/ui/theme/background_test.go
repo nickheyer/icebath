@@ -4,12 +4,12 @@ import "testing"
 
 func TestAnsweredBackground(t *testing.T) {
 	for reply, light := range map[string]bool{
-		// The answer whole, as xterm, kitty, foot, Ghostty and the others send it, BEL or ST ended
+		// Full answers from xterm, kitty, foot, Ghostty and other terminals, ended by BEL or ST
 		"\x1b]11;rgb:ffff/ffff/ffff\x1b\\": true,
 		"\x1b]11;rgb:0000/0000/0000\a":     false,
 		"\x1b]11;rgb:1e1e/1e1e/1e1e\a":     false,
 		"\x9d11;rgb:fdfd/f6f6/e3e3\x9c":    true,
-		// The body alone, every count of hex digits a part: 1 and 3 digits scaled as an X server scales them
+		// Answer bodies only, with every hex digit count per part. The parser scales 1 and 3 digit parts the same way an X server does
 		"rgb:f/f/f":                true,
 		"rgb:fff/fff/fff":          true,
 		"rgb:ff/ff/ff":             true,
@@ -46,9 +46,9 @@ func TestAnsweredBackground(t *testing.T) {
 		}
 	}
 	if c, _ := ColorAnswered("rgb:0/0/0"); !Black(c) {
-		t.Error("pure black was not told as such")
+		t.Error("pure black was not reported as black")
 	}
 	if c, _ := ColorAnswered("rgb:0/0/1"); Black(c) {
-		t.Error("a color of some blue was told black")
+		t.Error("a color with some blue was reported as black")
 	}
 }

@@ -286,7 +286,7 @@ func (l *List) update(msg tea.Msg) (wm.Card, tea.Cmd) {
 const pickAccept = "search.accept"
 
 // accepted returns the action that a pick list runs on pickAccept, given the buttons for the cursor's row: the first of the list's own
-// buttons, which is lit, otherwise the primary action. It is empty when the first button is only a word, such as a locked row's.
+// buttons, which is lit, otherwise the primary action. It is empty when the first button is only a word, such as a locked row button.
 func (l *List) accepted(buttons []wm.Hint) string {
 	if l.hints != nil && len(buttons) > 0 {
 		return buttons[0].Action

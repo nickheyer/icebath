@@ -28,28 +28,30 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/extensionsdk/wire"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 const (
-	// Time a request of an extension gets when it names none, and the largest body it may read
+	// httpTimeout limits an extension request that leaves its timeout unset, and httpMaxBody caps the body it may read
 	httpTimeout = 30 * time.Second
 	httpMaxBody = 64 << 20
-	// Largest file an extension may read, which its answer must carry
+	// fileMax caps the size of a file an extension reads, since the answer carries the whole file
 	fileMax = 64 << 20
 )
 
-// Serves one request of an extension under the grants of its manifest
+// serve answers one extension request under the grants in its manifest
 func (g *Guest) serve(ctx context.Context, frame *protocolv1.Frame) (proto.Message, error) {
 	cfg := g.host.Config(g.profile)
 	if g.fetching.Load() > 0 {
 		// The stores are being fetched for the profile and wait on this extension, so they are left out of what it reads
 		cfg = cfg.Plain()
 	}
-	// The settings of the request are its own, so the guests looked up through them while it is part of a load are not waited for
+	// A request that is part of a load has its own settings, so the load does not wait on the guests found through them
 	if loading(ctx) {
 		defer g.host.asking(cfg)()
 	}
-	// What a trial run or an extension of a project is answered otherwise, and what each extension uses of its grants
+	// aside answers the requests that a trial run or a project extension gets answered another way, and notes which grants each extension
+	// uses
 	if answer, done, err := g.aside(ctx, cfg, frame); done {
 		return answer, err
 	}
@@ -144,7 +146,7 @@ func (g *Guest) serve(ctx context.Context, frame *protocolv1.Frame) (proto.Messa
 	return nil, wire.Unknown("icebath does not serve that request.")
 }
 
-// Refuses a session that is not one of the profile's, so an extension reaches the sessions of the profile it runs for alone
+// owned refuses a session that another profile owns, so an extension reaches only its own profile's sessions
 func (h *Extensions) owned(ctx context.Context, cfg *config.Config, session string) error {
 	found, err := h.sessions.Profile(ctx, cfg, session)
 	switch {
@@ -185,7 +187,7 @@ func referencing(value any) bool {
 	return false
 }
 
-// Value of a setting as a protocol value takes it: lengths of time in seconds, lists of text as lists
+// plain converts a setting value to the form a protocol value takes: a length of time in seconds, a list of text as a list
 func plain(value any) any {
 	switch v := value.(type) {
 	case time.Duration:
@@ -206,7 +208,8 @@ func plain(value any) any {
 	return out
 }
 
-// Hands an event to every extension of the profile that hears it, each on its own, answering how many it went to
+// emit delivers an event to every extension in the profile that subscribes to it, each in its own goroutine, and returns how many it
+// went to
 func (h *Extensions) emit(cfg *config.Config, event string, payload []byte) int {
 	kind := KindOf(&protocolv1.Subscription{})
 	count := 0
@@ -226,7 +229,7 @@ func (h *Extensions) emit(cfg *config.Config, event string, payload []byte) int 
 	return count
 }
 
-// File of a path for an extension, refused when it is larger than an extension may read
+// read returns the file at the path for an extension and refuses a file larger than fileMax
 func read(target string) (*protocolv1.File, error) {
 	file, err := os.Open(target)
 	if err != nil {
@@ -265,7 +268,7 @@ func (g *Guest) roots(cfg *config.Config) map[string]string {
 		"$EXTENSION_DATA": g.extension.DataDir(cfg)}
 }
 
-// Absolute path of a path of a grant or a request, its folder name and ~ put in place and its links followed
+// resolve returns the absolute path for a path in a grant or a request, with its folder name and ~ expanded and its links followed
 func resolve(p string, roots map[string]string) (string, error) {
 	p = strings.TrimSpace(p)
 	for prefix, dir := range roots {
@@ -280,8 +283,8 @@ func resolve(p string, roots map[string]string) (string, error) {
 	return fsx.Resolved(p), nil
 }
 
-// Path of a request when the grants cover it and the tools guard of the profile allows it: the extension's own folder may be read and its
-// data folder read and written, beside what the manifest grants
+// granted returns the path in a request when the grants cover it and the profile's tools guard allows it. Beside what the manifest
+// grants, the extension may read its own folder and may read and write its data folder
 func (g *Guest) granted(cfg *config.Config, p string, write bool) (string, error) {
 	roots := g.roots(cfg)
 	target, err := resolve(p, roots)
@@ -315,7 +318,7 @@ func (g *Guest) granted(cfg *config.Config, p string, write bool) (string, error
 	return target, nil
 }
 
-// Whether the grants name the host, by its name or a *.suffix
+// reaches reports whether the grants cover the host, by its name or a *.suffix
 func reaches(net []string, host string) bool {
 	host = strings.ToLower(host)
 	for _, pattern := range net {
@@ -330,8 +333,9 @@ func reaches(net []string, host string) bool {
 	return false
 }
 
-// Makes one HTTP request for an extension through the client that never reaches this machine, its network or a cloud's metadata, every
-// redirect checked against the hosts its manifest grants
+// fetch makes one HTTP request for an extension through the client that never reaches this machine, its network or a cloud's metadata.
+// Every redirect is checked against the hosts its manifest grants, and httpx.Redirect keeps a credential the extension set with the
+// origin it set it for
 func (g *Guest) fetch(ctx context.Context, cfg *config.Config, request *protocolv1.Fetch) (*protocolv1.Response, error) {
 	net := g.extension.Manifest.Grants.Net
 	allowed := func(u *url.URL) error {
@@ -370,16 +374,15 @@ func (g *Guest) fetch(ctx context.Context, cfg *config.Config, request *protocol
 	client := web.Client(cfg, timeout, true)
 	safe := client.CheckRedirect
 	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
-		if len(via) >= 10 {
-			return errors.New("It stopped after 10 redirects.")
-		}
 		if err := allowed(next.URL); err != nil {
 			return err
 		}
-		if safe != nil {
-			return safe(next, via)
+		// httpx.Redirect runs before the web client's check, so the extension gets the redirect itself when a hop off the origin would
+		// send the body again, and never the error the web client gives for that hop
+		if err := httpx.Redirect(next, via); err != nil {
+			return err
 		}
-		return nil
+		return safe(next, via)
 	}
 	resp, err := client.Do(req)
 	if err != nil {

@@ -10,27 +10,30 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Heading of the extensions of the project the window works in, and of those of other projects the user said something of
+// Group headings on the project extensions page: the window project, other projects with a user decision, and left-out extension folders
 const (
 	projectGroup = "This project"
 	agreedGroup  = "Other projects"
 	refusedGroup = "Left out"
 )
 
-// A row of the page of the extensions of projects: one of the project the window works in, one of another project, or a folder left out
+// placeRow is a row on the project extensions page: an extension in the window project, an extension in another project, or a
+// left-out extension folder
 type placeRow struct {
 	extension *extensionsv1.ProjectExtension
 	here      bool
 	refused   *extensionsv1.ProjectRefused
 }
 
-// The extensions of the project the window works in, each with how it stands and what it may do, allowed, turned on or off and forgotten in
-// place, its settings changed. What the user said of those of other projects, forgotten in place. And the folders left out with why
+// projectsPage opens the project extensions page. It lists the extensions in the window project with their state and what each may do, and
+// lets the user allow, enable, disable or forget each extension in place and change its settings. It also lists the user decisions on
+// extensions in other projects, which the user can forget in place, and the left-out extension folders with the reason for each folder.
 func (s *extensions) projectsPage() tea.Cmd {
 	folder := s.kit.Env.WorkDir()
 	var response *extensionsv1.ProjectsResponse
@@ -46,7 +49,7 @@ func (s *extensions) projectsPage() tea.Cmd {
 				loaded, failed = true, err
 				if err != nil {
 					view.Refresh()
-					return s.hub.Fail(tui.Reason(err))
+					return s.hub.Fail(lang.Reason(err))
 				}
 				response, rows = got, nil
 				for _, e := range got.GetExtensions() {
@@ -76,7 +79,7 @@ func (s *extensions) projectsPage() tea.Cmd {
 		Context: cards.HubContext,
 		Shared:  []string{extensionsContext},
 		Primary: "hub.use",
-		// The window's project sits in the frame's trailer, so it moves no row when the page learns it
+		// The window project sits in the frame trailer, so learning the project does not move any row
 		Status:  func() string { return response.GetRoot() },
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
@@ -208,7 +211,7 @@ func (s *extensions) projectsPage() tea.Cmd {
 	return tea.Batch(expanded, s.hub.Push(view), reload())
 }
 
-// Word of how an extension of a project stands, in the color of what it calls for
+// placeWord returns the state word for a project extension, in a color that matches the state
 func placeWord(e *extensionsv1.ProjectExtension, t theme.Theme) string {
 	switch e.GetState() {
 	case "on":
@@ -226,7 +229,8 @@ func placeWord(e *extensionsv1.ProjectExtension, t theme.Theme) string {
 	return render.Bad("Broken", t)
 }
 
-// Shows what an extension of the project may do, as an install shows it, and allows it once the user says so
+// allowPlace shows what a project extension may do, the way an install shows it, and then allows the extension or keeps it off by the
+// user's choice
 func (s *extensions) allowPlace(folder string, e *extensionsv1.ProjectExtension, reload func() tea.Cmd) tea.Cmd {
 	f := s.kit.Flow(s.hub, "Allow "+strs.Filled(e.GetTitle(), e.GetName()))
 	choices := []tui.Choice{
@@ -250,7 +254,8 @@ func (s *extensions) allowPlace(folder string, e *extensionsv1.ProjectExtension,
 	})
 }
 
-// Asks the settings of an extension of the project, each with what it holds, and keeps those changed with what the user said of it
+// placeSettings asks for the project extension settings, each filled with its stored value if any, and stores every changed value
+// with the user decision for the extension
 func (s *extensions) placeSettings(folder string, e *extensionsv1.ProjectExtension, reload func() tea.Cmd) tea.Cmd {
 	f := s.kit.Flow(s.hub, strs.Filled(e.GetTitle(), e.GetName())+" settings")
 	var fields []cards.Field
@@ -267,7 +272,7 @@ func (s *extensions) placeSettings(folder string, e *extensionsv1.ProjectExtensi
 			return tui.Call(s.hub, func() (struct{}, error) {
 				for _, setting := range e.GetSettings() {
 					typed := strings.TrimSpace(values[setting.GetKey()])
-					// One left as it was, or left empty while its default stands, is not written again
+					// The loop skips an unchanged value, and an empty value for a setting that still uses its default
 					if setting.GetKept() && typed == setting.GetTyped() || !setting.GetKept() && typed == "" {
 						continue
 					}

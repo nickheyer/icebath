@@ -40,6 +40,6 @@ func Register(cfg *config.Config) {
 		Title:    "SMS",
 		About:    "Text messages through a Twilio number",
 		Order:    110,
-		Settings: slices.Concat(settings, access.Settings(Key, Shape)),
+		Settings: gatewayconfig.Private(slices.Concat(settings, access.Settings(Key, Shape))),
 	}})
 }

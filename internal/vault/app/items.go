@@ -11,10 +11,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// What a field is called and the line under it where it is typed, by its key. An identifier is called by what it is
+// fieldWords maps each field key to its title and the help line under its input. The identifier field takes the title and help from its
+// identifier type
 var fieldWords = map[string]struct{ title, help string }{
 	"label":               {"Name", "A name for you."},
 	"origin":              {"Site", "The site's address, where it is filled in."},
@@ -38,8 +40,8 @@ var fieldWords = map[string]struct{ title, help string }{
 	"country":             {"Country", ""},
 }
 
-// Steps of the fields of a new item of each kind after its name and site, each a form of at most three fields under the line that says what
-// it asks. A field of a kind no step names is asked after them, three at a time
+// steps lists, for each item kind, the forms that ask for new item fields after the item name and site. Each form has up to three fields
+// under an intro line. The add flow then asks for every field that no step lists, three at a time
 var steps = map[string][]struct {
 	intro string
 	keys  []string
@@ -55,7 +57,7 @@ var steps = map[string][]struct {
 	},
 }
 
-// Title of a field, an identifier by what the account signs in with
+// fieldTitle returns the title for a field key. The identifier field takes the title for its identifier type
 func fieldTitle(key, identifier string) string {
 	if key == "identifier" {
 		key = identifier
@@ -66,7 +68,7 @@ func fieldTitle(key, identifier string) string {
 	return key
 }
 
-// formField returns a form field for one field of an item. A secret one never holds what is kept.
+// formField returns a form field for one item field. A secret field always starts empty and never shows the stored value.
 func formField(f *vaultv1.Field, identifier, value string) cards.Field {
 	key := f.GetKey()
 	words := fieldWords[key]
@@ -80,8 +82,8 @@ func formField(f *vaultv1.Field, identifier, value string) cards.Field {
 	return field
 }
 
-// Opens the page of an item of this vault: its name, its site and every field of its kind as rows, a secret one as dots, each changed in a
-// form of its own, then Remove
+// itemPage opens the page for an item in this vault. Its rows show the name, the site and every field for the item kind, with secrets as
+// dots, then a Remove row. Each row opens its own form to change the value
 func (p *page) itemPage(listed *vaultv1.Item) tea.Cmd {
 	handle := listed.GetHandle()
 	t := p.kit.Env.Theme
@@ -89,14 +91,15 @@ func (p *page) itemPage(listed *vaultv1.Item) tea.Cmd {
 	var err error
 	loaded := false
 	var view *cards.List
-	// Rows of the page: the name, the site, the fields of its kind, then Remove
+	// fieldRow is one page row: the name, the site, a field for the item kind, or Remove
 	type fieldRow struct {
 		key    string
 		value  *vaultv1.Value
 		remove bool
 	}
 	var shown []fieldRow
-	// Count of the reads of the item asked for and the one whose answer was taken last, so an answer that comes after a later one is dropped
+	// asked numbers each item read request and heard is the number for the last answer applied, so an answer that arrives after a later
+	// answer is dropped
 	var asked, heard uint64
 	read := func() tea.Cmd {
 		asked++
@@ -111,7 +114,7 @@ func (p *page) itemPage(listed *vaultv1.Item) tea.Cmd {
 				item, err, loaded = got, failed, true
 				view.Refresh()
 				if failed != nil {
-					return p.hub.Fail(tui.Reason(failed))
+					return p.hub.Fail(lang.Reason(failed))
 				}
 				return nil
 			}
@@ -233,7 +236,7 @@ func (p *page) itemPage(listed *vaultv1.Item) tea.Cmd {
 	return tea.Batch(p.hub.Push(view), read())
 }
 
-// Asks one field typed into, an optional one taking an empty answer as taking it away
+// askField asks for one typed field. An optional field accepts an empty answer, which clears the value
 func (p *page) askField(field cards.Field, required bool, save func(value string) tea.Cmd) tea.Cmd {
 	if required {
 		return p.kit.Ask(p.hub, field.Label, field, "Save", save)
@@ -241,7 +244,7 @@ func (p *page) askField(field cards.Field, required bool, save func(value string
 	return p.kit.AskAny(p.hub, field.Label, field, "Save", save)
 }
 
-// What a field holds as its row shows it: a secret as dots, nothing for an unset field
+// valueWords returns the row text for a field value: dots for a secret, and an empty string for an unset field
 func valueWords(value *vaultv1.Value) string {
 	switch {
 	case !value.GetSet():
@@ -254,7 +257,7 @@ func valueWords(value *vaultv1.Value) string {
 	return value.GetValue()
 }
 
-// What an account may sign in with, as a list to pick from
+// identifierChoices returns the sign-in identifier types for an account as picker choices
 func identifierChoices() []tui.Choice {
 	choices := make([]tui.Choice, len(vault.IdentifierTypes))
 	for i, id := range vault.IdentifierTypes {
@@ -263,7 +266,7 @@ func identifierChoices() []tui.Choice {
 	return choices
 }
 
-// Changes one field of an item, saying what changed, then reads the item and the vault again
+// changeField changes one item field, shows what changed, then reads the item and the vault again
 func (p *page) changeField(item *vaultv1.Item, field, value string, then func() tea.Cmd) tea.Cmd {
 	p.hub.Busy("Saving...")
 	return tui.Call(p.hub, func() (*vaultv1.AddResponse, error) {
@@ -277,8 +280,8 @@ func (p *page) changeField(item *vaultv1.Item, field, value string, then func() 
 	})
 }
 
-// Adds an item in steps: its kind, its name and site, then its fields in forms of at most three, an account first picking what it signs in
-// with. Nothing is saved until the last step is answered and the vault takes it
+// add adds an item in steps: its kind, its name and site, then its fields in forms of up to three. An account picks its identifier type
+// before the field forms. Nothing is saved until the user answers the last step and the vault accepts the item
 func (p *page) add() tea.Cmd {
 	if p.state == nil {
 		return nil
@@ -318,14 +321,14 @@ func (p *page) add() tea.Cmd {
 	})
 }
 
-// One form of the fields of a new item and the line over it
+// batch is one form in the add flow: a group of new item fields and the intro line above them
 type batch struct {
 	intro  string
 	fields []*vaultv1.Field
 }
 
-// Forms of the fields of a new item of the kind after its name and site: those its steps name, then the rest three at a time. What an
-// account signs in with is picked before them
+// batches returns the forms for new item fields after the item name and site: first the forms from steps for this kind, then the remaining
+// fields three at a time. The identifier type for an account is picked before these forms
 func batches(kind *vaultv1.Kind) []batch {
 	byKey := map[string]*vaultv1.Field{}
 	for _, field := range kind.GetFields() {
@@ -358,7 +361,8 @@ func batches(kind *vaultv1.Kind) []batch {
 	return out
 }
 
-// Asks the form at the place, then the next, then saves the item. A refusal is said and the job stays on its last step
+// fields asks the form at position at, then each later form, then saves the item. When the vault refuses the item, the hub shows the reason
+// and the flow stays on its last step
 func (p *page) fields(f *tui.Flow, identifier string, request *vaultv1.AddRequest, forms []batch, at int) tea.Cmd {
 	form := forms[at]
 	var asked []cards.Field

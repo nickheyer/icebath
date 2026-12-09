@@ -253,16 +253,20 @@ func (g *Gateway) shortened(ctx context.Context, link *Link, r *route, session s
 		log.Warn().Err(err).Msg("The long-chat summary result could not be saved")
 		return
 	}
+	// The failures are counted where a move of the session to another profile carried them while the summary ran
+	r.mu.Lock()
+	key := r.hygieneKey()
+	r.mu.Unlock()
 	switch end {
 	case tidyNothing:
 		log.Info().Bool("stored", tidied.Stored).Bool("cut", tidied.Cut).Msg("Summarizing a long chat finished without shortening it")
 	case tidyEased:
 		log.Info().Msg("Summarizing a long chat shortened it")
-		if _, err := store.HygieneFailures(context.WithoutCancel(ctx), r.Key, false); err != nil {
+		if err := store.Coordination().ResetHygiene(context.WithoutCancel(ctx), key); err != nil {
 			log.Warn().Err(err).Msg("A chat's summary failure count could not be reset")
 		}
 	case tidyFailure:
-		streak, err := store.HygieneFailures(context.WithoutCancel(ctx), r.Key, true)
+		streak, err := store.Coordination().IncrementHygiene(context.WithoutCancel(ctx), key)
 		if err != nil {
 			log.Warn().Err(err).Msg("A chat's summary failure could not be counted")
 			streak = 1
@@ -331,7 +335,7 @@ func (g *Gateway) Untidied(ctx context.Context, cfg *config.Config) ([]Untidied,
 	if err != nil {
 		return nil, err
 	}
-	streaks, err := store.HygieneStreaks(ctx, sessions.ChatNamespace(cfg.Profile()))
+	streaks, err := store.Coordination().HygieneStreaks(ctx, sessions.ChatNamespace(cfg.Profile()))
 	if err != nil || len(streaks) == 0 {
 		return nil, err
 	}

@@ -20,7 +20,7 @@ func Register(cfg *config.Config) {
 			{Key: User, Title: "User", About: "User ID for stored memories.", Default: "default", Advanced: true},
 			{Key: Agent, Title: "Agent", About: "Agent name in RetainDB.", Default: "icebath", Advanced: true},
 			{Key: BaseURL, Title: "Address", About: "RetainDB API base URL.", Default: DefaultBaseURL, Env: []string{"RETAINDB_BASE_URL"},
-				Starts: []string{"https://", "http://"}, Advanced: true},
+				Starts: []string{"https://", "http://"}, Private: true, Advanced: true},
 		},
 	}})
 }

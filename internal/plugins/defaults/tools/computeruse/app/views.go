@@ -17,22 +17,23 @@ import (
 )
 
 const (
-	// Most rows a result shows open before it folds
+	// openRows is the maximum number of rows that a result shows open. A longer result starts folded.
 	openRows = 12
-	// Longest wait the driver takes, in seconds
+	// longestWait is the wait limit, in seconds, that the driver applies.
 	longestWait = 30
 )
 
-// View of computer_use
+// desk draws the computer_use tool calls.
 type desk struct{}
 
-// computer_use shows what it did beside its title, and under it whether the input landed, the screen a capture took with the elements on
-// it, or the apps and windows it listed
+// Views returns the computer_use view. A call shows its action beside the title, and under the title whether the input landed, the
+// captured screen and its elements, or the listed apps and windows.
 func (d desk) Views() []toolsapp.View {
 	return []toolsapp.View{{Tool: cutools.Name, Line: actionLine, Result: d.result}}
 }
 
-// Text of an argument: a text as it is, a number or switch as written. Empty for anything else
+// word returns an argument as text: a string unchanged, a number in plain decimal form, a switch as true or false, and an empty string
+// for any other value.
 func word(value any) string {
 	switch v := value.(type) {
 	case string:
@@ -45,10 +46,11 @@ func word(value any) string {
 	return ""
 }
 
-// Text an app shows, on one line with the escape sequences it carries dropped
+// plain returns the text an app shows on one line and drops its escape sequences.
 func plain(text string) string { return strs.Line(ansi.Strip(text)) }
 
-// Where an input goes: the element numbered as a capture lists it, otherwise the point on the screen. Empty for neither
+// spot returns where an input goes: the element number from a capture, otherwise the point on the screen. It returns an empty string
+// when the arguments have neither.
 func spot(args map[string]any, element, point string) string {
 	if n, ok := args[element].(float64); ok {
 		return "#" + strconv.Itoa(int(n))
@@ -61,7 +63,8 @@ func spot(args map[string]any, element, point string) string {
 	return ""
 }
 
-// Where an input goes, said after the action: on the element, or at the point
+// at returns the target text that follows the action: the element number, or the word at and the point. It is empty when the input
+// has no target.
 func at(args map[string]any, element, point string) string {
 	where := spot(args, element, point)
 	switch {
@@ -78,7 +81,7 @@ func quoted(value any) string {
 	return "“" + strs.Line(plain(word(value))) + "”"
 }
 
-// What the call does on the screen: the action and what it acts on
+// actionLine returns what the call does on the screen: the action and its target.
 func actionLine(call toolsapp.Call) string {
 	var args map[string]any
 	if !call.Args(&args) {
@@ -116,7 +119,8 @@ func actionLine(call toolsapp.Call) string {
 	return strings.ReplaceAll(action, "_", " ")
 }
 
-// How long a wait lasts, as the driver bounds it: a second when not given
+// waited returns how long a wait lasts. It clamps the value to the driver range from 0 to longestWait seconds and uses one second when
+// the value is missing.
 func waited(value any) time.Duration {
 	seconds, ok := value.(float64)
 	if !ok {
@@ -125,7 +129,7 @@ func waited(value any) time.Duration {
 	return time.Duration(min(max(seconds, 0), longestWait) * float64(time.Second))
 }
 
-// What computer_use answered: how an action went, the apps or windows listed, and the fields of a capture
+// outcome is the computer_use answer: how an action went, the listed apps or windows, and the capture fields.
 type outcome struct {
 	OK      *bool  `json:"ok"`
 	Message string `json:"message"`
@@ -141,7 +145,7 @@ type outcome struct {
 	cutools.Screen
 }
 
-// How the action went, the screen a capture took and the elements on it, or the apps and windows listed
+// result shows how the action went, the captured screen and its elements, or the listed apps and windows.
 func (d desk) result(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	var args map[string]any
 	call.Args(&args)
@@ -153,7 +157,8 @@ func (d desk) result(call toolsapp.Call, width int, look theme.Theme) *toolsapp.
 		screen, captured = cutools.ReadSummary(call.Result)
 	}
 	if !decoded && !captured {
-		// A result too long for the session that went to a file, which the guard leaves to a view whose call carries a screenshot
+		// The result was too long for the session and went to a file. Saved skips any call with a display, and this call has a
+		// screenshot, so only the result goes to Saved.
 		return toolsapp.Saved(toolsapp.Call{Result: call.Result}, look)
 	}
 	switch action {
@@ -191,7 +196,7 @@ func (d desk) result(call toolsapp.Call, width int, look theme.Theme) *toolsapp.
 	return shown
 }
 
-// The window a capture took, how many elements it holds, or that the screen did not change
+// screenHead returns the capture head: the app and the window title, then the element count or a note that the screen did not change.
 func screenHead(s cutools.Screen, look theme.Theme) string {
 	var parts []string
 	if app := plain(s.App); app != "" {
@@ -248,7 +253,7 @@ func apps(items []any, width int, look theme.Theme) *toolsapp.Shown {
 	return shown
 }
 
-// The windows on the screen, front first, each its app and title
+// windows returns the windows on the screen, front first, with the app and the title for each window.
 func windows(r outcome, look theme.Theme) *toolsapp.Shown {
 	shown := &toolsapp.Shown{Head: render.Dim("No windows", look)}
 	for _, w := range r.Windows {

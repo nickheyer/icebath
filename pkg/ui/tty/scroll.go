@@ -70,7 +70,7 @@ func repaintEstimate(row []want, src []Cell, known []bool) int {
 	return cost
 }
 
-// Estimated bytes of one scroll op of a shift
+// shiftCost estimates the bytes for one scroll operation that shifts rows by k
 func shiftCost(k int) int {
 	n := max(k, -k)
 	return 15 + min(n-1, 2*digits(n))
@@ -99,21 +99,21 @@ func (pl *planner) targetHash(y int, row []want) uint64 {
 	return pl.thashes[y]
 }
 
-// Sizes the kept target row hashes to h rows, every one forgotten when the height changed
+// sizeHashes sizes the kept target row hashes to h rows and forgets every hash when the height changed
 func (pl *planner) sizeHashes(h int) {
 	if len(pl.thashes) != h {
 		pl.thashes, pl.thashed = make([]uint64, h), make([]bool, h)
 	}
 }
 
-// Forgets the hash of target row y, whose cells were built again
+// forgetRow forgets the hash for target row y after its cells were built again
 func (pl *planner) forgetRow(y int) {
 	if y < len(pl.thashed) {
 		pl.thashed[y] = false
 	}
 }
 
-// Scratch row of w cells a target row is hashed through
+// scratchRow returns a reusable row of w cells for hashing a target row
 func (pl *planner) scratchRow(w int) []Cell {
 	if cap(pl.scratch) < w {
 		pl.scratch = make([]Cell, w)

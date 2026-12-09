@@ -101,7 +101,7 @@ func lookup(ctx context.Context, cfg *config.Config, text string, limit int) ([]
 	}
 	connections := transport(cfg, proxy)
 	defer connections.CloseIdleConnections()
-	results, err := gather(ctx, connections, q, limit)
+	results, err := gather(ctx, cfg, connections, proxy != nil, q, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -177,7 +177,7 @@ func (r *run) done() bool {
 
 // gather asks the engines a few at a time, and skips an engine after another engine with its provider answered, until there are enough
 // pages. Then it stops the running engines and waits for them. When no engine answered, it returns the last engine failure.
-func gather(ctx context.Context, connections http.RoundTripper, q query, limit int) ([]result, error) {
+func gather(ctx context.Context, cfg *config.Config, connections *http.Transport, proxied bool, q query, limit int) ([]result, error) {
 	ctx, stop := context.WithCancel(ctx)
 	var started []*run
 	defer func() {
@@ -203,7 +203,7 @@ func gather(ctx context.Context, connections http.RoundTripper, q query, limit i
 		}
 		r := &run{engine: e, over: make(chan struct{})}
 		go func() {
-			r.results, r.err = e.search(ctx, newBrowser(connections), q)
+			r.results, r.err = e.search(ctx, newBrowser(cfg, connections, proxied), q)
 			close(r.over)
 			finished <- struct{}{}
 		}()

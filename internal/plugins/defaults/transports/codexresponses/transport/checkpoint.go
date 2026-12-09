@@ -2,6 +2,7 @@ package transport
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -91,9 +92,43 @@ func checkpoint(entry any) bool {
 		}
 		return json.Unmarshal(e, &probe) == nil && probe.Type == "compaction"
 	case map[string]any:
-		return e["type"] == "compaction"
+		return isCheckpoint(e)
 	}
 	return false
+}
+
+// Whether a kept item is a checkpoint of the provider's own compaction
+func isCheckpoint(item map[string]any) bool {
+	return item["type"] == "compaction"
+}
+
+// Whether the carrier a reply keeps under the key is this transport's and holds a checkpoint. Only the newest checkpoint run is replayed
+// (pruneCheckpointed), so a reply that keeps one makes the checkpoints of every older reply dead weight in the stored rows
+func (r *registrant) Checkpointed(key string, raw []byte) bool {
+	if key != carrier {
+		return false
+	}
+	var kept carried
+	return json.Unmarshal(raw, &kept) == nil && slices.ContainsFunc(kept.Reasoning, isCheckpoint)
+}
+
+// The carrier a reply keeps under the key without its checkpoints, its other reasoning items, message items and phase kept, and whether
+// it held any. nil when nothing is left, as a reply that carried nothing keeps no carrier. A carrier of another key, or one that can't be
+// read, comes back as it was (upstream _drop_shadowed_checkpoint_rows)
+func (r *registrant) Shed(key string, raw []byte) ([]byte, bool) {
+	var kept carried
+	if key != carrier || json.Unmarshal(raw, &kept) != nil || !slices.ContainsFunc(kept.Reasoning, isCheckpoint) {
+		return raw, false
+	}
+	kept.Reasoning = slices.DeleteFunc(kept.Reasoning, isCheckpoint)
+	if len(kept.Reasoning) == 0 && len(kept.Messages) == 0 && kept.Phase == "" {
+		return nil, true
+	}
+	out, err := json.Marshal(kept)
+	if err != nil {
+		return raw, false
+	}
+	return out, true
 }
 
 // Text of an entry's content, its text parts joined

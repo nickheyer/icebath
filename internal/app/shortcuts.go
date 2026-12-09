@@ -12,16 +12,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 )
 
-// A saved shortcut the keys of this app refuse, and why in a sentence a user reads
+// Refused is a saved shortcut that the app key map refuses, with the reason in a sentence for the user
 type Refused struct {
 	Action string
 	Chords []string
 	Why    string
 }
 
-// The keys of this app as the settings leave them: the kit's actions at their default keys with the saved shortcuts over them, the saved
-// shortcuts the keys refuse, and how many saved ones differ from their defaults. A saved shortcut of an action only a screen brings is not
-// judged here, as the screens are the window's. One that can't be read at all is the error
+// Shortcuts returns the app key map with the saved settings applied: the kit actions at their default keys with the saved shortcuts over
+// them, the saved shortcuts that the key map refuses, and the number of saved shortcuts that differ from their defaults. It does not
+// check a saved shortcut for an action that only a screen provides, because the screens belong to the window. It returns an error when
+// the saved shortcuts cannot be read at all
 func Shortcuts(cfg *config.Config) (*keys.Map, []Refused, int, error) {
 	bound := keys.Default()
 	held := cfg.Get(appconfig.Keys)
@@ -53,7 +54,7 @@ func Shortcuts(cfg *config.Config) (*keys.Map, []Refused, int, error) {
 			continue
 		}
 		wanted[id] = chords
-		// Every saved action lets go of its default keys first, so two that trade keys both take them
+		// Every saved action releases its default keys first, so two actions that swap keys both get them
 		bound.Unbind(id)
 	}
 	for _, id := range ids {
@@ -63,7 +64,7 @@ func Shortcuts(cfg *config.Config) (*keys.Map, []Refused, int, error) {
 		}
 		if err := bound.Set(id, chords); err != nil {
 			refused = append(refused, Refused{Action: id, Chords: chords, Why: refusal(err)})
-			// The app leaves an action whose saved keys it refuses on its default keys, as far as they are free
+			// When the key map refuses the saved keys for an action, the app leaves that action on its default keys, as far as they are free
 			bound.Reset(id)
 			continue
 		}
@@ -74,7 +75,7 @@ func Shortcuts(cfg *config.Config) (*keys.Map, []Refused, int, error) {
 	return bound, refused, changed, nil
 }
 
-// Why the keys refused a shortcut, as a sentence a user reads
+// refusal returns why the key map refused a shortcut, as a sentence for the user
 func refusal(err error) string {
 	why := strings.TrimSpace(strings.TrimPrefix(err.Error(), "keys: "))
 	if why == "" {

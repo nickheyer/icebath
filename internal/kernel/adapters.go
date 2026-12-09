@@ -13,13 +13,13 @@ import (
 	"connectrpc.com/connect/v2"
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/app"
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/state"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 const ownedSessionsTimeout = 5 * time.Second
@@ -73,15 +73,19 @@ func (a uninstallProfileAdapter) Delete(name, window string) (string, []string, 
 	return done.Failure, done.Failed, err
 }
 
-// WarningRouter routes startup and runtime warnings to the active UI surface:
-// notices + log when serving, window toast in TUI mode, or stderr for CLI commands.
+// WarningRouter routes startup and runtime warnings to the place the user reads: notices and the log when serving, the frontend when a
+// window runs, or stderr for a command. Until the run is known to be a window or a command, warnings wait.
 type WarningRouter struct {
 	serving bool
-	app     *app.App
 	notices *server.Notices
 	mask    func(profile, text string) string
 	mu      sync.Mutex
+	// Whether warnings go to stderr, which stays true after a command started
 	printed bool
+	// Shows a warning in the frontend, nil until a window runs
+	say func(text string)
+	// Warnings that arrived before the run was known to be a window or a command
+	waiting []string
 }
 
 func (w *WarningRouter) Tell(profileName, text string) {
@@ -90,34 +94,71 @@ func (w *WarningRouter) Tell(profileName, text string) {
 		return
 	}
 	if w.serving {
-		w.notices.Tell(profileName, text)
+		// The notice is kept for every client of the server, so it is masked before it is kept, as the log line is by the logs
+		w.notices.Tell(profileName, w.mask(profileName, text))
 		log.Warn().Str("profile", profileName).Msg(text)
 		return
 	}
-	text = w.mask(profileName, text)
-	w.mu.Lock()
-	printed := w.printed
-	w.mu.Unlock()
-	if printed {
-		fmt.Fprintln(os.Stderr, "⚠ "+text)
+	// A warning can quote a setting, a path or what another program wrote, so after the mask it loses every escape sequence and control
+	// character that could clear the screen, retitle the window or hide a line, in stderr and in the frontend alike
+	text = strings.TrimSpace(term.SanitizeDisplay(w.mask(profileName, text)))
+	if text == "" {
 		return
 	}
-	w.app.Say(text)
+	w.mu.Lock()
+	printed, say := w.printed, w.say
+	if !printed && say == nil {
+		w.waiting = append(w.waiting, text)
+	}
+	w.mu.Unlock()
+	switch {
+	case printed:
+		fmt.Fprintln(os.Stderr, "⚠ "+text)
+	case say != nil:
+		say(text)
+	}
 }
 
+// SwitchToCommand sends the waiting warnings and every later warning to stderr.
 func (w *WarningRouter) SwitchToCommand() {
 	w.mu.Lock()
 	w.printed = true
+	waiting := w.waiting
+	w.waiting = nil
 	w.mu.Unlock()
-	for _, text := range w.app.Unsaid() {
+	for _, text := range waiting {
 		fmt.Fprintln(os.Stderr, "⚠ "+text)
 	}
 }
 
-// FormatErrors flattens err into user-facing error lines, stripping Connect error code prefixes when a message is present.
+// Window sends the waiting warnings and every later warning to the frontend through say. It changes nothing after a command started,
+// because that command's warnings already go to stderr.
+func (w *WarningRouter) Window(say func(text string)) {
+	w.mu.Lock()
+	if w.printed {
+		w.mu.Unlock()
+		return
+	}
+	w.say = say
+	waiting := w.waiting
+	w.waiting = nil
+	w.mu.Unlock()
+	for _, text := range waiting {
+		say(text)
+	}
+}
+
+// FormatErrors flattens err into the lines a command prints for it: a refusal gives its message without the code before it, or its code
+// alone when it has no message, a joined error gives the lines for each error in it, and any other error gives its text. An error can
+// quote a stored title, a path or what a peer sent, so every line goes through term.SanitizeDisplay and can never clear the screen,
+// retitle the window or hide behind a carriage return, and loses its Unicode TAG characters, which a terminal shows as nothing. Line
+// breaks stay, and an error with no text left after that is skipped.
 func FormatErrors(err error) []string {
-	if failure, ok := err.(*connect.Error); ok && failure.Message() != "" {
-		return []string{failure.Message()}
+	if failure, ok := err.(*connect.Error); ok {
+		if text := term.StripTags(term.SanitizeDisplay(failure.Message())); text != "" {
+			return []string{text}
+		}
+		return []string{failure.Code().String()}
 	}
 	if joined, ok := err.(interface{ Unwrap() []error }); ok {
 		var lines []string
@@ -126,7 +167,7 @@ func FormatErrors(err error) []string {
 		}
 		return lines
 	}
-	if text := err.Error(); text != "" {
+	if text := term.StripTags(term.SanitizeDisplay(err.Error())); text != "" {
 		return []string{text}
 	}
 	return nil

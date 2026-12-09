@@ -1,4 +1,3 @@
-// Bitwarden Password Manager as a source of website accounts for the vault, read through the bw program once unlocked
 package vault
 
 import (
@@ -15,27 +14,35 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/secrets"
 	"github.com/nickheyer/icebath/v2/internal/vault"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
-// Longest one bw call may take
+// timeout is the time limit for one bw call
 const timeout = 30 * time.Second
 
-// Variable the master password reaches bw through, set on its process alone
+// masterEnv is the variable that passes the master password to bw. icebath sets it on the bw process only.
 const masterEnv = "ICEBATH_BW_MASTER"
 
-// Variables of the profile a bw process sees: where it runs and keeps its data, and the proxy and authorities it reaches Bitwarden through
+// errorChars is the most characters of the error text from bw that an error quotes, so a flood of output from bw never fills a warning
+const errorChars = 200
+
+// kept lists the profile variables that a bw process sees: where bw runs and keeps its data, and the proxy and certificate authorities
+// bw uses to reach Bitwarden
 var kept = []string{"PATH", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SystemRoot", "TMPDIR", "TMP", "TEMP", "XDG_CONFIG_HOME",
 	"BITWARDENCLI_APPDATA_DIR", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy",
 	"NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR"}
 
+// Register adds Bitwarden Password Manager to the vault registry as a source of website accounts. icebath reads the accounts through the
+// bw program after the user unlocks the vault.
 func Register(registry *vault.Registry) {
 	registry.Register(vault.Backends{{Name: bitwardenconfig.Name, Title: "Bitwarden", Installed: installed,
 		Open: func(cfg *config.Config) vault.Manager { return manager{cfg: cfg} }}})
 }
 
-// The bw program the profile names, otherwise the one on the search path of its environment as found a moment ago, empty when there is none
+// binary returns the path to the bw program that the profile sets, otherwise the bw program on the search path in the profile
+// environment at this moment. The path is empty when neither exists.
 func binary(cfg *config.Config) string {
 	if pinned := strings.TrimSpace(cfg.GetString(bitwardenconfig.VaultBinary)); pinned != "" {
 		return filepath.Clean(pinned)
@@ -43,7 +50,7 @@ func binary(cfg *config.Config) string {
 	return secrets.Which("bw", cfg.Getenv("PATH"))
 }
 
-// Whether the bw program is there: the one the profile names a file, otherwise one on the search path
+// installed reports whether the bw program exists: the program file that the profile sets, otherwise a bw program on the search path
 func installed(cfg *config.Config) bool {
 	path := binary(cfg)
 	return path != "" && fsx.IsFile(path)
@@ -75,7 +82,8 @@ func (m manager) env(session string) map[string]string {
 	return env
 }
 
-// Mints a session key with the master password, handed to bw through a variable of its process alone
+// Unlock mints a session key with the master password. The password reaches bw through masterEnv, a variable set on the bw process
+// only.
 func (m manager) Unlock(ctx context.Context, master string) (string, error) {
 	bw, err := m.bw()
 	if err != nil {
@@ -90,19 +98,26 @@ func (m manager) Unlock(ctx context.Context, master string) (string, error) {
 	}
 	token := strings.TrimSpace(out.Stdout)
 	if out.Code != 0 || token == "" {
-		detail := strings.TrimSpace(term.StripANSI(out.Stderr))
-		if strings.Contains(strings.ToLower(detail), "not logged in") {
-			detail = "bw is not signed in. Run bw login in a terminal once, then unlock again."
-		}
-		if detail == "" {
-			detail = "bw did not return a session key."
-		}
-		return "", fmt.Errorf("Bitwarden did not unlock: %s", strs.Sentence(detail))
+		return "", unlockError(out.Stderr)
 	}
 	return token, nil
 }
 
-// Output of one bw call, a locked or expired session answered as vault.ErrLocked
+// unlockError returns the error for an unlock without a session key. The error text from bw loses its CSI and OSC sequences through
+// term.ScrubANSI, which also removes an OSC that bw left open, and jsonx.PyStrip trims both ends the way Python's str.strip does. Only
+// the first errorChars characters of what is left count, for the sign-in check too.
+func unlockError(stderr string) error {
+	detail := strs.Head(jsonx.PyStrip(term.ScrubANSI(stderr)), errorChars)
+	if strings.Contains(strings.ToLower(detail), "not logged in") {
+		detail = "bw is not signed in. Run bw login in a terminal once, then unlock again."
+	}
+	if detail == "" {
+		detail = "bw did not return a session key."
+	}
+	return fmt.Errorf("Bitwarden did not unlock: %s", strs.Sentence(detail))
+}
+
+// run returns the output of one bw call, and vault.ErrLocked for a locked or expired session
 func (m manager) run(ctx context.Context, session string, args ...string) (string, error) {
 	if session == "" {
 		return "", vault.ErrLocked
@@ -117,16 +132,22 @@ func (m manager) run(ctx context.Context, session string, args ...string) (strin
 		return "", err
 	}
 	if out.Code != 0 {
-		detail := term.StripANSI(out.Stderr)
-		if lowered := strings.ToLower(detail); strings.Contains(lowered, "locked") || strings.Contains(lowered, "session") {
-			return "", vault.ErrLocked
-		}
-		return "", fmt.Errorf("bw stopped with an error: %s", strs.Sentence(strings.TrimSpace(detail)))
+		return "", runError(out.Stderr)
 	}
 	return out.Stdout, nil
 }
 
-// Every account with an address, those set to never match left out
+// runError returns the error for a failed bw call: vault.ErrLocked when the error text mentions a lock or a session anywhere, otherwise
+// the first errorChars characters of the error text without its CSI and OSC sequences, which term.ScrubANSI removes
+func runError(stderr string) error {
+	detail := term.ScrubANSI(stderr)
+	if lowered := strings.ToLower(detail); strings.Contains(lowered, "locked") || strings.Contains(lowered, "session") {
+		return vault.ErrLocked
+	}
+	return fmt.Errorf("bw stopped with an error: %s", strs.Sentence(strs.Head(detail, errorChars)))
+}
+
+// Items returns every login account with an address, and drops each address that is set to never match
 func (m manager) Items(ctx context.Context, session string) ([]vault.Item, error) {
 	text, err := m.run(ctx, session, "list", "items")
 	if err != nil {

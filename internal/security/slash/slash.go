@@ -1,6 +1,6 @@
-// /security: the security audit from any client that runs the server's commands. At this computer anyone may use it, on any profile. From a
-// chat app only an approver writing in a chat of their own with the bot, on the profile of that chat, since the report tells where the
-// installation is weak
+// /security: the security audit for any client that runs the server commands. At this computer anyone may use it, on any profile. From a
+// chat app only an approver in a direct chat with the bot may use it, and only on the profile for that chat, because the report shows where
+// the installation is weak
 package slash
 
 import (
@@ -16,7 +16,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/slash"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 )
 
 const usage = "/security [@profile] [list | run | fix <number or id>... | fix all | dismiss <number or id>... | restore <number or id>...]"
@@ -37,8 +36,9 @@ func (c commands) Commands(*config.Config) []slash.Command {
 		Help: "Audit icebath's security and fix findings", Run: c.run}}
 }
 
-// Settings of the profile the command works on, the session's own unless one is named, or why the one who typed it may not see the audit
-// there: from a chat app only an approver may, in a chat of their own with the bot and on the profile of that chat alone
+// allowed returns the settings for the profile that the command audits: the session profile, or the named profile. It returns an error
+// when the user who typed the command may not see that audit. From a chat app only an approver may see it, in a direct chat with the bot
+// and only on the profile for that chat
 func (c commands) allowed(ctx context.Context, call *slash.Call, named string) (*config.Config, error) {
 	store, err := c.sessions.Of(c.config)
 	if err != nil {
@@ -140,13 +140,13 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	return "", errors.New("Unknown /security command: " + verb + ".\nUsage: " + usage)
 }
 
-// Usage error of a verb given words it takes none of
+// wrong returns the usage error for a verb that takes no arguments but received some
 func wrong(verb string) error {
 	return errors.New("/security " + verb + " takes no arguments.\n" +
 		"Usage: " + usage)
 }
 
-// Ids of the findings the words name, each a number of the last report, an id or the start of one
+// named returns the finding IDs for the words. Each word is a finding number from the last report, a finding ID or the start of an ID
 func (c commands) named(cfg *config.Config, words []string) ([]string, error) {
 	report, ok := c.security.Last(cfg)
 	if !ok {
@@ -163,7 +163,7 @@ func (c commands) named(cfg *config.Config, words []string) ([]string, error) {
 	return ids, nil
 }
 
-// What the repairs came to, one line each
+// Repaired describes the repair results, one line per repair
 func Repaired(repaired []security.Repaired) string {
 	if len(repaired) == 0 {
 		return "No findings can be fixed automatically."
@@ -183,8 +183,8 @@ func Repaired(repaired []security.Repaired) string {
 	return strings.Join(lines, "\n")
 }
 
-// The report as a session reads it: when it was made and how many findings stand at each severity, every finding numbered with what to do
-// about it, then the checks that could not look
+// Said renders the report for a session: the audit time and the count of open findings at each severity, then every finding numbered with
+// its fix, then the checks that could not run
 func Said(report security.Report) string {
 	var b strings.Builder
 	counts := report.Counts()
@@ -194,7 +194,7 @@ func Said(report security.Report) string {
 			tally = append(tally, fmt.Sprintf("%d %s", n, severity))
 		}
 	}
-	fmt.Fprintf(&b, "Security audit of %s, %s: ", report.Profile, render.Relative(report.At))
+	fmt.Fprintf(&b, "Security audit of %s, %s: ", report.Profile, strs.Relative(report.At))
 	if len(tally) == 0 {
 		b.WriteString("no issues found.")
 	} else {

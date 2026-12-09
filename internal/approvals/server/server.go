@@ -91,7 +91,7 @@ func (s *service) Suggest(ctx context.Context, request *approvalsv1.SuggestReque
 	if request.Days != nil {
 		days = int(request.GetDays())
 	}
-	proposals, err := s.approvals.Suggest(ctx, cfg, store, name, days, cmp.Or(int(request.GetMinCount()), 2), cmp.Or(int(request.GetLimit()), 20))
+	proposals, err := s.approvals.Suggest(ctx, cfg, store, s.tools.Tools(), days, cmp.Or(int(request.GetMinCount()), 2), cmp.Or(int(request.GetLimit()), 20))
 	if err != nil {
 		return nil, err
 	}

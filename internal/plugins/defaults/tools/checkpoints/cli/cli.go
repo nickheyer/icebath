@@ -12,17 +12,9 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/cli"
 	checkpointsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/checkpoints/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/checkpoints/v1/checkpointsv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/rpcerr"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/tui"
-	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 )
-
-// Failure of a command with the exit status it ends with, its lines already printed
-type exit int
-
-func (e exit) Error() string { return "" }
-
-func (e exit) ExitCode() int { return int(e) }
 
 type commands struct{}
 
@@ -60,7 +52,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	return []*cobra.Command{root}
 }
 
-// Folder of a project as a user reads it
+// Folder to show for a project: its working folder, or Unknown folder when the status leaves it blank
 func folder(project *checkpointsv1.Project) string {
 	return cmp.Or(project.GetWorkdir(), "Unknown folder")
 }
@@ -74,9 +66,9 @@ func status(cmd *cobra.Command, service checkpointsv1connect.CheckpointServiceCl
 	}
 	c.Pairs("Checkpoints", [][2]string{
 		{"Folder", info.GetBase()},
-		{"Size", render.Bytes(info.GetTotalBytes())},
-		{"Store", render.Bytes(info.GetStoreBytes())},
-		{"Archives", render.Bytes(info.GetLegacyBytes())},
+		{"Size", strs.Bytes(info.GetTotalBytes())},
+		{"Store", strs.Bytes(info.GetStoreBytes())},
+		{"Archives", strs.Bytes(info.GetLegacyBytes())},
 		{"Projects", strs.Number(float64(len(info.GetProjects())))},
 	})
 	projects := slices.Clone(info.GetProjects())
@@ -102,7 +94,7 @@ func status(cmd *cobra.Command, service checkpointsv1connect.CheckpointServiceCl
 			if project.GetTouched() != nil {
 				touched = project.GetTouched().AsTime()
 			}
-			rows = append(rows, []string{workdir, strs.Number(float64(project.GetCommits())), render.When(touched), state})
+			rows = append(rows, []string{workdir, strs.Number(float64(project.GetCommits())), strs.When(touched), state})
 		}
 		c.Blank()
 		c.Table([]string{"Folder", "Checkpoints", "Saved", "State"}, rows)
@@ -130,12 +122,12 @@ func status(cmd *cobra.Command, service checkpointsv1connect.CheckpointServiceCl
 func printArchives(c *cli.Console, archives []*checkpointsv1.Archive) {
 	var rows [][]string
 	for _, archive := range archives {
-		rows = append(rows, []string{archive.GetName(), render.Bytes(archive.GetBytes())})
+		rows = append(rows, []string{archive.GetName(), strs.Bytes(archive.GetBytes())})
 	}
 	c.Table([]string{"Archive", "Size"}, rows)
 }
 
-// The force flag, or a yes to the question. What was not done said otherwise
+// Whether to go ahead: the force flag, or a yes to the question. Otherwise it prints that nothing was deleted
 func confirmed(cmd *cobra.Command, force bool, question string) bool {
 	c := cli.NewConsole(cmd)
 	if force || c.Confirm(question, false) {
@@ -182,7 +174,7 @@ func prune(service checkpointsv1connect.CheckpointServiceClient) *cobra.Command 
 					c.Say("Pass --keep-orphans to delete only checkpoints that are too old.")
 					if !c.Confirm("Delete the checkpoints for these projects? They cannot be recovered.", false) {
 						c.Say("Nothing was deleted.")
-						return exit(1)
+						return cli.Exit(1)
 					}
 				}
 				request.AllowListed = true
@@ -212,7 +204,7 @@ func prune(service checkpointsv1connect.CheckpointServiceClient) *cobra.Command 
 				{"Gone", strs.Number(float64(result.GetOrphans()))},
 				{"Old", strs.Number(float64(result.GetStale()))},
 				{"Failed", strs.Number(float64(result.GetErrors()))},
-				{"Freed", render.Bytes(result.GetFreed())},
+				{"Freed", strs.Bytes(result.GetFreed())},
 			})
 			if result.GetErrors() > 0 {
 				c.Warning("Some checkpoints could not be deleted. See the icebath log for the reason.")
@@ -247,19 +239,19 @@ func clearAll(service checkpointsv1connect.CheckpointServiceClient) *cobra.Comma
 			}
 			c.Pairs("Every checkpoint", [][2]string{
 				{"Folder", info.GetBase()},
-				{"Size", render.Bytes(info.GetTotalBytes())},
+				{"Size", strs.Bytes(info.GetTotalBytes())},
 				{"Projects", strs.Number(float64(len(info.GetProjects())))},
 				{"Archives", strs.Number(float64(len(info.GetArchives())))},
 			})
 			if !confirmed(cmd, force, "Delete every checkpoint for every folder? /rollback can't restore anything saved before this.") {
-				return exit(1)
+				return cli.Exit(1)
 			}
 			result, err := service.Clear(cmd.Context(), &checkpointsv1.ClearRequest{})
 			if err != nil {
-				c.Failure(tui.Reason(err))
-				return exit(2)
+				c.Failure(rpcerr.Reason(cmd.Context(), err))
+				return cli.Exit(2)
 			}
-			c.Success("Deleted every checkpoint and freed " + render.Bytes(result.GetFreed()) + ".")
+			c.Success("Deleted every checkpoint and freed " + strs.Bytes(result.GetFreed()) + ".")
 			return nil
 		},
 	}
@@ -290,22 +282,22 @@ func clearLegacy(service checkpointsv1connect.CheckpointServiceClient) *cobra.Co
 			for _, archive := range archives {
 				total += archive.GetBytes()
 			}
-			c.Say(strs.Count(len(archives), "archive") + " left from the old checkpoint folder take " + render.Bytes(total) + ":")
+			c.Say(strs.Count(len(archives), "archive") + " left from the old checkpoint folder take " + strs.Bytes(total) + ":")
 			printArchives(c, archives)
 			c.Blank()
 			c.Say("They contain the old checkpoint folder from before all checkpoints moved into one store.")
 			c.Say("Delete them once you are sure you need nothing in them.")
 			if !confirmed(cmd, force, "Delete these archives? They cannot be brought back.") {
-				return exit(1)
+				return cli.Exit(1)
 			}
 			result, err := service.ClearLegacy(cmd.Context(), &checkpointsv1.ClearLegacyRequest{})
 			if err != nil {
 				return err
 			}
-			c.Success("Deleted " + strs.Count(int(result.GetDeleted()), "archive") + " and freed " + render.Bytes(result.GetFreed()) + ".")
+			c.Success("Deleted " + strs.Count(int(result.GetDeleted()), "archive") + " and freed " + strs.Bytes(result.GetFreed()) + ".")
 			if result.GetErrors() > 0 {
 				c.Failure("Could not delete " + strs.Count(int(result.GetErrors()), "archive") + ". See the icebath log for the reason.")
-				return exit(2)
+				return cli.Exit(2)
 			}
 			return nil
 		},

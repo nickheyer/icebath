@@ -108,8 +108,10 @@ func hold(ctx context.Context, path string) (context.Context, func(), error) {
 	return context.WithValue(ctx, heldKey{}, next), release, nil
 }
 
-// Every record of the profile's skills, by name, each a copy the caller may change. None when there is no file. The file is decoded again
-// only once its version moved, and on each look while it changed a moment ago
+// Every record of the profile's skills, by name, each a copy the caller may change. None when there is no file. A file that is there but
+// holds no object of records, or a record object whose fields are not a record's, is damage, an error, so nothing saves over the user's
+// locks and every write guard refuses; an entry that is no object is no record and is left out. The file is decoded again only once its
+// version moved, and on each look while it changed a moment ago
 func (s *Scope) Usage() (map[string]*Record, error) {
 	file := s.usageFile()
 	version, settled := fsx.Settled(file)
@@ -125,23 +127,48 @@ func (s *Scope) Usage() (map[string]*Record, error) {
 	if err != nil {
 		return nil, err
 	}
+	text := strings.TrimPrefix(string(data), "\uFEFF")
 	var raw map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(strings.TrimPrefix(string(data), "\uFEFF")), &raw); err != nil {
+	if err := json.Unmarshal([]byte(text), &raw); err != nil {
+		if _, mismatched := errors.AsType[*json.UnmarshalTypeError](err); mismatched {
+			return nil, fmt.Errorf("The skill usage file %s holds %s, not an object of skill records.", file, jsonKind(text))
+		}
 		return nil, fmt.Errorf("The skill usage file %s can't be read: %w", file, err)
+	}
+	if raw == nil {
+		return nil, fmt.Errorf("The skill usage file %s holds null, not an object of skill records.", file)
 	}
 	records := make(map[string]Record, len(raw))
 	for name, body := range raw {
-		record := &Record{}
-		if json.Unmarshal(body, record) == nil {
-			out[name] = record
-			records[name] = *record
+		if !strings.HasPrefix(strings.TrimLeft(string(body), " \t\r\n"), "{") {
+			continue
 		}
+		record := &Record{}
+		if err := json.Unmarshal(body, record); err != nil {
+			return nil, fmt.Errorf("The skill usage file %s can't be read: the record of %s holds a value of the wrong kind (%w).", file, name,
+				err)
+		}
+		out[name] = record
+		records[name] = *record
 	}
 	// Kept unless a write of the records came since the look at the file, which moves the generation
 	if settled && version != "" {
 		keep(kept, &kept.usage, generation, file, usageFile{version: version, records: records})
 	}
 	return out, nil
+}
+
+// What a JSON text that is no object holds, as a user reads it, by how it starts
+func jsonKind(text string) string {
+	switch trimmed := strings.TrimLeft(text, " \t\r\n"); {
+	case strings.HasPrefix(trimmed, "["):
+		return "a list"
+	case strings.HasPrefix(trimmed, `"`):
+		return "a text"
+	case strings.HasPrefix(trimmed, "true"), strings.HasPrefix(trimmed, "false"):
+		return "a boolean"
+	}
+	return "a number"
 }
 
 // Record of a skill, a fresh one when it has none
@@ -875,22 +902,35 @@ func (s *Scope) Archived() ([]string, error) {
 }
 
 // Folders of the skills the user locked, by name, resolved: the file and terminal tools refuse changes under them with LockRefusal. A lock
-// is kept under the name the skill declares, which its folder need not share, so a folder is found by either
+// is kept under the name the skill declares, which its folder need not share, so a folder is found by either. An error when the lock record
+// can't be read, where SkillDirs gives the folders every guard then counts as locked
 func (s *Scope) LockedDirs() (map[string]string, error) {
 	names, err := s.LockedNames()
 	if err != nil || len(names) == 0 {
 		return nil, err
 	}
+	return s.foldersNamed(func(name string) bool { return slices.Contains(names, name) }), nil
+}
+
+// Every skill folder of the profile's skill folders, by its folder's name and by the name its SKILL.md declares, resolved, the first found
+// for each name winning: what the lock guards count as locked while the lock record can't be read
+func (s *Scope) SkillDirs() map[string]string {
+	return s.foldersNamed(func(string) bool { return true })
+}
+
+// Skill folders of the profile's skill folders by the names wanted, in one walk of them: each by its folder's name and by the name its
+// SKILL.md declares, resolved, the first found for each name winning
+func (s *Scope) foldersNamed(wanted func(name string) bool) map[string]string {
 	out := map[string]string{}
 	for _, base := range s.Dirs() {
 		for _, skillMD := range skillFiles(base) {
 			dir := filepath.Dir(skillMD)
 			for _, name := range []string{filepath.Base(dir), readName(skillMD, filepath.Base(dir))} {
-				if _, seen := out[name]; !seen && slices.Contains(names, name) {
+				if _, seen := out[name]; !seen && wanted(name) {
 					out[name] = fsx.Resolved(dir)
 				}
 			}
 		}
 	}
-	return out, nil
+	return out
 }

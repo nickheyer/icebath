@@ -1,16 +1,14 @@
-// Package installed hands what the extensions of each profile register to the registries the plugins compiled into icebath fill: tools
-// and how a window shows their calls, slash commands, hooks, prompt sections, @ reference prefixes, skills, MCP servers, web backends,
-// secret stores, picture and video services, speech, chat apps, the scheduled jobs their manifests offer, the memory services the agent
-// remembers with, the engines that keep long sessions within the model's limit, kinds of model provider, ways to sign in to providers,
-// password managers of the autofill vault, places the agent's commands run, browsers, ways the agent's subagents run, ways approvals are
-// asked, the helper tasks run on the profile's models, the schedulers that decide when jobs run, the middlewares that stand in the path
-// of requests to the model and of tool calls, the language packs icebath speaks with and the patterns added to what it masks, each role
-// taking its kinds of registration
+// Package installed registers the things each profile's extensions bring into the same registries the compiled-in plugins fill: tools,
+// slash commands, hooks, prompt sections, @ reference prefixes, skills, MCP servers, web backends, secret stores, picture and video
+// services, speech, chat apps, the scheduled jobs their manifests offer, memory services, the engines that keep long sessions within the
+// model's limit, kinds of model provider, ways to sign in to providers, password managers for the autofill vault, places where the agent's
+// commands run, browsers, ways to run the agent's subagents, ways to ask for approvals, helper tasks that run on the profile's models,
+// schedulers that decide when jobs run, middlewares around model requests and tool calls, language packs and patterns for masking. Each
+// role takes its own kinds of registration
 package installed
 
 import (
 	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/extensions/installed/app"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/extensions/installed/approvals"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/extensions/installed/auxiliary"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/extensions/installed/browsers"
@@ -41,7 +39,6 @@ import (
 
 func Register(registries *plugins.Registries) {
 	tools.Register(registries.Tools, registries.Extensions)
-	app.Register(registries.Views)
 	slash.Register(registries.Slash, registries.Extensions, registries.Skills)
 	hooks.Register(registries.Hooks, registries.Extensions)
 	prompt.Register(registries.Prompt, registries.Extensions)
@@ -58,8 +55,8 @@ func Register(registries *plugins.Registries) {
 	contexts.Register(registries.Contexts, registries.Slash, registries.Extensions, registries.Doctor, registries.Monitoring)
 	providers.Register(registries.Provider, registries.Transport, registries.Models, registries.Credentials, registries.Tokenizers,
 		registries.Extensions, registries.Doctor, registries.Monitoring)
-	signins.Register(registries.Server, registries.Config, registries.Connectors, registries.Credentials, registries.Provider,
-		registries.Backup, registries.Extensions, registries.Monitoring)
+	signins.Register(registries.Server, registries.Config, registries.Credentials, registries.Provider, registries.Backup,
+		registries.Extensions, registries.Monitoring)
 	logins.Register(registries.Vault, registries.Config, registries.Extensions)
 	terminals.Register(registries.Terminal, registries.Extensions, registries.Skills, registries.Monitoring, registries.Uninstall,
 		registries.Security)

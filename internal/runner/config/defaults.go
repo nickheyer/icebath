@@ -16,8 +16,8 @@ func Register(cfg *config.Config) {
 		Settings: []config.Setting{
 			{Key: MaxParallel, Title: "Parallel", About: "Maximum concurrent runs per profile.",
 				Help: "Shared by scheduled jobs, webhooks, loops and background tasks across this computer. Extra runs wait for a slot.", Default: 3, Empty: true, Counts: "runs"},
-			{Key: Idle, Title: "Idle", About: "Stop a run after this much inactivity.",
-				Default: 10 * time.Minute, Empty: true, Env: []string{"ICEBATH_RUN_IDLE_LIMIT"}, Advanced: true},
+			{Key: Idle, Title: "Idle", About: "Stop a run after this much inactivity.", Help: "Leave empty for no limit.",
+				Default: 30 * time.Minute, Empty: true, Env: []string{"ICEBATH_RUN_IDLE_LIMIT"}, Advanced: true},
 			{Key: Kept, Title: "History", About: "Completed runs to keep in history.", Default: 50, Counts: "runs",
 				Least: config.Num(1), Advanced: true},
 			{Key: DeliveryTries, Title: "Tries", About: "Maximum delivery attempts per result.",
@@ -36,6 +36,12 @@ func Register(cfg *config.Config) {
 				Default: 1000, Counts: "attempts", Least: config.Num(10), Advanced: true},
 			{Key: LedgerAge, Title: "Attempts age", About: "Retention period for completed run and delivery attempts.",
 				Default: 30 * 24 * time.Hour, Empty: true, Advanced: true},
+			{Key: LedgerJournal, Title: "Ledger journal", About: "How the run ledger writes changes to disk.", Default: JournalWAL,
+				Help: "Use Rollback journal on network drives. The ledger switches the next time icebath opens it with no other icebath using it.",
+				Options: config.Options(
+					config.Option{Value: JournalWAL, Title: "Write-ahead log", About: "Faster, readers never wait for a write"},
+					config.Option{Value: JournalDelete, Title: "Rollback journal", About: "Works on network drives and folders shared with a virtual machine"},
+				), Apply: config.Restart, Advanced: true},
 			{Key: Drain, Title: "Shutdown", About: "How long icebath waits for runs to end as it stops.", Default: 30 * time.Second,
 				Advanced: true},
 			{Key: ServiceStop, Title: "Service stop", About: "How long a service may take to stop before icebath stops waiting for it.",

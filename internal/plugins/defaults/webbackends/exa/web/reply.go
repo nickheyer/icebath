@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 
+	"github.com/nickheyer/icebath/v2/internal/mcp"
 	"github.com/nickheyer/icebath/v2/internal/web"
 )
 
@@ -23,6 +24,12 @@ type status struct {
 	ID     web.Text `json:"id"`
 	Status web.Text `json:"status"`
 	Error  cause    `json:"error"`
+}
+
+// page returns the page that Exa could not read: the page's own status when Exa gives one, otherwise Exa's tag for why on one line, cut
+// to 300 characters and with every credential and hidden character masked (mcp.BodyHead), because the model and the user read it
+func (s status) page() *web.Page {
+	return web.Refused(s.ID.String(), s.Error.origin(), mcp.BodyHead(s.Error.Tag.String()), "")
 }
 
 // Why Exa could not read a page, given only by an object

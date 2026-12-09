@@ -161,6 +161,17 @@ func (p *Projects) Snapshot() (Snapshot, error) {
 	return p.kept, nil
 }
 
+// Filed reports whether the id names a project this computer keeps and has not archived, the only project an imported session stays filed
+// under. A projects file that can't be read names none
+func (p *Projects) Filed(id string) bool {
+	snapshot, err := p.Snapshot()
+	if err != nil {
+		return false
+	}
+	project, ok := snapshot.ByID(id)
+	return ok && !project.Archived
+}
+
 // Projects as the file holds them, oldest first, none when there is no file or it holds nothing: read again only once the file changed, and
 // handed out as a copy no caller changes the kept ones through
 func (p *Projects) load() ([]Project, error) {

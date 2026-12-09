@@ -21,8 +21,8 @@ func Register(host *status.Status, di *diagnostics.Diagnostics) {
 	host.Register(report{diagnostics: di})
 }
 
-// Sections returns rows for this computer in the full report: this process's live heap against the memory watch levels, the memory dumps in
-// their folder, and the CPU profile in progress.
+// Sections returns rows for this computer in the full report: this process's live heap against the memory watch levels, with the Cache
+// limit when one is set, the memory dumps in their folder, and the CPU profile in progress.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	if ask.Depth == status.Brief {
 		return nil
@@ -33,12 +33,15 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	switch {
 	case !cfg.GetBool(diagnosticsconfig.Watch):
 		memory.Mark = status.Off
-		memory.Notes = append(memory.Notes, "Memory watch is off, so nothing acts as the memory nears what icebath may use.")
+		memory.Notes = append(memory.Notes, "Memory monitor is off, so nothing acts as the memory nears what icebath may use.")
 	case heap >= levels.High:
 		memory.Mark = status.Warn
-		memory.Notes = append(memory.Notes, "Above 70%, the memory watch clears caches and writes a dump.")
+		memory.Notes = append(memory.Notes, "Above "+levels.Reached()+", the memory watch clears caches and writes a dump.")
 	default:
 		memory.Mark = status.Good
+		if levels.Set {
+			memory.Notes = append(memory.Notes, "At "+levels.Reached()+", the memory watch clears caches and writes a dump.")
+		}
 	}
 	rows := []status.Row{memory}
 	dumps := r.diagnostics.Dumps()

@@ -154,14 +154,21 @@ func failedEntry(index int, status, reason string, duration float64) *entry {
 	return &entry{TaskIndex: index, Status: status, Error: reason, Duration: duration}
 }
 
-// Child produced text as the parent reads it: its secrets masked unless the profile turned that off, or always when forced for what is
-// kept on disk. The values the vault filled masked whatever the setting says
-func childText(cfg *config.Config, text string, force bool) string {
-	text = redact.Filled(cfg.Profile(), text)
-	if force || cfg.GetBool(toolsconfig.RedactSecrets) {
-		return redact.Text(text, false, redact.Ends)
+// Child produced text as the parent reads it: its secrets and bearer credentials masked as for text leaving the machine unless the profile
+// turned masking off, or always when forced for what is kept on disk. The values the profile holds are masked whatever the setting says.
+// A masking that fails gives the marker saying so, never the text
+func childText(cfg *config.Config, text string, force bool) (out string) {
+	off := !cfg.GetBool(toolsconfig.RedactSecrets)
+	if force || !off {
+		return redact.Egress(cfg.Profile(), text, false, false)
 	}
-	return text
+	defer func() {
+		if p := recover(); p != nil {
+			log.Error().Str("error", fmt.Sprint(p)).Msg("A subagent's text could not be masked, so the parent gets a marker in its place")
+			out = redact.Unavailable
+		}
+	}()
+	return redact.Text(cfg.Profile(), text, redact.Mode{Off: off})
 }
 
 // Characters of a summary the parent gets whole, against the room left in its context. Never under this

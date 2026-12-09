@@ -85,6 +85,6 @@ func Register(cfg *config.Config) {
 		Title:    "Slack",
 		About:    "Your Slack app",
 		Order:    30,
-		Settings: slices.Concat(settings, access.Settings(Key, Shape)),
+		Settings: gatewayconfig.Private(slices.Concat(settings, access.Settings(Key, Shape))),
 	}})
 }

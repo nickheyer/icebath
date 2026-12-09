@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // Copilot API host family: the individual, business and enterprise subdomains
@@ -23,7 +24,7 @@ var freeTierHint = []string{
 }
 
 func copilot(base string) bool {
-	return provider.BaseHostMatches(base, copilotHost)
+	return httpx.BaseHostMatches(base, copilotHost)
 }
 
 // shape returns a chat request's reasoning object, built from the model's known reasoning facts. Nothing is sent when the request
@@ -47,7 +48,7 @@ func headers(call *provider.Call) map[string]string {
 	if call.Images && copilot(call.Route.BaseURL) {
 		h["Copilot-Vision-Request"] = "true"
 	}
-	if call.UserTurn && slices.ContainsFunc(initiatorHosts, func(host string) bool { return provider.BaseHostMatches(call.Route.BaseURL, host) }) {
+	if call.UserTurn && slices.ContainsFunc(initiatorHosts, func(host string) bool { return httpx.BaseHostMatches(call.Route.BaseURL, host) }) {
 		h["x-initiator"] = "user"
 	}
 	return h
@@ -67,7 +68,7 @@ func replay(call *provider.Call, kept map[string]string) map[string]string {
 
 // rejectionHint explains GitHub Models' free tier limit when the tier refuses a request for its size.
 func rejectionHint(status int, base, _ string) []string {
-	if status == 413 && provider.BaseHostMatches(base, freeTierHost) {
+	if status == 413 && httpx.BaseHostMatches(base, freeTierHost) {
 		return slices.Clone(freeTierHint)
 	}
 	return nil

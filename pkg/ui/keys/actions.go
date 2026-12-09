@@ -22,6 +22,11 @@ const (
 	Terminal = "terminal"
 	Text     = "text"
 	Stash    = "stash"
+	// ViInsert is the context of a message box with vi keys in insert, replace or a visual mode, while a search is typed, and in normal
+	// mode while a command is half typed: the box takes esc before the session does
+	ViInsert = "viinsert"
+	// ViNormal is the context of a message box with vi keys in normal mode with nothing half typed
+	ViNormal = "vinormal"
 )
 
 // ContextDocs describes each context in the keybind editor.
@@ -44,10 +49,12 @@ var ContextDocs = map[string]string{
 	Text:     "text fields",
 	Leader:   "after the leader key",
 	Stash:    "stashed messages",
+	ViInsert: "vi insert mode",
+	ViNormal: "vi normal mode",
 }
 
-// Actions of the window as a whole that cards ask the window for by their id: quitting icebath, and suspending it to the shell, which the
-// window answers by giving the terminal back until fg brings it back
+// QuitID and SuspendID identify window actions that cards request by id. QuitID quits icebath. SuspendID suspends icebath to the
+// shell: the window gives the terminal back until fg resumes icebath.
 const (
 	QuitID    = "quit"
 	SuspendID = "suspend"
@@ -67,7 +74,8 @@ var registry = func() []Action {
 		overlay(act("palette", Global, "commands", "Search and run any command", "ctrl+g")),
 		overlay(act(QuitID, Global, "quit", "Quit icebath", "ctrl+q")),
 		overlay(act("interrupt", Global, "interrupt", "Copy the selection, or stop the reply. Press twice to quit", "ctrl+c")),
-		// No key of its own, as ctrl+z undoes wherever text is typed: the key after the leader is its way in (leader.go)
+		// Suspend has no default key because ctrl+z undoes text wherever the user types. The user reaches it with a key after the leader
+		// (leader.go).
 		overlay(act(SuspendID, Global, "suspend", "Suspend icebath. Run fg in the shell to resume")),
 		act("tabs.join", Global, "merge into tab", "Merge the focused window into the next window as a tab"),
 		act("tabs.split", Global, "split tab out", "Move the current tab into its own window"),
@@ -75,7 +83,7 @@ var registry = func() []Action {
 		act("tabs.cycle.back", Global, "previous tab", "Show the focused window's previous tab"),
 		act("workspace.new", Global, "new space", "Open a new space"),
 		act("workspace.close", Global, "close space", "Close this space and keep its sessions running"),
-		// Window keys follow the leader, as a macOS terminal types a character for an alt chord.
+		// Window keys follow the leader because a macOS terminal types a character for an alt chord.
 		act("workspace.next", Global, "next space", "Show the next space"),
 		act("workspace.prev", Global, "previous space", "Show the previous space"),
 		// Every ctrl chord types something in a shell and an alt chord types a character on a Mac, so the notification keys follow the
@@ -134,7 +142,7 @@ var registry = func() []Action {
 		act("session.collapse", Session, "collapse tool output", "Collapse every tool call and result"),
 		act("session.thinking", Session, "toggle reasoning", "Expand or collapse model reasoning"),
 
-		// Nothing is bound on super, as the terminal emulator keeps the command key.
+		// No action binds a super key because the terminal emulator keeps the command key.
 		quiet(act("text.left", Text, "left", "Move the cursor left", "left", "ctrl+b")),
 		quiet(act("text.right", Text, "right", "Move the cursor right", "right", "ctrl+f")),
 		quiet(act("text.word.left", Text, "word left", "Move the cursor one word to the left", "alt+left", "alt+b")),
@@ -147,7 +155,7 @@ var registry = func() []Action {
 		quiet(act("text.delete.word.forward", Text, "delete word forward", "Delete the word after the cursor", "ctrl+delete", "alt+d")),
 		quiet(act("text.delete.line.before", Text, "delete to start", "Delete from the cursor to the start of the line", "ctrl+u")),
 		quiet(act("text.delete.line.after", Text, "delete to end", "Delete from the cursor to the end of the line", "ctrl+k")),
-		// Every terminal sends ctrl+j. A legacy terminal sends shift+enter as enter.
+		// Every terminal sends ctrl+j. A terminal without enhanced key reporting sends shift+enter as enter.
 		quiet(act("text.newline", Text, "newline", "Insert a line break", "ctrl+j", "shift+enter", "alt+enter", "ctrl+enter")),
 		quiet(act("text.undo", Text, "undo", "Undo the last edit", "ctrl+z", "ctrl+_")),
 		quiet(act("text.redo", Text, "redo", "Redo the last undone edit", "ctrl+y")),
@@ -161,6 +169,10 @@ var registry = func() []Action {
 		// The terminal emulator copies and pastes. Linux and Windows emulators pass ctrl+v to the app.
 		quiet(act("text.copy", Text, "copy", "Copy the selection to the clipboard")),
 		quiet(act("text.paste", Text, "paste", "Paste the clipboard at the cursor", "ctrl+v")),
+
+		// With vi keys on, a message box puts one of these contexts first while its keys have a vi meaning (cards.Composer.ViContext)
+		quiet(act("vi.escape", ViInsert, "normal mode", "Leave insert mode, or drop a half-typed command", "esc")),
+		quiet(act("vi.redo", ViNormal, "redo", "Redo the last undone edit", "ctrl+r")),
 
 		quiet(act("complete.next", Complete, "next", "Select the next suggestion", "down", "ctrl+n")),
 		quiet(act("complete.prev", Complete, "previous", "Select the previous suggestion", "up", "ctrl+p", "shift+tab")),

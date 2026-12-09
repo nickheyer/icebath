@@ -1,11 +1,10 @@
-// Local models: models this computer runs with llama.cpp's server, which icebath installs for its graphics, starts for a session that asks
-// for a local model, supervises and shares between every icebath of the settings folder. The models it downloads from Hugging Face, and
-// other servers of models a user runs on this computer
+// Local models: models this computer runs with llama.cpp's server. icebath installs the server for this computer's graphics, starts it for a
+// session that asks for a local model, supervises it and shares it between every icebath that uses the settings folder. It also covers the
+// models it downloads from Hugging Face, and other model servers a user runs on this computer
 package llamacpp
 
 import (
 	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/app"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/doctor"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/engine"
@@ -32,8 +31,6 @@ func Register(registries *plugins.Registries) {
 	registerRunner(registries.Runner, registries.Config, e)
 	server.Register(registries.Server, registries.Config, e)
 	slash.Register(registries.Slash, e)
-	app.Register(registries.Connectors)
-	registerPrograms(registries.Programs)
 	doctor.Register(registries.Doctor, e)
 	status.Register(registries.Status, e)
 	security.Register(registries.Security, e)

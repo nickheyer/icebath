@@ -4,7 +4,6 @@ package browser
 
 import (
 	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/browser/app"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/browser/cli"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/browser/doctor"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/browser/packages"
@@ -19,7 +18,6 @@ func Register(registries *plugins.Registries) {
 	registries.Browser.Register(b.Launcher())
 	server.Register(registries.Server, registries.Config, b, registries.Browser.Host())
 	doctor.Register(registries.Doctor, b, registries.Browser.Host(), registries.Packages.Host())
-	app.Register(registries.App, registries.Views)
 	cli.Register(registries.CLI, tools.Browsers())
 	registerUninstall(registries.Uninstall, b)
 	registerBackup(registries.Backup)

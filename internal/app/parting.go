@@ -11,17 +11,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 )
 
-// Longest the registrants may take, all together, to say what they have to as the app quits
+// Maximum total time that the registrants get to return their parting lines when the app quits
 const partingWait = 5 * time.Second
 
-// Registrant with something to say once the window is gone, such as how to come back to the sessions written to and the work left running
+// Registrant with lines to print once the window is gone, such as how to resume each session that got a user message and the work that
+// stays running
 type Parter interface {
-	// Lines to print below the app in the terminal, none for nothing to say. Own is whether the server the window ran on was this process's
-	// own, which ends with it. Honour ctx, which ends at the wait
+	// Parting returns the lines to print below the app in the terminal, or nil when the registrant has nothing to say. own reports whether
+	// the window ran on the server inside this process, which ends with the process. Parting must return once ctx ends at the wait limit
 	Parting(ctx context.Context, own bool) []string
 }
 
-// What the registrants that part say, in the order they were registered, a blank line between two of them
+// Parting returns the parting lines from every registrant that is a Parter, in registration order, with a blank line between two
+// registrants
 func (r *Registry) Parting(ctx context.Context, own bool) []string {
 	var out []string
 	for _, registrant := range r.registrants.All() {
@@ -41,8 +43,9 @@ func (r *Registry) Parting(ctx context.Context, own bool) []string {
 	return out
 }
 
-// Prints the goodbye of the style the window wore last, then what the registrants have to say unless the setting is off, once the window
-// is gone, after the terminal is given back so it stays in the scrollback. A blank line above it, nothing when none has a word
+// part prints the goodbye line from the style that the window used last, then the registrant parting lines unless the summary setting is
+// off. It runs once the window is gone and the terminal is restored, so the lines stay in the scrollback. A blank line goes above them,
+// and nothing prints when there is no goodbye and no registrant has a line
 func (a *App) part(ctx context.Context, settings configv1connect.ConfigServiceClient, out io.Writer) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), partingWait)
 	defer cancel()

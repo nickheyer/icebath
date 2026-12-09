@@ -2,7 +2,6 @@ package terminal
 
 import (
 	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/terminal/app"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/terminal/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/terminal/prompt"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/terminal/server"
@@ -17,7 +16,6 @@ func Register(registries *plugins.Registries) {
 	registerHooks(registries.Hooks)
 	prompt.Register(registries.Prompt, host, registries.Desktop.Host())
 	slash.Register(registries.Slash, registries.Sessions, host, registries.Tools)
-	app.Register(registries.App, registries.Views)
 	server.Register(registries.Server, registries.Config, registries.Sessions, host)
 	registerBackup(registries.Backup)
 }

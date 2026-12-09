@@ -12,14 +12,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 )
 
-// A card whose content keeps the order it is drawn in when the window is drawn right to left, such as a terminal whose program lays out
-// its own screen: the card moves to the mirrored place, what is inside it stays as the program drew it
+// Ordered is a card with content that keeps its drawing order when the window is drawn right to left, such as a terminal with a program
+// that lays out its own screen. The card moves to the mirrored place, and its content stays unchanged.
 type Ordered interface {
 	KeepsOrder() bool
 }
 
-// Lets the frame be drawn right to left while the window's language is written so, or keeps it left to right whatever the language, for
-// a terminal that mirrors what it is sent itself
+// Mirror sets whether the frame is drawn right to left while the window language is written right to left. False keeps the frame left to
+// right in every language, for a terminal that does its own mirroring.
 func (m *Model) Mirror(on bool) {
 	if m.mirror != on {
 		m.mirror = on
@@ -46,15 +46,16 @@ type rtlRows struct {
 	blocks  []bool
 }
 
-// Cells of a row laid out as one: a character with the cells its width takes, or a run of cells that keeps its order
+// stretch is a cell range in a row that is laid out as one piece: a character with the cells its width takes, or a run of cells that
+// keeps its order.
 type stretch struct {
 	start, end int
 	kept       bool
 }
 
-// Lays every row of the frame out the way a right to left interface shows it: the parts between regions that keep their order laid out
-// from the right edge by the bidirectional algorithm, the regions moved as they are to their mirrored places. Rows that did not change
-// since the frame before are taken as they were
+// layRightToLeft lays out every frame row the way a right to left interface shows it. The bidirectional algorithm lays out the parts
+// between regions that keep their order from the right edge, and those regions move unchanged to their mirrored places. When the regions
+// match the previous frame, a row that did not change reuses its last layout.
 func (m *Model) layRightToLeft(buf screen) {
 	t := &m.rtl
 	if len(t.in) != len(buf.Lines) {
@@ -124,7 +125,7 @@ func (m *Model) rowRightToLeft(line uv.Line, y int) (uv.Line, []int) {
 	return out, from
 }
 
-// Region that keeps its order at the cell, false for none
+// keeperAt returns the region that keeps its order at the cell, and false when no such region covers the cell.
 func (m *Model) keeperAt(x, y int) (Box, bool) {
 	for _, b := range m.keepers {
 		if x >= b.X && x < b.X+b.W && y >= b.Y && y < b.Y+b.H {
@@ -134,8 +135,9 @@ func (m *Model) keeperAt(x, y int) (Box, bool) {
 	return Box{}, false
 }
 
-// The cells from start to end in the order a paragraph of a right to left language shows them, appended to out with the column each was
-// composed at. A wide character keeps the cell its width takes after it, and what points a way is mirrored where it reads right to left
+// partRightToLeft appends the cells from start to end to out in the order that a right to left paragraph shows them, and appends the
+// composed column for each cell to from. A wide character keeps the cell that its width takes after it, and a character that points a
+// way, such as a bracket, is mirrored where the text reads right to left.
 func partRightToLeft(line uv.Line, start, end int, out uv.Line, from []int) (uv.Line, []int) {
 	var cells []stretch
 	var runes []rune
@@ -168,7 +170,8 @@ func partRightToLeft(line uv.Line, start, end int, out uv.Line, from []int) (uv.
 	return out, from
 }
 
-// Column the frame was composed at for a column shown on the row, the column itself while the frame is not drawn right to left
+// composedColumn returns the composed frame column for a column shown on the row, or the column unchanged while the frame is not drawn
+// right to left.
 func (m *Model) composedColumn(x, y int) int {
 	t := &m.rtl
 	if !m.mirrored() || y < 0 || y >= len(t.from) || x < 0 || x >= len(t.from[y]) {
@@ -177,7 +180,7 @@ func (m *Model) composedColumn(x, y int) int {
 	return t.from[y][x]
 }
 
-// Column a cell composed at the column is shown at on the row
+// screenColumn returns the shown column on the row for a cell composed at column x.
 func (m *Model) screenColumn(x, y int) int {
 	t := &m.rtl
 	if !m.mirrored() || y < 0 || y >= len(t.from) {
@@ -189,7 +192,7 @@ func (m *Model) screenColumn(x, y int) int {
 	return x
 }
 
-// The mouse event as the composed frame has it, its column the one the shown cell was composed at
+// composedMouse returns the mouse event in composed frame columns: its column becomes the column where the shown cell was composed.
 func (m *Model) composedMouse(msg tea.MouseMsg) tea.MouseMsg {
 	if !m.mirrored() {
 		return msg

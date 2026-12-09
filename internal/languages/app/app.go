@@ -27,10 +27,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen of the languages
+// Screen id for the languages
 const Screen = "language"
 
-// Keymap context of the rows of the languages
+// Keymap context for the language rows
 const languageContext = "language"
 
 var languageKeys = []keys.Action{
@@ -46,8 +46,11 @@ type screens struct {
 	host *app.App
 }
 
-func Register(host *app.App) {
+// Registers the Language screen with the terminal app, and the terminal app's words with the languages host, which speaks them with its
+// own bundled catalogs in every language
+func Register(host *app.App, registry *languages.Registry) {
 	host.Register(screens{host: host})
+	registry.Register(words{})
 }
 
 func (s screens) Screens(conn *connect.Client) []tui.Screen {
@@ -69,20 +72,20 @@ func (s screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// The language of this window: what it chose of its own, what its profile chose, and how it speaks it
+// A window's language: the language it chose for itself, the language its profile chose, and how it speaks
 type window struct {
 	host     *app.App
 	service  languagesv1connect.LanguageServiceClient
 	settings configv1connect.ConfigServiceClient
 	mu       sync.Mutex
-	// Language the window chose of its own for its life, empty while it follows the profile's. The profile's as last followed
+	// The language the window chose for its life, empty while it follows its profile, and the profile's choice when last followed
 	own, profile string
-	// Count of the languages asked for, so the words of one a later choice replaced are dropped
+	// Count of languages asked for, so the words for a language a later choice replaced are dropped
 	asked int
 }
 
-// The profile's choice changed, or the app started: the window speaks its own choice, otherwise the profile's, otherwise this computer's
-// language
+// The profile's choice changed, or the app started: the window speaks its own choice, otherwise the profile's choice, otherwise this
+// computer's language
 func (w *window) follow(kit *tui.Kit, value string) tea.Cmd {
 	var chosen string
 	yaml.Unmarshal([]byte(value), &chosen)
@@ -92,12 +95,18 @@ func (w *window) follow(kit *tui.Kit, value string) tea.Cmd {
 	return w.speak(kit)
 }
 
-// The language the window speaks now: its own choice, the profile's, this computer's, English
+// Whether icebath or the terminal app carries catalogs for the language
+func carries(id string) bool {
+	return languages.Carries(id, bundle())
+}
+
+// The language the window wants now: its own choice, the profile's choice, this computer's language, or English. A language counts when
+// icebath or the terminal app carries catalogs for it, or when the window or its profile chose it
 func (w *window) wanted() string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for _, value := range []string{w.own, w.profile, languages.Computer()} {
-		if id, ok := base.Resolve(value, languages.Carries); ok {
+		if id, ok := base.Resolve(value, carries); ok {
 			return id
 		}
 		if value != "" && base.Valid(value) && (value == w.own || value == w.profile) {
@@ -107,8 +116,8 @@ func (w *window) wanted() string {
 	return "en"
 }
 
-// Has the window speak the language it wants: at once as icebath carries it, then with every layer the server has of it for the profile,
-// its requests answered in it from then on
+// Speaks the language the window wants: at once in the words icebath and the terminal app carry, then in every layer the server has for
+// the profile, with the terminal app's words for texts the server has no words for. The server answers the window's requests in it too
 func (w *window) speak(kit *tui.Kit) tea.Cmd {
 	id := w.wanted()
 	w.mu.Lock()
@@ -116,7 +125,7 @@ func (w *window) speak(kit *tui.Kit) tea.Cmd {
 	at := w.asked
 	w.mu.Unlock()
 	w.host.Speak(id)
-	return tea.Batch(tui.Language(languages.Carried(id)), tui.Async(func() func() tea.Cmd {
+	return tea.Batch(tui.Language(languages.Carried(id, bundle())), tui.Async(func() func() tea.Cmd {
 		response, err := w.service.Catalog(kit.Env.Ctx, &languagesv1.CatalogRequest{Language: id})
 		if err != nil {
 			return nil
@@ -134,7 +143,8 @@ func (w *window) speak(kit *tui.Kit) tea.Cmd {
 	}))
 }
 
-// The language a window speaks with the entries the server sent of it
+// The language a window speaks with the entries the server sent for it, then with the terminal app's words for texts the server has no
+// words for. A server without the terminal app linked in lacks the words for the kit and the Language screen
 func languageOf(response *languagesv1.CatalogResponse) *base.Language {
 	described := response.GetLanguage()
 	catalog := base.Catalog{}
@@ -152,11 +162,11 @@ func languageOf(response *languagesv1.CatalogResponse) *base.Language {
 		catalog[entry.GetKey()] = made
 	}
 	known := base.Known{ID: described.GetId(), Endonym: described.GetEndonym(), English: described.GetEnglish(), RTL: described.GetRtl()}
-	return base.New(known, catalog)
+	return base.New(known, append([]base.Catalog{catalog}, bundle().Layers(known.ID)...)...)
 }
 
-// /language: alone, the list of the languages. With a language, every window of the profile speaks it, auto following this computer
-// again. With here after it, this window alone speaks it, auto here having it follow the profile again
+// /language with no argument lists the languages. With a language, every window on the profile speaks it, and auto follows this computer
+// again. With here after it, only this window speaks it, and auto here makes the window follow the profile again
 func (w *window) open(kit *tui.Kit, argument string) tea.Cmd {
 	words := strings.Fields(argument)
 	if len(words) == 0 {
@@ -185,7 +195,8 @@ func (w *window) open(kit *tui.Kit, argument string) tea.Cmd {
 	})
 }
 
-// Has the window alone, or every window of the profile, speak the language of the id. Empty for this computer's, or the profile's again
+// Makes this window, or every window on the profile, speak the language by its id. An empty id means this computer's language, or the
+// profile's language again
 func (w *window) choose(kit *tui.Kit, id string, here bool) tea.Cmd {
 	if here {
 		w.mu.Lock()
@@ -193,7 +204,7 @@ func (w *window) choose(kit *tui.Kit, id string, here bool) tea.Cmd {
 		w.mu.Unlock()
 		said := lang.T("This window follows the profile's language again.")
 		if id != "" {
-			said = lang.T("This window speaks %s until it closes.", languages.Carried(id).Endonym())
+			said = lang.T("This window speaks %s until it closes.", languages.Carried(id, bundle()).Endonym())
 		}
 		return tea.Batch(w.speak(kit), kit.WM.Toast(said, wm.Success, wm.DefaultToastTTL))
 	}
@@ -212,8 +223,8 @@ func (w *window) choose(kit *tui.Kit, id string, here bool) tea.Cmd {
 	})
 }
 
-// The list of the languages of the profile: each with what it calls itself, what English calls it, how much of icebath it says and where
-// its words come from, the one the window speaks marked
+// Lists the profile's languages: each with its own name, its English name, the share of icebath it says and where its words come from.
+// The row for the window's language is marked
 func (w *window) list(kit *tui.Kit) tea.Cmd {
 	var listed []*languagesv1.Language
 	var chosen string
@@ -275,7 +286,7 @@ func (w *window) list(kit *tui.Kit) tea.Cmd {
 		return func() tea.Cmd {
 			listed, chosen, failure, loaded = response.GetLanguages(), response.GetChosen(), err, true
 			if err != nil {
-				return kit.WM.Toast(tui.Reason(err), wm.Error, wm.DefaultToastTTL)
+				return kit.WM.Toast(lang.Reason(err), wm.Error, wm.DefaultToastTTL)
 			}
 			return nil
 		}
@@ -290,7 +301,7 @@ func share(language *languagesv1.Language) string {
 	return lang.T("%s%%", lang.Window().Number(100*float64(language.GetSaid())/float64(language.GetTexts())))
 }
 
-// What the language of the id calls itself, among those listed
+// The name a listed language calls itself, found by its id
 func endonym(listed []*languagesv1.Language, id string) string {
 	for _, language := range listed {
 		if language.GetId() == id {
@@ -359,7 +370,7 @@ func (w *window) pick(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 		return func() tea.Cmd {
 			listed, failure, loaded = response.GetLanguages(), err, true
 			if err != nil {
-				return hub.Fail(tui.Reason(err))
+				return hub.Fail(lang.Reason(err))
 			}
 			return nil
 		}

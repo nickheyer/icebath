@@ -17,24 +17,26 @@ import (
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	"github.com/nickheyer/icebath/v2/internal/transport"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// One request shaped for the wire: its body, address and headers, what its hooks were told, and what its answer is read with
+// prepared is one request shaped for the wire: its body, address and headers, the call that its kind hooks receive, and the data that
+// icebath needs to read its answer
 type prepared struct {
 	request *provider.Request
 	call    *provider.Call
 	spec    provider.Spec
-	// Kind claiming the address, which may differ from the route's for a provider of your own at a known host
+	// The kind claiming the address. It may differ from the route kind when a user-defined provider points at a known host
 	hosted provider.Spec
 	body   map[string]any
 	url    string
 	header http.Header
 	tokens int
-	// Names the tools were sent under, mapped to their own
+	// The original tool name for each sent tool name
 	aliases map[string]string
 	limits  transport.Limits
 	refused transport.Refused
-	// What is known of the model, and where the request's replies and refusals teach about it
+	// The facts known about the model, which the replies and refusals to this request extend
 	known *transport.Model
 	// Fields the kinds declare their replies carry beside the text, opaque ones and those holding reasoning
 	opaque, texts []string
@@ -43,7 +45,8 @@ type prepared struct {
 	settings      config.View
 }
 
-// Kind of the route as its provider has it, its settings resolved, otherwise as its plugin registers it
+// kind returns the route kind that the provider instance resolved with its settings, otherwise the kind that the provider plugin
+// registers for the route
 func (c *client) kind(cfg *config.Config) provider.Spec {
 	if c.route.Resolved != nil {
 		return *c.route.Resolved
@@ -55,11 +58,11 @@ func (c *client) kind(cfg *config.Config) provider.Spec {
 	return spec
 }
 
-// Names a llama.cpp server goes by as a provider
+// llamacppNames lists the provider names that identify a llama.cpp server
 var llamacppNames = []string{"llamacpp", "llama.cpp", "llama-cpp"}
 
-// prepare shapes the request for the wire from what is known of its model: known when the request is built again after a refusal taught
-// something, otherwise what the models host knows now.
+// prepare shapes the request for the wire from the facts known about its model. After a refusal teaches icebath something, the rebuild
+// passes the updated facts in known. Otherwise prepare reads the current facts from the models host.
 func (c *client) prepare(ctx context.Context, request *provider.Request, known *transport.Model) (*prepared, error) {
 	cfg := cmp.Or(request.Config, c.r.config)
 	if known == nil {
@@ -170,7 +173,7 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 		} else {
 			delete(body, "prompt_cache_key")
 		}
-	} else if spec.SupportsPromptCacheKey || provider.BaseHost(c.route.BaseURL) == "api.openai.com" {
+	} else if spec.SupportsPromptCacheKey || httpx.BaseHost(c.route.BaseURL) == "api.openai.com" {
 		if key := transport.CacheKey(instructions(messages), tools, call.Scope); key != "" {
 			body["prompt_cache_key"] = key
 		}
@@ -198,8 +201,8 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 	return p, nil
 }
 
-// thinks reports whether the body asks for thoughts that count against its output cap, as a thinking config that turns them on does, so the
-// cap is raised to the most the model writes.
+// thinks reports whether the body asks for thoughts that count against its output cap, for example through a thinking config that enables
+// thoughts. The caller then raises the cap to the model's maximum output.
 func thinks(body map[string]any) bool {
 	configs := []any{body["thinking_config"], body["thinkingConfig"]}
 	if google, ok := body["google"].(map[string]any); ok {
@@ -239,7 +242,8 @@ func thinks(body map[string]any) bool {
 	return false
 }
 
-// Reasoning a request that asks none is sent with: the kind's default, unless a source says the model doesn't reason
+// defaulted returns the reasoning for a request without a reasoning setting: the kind default, unless a source says the model does not
+// reason
 func (c *client) defaulted(spec provider.Spec, call *provider.Call) provider.Ask {
 	if spec.DefaultReasoning == nil {
 		return provider.Ask{}
@@ -261,7 +265,7 @@ func images(messages []*sessionsv1.Message) bool {
 	})
 }
 
-// Text of the leading system or developer message, which prompt caches are keyed on
+// instructions returns the text of the leading system or developer message. Prompt cache keys come from this text
 func instructions(messages []map[string]any) string {
 	if len(messages) == 0 || messages[0]["role"] != "system" && messages[0]["role"] != "developer" {
 		return ""
@@ -273,10 +277,10 @@ func instructions(messages []map[string]any) string {
 	return string(raw)
 }
 
-// Field the output cap goes in: max_completion_tokens on OpenAI's and Azure's own APIs, which take it for every model, otherwise the plain
-// max_tokens, which a refusal that names the other field renames
+// capField returns the field for the output cap: max_completion_tokens on the OpenAI and Azure APIs, which accept it for every model,
+// otherwise the plain max_tokens. A provider refusal that requires the other field renames max_tokens to that field.
 func (c *client) capField() string {
-	if provider.BaseHost(c.route.BaseURL) == "api.openai.com" || provider.BaseHostMatches(c.route.BaseURL, "openai.azure.com") {
+	if httpx.BaseHost(c.route.BaseURL) == "api.openai.com" || httpx.BaseHostMatches(c.route.BaseURL, "openai.azure.com") {
 		return "max_completion_tokens"
 	}
 	return "max_tokens"
@@ -285,9 +289,9 @@ func (c *client) capField() string {
 // Hosts that take an Azure api-key header beside the bearer token
 var azureHosts = []string{"openai.azure.com", "cognitiveservices.azure.com", "services.ai.azure.com"}
 
-// Headers of the request: icebath's user agent, the route's own, those of the kind and of the kind claiming its address, the extra headers
-// of the transports and of the provider, the session's affinity header, then its credential. An error in words for a header the provider
-// adds that can't be sent
+// headers builds the request headers in this order: the icebath user agent, the route headers, the kind headers, the headers from the kind
+// claiming the route address, the extra transport and provider headers, the session affinity header, then the credential. It returns a
+// user-facing error for an added provider header that cannot be sent.
 func (c *client) headers(p *prepared, cfg *config.Config, settings config.View, extra map[string]string) (http.Header, error) {
 	h := http.Header{}
 	h.Set("User-Agent", provider.UserAgent("IcebathAgent"))
@@ -312,7 +316,7 @@ func (c *client) headers(p *prepared, cfg *config.Config, settings config.View, 
 	}
 	if key := strings.TrimSpace(c.route.APIKey); key != "" && c.route.Sign == nil {
 		h.Set("Authorization", "Bearer "+key)
-		if slices.ContainsFunc(azureHosts, func(host string) bool { return provider.BaseHostMatches(c.route.BaseURL, host) }) {
+		if slices.ContainsFunc(azureHosts, func(host string) bool { return httpx.BaseHostMatches(c.route.BaseURL, host) }) {
 			h.Set("api-key", key)
 		}
 	}

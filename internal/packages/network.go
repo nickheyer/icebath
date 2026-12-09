@@ -23,17 +23,18 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Agent every asset host accepts, asking for bytes as stored
+// userAgent is the agent that every asset host accepts
 const userAgent = "Mozilla/5.0 (X11; Linux x86_64) icebath-pm/1.0"
 
-// Tries of a request that keeps failing with no progress
+// networkAttempts is how many times a request may fail with no progress before it gives up
 const networkAttempts = 4
 
-// Transports of the fetches by the shared transport of the environment each is cloned from, so every environment's connections are reused
+// fetchers maps each environment's shared transport to the fetch transport cloned from it, so every environment reuses its connections
 var fetchers sync.Map
 
-// HTTP client of every fetch made in the environment: its proxy and authorities, one HTTP/1.1 connection per range, no transparent
-// decompression, https kept across redirects. No environment means no proxy and the system's authorities
+// client returns the HTTP client for every fetch in the environment: its proxy and authorities, one HTTP/1.1 connection per range, no
+// transparent decompression, and the redirect checks in redirected. A nil environment gives a direct connection and the system
+// authorities
 func client(env httpx.Env) *http.Client {
 	if env == nil {
 		env = func(string) string { return "" }
@@ -53,16 +54,17 @@ func client(env httpx.Env) *http.Client {
 	return &http.Client{Transport: transport.(*http.Transport), CheckRedirect: redirected}
 }
 
-// Follows at most ten redirects, every one to an https address but between addresses of this machine
+// redirected allows a redirect to an https address, and a redirect from a plain http address on this machine to another one. Then
+// httpx.Redirect applies the credential rule, so a source's own headers, every credential and the Referer stay with the first address's
+// origin, and the chain stops after 10 redirects. The refusal shows the target without its user info, query and fragment, so it never
+// repeats a credential that the address carries
 func redirected(req *http.Request, via []*http.Request) error {
-	if len(via) >= 10 {
-		return errors.New("The server sent icebath through more than 10 redirects.")
-	}
 	next := req.URL.String()
 	if !strings.HasPrefix(next, "https://") && !(loopback(via[len(via)-1].URL.String()) && loopback(next)) {
-		return &DownloadError{Kind: Failed, Message: "The server tried to send icebath to " + next + ", which is not an https address."}
+		shown := url.URL{Scheme: req.URL.Scheme, Host: req.URL.Host, Path: req.URL.Path, RawPath: req.URL.RawPath}
+		return &DownloadError{Kind: Failed, Message: "The server tried to send icebath to " + shown.String() + ", which is not an https address."}
 	}
-	return nil
+	return httpx.Redirect(req, via)
 }
 
 // Plain http on this machine, the one place http is allowed
@@ -75,7 +77,7 @@ func loopback(u string) bool {
 	return false
 }
 
-// Response that was no success
+// HTTPError is an answer with a status outside 2xx
 type HTTPError struct {
 	Code   int
 	Reason string
@@ -94,14 +96,14 @@ func (e *shortRead) Error() string {
 	return fmt.Sprintf("the download ended %s short", strs.Size(float64(e.expected)))
 }
 
-// Stall of a body that saw no bytes within its timeout
+// stalled reports a body that stopped sending bytes for longer than its timeout
 type stalled struct{}
 
 func (stalled) Error() string   { return "no data came for too long" }
 func (stalled) Timeout() bool   { return true }
 func (stalled) Temporary() bool { return true }
 
-// Body whose every read renews its stall timer
+// watched wraps a body, and each read renews its stall timer
 type watched struct {
 	io.ReadCloser
 	timer   *time.Timer
@@ -234,7 +236,7 @@ func edgeBlock(err error) string {
 	return fmt.Sprintf("The %s firewall in front of %s refused this network. Nothing is wrong with your install, so try again from another network.", cdn, who)
 }
 
-// Backoff of an attempt, a longer Retry-After of the server winning
+// backoff returns the wait before the next attempt, doubling with each attempt, or the server's Retry-After when that is longer
 func backoff(err error, attempt int) time.Duration {
 	delay := math.Pow(2, float64(attempt))
 	if he, ok := errors.AsType[*HTTPError](err); ok && he.Header != nil {

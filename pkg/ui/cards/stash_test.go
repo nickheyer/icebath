@@ -8,11 +8,12 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/nickheyer/icebath/v2/pkg/stylefile"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// Texts of the prompts of a stash, the newest first
+// stashTexts returns the prompt texts in a stash, newest first
 func stashTexts(s *Stash) []string {
 	var out []string
 	for _, entry := range s.Items() {
@@ -36,7 +37,7 @@ func TestStash(t *testing.T) {
 		for _, text := range []string{"", "  \n \n  ", "\t"} {
 			s := &Stash{}
 			if s.Push(Stashed{Text: text}) || s.Len() != 0 {
-				t.Fatalf("%q was put aside", text)
+				t.Fatalf("%q was stashed", text)
 			}
 		}
 		if _, ok := (&Stash{}).Pop(0); ok {
@@ -49,13 +50,13 @@ func TestStash(t *testing.T) {
 			t.Fatal("an empty stash gave the highlighted prompt back")
 		}
 	})
-	t.Run("a prompt of images alone is put aside", func(t *testing.T) {
+	t.Run("a prompt with only images is stashed", func(t *testing.T) {
 		s := &Stash{}
 		if !s.Push(Stashed{Files: []StashedFile{{Path: "/tmp/a.png", Media: "image/png"}}}) || s.Len() != 1 {
-			t.Fatal("a prompt of images alone was refused")
+			t.Fatal("a prompt with only images was refused")
 		}
 	})
-	t.Run("a prompt comes back exactly as it was", func(t *testing.T) {
+	t.Run("a prompt comes back unchanged", func(t *testing.T) {
 		for _, text := range []string{"\n  leading blank and indented\n", "para one\n\npara two\n\n\npara three", "tabs\there\tand\there   ",
 			"unicode ünïcödé 中文 🎉 mixed"} {
 			s := &Stash{}
@@ -80,7 +81,7 @@ func TestStash(t *testing.T) {
 			t.Fatalf("the first pop gave %q", back.Text)
 		}
 	})
-	t.Run("a full stash lets go of the oldest", func(t *testing.T) {
+	t.Run("a full stash drops the oldest prompt", func(t *testing.T) {
 		s := &Stash{}
 		for i := range MaxStashed + 5 {
 			s.Push(Stashed{Text: "draft " + strconv.Itoa(i)})
@@ -96,7 +97,7 @@ func TestStash(t *testing.T) {
 			t.Fatalf("an empty prompt over an empty stash: %v", step)
 		}
 		if step, _ := s.Step(Stashed{Text: "a long prompt\nwith lines\n"}); step != StashKept || s.Len() != 1 {
-			t.Fatalf("a prompt with text: %v, %d put aside", step, s.Len())
+			t.Fatalf("a prompt with text: %v, %d stashed", step, s.Len())
 		}
 		if step, back := s.Step(Stashed{Text: "   "}); step != StashBack || back.Text != "a long prompt\nwith lines\n" || s.Len() != 0 {
 			t.Fatalf("a blank prompt over one: %v %q", step, back.Text)
@@ -110,7 +111,7 @@ func TestStash(t *testing.T) {
 			t.Fatalf("the key over the open panel: %v, open %v, %d", step, s.Opened(), s.Len())
 		}
 		if step, _ := (&Stash{}).Step(Stashed{Files: []StashedFile{{Path: "/tmp/x.png"}}}); step != StashKept {
-			t.Fatalf("a prompt of images alone: %v", step)
+			t.Fatalf("a prompt with only images: %v", step)
 		}
 	})
 	t.Run("the panel moves, deletes and brings back", func(t *testing.T) {
@@ -145,7 +146,7 @@ func TestStash(t *testing.T) {
 		}
 		three = threeStashed()
 		if three.Push(Stashed{Text: "brand new"}); three.Opened() {
-			t.Fatal("putting a prompt aside left the panel open")
+			t.Fatal("stashing a prompt left the panel open")
 		}
 		for _, i := range []int{99, -1} {
 			if _, ok := threeStashed().Pop(i); ok {
@@ -155,8 +156,8 @@ func TestStash(t *testing.T) {
 	})
 }
 
-// Runs a command of the composer as the program would: what it read off the UI loop handed back to it, batches run in turn, everything
-// else, such as notices, left alone
+// settle runs a composer command the way the program does: it passes each ComposerMsg back to the composer, runs batches in turn and
+// ignores every other message, such as notices
 func settle(c *Composer, cmd tea.Cmd) {
 	if cmd == nil {
 		return
@@ -171,13 +172,13 @@ func settle(c *Composer, cmd tea.Cmd) {
 	}
 }
 
-// A composer of the default style and keys, keeping nothing of its drafts
+// stashComposer makes a composer with the default style and keys that does not save drafts
 func stashComposer() *Composer {
-	look, _ := theme.Named(theme.DefaultName)
+	look, _ := theme.Named(stylefile.DefaultName)
 	return NewComposer(look, keys.Default(), "", nil)
 }
 
-// Puts the text aside through the key, as a user does
+// stashText stashes the text with the stash key, like a user
 func stashText(c *Composer, text string) {
 	settle(c, c.SetValue(text))
 	settle(c, c.Action("composer.stash"))
@@ -190,12 +191,12 @@ func TestStashKeptAcrossRestart(t *testing.T) {
 	stashText(c, "the first message\nof two lines")
 	stashText(c, "the second")
 	if c.Value() != "" || len(c.PutAside()) != 2 {
-		t.Fatalf("the prompt holds %q and %d are put aside", c.Value(), len(c.PutAside()))
+		t.Fatalf("the prompt has %q and %d are stashed", c.Value(), len(c.PutAside()))
 	}
 	if _, err := os.Stat(StashPath(dir, "session-1")); err != nil {
-		t.Fatalf("the stash of the session is not on disk: %v", err)
+		t.Fatalf("the session stash is not on disk: %v", err)
 	}
-	// The window starts again: a new composer bound to the same session reads what was put aside
+	// The window starts again: a new composer bound to the same session reads the stashed prompts
 	again := stashComposer()
 	settle(again, again.StashIn(dir, "session-1"))
 	kept := again.PutAside()
@@ -205,7 +206,7 @@ func TestStashKeptAcrossRestart(t *testing.T) {
 	// The key over two opens the panel, the older one is brought back with its cursor, and one is left on disk
 	settle(again, again.Action("composer.stash"))
 	if !again.Stashing() {
-		t.Fatal("the key over two put aside opened no panel")
+		t.Fatal("the key over two stashed prompts did not open the panel")
 	}
 	settle(again, again.Action("stash.down"))
 	settle(again, again.Action("stash.restore"))
@@ -226,7 +227,7 @@ func TestStashKeptAcrossRestart(t *testing.T) {
 	if kept := full.PutAside(); len(kept) != MaxStashed || kept[0].Text != "draft 24" {
 		t.Fatalf("a full stash read back %d, the newest %q", len(kept), kept[0].Text)
 	}
-	// What was put aside before a session was bound moves to the session once one is
+	// A prompt stashed before the composer is bound to a session moves to that session at binding
 	early := stashComposer()
 	stashText(early, "before any session")
 	settle(early, early.StashIn(dir, "session-2"))

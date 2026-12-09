@@ -3,7 +3,6 @@ package bots
 import (
 	"github.com/nickheyer/icebath/v2/internal/plugins"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/api"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/app"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/backup"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/config"
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/doctor"
@@ -17,11 +16,11 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/tools"
 )
 
-// Bots, the profiles of this computer that are teammates and message each other, and the bots of its peers: the settings of their Bot
-// Sessions, the messages every profile shares, the roster, the relay that has each message answered as a run of its bot's profile through the
-// runner host or carries it to the icebath of a peer and brings the answer back, the tool a bot messages another with and the teammate rules
-// of its Bot Session, the bots as a screen, a slash command, a program and another icebath reach them, what becomes of the messages of a profile as it
-// is renamed or deleted, what the doctor, the report, the audit and the backups know of them, and the Bots screen
+// Registers Bots: the profiles on this computer that work as teammates and message each other, together with their peers' bots. It adds
+// the settings for Bot Sessions, the messages every profile shares, the roster and the relay. The relay answers each message with a run on
+// the bot's profile through the runner host, or takes the message to a peer's icebath and brings the answer back. It also adds the tool
+// for messages between bots, the teammate rules for a Bot Session, the slash command, the routes for programs and for other icebaths, the
+// upkeep when a profile is renamed or deleted, and the facts for the doctor, the report, the audit and the backups
 func Register(registries *plugins.Registries) {
 	config.Register(registries.Config)
 	host := registries.Runner.Host()
@@ -31,7 +30,7 @@ func Register(registries *plugins.Registries) {
 	registerRunner(registries.Runner, messages)
 	registerPeers(registries.Peers, store)
 	tools.Register(registries.Tools, messages, bots)
-	registerPrompt(registries.Prompt, bots)
+	registerPrompt(registries.Prompt, bots, messages)
 	verbs := server.Register(registries.Server, registries.Config, store, bots, messages, host)
 	registerSlash(registries.Slash, verbs)
 	api.Register(registries.API, verbs)
@@ -40,5 +39,4 @@ func Register(registries *plugins.Registries) {
 	status.Register(registries.Status, store, bots)
 	security.Register(registries.Security, bots)
 	backup.Register(registries.Backup, store)
-	app.Register(registries.App)
 }

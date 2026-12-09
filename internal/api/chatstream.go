@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -56,9 +57,10 @@ func (a *API) toolProgress(step runner.Step) []map[string]any {
 		for _, call := range message.GetToolCalls() {
 			// A call through tool search shows as a call of the tool it runs
 			call = tools.Shown(call)
-			title, label, sign := a.shown(call.GetName(), call.GetArguments())
+			arguments := cmp.Or(call.GetShown(), call.GetArguments())
+			title, label, sign := a.shown(call.GetName(), arguments)
 			out = append(out, map[string]any{"tool": call.GetName(), "title": title, "label": label, "emoji": sign, "toolCallId": call.GetId(),
-				"status": "running", "arguments": call.GetArguments()})
+				"status": "running", "arguments": arguments})
 		}
 	case sessionsv1.Role_ROLE_TOOL:
 		status := "completed"
@@ -91,7 +93,7 @@ func approvalsOf(run string, waiting []runner.Approval) map[string]any {
 // Answers a request of chat completions as the agent writes: each piece of the reply as it comes, what the agent does besides writing
 // where the profile tells that, and at the end how the reply ended and what it used. The reply stops when the program stops listening
 func (a *API) chatStream(w http.ResponseWriter, r *http.Request, cfg *config.Config, ask asking, id, model string, created int64,
-	headers map[string]string, conversation string) error {
+	headers map[string]string) error {
 	ctx := r.Context()
 	t, err := a.begin(ctx, cfg, ask)
 	if err != nil {
@@ -144,7 +146,6 @@ func (a *API) chatStream(w http.ResponseWriter, r *http.Request, cfg *config.Con
 		}
 	}
 	reply := t.run.Reply
-	a.moved(cfg, conversation, reply.Session)
 	reason, completed := finished(reply)
 	// A reply that never streamed is sent whole
 	if text := a.inlined(cfg, reply.Text); !wrote && strings.TrimSpace(text) != "" {

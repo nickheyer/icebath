@@ -133,6 +133,6 @@ func Register(cfg *config.Config) {
 		Title:    "Discord",
 		About:    "Your Discord bot",
 		Order:    20,
-		Settings: slices.Concat(settings, access.Settings(Key, Shape)),
+		Settings: gatewayconfig.Private(slices.Concat(settings, access.Settings(Key, Shape))),
 	}})
 }

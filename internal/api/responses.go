@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -210,7 +211,8 @@ func (r *responding) take(step runner.Step) {
 		r.settle()
 		for _, call := range step.Message.GetToolCalls() {
 			r.calls[call.GetId()] = r.add(map[string]any{"id": fmt.Sprintf("fc_%s_%d", r.id[5:], len(r.items)), "type": "function_call",
-				"status": "in_progress", "name": call.GetName(), "call_id": call.GetId(), "arguments": call.GetArguments()})
+				"status": "in_progress", "name": call.GetName(), "call_id": call.GetId(),
+				"arguments": cmp.Or(call.GetShown(), call.GetArguments())})
 		}
 		// What the agent wrote on the way to its tools is no part of the answer it ends with
 		if len(step.Message.GetToolCalls()) > 0 && r.message >= 0 {
@@ -336,29 +338,27 @@ func (a *API) respond(w http.ResponseWriter, r *http.Request, cfg *config.Config
 	if err != nil {
 		return err
 	}
-	var session, conversation string
+	store, err := a.runner.Store(cfg)
+	if err != nil {
+		return err
+	}
+	var session string
 	switch {
 	case explicit:
 		// What was said before is what the request says it was, whatever an answer or a conversation it names holds: the answer is
 		// written in a session that starts with it, which a conversation the request names goes on in from here
-		store, err := a.runner.Store(cfg)
+		if name != "" {
+			session, err = a.retold(ctx, cfg, store, "conversation:"+name, key, sessions.DeriveTitle(asked.first, ""), asked.history)
+		} else {
+			session, err = a.open(ctx, cfg, store, key, sessions.DeriveTitle(asked.first, ""), asked.history, false)
+		}
 		if err != nil {
 			return err
-		}
-		if session, err = a.open(ctx, cfg, store, key, sessions.DeriveTitle(asked.first, ""), asked.history); err != nil {
-			return err
-		}
-		if name != "" {
-			conversation = "conversation:" + name
 		}
 	case previous != "":
 		before, ok := a.kept(cfg).Responses[previous]
 		if !ok || before.Session == "" {
 			return missing("response_not_found", "The previous response %s was not found.", previous)
-		}
-		store, err := a.runner.Store(cfg)
-		if err != nil {
-			return err
 		}
 		found, err := a.resolve(ctx, cfg, store, before.Session)
 		if err != nil {
@@ -366,13 +366,12 @@ func (a *API) respond(w http.ResponseWriter, r *http.Request, cfg *config.Config
 		}
 		session = found.GetId()
 	case name != "":
-		conversation = "conversation:" + name
-		if session, err = a.conversing(ctx, cfg, conversation, key, asked.first, nil, false); err != nil {
+		if session, err = a.conversing(ctx, cfg, store, "conversation:"+name, key, asked.first, nil, false); err != nil {
 			return err
 		}
 	default:
-		conversation = derived("responses\x00"+key+"\x00"+asked.system, asked.first)
-		if session, err = a.conversing(ctx, cfg, conversation, key, asked.first, asked.history, true); err != nil {
+		if session, err = a.conversing(ctx, cfg, store, derived("responses\x00"+key+"\x00"+asked.system, asked.first), key, asked.first,
+			asked.history, true); err != nil {
 			return err
 		}
 	}
@@ -410,7 +409,6 @@ func (a *API) respond(w http.ResponseWriter, r *http.Request, cfg *config.Config
 			}
 		}
 		reply := t.run.Reply
-		a.moved(cfg, conversation, reply.Session)
 		answer, status := answering.finish(reply, a.inlined(cfg, reply.Text), t.used(context.WithoutCancel(ctx)))
 		if keeps {
 			a.store(cfg, answering.id, answer, strs.Filled(reply.Session, session))

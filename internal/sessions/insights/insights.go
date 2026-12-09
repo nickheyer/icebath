@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
 )
 
 // Unknown is the empty key that groups the sessions with no model or no place.
@@ -48,7 +50,8 @@ type Session struct {
 	Started, Ended  time.Time
 	// Messages a user sees, and tool calls
 	Messages, ToolCalls int64
-	// Its totals as its record keeps them, every model and helper task together
+	// Its totals as its record keeps them: its own turns on every model, the turns of a route of its turns such as the voice mode model,
+	// and what it carries of other sessions. A helper model's calls are in their rows alone
 	Usage Usage
 	// How the cost of its calls was known: estimated, included or unknown. Empty when nothing said
 	Status string
@@ -81,11 +84,15 @@ func (u Usage) add(o Usage) Usage {
 		Unpriced: u.Unpriced + o.Unpriced, Included: u.Included + o.Included}
 }
 
-// What one model took in one session, as the store keeps it by model, provider, address and helper task
+// What one model took in one session, as the store keeps it by model, provider, address, billing mode and helper task
 type Row struct {
 	Session, Model, Provider, BaseURL string
+	// How the route billed the calls, such as subscription_included. Empty when it is unknown
+	Mode string
 	// Helper task the calls ran for, such as compression. Empty for the session's own turns
 	Task string
+	// How the cost of the calls was known and where it came from, as the latest report said. Empty where no report said
+	CostStatus, CostSource string
 	Usage
 }
 
@@ -133,15 +140,21 @@ type Input struct {
 	Calls     []Call
 	Roles     Roles
 	CallsRead int64
+	// Every message the sessions counted store, rewound and folded ones and those only the model reads among them, in all and by who wrote
+	// them, read from as many sessions as Roles
+	StoredMessages int64
+	Stored         Roles
 	// Calls of each tool by name in the sessions they were read from, and how many sessions those are
 	Tools     map[string]int64
 	ToolsRead int64
+	// Tool results by tool name, every one the sessions the tool calls were read from store
+	Results map[string]int64
 	// Skills of the profile, and whether they were read: none is said to be unused when they were not
 	Skills []Skill
 	Known  bool
 }
 
-// What one name was counted for: sessions, or calls of a tool, with their messages, tokens, tool calls and cost
+// What one name was counted for: sessions, or calls or stored results of a tool, with their messages, tokens, tool calls and cost
 type Tally struct {
 	Name string
 	// What a user calls it, such as Telegram for telegram, where the reader knows. Empty for the name itself
@@ -208,6 +221,10 @@ type Report struct {
 	Sessions, Messages, ToolCalls int64
 	Roles                         Roles
 	CallsRead                     int64
+	// Every message the sessions counted store, rewound and folded ones and those only the model reads among them, in all and by who wrote
+	// them, beside the messages a user sees in Messages and Roles
+	StoredMessages int64
+	Stored         Roles
 	// What every model took, the cost of what could be priced. What sessions carry of other sessions left out
 	Usage Usage
 	// Sessions with a call whose cost could not be known, and with one a subscription covers
@@ -228,6 +245,8 @@ type Report struct {
 	// Calls of each tool, the most first, and the sessions they were read from
 	Tools     []Tally
 	ToolsRead int64
+	// Tool results by tool name as the sessions the tool calls were read from store them, the most first
+	Results []Tally
 	// Session with the most messages, and the sessions that stood out
 	Longest *Session
 	Notable []Notable
@@ -262,8 +281,8 @@ func Aggregate(in Input) Report {
 		year, month, day := now.Date()
 		since = time.Date(year, month, day, 0, 0, 0, 0, location).AddDate(0, 0, 1-days)
 	}
-	out := Report{Days: days, Source: in.Source, Roles: in.Roles, CallsRead: in.CallsRead, Hours: make([]int64, 24), Weekdays: make([]int64, 7),
-		ToolsRead: in.ToolsRead}
+	out := Report{Days: days, Source: in.Source, Roles: in.Roles, CallsRead: in.CallsRead, StoredMessages: in.StoredMessages, Stored: in.Stored,
+		Hours: make([]int64, 24), Weekdays: make([]int64, 7), ToolsRead: in.ToolsRead}
 	held := map[string][]Row{}
 	for _, row := range in.Rows {
 		held[row.Session] = append(held[row.Session], row)
@@ -361,18 +380,22 @@ func Aggregate(in Input) Report {
 	}
 	out.Sources, out.Folders = ranked(sources), ranked(folders)
 	out.Tools = shared(in.Tools)
+	out.Results = shared(in.Results)
 	out.Notable = notable(counted)
 	out.Skills = skilled(in, kept, first, days)
 	return out
 }
 
-// Rows of what the session took that are its own, each model and task, and what its record holds beyond them under its own model; what
-// it carries of other sessions left out
+// Rows of what the session took that are its own, each model and task, and what its record holds beyond the rows it counts under its own
+// model; what it carries of other sessions left out. The record counts the rows of its own turns, those of a route of its turns such as
+// the voice mode model, and what it carries, and never a helper model's calls, which stay in their rows alone
 func owned(session Session, rows []Row) []Row {
 	var held Usage
 	var own []Row
 	for _, row := range rows {
-		held = held.add(row.Usage)
+		if row.Task == "" || row.Task == speechconfig.VoiceChat || row.carried() {
+			held = held.add(row.Usage)
+		}
 		if !row.carried() {
 			own = append(own, row)
 		}
@@ -431,7 +454,7 @@ func ranked(tallies map[string]*Tally) []Tally {
 	return out
 }
 
-// Calls of each tool with its share of every call, the most first, then by name
+// Counts of each tool, its calls or the results stored of it, with its share of every count, the most first, then by name
 func shared(calls map[string]int64) []Tally {
 	var total int64
 	tallies := map[string]*Tally{}

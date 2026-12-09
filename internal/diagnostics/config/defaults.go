@@ -16,7 +16,11 @@ func Register(cfg *config.Config) {
 		Order:  65,
 		Settings: []config.Setting{
 			{Key: Watch, Title: "Memory monitor", About: "Monitor memory growth and prevent abrupt out-of-memory termination.",
-				Help: "At 70% of the memory limit, clear caches and save a dump. At 88%, save a dump and shut down cleanly.", Default: true},
+				Help: "At 70% of the memory limit, or at Cache limit when set, clear caches and save a dump. At 88%, or about a quarter " +
+					"above a higher Cache limit, save a dump and shut down cleanly.", Default: true},
+			{Key: MemoryHigh, Title: "Cache limit", About: "Live memory at which caches are cleared and a dump is saved.",
+				Help: "Leave empty to use 70% of the memory limit.", Default: int64(0), Empty: true, Counts: config.Bytes,
+				Least: config.Num(64 << 20), Advanced: true},
 			{Key: DumpFolder, Title: "Dump folder", About: "Folder for memory dumps.", Default: Heapdumps,
 				Env: []string{DumpFolderVariable}, Path: &config.Path{Kind: config.PathFolder, InSettings: true}, Advanced: true},
 			{Key: DumpProfiles, Title: "Heap profiles", About: "Include full heap profiles in automatic memory dumps.",

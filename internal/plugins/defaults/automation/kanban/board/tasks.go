@@ -154,11 +154,11 @@ func (s *Store) Edit(ctx context.Context, id string, edit Edit, actor string) (L
 		return Landed{}, errors.New("A summary or metadata goes with a result: give the result too.")
 	}
 	if edit.Result != nil {
-		result := strings.TrimSpace(redact.File(*edit.Result, false))
+		result := strings.TrimSpace(redact.Text("", *edit.Result, redact.Mode{Force: true, Read: true, Secret: true}))
 		edit.Result = &result
 	}
 	if edit.Summary != nil {
-		summary := strings.TrimSpace(redact.File(*edit.Summary, false))
+		summary := strings.TrimSpace(redact.Text("", *edit.Summary, redact.Mode{Force: true, Read: true, Secret: true}))
 		edit.Summary = &summary
 	}
 	if edit.Metadata != nil {

@@ -1,5 +1,5 @@
-// The page of Hooks: every hook under the event it runs on with whether it may run, every webhook with whether its posts are signed, adding
-// either in a flow, the page of each, checking every hook and testing an event, and the options of the area
+// The Hooks page lists every hook under the event it runs on and shows whether it may run, lists every webhook and shows whether its posts
+// are signed, adds either in a flow, opens a page for each, checks every hook, tests an event, and shows the options for the area
 package app
 
 import (
@@ -25,15 +25,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen of Hooks
+// Screen ID for the Hooks page
 const Screen = "hooks"
 
-// Keymap context of the rows of hooks
+// Keymap context for the hook rows
 const hooksContext = "hooks"
 
 var actions = []keys.Action{
@@ -43,13 +44,13 @@ var actions = []keys.Action{
 		Default: []string{"c"}},
 }
 
-// Headings of the page besides the events: the webhooks, then the options
+// Page headings besides the events: the webhooks, then the options
 const (
 	webhooksGroup = "Webhooks"
 	optionsGroup  = "Options"
 )
 
-// What the argument of the screen opens over the page: a hook, a webhook, a section of its options, or a job
+// Screen argument words that open a view over the page: a hook, a webhook or an options section by prefix, or a job by name
 const (
 	hookOf        = "hook:"
 	webhookOf     = "webhook:"
@@ -90,13 +91,13 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// The page of the area on one profile, and the views it opened over itself
+// The Hooks page for one profile, and the views it opened over itself
 type page struct {
 	kit      *tui.Kit
 	service  hooksv1connect.HooksServiceClient
 	settings configv1connect.ConfigServiceClient
 	tools    *tools
-	// Profile the page was opened on, the one in use when empty
+	// Profile shown on the page, or the profile in use when empty
 	profile string
 	hub     *cards.Hub
 	list    *cards.List
@@ -108,12 +109,12 @@ type page struct {
 	rows []row
 	// Lists of the pages opened over the page, read again with it
 	views cards.Watched
-	// Row put in hand once the hooks are read again: a hook by its event and command, a webhook by its key
+	// Row to select once the hooks are read again: a hook by its event and command, a folder by its name, a webhook by its key
 	focus string
 }
 
-// Row of the page: a hook, a webhook, a row that adds either, something done to every hook, an option, a section of options or the row of
-// the advanced options
+// Page row: a hook, a hook folder, a webhook, a row that adds a hook or a webhook, something done to every hook, an option, an options
+// section or the advanced options row
 type row struct {
 	hook       *hooksv1.Hook
 	folder     *hooksv1.Folder
@@ -206,8 +207,8 @@ func (p *page) open(argument string) tea.Cmd {
 	p.hub = hub
 	p.options = configapp.NewRows(p.kit, hub, p.settings, p.profile)
 	p.options.Watch(p.list)
-	// What the argument opens may be a section of the options, so they are read first
-	// The tools only put names to the tools hooks run for, so a failure to read them leaves the names as they are written
+	// The argument may open an options section, so the options are read first
+	// The tool list only gives titles to the tools hooks run for, so a failed read leaves each name as written
 	titles := p.tools.load(p.kit, p.profile, func(error) tea.Cmd {
 		p.refresh()
 		return nil
@@ -271,7 +272,7 @@ func (p *page) read(then func() tea.Cmd) tea.Cmd {
 			p.refresh()
 			var cmds []tea.Cmd
 			if told {
-				cmds = append(cmds, p.hub.Fail(tui.Reason(err)))
+				cmds = append(cmds, p.hub.Fail(lang.Reason(err)))
 			}
 			if then != nil {
 				cmds = append(cmds, then())
@@ -281,7 +282,7 @@ func (p *page) read(then func() tea.Cmd) tea.Cmd {
 	})
 }
 
-// Shows the hooks as last read on the page and on every page opened over it, the row asked for in hand
+// Shows the hooks as last read on the page and on every page opened over it, then selects the row waiting for focus
 func (p *page) refresh() {
 	p.list.Refresh()
 	p.views.Refresh()
@@ -296,7 +297,7 @@ func (p *page) refresh() {
 	}
 }
 
-// What a row is put in hand by
+// focusOf returns the key that selects a row after a reload: event and command for a hook, name for a folder, key for a webhook
 func (p *page) focusOf(r row) string {
 	switch {
 	case r.hook != nil:
@@ -309,7 +310,7 @@ func (p *page) focusOf(r row) string {
 	return ""
 }
 
-// Hook of the event and command as last read, nil for none
+// hook returns the hook with the event and command as last read, or nil
 func (p *page) hook(event, command string) *hooksv1.Hook {
 	for _, hook := range p.listing.GetHooks() {
 		if hook.GetEvent() == event && hook.GetCommand() == command {
@@ -319,7 +320,7 @@ func (p *page) hook(event, command string) *hooksv1.Hook {
 	return nil
 }
 
-// Webhook of the key as last read, nil for none
+// webhook returns the webhook with the key as last read, or nil
 func (p *page) webhook(key string) *hooksv1.Webhook {
 	for _, webhook := range p.listing.GetWebhooks() {
 		if webhook.GetKey() == key {
@@ -373,7 +374,8 @@ func (p *page) order() []row {
 	return rows
 }
 
-// What is done to every hook: allowing those that wait for it, checking them all, and testing an event
+// acts returns the bulk actions on every hook: allowing those that wait for it when more than one waits, checking them all, and testing an
+// event
 func (p *page) acts(shell []*hooksv1.Hook) []*act {
 	var out []*act
 	waiting := 0
@@ -418,7 +420,7 @@ func (p *page) group(r row) string {
 	return ""
 }
 
-// Cells of a row: its name, the mark of a changed value or of a row that opens, and its state or value
+// cells returns a row's cells: its name, a mark on a changed value or on a row that opens, and its state or value
 func (p *page) cells(r row) []string {
 	t := p.kit.Env.Theme
 	opens := render.Dim(t.Glyphs.Forward, t)
@@ -446,7 +448,7 @@ func (p *page) cells(r row) []string {
 	return cells
 }
 
-// State of a hook in its words, in the colour of what it means
+// hookState colours a hook state by meaning: good when allowed, warm when not allowed, bad otherwise
 func hookState(state string, t theme.Theme) string {
 	switch state {
 	case "Allowed":
@@ -465,7 +467,7 @@ func webhookState(webhook *hooksv1.Webhook, t theme.Theme) string {
 	return render.Dim(webhook.GetState(), t)
 }
 
-// How many settings a row that opens a section holds, and how many were changed
+// inside counts the settings in a section and how many were changed, for the row that opens it
 func (p *page) inside(key string) string {
 	everyday, advanced := p.options.Own(key)
 	all := append(everyday, advanced...)
@@ -482,7 +484,7 @@ func (p *page) inside(key string) string {
 	return said
 }
 
-// Lines under the list about the row in hand, never what the row or the first line says
+// detail returns the lines under the list about the selected row, never repeating what the row or the first line says
 func (p *page) detail(r row) []string {
 	t := p.kit.Env.Theme
 	switch {
@@ -510,13 +512,13 @@ func (p *page) detail(r row) []string {
 	return nil
 }
 
-// What the list says of a hook under the rows: what its event is, and what its state means for it
+// hookFacts returns the lines under the list about a hook: what its event is, and what its state means for it
 func (p *page) hookFacts(hook *hooksv1.Hook) []string {
 	t := p.kit.Env.Theme
 	lines := []string{strs.Full(shellconfig.PointOf(hook.GetEvent()).About)}
 	switch {
 	case hook.GetChanged():
-		changed := strs.Line("Its script changed " + render.On(hook.GetChangedNow().AsTime()))
+		changed := strs.Line("Its script changed " + strs.On(hook.GetChangedNow().AsTime()))
 		lines = append(lines, render.Warm(changed+", after you allowed it. It still runs.", t))
 	case hook.GetUnasked():
 		lines = append(lines, "It runs because Run without asking is on.")
@@ -539,7 +541,7 @@ func (p *page) webhookFacts(webhook *hooksv1.Webhook) []string {
 	return append(lines, p.unfiredLines(webhook.GetUnfired())...)
 }
 
-// Buttons for the row in hand: what enter does, the keys of a hook, remove where a row can be removed, then add
+// hints returns the buttons for the selected row: what enter does, the hook keys on a hook, remove where a row can be removed, then add
 func (p *page) hints(i int) []wm.Hint {
 	add := wm.Hint{Action: "hub.add", Label: "add"}
 	if i < 0 || i >= len(p.rows) {
@@ -604,7 +606,8 @@ func (p *page) remove(l *cards.List, r row) tea.Cmd {
 	return nil
 }
 
-// Action on the hook or the hook folder of the row in hand, nothing on any other row or on a folder the action has nothing for
+// withHook runs an action on the hook or hook folder in the selected row, and does nothing on any other row or on a folder when the action
+// has no folder handler
 func (p *page) withHook(do func(l *cards.List, hook *hooksv1.Hook) tea.Cmd, folder func(l *cards.List, f *hooksv1.Folder) tea.Cmd) func(*cards.List,
 	int) tea.Cmd {
 	return func(l *cards.List, i int) tea.Cmd {
@@ -620,7 +623,7 @@ func (p *page) withHook(do func(l *cards.List, hook *hooksv1.Hook) tea.Cmd, fold
 	}
 }
 
-// Sends one change of a hook, shows the hooks it answers and says what was done. Then runs once it was kept
+// Sends one hook change, shows the hooks in the answer and says what was done. Then runs once the change is saved
 func (p *page) change(send func(ctx context.Context) (*hooksv1.ChangeResponse, error), then func(response *hooksv1.ChangeResponse) tea.Cmd) tea.Cmd {
 	p.hub.Busy("Saving...")
 	return tui.Call(p.hub, func() (*hooksv1.ChangeResponse, error) {
@@ -691,7 +694,7 @@ func (p *page) acceptAll() tea.Cmd {
 	})
 }
 
-// Events as a user reads them in a sentence: their titles joined
+// eventWords joins the event titles for a sentence
 func eventWords(events []string) string {
 	titles := make([]string, len(events))
 	for i, event := range events {

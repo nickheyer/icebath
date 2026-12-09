@@ -46,6 +46,13 @@ type Holder interface {
 	Holds(profile string) string
 }
 
+// What a feature writes into the folders of profiles for its sessions, held still while the folders move to a new name or go, so a write
+// waits and then finds its session where the act left it: the release. One hold covers every profile of the act, so it is asked for once
+// for the whole act, and a feature takes none of its own holds again until the release
+type Freezer interface {
+	Freeze(profiles []string) (release func())
+}
+
 // What a feature counts on a profile for that a delete would leave without it, such as a room it is a member of: why the profile can't be
 // deleted, empty when nothing counts on it. A rename takes nothing away, so it is asked of no rename
 type Needer interface {
@@ -299,6 +306,22 @@ func (r *Registry) Stop(profile string) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// Holds still what every feature writes into the folders of the profiles while they move or go, and returns the release, which lets go
+// in the reverse order
+func (r *Registry) freeze(profiles []string) (release func()) {
+	var releases []func()
+	for _, registrant := range r.registrants {
+		if freezer, ok := registrant.(Freezer); ok {
+			releases = append(releases, freezer.Freeze(profiles))
+		}
+	}
+	return func() {
+		for _, release := range slices.Backward(releases) {
+			release()
+		}
+	}
 }
 
 // Has every feature move what it keeps under the old name, the lines of those that say what they moved
@@ -601,9 +624,9 @@ func (p *Profiles) load(picked, by string, warn io.Writer) error {
 	if err := p.config.CheckFollows(); err != nil {
 		return err
 	}
-	// Made as the folders of icebath are, given back to the user by an elevated run of Windows
-	if err := fsx.MakeUserDir(p.config.ProfileDir(Default), 0o700); err != nil {
-		return err
+	// Made as the home's policy asks, without creating any link target or a missing package manager's home
+	if err := p.ensure(p.config.ProfileDir(Default), Settled(p.config)); err != nil {
+		return refuseError(warn, err)
 	}
 	// The folders take the mode ICEBATH_HOME_MODE asks, and a process running as root gives them to the owner ICEBATH_UID names
 	p.settle()
@@ -639,17 +662,31 @@ func unpicked(by, why string) string {
 		"/profiles."
 }
 
-// Start refused for its profile, its line already said, ending the run with status 1
-type refused struct{}
+// Start refused for its profile or storage, its line already said, ending the run with status 1
+type refused struct {
+	err error
+}
 
 func (refused) Error() string { return "" }
+
+func (r refused) Unwrap() error { return r.err }
 
 func (refused) ExitCode() int { return 1 }
 
 // Says why the start is refused on a line of its own, as every refusal of a profile picked for a run is said
 func refuse(warn io.Writer, text string) error {
-	fmt.Fprintln(warn, "✗ "+text)
+	if warn != nil {
+		fmt.Fprintln(warn, "✗ "+text)
+	}
 	return refused{}
+}
+
+// Says why the start is refused on a line of its own while preserving the underlying error for callers
+func refuseError(warn io.Writer, err error) error {
+	if warn != nil {
+		fmt.Fprintln(warn, "✗ "+err.Error())
+	}
+	return refused{err: err}
 }
 
 // Profile this process started on, which follows it through a rename and goes back to the default one when it is deleted

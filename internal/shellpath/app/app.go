@@ -18,11 +18,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/shellpath/v1/shellpathv1connect"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen of the shell commands
+// Screen is the shell commands screen.
 const Screen = "path"
 
 type screens struct{}
@@ -49,8 +50,8 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// The page of the shell commands: how the shells of the computer find icebath, the commands of the profiles and the completions, read
-// again after a set up
+// page is the shell commands page. It shows how the computer shells find icebath, the profile commands and the completions, and reads
+// them again after a setup run.
 type page struct {
 	kit      *tui.Kit
 	service  shellpathv1connect.ShellPathServiceClient
@@ -225,7 +226,7 @@ func (p *page) load(ask bool) tea.Cmd {
 			if err != nil {
 				p.err = err
 				p.list.Refresh()
-				return p.hub.Fail(tui.Reason(err))
+				return p.hub.Fail(lang.Reason(err))
 			}
 			p.err, p.report = nil, report
 			p.list.Refresh()

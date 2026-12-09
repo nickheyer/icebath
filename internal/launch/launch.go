@@ -15,6 +15,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	launchconfig "github.com/nickheyer/icebath/v2/internal/launch/config"
+	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
 type folderKey struct{}
@@ -204,6 +205,6 @@ func (l *Launch) watchdog(after time.Duration, signaled bool, kill func()) {
 		log.Warn().
 			Msgf("Exit watchdog fired after %.0fs, forcing process exit (a cleanup step or non-daemon thread is wedged).", after.Seconds())
 		kill()
-		os.Exit(0)
+		proc.Exit(0)
 	})
 }

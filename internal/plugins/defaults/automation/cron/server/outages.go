@@ -3,6 +3,7 @@ package server
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // File of the profile's cron folder the holds of its providers are kept in
@@ -217,6 +219,27 @@ func (o *outage) said(cfg *config.Config, job *Job, now time.Time) string {
 	return strings.Join(lines, "\n\n")
 }
 
+// Characters of a failure the jobs' files keep: enough to tell what went wrong, never unbounded
+const keptErrorChars = 2000
+
+// Failure as the jobs' files keep it, which outlive restarts and are backed up and synced: the values the profile holds, its secrets and
+// the credentials of addresses masked whatever the profile says, then cut to keptErrorChars
+func keptError(cfg *config.Config, failure string) string {
+	return strs.Head(scrubbed(cfg, failure, redact.Mode{Force: true, URLs: true}), keptErrorChars)
+}
+
+// Text of a job the scheduler keeps or tells of, masked for the profile as the mode says. A masking that fails gives the marker saying so,
+// never the text, and the scheduler goes on recording the run
+func scrubbed(cfg *config.Config, text string, m redact.Mode) (out string) {
+	defer func() {
+		if p := recover(); p != nil {
+			log.Error().Str("error", fmt.Sprint(p)).Msg("A scheduled job's failure could not be masked, so a marker is kept in its place")
+			out = redact.Unavailable
+		}
+	}()
+	return redact.Text(cfg.Profile(), text, m)
+}
+
 // Holds the jobs of the provider the run's limit is on until a minute past the time it said it takes requests again: the hold as it is
 // after, and how many other jobs of the profile it holds. nil where no provider was named or the hold could not be kept
 func (s *Scheduler) holdProvider(ctx context.Context, cfg *config.Config, job *Job, reply runner.Reply, failure string) (*outages.Hold, int) {
@@ -229,7 +252,7 @@ func (s *Scheduler) holdProvider(ctx context.Context, cfg *config.Config, job *J
 	var hold outages.Hold
 	err := storeOf(cfg).changeHolds(ctx, func(book *outages.Book) error {
 		h, _ := book.Hold(outages.Hold{Provider: name, Until: outages.Until(reply.Resets), Job: job.ID, Kind: reply.Cause,
-			Error: redact.Text(failure, false, redact.Ends), Main: providerOf(cfg, job) == ""}, now)
+			Error: keptError(cfg, failure), Main: providerOf(cfg, job) == ""}, now)
 		hold = *h
 		return nil
 	})

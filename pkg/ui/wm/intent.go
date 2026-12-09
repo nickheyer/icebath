@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 	"github.com/nickheyer/icebath/v2/pkg/ui/anim"
 	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 )
@@ -43,7 +44,8 @@ const (
 	intentToast
 )
 
-// Request a card makes of the manager, delivered as a message it handles on its own
+// Intent is a request that a card makes to the manager. It arrives as a message that the manager handles itself instead of passing it to
+// a card.
 type Intent struct {
 	From    Card
 	kind    intentKind
@@ -147,9 +149,12 @@ func toastLife(text string) time.Duration {
 
 // Toast logs a notification and shows it as a toast for ttl, the default life when ttl is zero. A notification that arrives while the tray
 // is open shows at the top of the tray instead, and one that arrives while toasts are silenced, or on a screen too small for a toast,
-// only enters the log, where the bell counts it.
+// only enters the log, where the bell counts it. Every toast and every notification in the log comes through here, Notify too.
 func (m *Model) Toast(text string, level Level, ttl time.Duration) tea.Cmd {
-	text = strings.TrimSpace(text)
+	// A toast can quote a stored title, a path or a reason a server gave. term.SanitizeDisplay removes the escape sequences and control
+	// characters that could restyle the screen or hide a line behind a carriage return, term.StripToolMetadata removes the bidi controls
+	// that would turn the text around and the TAG characters a terminal never shows, and a tab becomes a space, which takes one column
+	text = strings.TrimSpace(strings.ReplaceAll(term.StripToolMetadata(term.SanitizeDisplay(text)), "\t", " "))
 	if text == "" {
 		return nil
 	}
@@ -196,7 +201,7 @@ func (m *Model) Toast(text string, level Level, ttl time.Duration) tea.Cmd {
 	return tea.Batch(m.wake(), m.armToasts())
 }
 
-// Toasts not yet on their way out, oldest first
+// liveToasts returns the toasts that have not started leaving, oldest first.
 func (m *Model) liveToasts() []*toast {
 	out := make([]*toast, 0, len(m.toasts))
 	for _, t := range m.toasts {

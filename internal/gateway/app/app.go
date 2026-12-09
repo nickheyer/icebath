@@ -28,12 +28,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen of the chat apps
+// Screen is the ID for the chat apps screen
 const Screen = "chatapps"
 
 const appsContext = "chatapps"
@@ -44,7 +45,7 @@ var appsKeys = []keys.Action{
 	{ID: "chatapps.people", Context: appsContext, Label: "people", Doc: "See who may write to your chat apps", Default: []string{"p"}},
 }
 
-// How often the list is read again while it is in view, as connections come and go on their own
+// How often the list is read again while it is visible, because connections come and go on their own
 const refresh = 3 * time.Second
 
 type screens struct{}
@@ -80,11 +81,11 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// What a chat typed by its id is picked as, which no address of a chat is
+// typedChat is the choice ID for a chat that the user types by ID, and no real chat address matches it
 const typedChat = "\x00typed"
 
-// The picker of a chat of one app, the app the setting asked about names after the kind it picks: the chats the host knows of the app,
-// and one typed by its id
+// chats is the chat picker for one app, which the asking setting sets in its Of field. It lists the chats that the host knows for that
+// app, and a choice to type a chat ID.
 type chats struct {
 	kit     *tui.Kit
 	hub     *cards.Hub
@@ -92,7 +93,7 @@ type chats struct {
 	ask     tui.Ask
 }
 
-// The chat the setting names now
+// current returns the chat in the current setting value
 func (c *chats) current() string {
 	var value string
 	yaml.Unmarshal([]byte(c.ask.Values[c.ask.Key]), &value)
@@ -134,7 +135,7 @@ func (c *chats) open() tea.Cmd {
 	})
 }
 
-// Asks the id of the chat as typed, with the thread after a colon
+// typed asks the user to type the chat ID, with an optional thread after a colon
 func (c *chats) typed(current string) tea.Cmd {
 	field := cards.Field{ID: "chat", Label: "Chat", Value: current, Required: true,
 		Help: "Enter a chat ID or chat:thread for a specific thread or topic."}
@@ -148,7 +149,7 @@ func (c *chats) done(address string) tea.Cmd {
 	return c.ask.Done(map[string]string{c.ask.Key: strings.TrimSpace(string(value))})
 }
 
-// The list of one profile's chat apps
+// page is the chat app list for one profile
 type page struct {
 	kit     *tui.Kit
 	service gatewayv1connect.GatewayServiceClient
@@ -156,21 +157,21 @@ type page struct {
 	packages packagesv1connect.PackageServiceClient
 	// values turns on the switch an app's remedy names (remedy)
 	values configv1connect.ConfigServiceClient
-	// Profile the list was opened on, the one in use when empty
+	// The profile for the list, or the active profile when empty
 	profile string
 	hub     *cards.Hub
 	list    *cards.List
 	apps    []*gatewayv1.App
 	loaded  bool
 	err     error
-	// Count of the changes to what the reads found, the count of the reads asked for, and the read whose answer was taken last
+	// found counts the changes in the read results, asked counts the requested reads, and taken is the read with the last accepted answer
 	found        uint64
 	asked, taken uint64
 	// reading is the number of the busy note that shows while the chat apps are read
 	reading int
 	// Apps in the order the rows list them, as last made
 	rows []*gatewayv1.App
-	// Cells of the rows as last made, with the count of the changes, the style and the words of the clock they were made at
+	// The row cells from the last build, with the change count, the style and the clock words at build time
 	drawn struct {
 		ok    bool
 		found uint64
@@ -178,12 +179,13 @@ type page struct {
 		clock string
 		cells [][]string
 	}
-	// Whether a chain of reads runs while the list is in view, and the count of the chains started, the newest of which alone goes on
+	// watching reports whether a read chain runs while the list is visible. chains counts the started chains, and only the newest chain
+	// continues.
 	watching bool
 	chains   uint64
 }
 
-// Whether the app waits on the user: it tells them something, it failed, or it is turned on and lacks what it needs
+// waits reports whether the app waits on the user: it has a note for the user, it failed, or it is on and lacks a setting it needs
 func waits(a *gatewayv1.App) bool {
 	switch a.GetState() {
 	case gatewayv1.State_STATE_OFF:
@@ -194,7 +196,7 @@ func waits(a *gatewayv1.App) bool {
 	return a.GetNote() != ""
 }
 
-// Heading an app is listed under
+// heading returns the group heading for an app
 func heading(a *gatewayv1.App) string {
 	switch {
 	case waits(a):
@@ -233,7 +235,7 @@ func (p *page) open() tea.Cmd {
 		Words: func(i int) string { return p.rows[i].GetName() + " " + p.rows[i].GetAbout() },
 		Empty: func() string {
 			if !p.loaded {
-				// The spinner along the bottom tells of the first read
+				// The spinner along the bottom shows the first read
 				return ""
 			}
 			return tui.Waiting(p.loaded, p.err, "No chat apps yet.")
@@ -299,7 +301,7 @@ func (p *page) load() tea.Cmd {
 				p.list.Refresh()
 			}
 			if err != nil && (changed || noted) {
-				return p.hub.Fail(tui.Reason(err))
+				return p.hub.Fail(lang.Reason(err))
 			}
 			return nil
 		}
@@ -312,7 +314,7 @@ func (p *page) take(apps []*gatewayv1.App, err error) bool {
 	switch {
 	case !same:
 	case err != nil:
-		same = tui.Reason(err) == tui.Reason(p.err)
+		same = lang.Reason(err) == lang.Reason(p.err)
 	default:
 		same = slices.EqualFunc(p.apps, apps, func(a, b *gatewayv1.App) bool { return proto.Equal(a, b) })
 	}
@@ -327,8 +329,8 @@ func (p *page) take(apps []*gatewayv1.App, err error) bool {
 	return true
 }
 
-// Cells of the rows: made again only once what the reads found changed, the style changed or the clock moved on what the detail of an app
-// says, otherwise the very cells made before, which the list takes as rows that did not change
+// table returns the row cells. It builds them again only when the read results, the style or the app clock words change. Otherwise it
+// returns the earlier cells unchanged, and the list treats them as unchanged rows.
 func (p *page) table() [][]string {
 	look, clock := p.kit.Env.Theme.ID(), p.clock()
 	d := &p.drawn
@@ -344,12 +346,12 @@ func (p *page) table() [][]string {
 	return cells
 }
 
-// What the details of the apps say of the clock: how long each has been connected and when each that failed is tried again
+// clock returns the clock words in the app details: how long each app has been connected and when each failed app is retried
 func (p *page) clock() string {
 	var said strings.Builder
 	for _, a := range p.apps {
 		if since := a.GetSince(); since != nil {
-			said.WriteString(render.Relative(since.AsTime()))
+			said.WriteString(strs.Relative(since.AsTime()))
 		}
 		said.WriteByte(0)
 		if next := a.GetNext(); next != nil {
@@ -362,8 +364,8 @@ func (p *page) clock() string {
 	return said.String()
 }
 
-// Reads the chat apps again every little while, while the list is in view: one chain of reads at a time, which ends once the list left the
-// screen, the list coming back into view starting another
+// watch reads the chat apps again every few seconds while the list is visible. Only one read chain runs at a time. The chain ends once the
+// list leaves the screen, and the list starts another chain when it comes back into view.
 func (p *page) watch() tea.Cmd {
 	if p.watching {
 		return nil
@@ -373,7 +375,7 @@ func (p *page) watch() tea.Cmd {
 	return p.tick(p.chains)
 }
 
-// The next read of a chain, which ends the chain once a newer chain took its place or the list left the screen
+// tick schedules the next read in a chain. It ends the chain once a newer chain replaces it or the list leaves the screen.
 func (p *page) tick(chain uint64) tea.Cmd {
 	return tui.Behind(func() func() tea.Cmd {
 		time.Sleep(refresh)
@@ -392,15 +394,15 @@ func (p *page) tick(chain uint64) tea.Cmd {
 	})
 }
 
-// Ends the chain of reads as the list leaves the screen: a read of it still waiting ends itself, and the list coming back into view starts
-// another at once
+// unwatch ends the read chain when the list leaves the screen. A pending read in that chain ends on its own, and the list starts a new
+// chain at once when it comes back into view.
 func (p *page) unwatch() tea.Cmd {
 	p.watching = false
 	p.chains++
 	return nil
 }
 
-// Rows once the apps are read: those that wait on the user, those turned on, then those turned off, each in the order the apps come
+// order returns the rows after the apps are read: apps waiting on the user, enabled apps, then disabled apps, each group in app order
 func (p *page) order() []*gatewayv1.App {
 	if !p.loaded || p.err != nil {
 		return nil
@@ -410,7 +412,7 @@ func (p *page) order() []*gatewayv1.App {
 	return rows
 }
 
-// Place of the heading an app is listed under: waiting for you, then on, then off
+// rank returns the heading position for an app: waiting for you, then on, then off
 func rank(a *gatewayv1.App) int {
 	switch {
 	case waits(a):
@@ -421,7 +423,7 @@ func rank(a *gatewayv1.App) int {
 	return 1
 }
 
-// How the app stands, in a word or two
+// standing returns the app state in a word or two
 func (p *page) standing(a *gatewayv1.App) string {
 	t := p.kit.Env.Theme
 	if program := a.GetNeeds(); program != "" && a.GetState() != gatewayv1.State_STATE_OFF {
@@ -451,7 +453,7 @@ func (p *page) standing(a *gatewayv1.App) string {
 	return render.Dim("Off", t)
 }
 
-// Cells of a row: the app, how it stands, and what there is to know of that at a glance
+// cells returns the cells for a row: the app, its state, and the key fact about that state
 func (p *page) cells(a *gatewayv1.App) []string {
 	t := p.kit.Env.Theme
 	more := a.GetAbout()
@@ -507,12 +509,12 @@ func facts(a *gatewayv1.App) []render.Fact {
 	}
 	since := ""
 	if at := a.GetSince(); at != nil {
-		since = render.Relative(at.AsTime())
+		since = strs.Relative(at.AsTime())
 	}
 	return []render.Fact{{Label: "Account", Value: a.GetAccount()}, {Label: "Since", Value: since}}
 }
 
-// Buttons for the app in hand
+// hints returns the buttons for the current app
 func (p *page) hints(i int) []wm.Hint {
 	people := wm.Hint{Action: "chatapps.people"}
 	if i < 0 || i >= len(p.rows) {
@@ -535,7 +537,7 @@ func (p *page) hints(i int) []wm.Hint {
 	return []wm.Hint{{Action: "hub.use", Label: "open"}, {Action: "chatapps.connect", Label: "reconnect"}, {Action: "chatapps.turn", Label: "disable"}, people}
 }
 
-// Action on the app in hand, nothing when no app is
+// with runs do on the current app, and does nothing when no app is current
 func (p *page) with(do func(a *gatewayv1.App) tea.Cmd) func(*cards.List, int) tea.Cmd {
 	return func(_ *cards.List, i int) tea.Cmd {
 		if i < 0 || i >= len(p.rows) {
@@ -545,17 +547,17 @@ func (p *page) with(do func(a *gatewayv1.App) tea.Cmd) func(*cards.List, int) te
 	}
 }
 
-// Opens the settings of the app, where what it connects with is set
+// settings opens the app settings, where the user sets the connection details for the app
 func (p *page) settings(a *gatewayv1.App) tea.Cmd {
 	return tea.Batch(p.hub.Leave(), p.kit.Open(configapp.Settings, profile.Join(p.profile, a.GetSection())))
 }
 
-// Opens the people of the chat apps
+// people opens the chat app people screen
 func (p *page) people() tea.Cmd {
 	return tea.Batch(p.hub.Leave(), p.kit.Open(accessapp.Screen, profile.Join(p.profile, "")))
 }
 
-// What enter does on an app: an app that is off or lacks something opens its settings, any other offers what can be done with it
+// use handles enter on an app: an app that is off or incomplete opens its settings, and any other app offers its actions
 func (p *page) use(a *gatewayv1.App) tea.Cmd {
 	switch a.GetState() {
 	case gatewayv1.State_STATE_OFF, gatewayv1.State_STATE_INCOMPLETE:
@@ -591,7 +593,7 @@ func (p *page) use(a *gatewayv1.App) tea.Cmd {
 	})
 }
 
-// Runs a change of an app. Once it is done the list is read again and says what was done
+// act runs a change to an app. When the change succeeds, the list is read again and shows the result
 func act[R any](p *page, busy string, call func() (R, error), said string) tea.Cmd {
 	p.hub.Busy(busy)
 	return tui.Call(p.hub, call, func(R) tea.Cmd {
@@ -599,7 +601,7 @@ func act[R any](p *page, busy string, call func() (R, error), said string) tea.C
 	})
 }
 
-// Makes the connection of the app again now
+// connect reconnects the app now
 func (p *page) connect(a *gatewayv1.App) tea.Cmd {
 	switch a.GetState() {
 	case gatewayv1.State_STATE_OFF:

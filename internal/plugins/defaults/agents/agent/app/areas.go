@@ -9,10 +9,11 @@ import (
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screens of the Helper models and Subagents areas, and the job of the second that opens the choice of method over its page
+// Screen IDs for the Helper models and Subagents areas, and the Subagents job name that opens the method picker over its page
 const (
 	helperScreen   = "auxiliary"
 	subagentScreen = "delegation"
@@ -48,8 +49,8 @@ func (d *desk) subagentArea() tui.Screen {
 	}
 }
 
-// Page of the helper models: the jobs, each with the model it uses, then the options of the area. The page of the job whose section the
-// argument names opens over it once read
+// Helper models page: the jobs, each with the model it uses, then the area's options. When the argument gives a job section, that job's
+// page opens over the list once read
 func (d *desk) openHelpers(kit *tui.Kit, argument string) tea.Cmd {
 	name, job := pageArgument(argument)
 	var options *configapp.Rows
@@ -59,8 +60,8 @@ func (d *desk) openHelpers(kit *tui.Kit, argument string) tea.Cmd {
 	var failed error
 	var hub *cards.Hub
 	var read func(job string) tea.Cmd
-	// Count that moves as what the pages show changes, the settings read or saved, the jobs read. The note under the page says they are
-	// read again at the user's asking until they are in
+	// Count that moves whenever what the pages show changes: when the settings are read or saved, and when the jobs are read. The note
+	// under the page says they are read again at the user's asking until they are in
 	var moved uint64
 	made := func() uint64 { return moved + readsOf(options) }
 	noted := false
@@ -102,7 +103,7 @@ func (d *desk) openHelpers(kit *tui.Kit, argument string) tea.Cmd {
 			}
 		}
 	}
-	// Reads the jobs and the settings, then opens the page of the job named
+	// Reads the jobs and the settings, then opens the named job's page when job is set
 	read = func(job string) tea.Cmd {
 		return tui.Async(func() func() tea.Cmd {
 			listed, err := d.settings.List(kit.Env.Ctx, &configv1.ListRequest{Profile: name})
@@ -112,7 +113,7 @@ func (d *desk) openHelpers(kit *tui.Kit, argument string) tea.Cmd {
 					endNote()
 					loaded = false
 					list.Refresh()
-					return hub.Fail(tui.Reason(err))
+					return hub.Fail(lang.Reason(err))
 				}
 				jobs = nil
 				for _, section := range listed.GetSections() {
@@ -138,7 +139,7 @@ func (d *desk) openHelpers(kit *tui.Kit, argument string) tea.Cmd {
 	return tea.Batch(cmd, read(job))
 }
 
-// Row of a job: its name and the model it uses, enter opening its page
+// A job's row: its name and the model it uses. Enter opens its page
 func jobRow(kit *tui.Kit, hub *cards.Hub, options *configapp.Rows, job *configv1.Section, made func() uint64) pageRow {
 	key := job.GetKey()
 	model := options.Setting(key + "." + auxiliaryconfig.Model)
@@ -151,8 +152,8 @@ func jobRow(kit *tui.Kit, hub *cards.Hub, options *configapp.Rows, job *configv1
 		hints: []wm.Hint{{Action: "hub.use", Label: "open"}}, use: func(*cards.List) tea.Cmd { return hub.Push(jobPage(kit, options, job, made)) }}
 }
 
-// Page of one job: the model it uses, its own options, and those few people change, such as its time limits and fallback models. Its rows
-// are made again once the count moves
+// A job's page: the model it uses, its everyday options, then an Advanced row for the rest, such as time limits and fallback models. Its
+// rows are made again once the count moves
 func jobPage(kit *tui.Kit, options *configapp.Rows, job *configv1.Section, made func() uint64) *cards.List {
 	key := job.GetKey()
 	list := pageList(kit, pageSpec{
@@ -173,8 +174,8 @@ func jobPage(kit *tui.Kit, options *configapp.Rows, job *configv1.Section, made 
 	return list
 }
 
-// Page of the subagents: their model and how hard it thinks, their fallback models and limits, and those few people change, among them
-// the method they run with
+// Subagents page: their model and how hard it thinks, their fallback models and limits, then an Advanced row for the rest, including how
+// they run
 func (d *desk) openSubagents(kit *tui.Kit, argument string) tea.Cmd {
 	name, job := pageArgument(argument)
 	var options *configapp.Rows
@@ -232,7 +233,7 @@ func (d *desk) openSubagents(kit *tui.Kit, argument string) tea.Cmd {
 					endNote()
 					loaded = false
 					list.Refresh()
-					return hub.Fail(tui.Reason(err))
+					return hub.Fail(lang.Reason(err))
 				}
 				return options.Load(func() tea.Cmd {
 					endNote()

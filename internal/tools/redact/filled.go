@@ -1,6 +1,7 @@
 package redact
 
 import (
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -41,36 +42,46 @@ func Fill(profile, value string) {
 	filled.values[profile] = kept
 }
 
-// Text with every value the vault filled for the profile replaced, the longest first so no part of one is left behind
+// Text with every value held for the profile replaced: those the vault filled, then those its secret sources applied, each set the
+// longest first so no part of one is left behind
 func Filled(profile, text string) string {
 	if text == "" {
 		return text
 	}
+	return scrubbed(scrubbed(text, FilledOf(profile), filledMark), Sources(profile), SourceMark)
+}
+
+// Values the vault filled for the profile, the longest first
+func FilledOf(profile string) []string {
 	filled.mu.Lock()
 	values := slices.Clone(filled.values[profile])
 	filled.mu.Unlock()
-	return fillsOut(text, values)
+	longestFirst(values)
+	return values
 }
 
-// Text with every value the vault filled for any profile replaced: a text that belongs to no profile, such as a record of icebath server
+// Text with every value held for any profile replaced, those the vault filled and then those secret sources applied: a text that belongs
+// to no profile, such as a record of icebath server
 func FilledAny(text string) string {
 	if text == "" {
 		return text
 	}
 	var values []string
 	filled.mu.Lock()
-	for _, kept := range filled.values {
-		values = append(values, kept...)
+	for _, profile := range slices.Sorted(maps.Keys(filled.values)) {
+		values = append(values, filled.values[profile]...)
 	}
 	filled.mu.Unlock()
-	return fillsOut(text, values)
+	longestFirst(values)
+	return scrubbed(scrubbed(text, values, filledMark), sourcesAny(), SourceMark)
 }
 
-// Text with each value given replaced, the longest first
-func fillsOut(text string, values []string) string {
-	slices.SortStableFunc(values, func(a, b string) int { return utf8.RuneCountInString(b) - utf8.RuneCountInString(a) })
+// Text with each value given replaced by the mark, in the order given
+func scrubbed(text string, values []string, mark string) string {
 	for _, v := range values {
-		text = strings.ReplaceAll(text, v, filledMark)
+		if v != "" && strings.Contains(text, v) {
+			text = strings.ReplaceAll(text, v, mark)
+		}
 	}
 	return text
 }
@@ -92,7 +103,7 @@ func Got(profile string, values ...string) {
 	got.mu.Lock()
 	kept, added := got.values[profile], false
 	for _, value := range values {
-		if value = strings.TrimSpace(value); utf8.RuneCountInString(value) >= knownLeast && !slices.Contains(kept, value) {
+		if value = strings.TrimSpace(value); utf8.RuneCountInString(value) >= Least && !slices.Contains(kept, value) {
 			kept, added = append(kept, value), true
 		}
 	}
@@ -151,19 +162,31 @@ func Hearing(heard func(profile string)) {
 	got.heard = heard
 }
 
-// Drops the values the vault filled for the profile, as it is deleted
+// Drops the values the vault filled for the profile and those its secret sources applied, as it is deleted
 func Forget(profile string) {
 	filled.mu.Lock()
-	defer filled.mu.Unlock()
 	delete(filled.values, profile)
+	filled.mu.Unlock()
+	forgetSources(profile)
 }
 
-// Moves the values the vault filled for a profile to its new name, as it is renamed
+// Moves the values the vault filled for a profile and those its secret sources applied to its new name, as it is renamed
 func Rename(old, renamed string) {
+	if old == renamed {
+		return
+	}
 	filled.mu.Lock()
-	defer filled.mu.Unlock()
 	if values, ok := filled.values[old]; ok {
-		filled.values[renamed] = append(filled.values[renamed], values...)
+		kept := filled.values[renamed]
+		for _, v := range values {
+			kept = append(slices.DeleteFunc(kept, func(have string) bool { return have == v }), v)
+		}
+		if len(kept) > filledKept {
+			kept = kept[len(kept)-filledKept:]
+		}
+		filled.values[renamed] = kept
 		delete(filled.values, old)
 	}
+	filled.mu.Unlock()
+	renameSources(old, renamed)
 }

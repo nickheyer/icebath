@@ -41,15 +41,23 @@ func Settled(cfg *config.Config) home.Home {
 }
 
 // The folders of the settings folder whose mode and owner the home decides: the settings folder, the folder of the profiles, each
-// profile's folder, and the folders right below each, as alpha made a home and its standard folders. Never what a link names
+// profile's folder, and the folders right below each, as alpha made a home and its standard folders. Never what a link at or below the
+// settings folder leads to
 func folders(root string) []string {
+	if operatorLinked(root, root) {
+		return nil
+	}
 	out := []string{root}
 	var profiles []string
-	if entries, err := os.ReadDir(filepath.Join(root, "profiles")); err == nil {
-		out = append(out, filepath.Join(root, "profiles"))
-		for _, entry := range entries {
-			if entry.IsDir() && id.MatchString(entry.Name()) {
-				profiles = append(profiles, filepath.Join(root, "profiles", entry.Name()))
+	profilesDir := filepath.Join(root, "profiles")
+	if !operatorLinked(root, profilesDir) {
+		if entries, err := os.ReadDir(profilesDir); err == nil {
+			out = append(out, profilesDir)
+			for _, entry := range entries {
+				dir := filepath.Join(profilesDir, entry.Name())
+				if entry.IsDir() && id.MatchString(entry.Name()) && !operatorLinked(root, dir) {
+					profiles = append(profiles, dir)
+				}
 			}
 		}
 	}
@@ -59,8 +67,9 @@ func folders(root string) []string {
 			continue
 		}
 		for _, entry := range entries {
-			if entry.IsDir() && entry.Name() != "profiles" {
-				out = append(out, filepath.Join(dir, entry.Name()))
+			sub := filepath.Join(dir, entry.Name())
+			if entry.IsDir() && entry.Name() != "profiles" && !operatorLinked(root, sub) {
+				out = append(out, sub)
 			}
 		}
 	}
@@ -182,7 +191,11 @@ func (p *Profiles) secureProfile(name string) {
 			}
 		}
 	}
+	root := p.config.Dir()
 	for _, path := range paths {
+		if operatorLinked(root, path) {
+			continue
+		}
 		if _, err := secure(h, path); err != nil {
 			log.Warn().Err(err).Str("folder", path).Msg("A profile folder could not be set to the configured mode or owner")
 		}
@@ -190,7 +203,7 @@ func (p *Profiles) secureProfile(name string) {
 			log.Warn().Err(err).Str("folder", path).Msg("A profile folder created by an administrator run was not given back to the user")
 		}
 	}
-	if h.Owned() && os.Geteuid() == 0 {
+	if !operatorLinked(root, dir) && h.Owned() && os.Geteuid() == 0 {
 		if _, left, err := give(dir, h.UID, h.GID); err != nil || left != "" {
 			log.Warn().Err(err).Str("left", left).Str("folder", dir).Msg("A profile folder's files could not all be given to its owner")
 		}

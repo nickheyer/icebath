@@ -11,7 +11,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
-// Follows Reply summary, which every window of the terminal draws its replies with, every window drawn again as it changes
+// followSummary follows the Reply summary setting, which covers the replies in all windows on this terminal. A change moves the shown
+// settings count, so every window draws its transcript again
 func (d *desk) followSummary(_ *tui.Kit, value string) tea.Cmd {
 	off := !cast.ToBool(strings.TrimSpace(value))
 	if off != d.unsummed {
@@ -20,8 +21,8 @@ func (d *desk) followSummary(_ *tui.Kit, value string) tea.Cmd {
 	return nil
 }
 
-// Line under the entry when it closes a turn and Reply summary is on: what the reply did, how long it took, its tokens and its cost; in
-// every detail of the transcript, folded or open, as it is one line of its own
+// summary draws a line under the entry when the entry closes a turn and Reply summary is on: what the reply did, how long it took, its
+// tokens and its cost. The line shows at every transcript detail level, folded or open, because it is a separate line
 func (d *drawer) summary(i int) {
 	if d.c.desk.unsummed {
 		return
@@ -32,8 +33,9 @@ func (d *drawer) summary(i int) {
 	}
 }
 
-// The line closing the turn the entry ends, empty for an entry that ends none: a turn ends at the entry before the next message the user
-// sent that the transcript shows, or at the last entry once no reply runs. It runs from the message of the user that began it
+// closing returns the summary line for the turn that entry i ends, or an empty string when entry i does not end a turn. A turn ends at the
+// entry before the next user message that the transcript shows, or at the last entry once no reply runs. The turn starts at the last shown
+// user message up to entry i
 func (t *transcript) closing(i int) string {
 	if i < 0 || i >= len(t.entries) {
 		return ""
@@ -61,7 +63,7 @@ func (t *transcript) closing(i int) string {
 	return turns.Line(messages)
 }
 
-// Whether the message is one the user sent that the transcript shows, which begins a turn
+// shownPrompt reports whether the message is a user message that the transcript shows, which begins a turn
 func shownPrompt(message *sessionsv1.Message) bool {
 	return message.GetRole() == sessionsv1.Role_ROLE_USER && message.GetDisplay() != "hidden"
 }

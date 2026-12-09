@@ -14,7 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/export"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/tui"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
 func addExport(parent *cobra.Command, at func(*cobra.Command) *run) {
@@ -26,7 +26,7 @@ func addExport(parent *cobra.Command, at func(*cobra.Command) *run) {
 			"exports folder. With --session-id, export writes one session, with filters the sessions that match, and with neither every " +
 			"session. Filtered exports include pinned and archived sessions, so they back up everything a matching prune could delete. " +
 			sessions.MomentHelp + "\n\n" +
-			"trace writes the Claude Code format for the Hugging Face Agent Trace Viewer and trajectory the ShareGPT turns training tools " +
+			"trace writes the agent trace format for the Hugging Face Agent Trace Viewer and trajectory the ShareGPT turns training tools " +
 			"read, and --upload sends the given session, or the newest match, to your Hugging Face dataset with HF_TOKEN from this " +
 			"shell or from the profile. trace and trajectory always hide secrets unless you pass --no-redact. The other formats hide them only " +
 			"with --redact.",
@@ -38,7 +38,7 @@ func addExport(parent *cobra.Command, at func(*cobra.Command) *run) {
 			request := &sessionsv1.SaveRequest{Format: format, Session: sessionID, Prompts: only != "",
 				Redact: redactFlag, Raw: noRedact, Lineage: lineage == "logical", Upload: upload, Public: public, DeleteAfter: deleteAfter,
 				Force: force, DryRun: f.dryRun}
-			// The token of this shell goes to the server only for an upload, which takes the profile's when the shell has none
+			// The server gets this shell's token only for an upload. When this shell has no token, the server uses the profile's token
 			if upload {
 				request.Token = export.Token(os.Getenv)
 			}
@@ -85,30 +85,34 @@ func addExport(parent *cobra.Command, at func(*cobra.Command) *run) {
 	parent.AddCommand(command)
 }
 
-// Runs the save on the server, printing its lines, the bytes of an output of - and a table of what a dry run would write
+// Runs the save on the server and prints what it sends back: its lines, the data itself when the output is -, and a table for a dry
+// run
 func (r *run) save(request *sessionsv1.SaveRequest) error {
 	stream, err := r.service.Save(r.ctx(), request)
 	if err != nil {
-		return errors.New(strs.Sentence(tui.Reason(err)))
+		return reason(r.ctx(), err)
 	}
 	defer stream.Close()
 	for {
 		response, err := stream.Receive()
+		// A line from the export can carry a stored id, title or path, so it is made safe to print first. The data itself is the
+		// requested file, so it goes out unchanged
+		line := term.SanitizeDisplay(response.GetLine())
 		switch {
 		case errors.Is(err, io.EOF):
 			return sessions.ErrCut
 		case err != nil:
-			return errors.New(strs.Sentence(tui.Reason(err)))
+			return reason(r.ctx(), err)
 		case response.GetFailed():
-			return errors.New(response.GetLine())
+			return errors.New(line)
 		case len(response.GetData()) > 0:
 			if _, err := r.cmd.OutOrStdout().Write(response.GetData()); err != nil {
 				return err
 			}
 		case len(response.GetMatches()) > 0:
 			r.preview(request, response.GetMatches())
-		case response.GetLine() != "":
-			r.say(response.GetLine(), response.GetTone())
+		case line != "":
+			r.say(line, response.GetTone())
 		}
 		if response.GetDone() {
 			return nil
@@ -116,19 +120,19 @@ func (r *run) save(request *sessionsv1.SaveRequest) error {
 	}
 }
 
-// What a dry run of an export would write: how many sessions, the one named or which filters they match, and a table of them
+// Prints the result for a dry run: how many sessions match, the session or filters in the request, and a table listing them
 func (r *run) preview(request *sessionsv1.SaveRequest, list []*sessionsv1.Session) {
 	what := "with no filters set, so every session"
 	switch {
 	case request.GetSession() != "":
-		what = "the one " + request.GetSession() + " names"
+		what = "the session “" + plain(request.GetSession()) + "”"
 	case request.GetFilter() != nil:
 		what = "which match " + describe(request.GetFilter())
 	}
 	r.printf("Would export %s, %s. Nothing was written, because you passed --dry-run.", strs.Count(len(list), "session"), what)
 	var table [][]string
 	for _, s := range list[:min(100, len(list))] {
-		table = append(table, []string{s.GetId(), s.GetSource()})
+		table = append(table, []string{ID(s), From(s)})
 	}
 	cli.NewConsole(r.cmd).Table([]string{"ID", "Source"}, table)
 	if len(list) > 100 {

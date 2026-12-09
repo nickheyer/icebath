@@ -8,7 +8,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
-// Saving the keys sends the keys of an action that did not change as the setting writes them, every ${NAME} kept, and the rest as they are
+// Saving the keys sends the written setting text for each action with unchanged keys, so every ${NAME} stays, and sends the current keys
+// for every other action
 func TestUnchangedKeysAreSavedAsWritten(t *testing.T) {
 	changed := map[string][]string{"palette": {"ctrl+k"}, "open.chat": {"alt+n"}, "quit": {"ctrl+q"}}
 	written := map[string]any{"palette": []any{"${PALETTE_KEY}"}, "open.chat": []any{"${CHAT_KEY}"}}
@@ -19,7 +20,8 @@ func TestUnchangedKeysAreSavedAsWritten(t *testing.T) {
 	}
 }
 
-// The row of the style shows a style that names a variable as it is written, and any other by its name
+// The style row shows a style that refers to a variable in its written form, and shows any other style by its name with a capital first
+// letter
 func TestTheStyleIsShownAsWritten(t *testing.T) {
 	for value, want := range map[string]string{`"${MY_STYLE}"`: "${MY_STYLE}", `"midnight"`: "Midnight"} {
 		if got := shownStyle(tui.Ask{Key: appconfig.Style, Values: map[string]string{appconfig.Style: value}}); got != want {

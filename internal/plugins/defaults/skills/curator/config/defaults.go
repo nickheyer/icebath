@@ -14,7 +14,7 @@ func Register(cfg *config.Config) {
 		Group: config.GroupAbilities,
 		Order: 61,
 		Settings: []config.Setting{
-			{Key: Enabled, Title: "Enabled", About: "Automatically maintain skills while you are inactive.", Default: false, Slash: "curator"},
+			{Key: Enabled, Title: "Enabled", About: "Automatically maintain skills while you are inactive.", Default: true, Slash: "curator"},
 			{Key: Every, Title: "Interval", About: "Time between automatic runs.", Default: 7 * 24 * time.Hour, Unit: time.Hour,
 				Min: config.Bound(time.Hour), DefaultBelow: true, Slash: "curator"},
 			{Key: Idle, Title: "Idle delay", About: "Required inactivity before an automatic run.", Default: 2 * time.Hour, Unit: time.Hour,

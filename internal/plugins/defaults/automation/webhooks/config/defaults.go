@@ -41,7 +41,8 @@ func Register(cfg *config.Config) {
 		Into:   Key,
 		Settings: []config.Setting{
 			{Key: Enabled, Title: "Receive", About: "Accept incoming webhook events.",
-				Help: "Services post to individual webhook URLs. One local listener routes events to the instance running each profile.", Default: false, Env: []string{"WEBHOOK_ENABLED"}},
+				Help: "Services post to individual webhook URLs. One local listener routes events to the instance running each profile.", Default: false, Env: []string{"WEBHOOK_ENABLED"},
+				Private: true},
 			{Key: Address, Title: "Address", About: "Local address and port for incoming events.",
 				Help:    "127.x.x.x addresses accept local connections only. Use a tunnel or proxy for external events.",
 				Default: DefaultAddress, Apply: config.Restart, Advanced: true},

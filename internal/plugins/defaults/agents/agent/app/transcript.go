@@ -28,7 +28,7 @@ func steady(old, now *agentv1.State) *agentv1.State {
 	}
 	kept.Cost = max(kept.GetCost(), old.GetCost())
 	kept.Compressions = max(kept.GetCompressions(), old.GetCompressions())
-	// Every session works in a folder, so a state without one is a state whose record the server could not read
+	// Every session works in a folder, so a state without a project or folder means the server could not read the session record
 	if kept.GetProject() == "" && kept.GetDirectory() == "" {
 		kept.Project, kept.Directory = old.GetProject(), old.GetDirectory()
 		kept.Goal, kept.CacheHit, kept.Owner = cmp.Or(kept.GetGoal(), old.GetGoal()), cmp.Or(kept.GetCacheHit(), old.GetCacheHit()),
@@ -52,15 +52,15 @@ func steady(old, now *agentv1.State) *agentv1.State {
 	return kept
 }
 
-// One thing the transcript holds, a message of the session or a notice of the server, with where it stands among the others
+// entry is one transcript item, either a session message or a server notice, with its reply and its tool call links
 type entry struct {
 	message *sessionsv1.Message
 	notice  string
-	// Reply the entry is part of, counted by the user messages up to it
+	// reply is the number for the reply that contains the entry, counted by the user messages up to the entry
 	reply int
-	// Entry of the answer to each tool call of the message, -1 until it comes
+	// answers maps each tool call in the message to the entry index for its answer, or -1 until the answer comes
 	answers []int
-	// The tool message is the answer to a call before it, which shows it
+	// answered marks a tool message that answers an earlier call. The calling entry shows the answer
 	answered bool
 }
 
@@ -69,12 +69,12 @@ type aside struct {
 	text  string
 }
 
-// A tool call: the entry of the message that made it and its place among the calls of that message
+// callAt locates a tool call: the index for the entry with the message that made the call, and the call position in that message
 type callAt struct {
 	entry, call int
 }
 
-// A tool in a reply, whose newest call that succeeded is the one a view showing only the newest call shows
+// newest keys a tool in a reply. A view that shows only the newest call for each tool shows the newest successful call for this key
 type newest struct {
 	reply int
 	tool  string
@@ -85,30 +85,32 @@ type transcript struct {
 	asides    []aside
 	text      strings.Builder
 	reasoning strings.Builder
-	// Approval prompts waiting, oldest first
+	// approvals has the waiting approval prompts, oldest first
 	approvals []*agentv1.Approval
 	questions *agentv1.Questions
 	state     *agentv1.State
 	busy      bool
-	// Seconds a call took and tokens written a second in the last finished reply, 0 while none is known
+	// latency is the seconds per call and rate the tokens written per second in the last finished reply. Both stay 0 until a value is known
 	latency, rate float64
-	// How far each running tool call got, by call id, until its result comes
+	// progress has how far each running tool call got, by call ID, until its result comes
 	progress map[string]*agentv1.Progress
-	// What the session does besides the reply, such as compacting its context. Empty when nothing
+	// activity is what the session does besides the reply, such as compacting its context. It is empty when the session does nothing else
 	activity string
-	// Messages the user sent that the agent has not read yet, each with where it is, and why those held wait. nil for none
+	// queued has the user messages that the agent has not read, each with its pending state, and the reason that held messages wait. It is
+	// nil when no message waits
 	queued *agentv1.Queue
-	// Calls without an answer by call id, oldest first: the next tool message of the id answers the first of them
+	// waiting has the calls without an answer by call ID, oldest first. The next tool message with that ID answers the oldest waiting call
 	waiting map[string][]callAt
-	// Newest call that succeeded of each tool in each reply
+	// latest has the newest successful call for each tool in each reply
 	latest map[newest]callAt
-	// Entries of each message the store gave an id, by that id, so a message that changed is found without a look at every entry
+	// ids maps each stored message ID to the entries with that message, so a changed message is found without a scan over every entry
 	ids map[int64][]int
-	// Entry the last reply starts at, its user message
+	// replyFrom is the entry index for the user message that starts the last reply
 	replyFrom int
-	// What changed since the window last drew the transcript: the entries whose rows changed, whether entries or asides came after those
-	// drawn, whether every entry moved as a replay or a rewind moves them, and whether a rewind took messages away for good or a message
-	// came to say something else, whose markdown goes the next time every entry is drawn
+	// changed, added, moved and cut record what changed since the window last drew the transcript. changed has the entries with changed
+	// rows, added reports whether entries or asides came after the drawn entries, moved reports whether a replay or a rewind moved every
+	// entry, and cut reports whether a rewind removed messages for good or a shown message changed. After a cut, the next full draw drops
+	// the cached markdown
 	changed map[int]bool
 	added   bool
 	moved   bool
@@ -154,7 +156,7 @@ func (t *transcript) apply(response *agentv1.WatchResponse) (taken string) {
 		t.approvals = event.Approvals.GetPending()
 	case *agentv1.WatchResponse_State:
 		t.state = steady(t.state, event.State)
-		// The pace of the last finished reply, kept through the next reply and while it can't be read
+		// The window keeps the pace from the last finished reply through the next reply, and whenever the new state has no pace
 		if !t.busy {
 			t.latency = cmp.Or(t.state.GetLatency(), t.latency)
 			t.rate = cmp.Or(t.state.GetTokensPerSecond(), t.rate)
@@ -168,8 +170,8 @@ func (t *transcript) apply(response *agentv1.WatchResponse) (taken string) {
 			t.progress, t.activity = nil, ""
 		}
 		if was != t.busy {
-			// The calls of the last reply show it ended once it ends, and running again once it goes on, and its last entry the line that
-			// closes it (summary.go)
+			// When the reply ends or runs again, the calls in the last reply redraw to show the new state, and the last entry redraws to add
+			// or remove the line that closes the reply (summary.go)
 			t.touchFrom(t.replyFrom)
 			if n := len(t.entries); n > 0 {
 				t.touch(n - 1)
@@ -180,7 +182,7 @@ func (t *transcript) apply(response *agentv1.WatchResponse) (taken string) {
 	case *agentv1.WatchResponse_Queue:
 		t.queued = event.Queue
 	case *agentv1.WatchResponse_Changed:
-		// A message shown already says something else now, such as one its writer took back in a chat app
+		// A shown message changed, for example because its writer retracted it in a chat app
 		for _, i := range t.ids[event.Changed.GetId()] {
 			t.entries[i].message = event.Changed
 			t.touch(i)
@@ -215,12 +217,12 @@ func (t *transcript) apply(response *agentv1.WatchResponse) (taken string) {
 	return taken
 }
 
-// Whether the calls without an answer show as running: a reply runs, and waits on no approval and no answer to a question
+// running reports whether the calls without an answer show as running: a reply runs and does not wait on an approval or a question answer
 func (t *transcript) running() bool {
 	return t.busy && len(t.approvals) == 0 && t.questions == nil
 }
 
-// Takes the entry after the others: its reply, the calls it makes waiting for their answers and the call it answers
+// add appends the entry and links it: its reply number, its calls as waiting for their answers, and the call that it answers
 func (t *transcript) add(e entry) {
 	i := len(t.entries)
 	if i > 0 {
@@ -269,14 +271,14 @@ func (t *transcript) add(e entry) {
 	}
 	t.entries = append(t.entries, e)
 	t.added = true
-	// The entry before may have closed its turn, or no longer does, with the line that closes it (summary.go)
+	// The previous entry may gain or lose the line that closes its turn (summary.go)
 	if i > 0 {
 		t.touch(i - 1)
 	}
 }
 
-// Keeps the call as the newest that succeeded of its tool in its reply, unless a newer one is. The call it replaces shows its line alone
-// now
+// lead records the call as the newest successful call for its tool in its reply, unless a newer call already has that place. The call
+// that it replaces then shows only its own line
 func (t *transcript) lead(at callAt) {
 	e := t.entries[at.entry]
 	key := newest{reply: e.reply, tool: tools.Shown(e.message.GetToolCalls()[at.call]).GetName()}
@@ -292,7 +294,7 @@ func (t *transcript) lead(at callAt) {
 	t.latest[key] = at
 }
 
-// Reply of the last entry, the one running while the session works
+// last returns the reply number for the last entry, which is the running reply while the session works
 func (t *transcript) last() int {
 	if len(t.entries) == 0 {
 		return 0
@@ -300,7 +302,7 @@ func (t *transcript) last() int {
 	return t.entries[len(t.entries)-1].reply
 }
 
-// Reads every entry again, its reply, its calls and their answers, after the entries changed in place
+// index links every entry again, with its reply, its calls and their answers, after the entries changed in place
 func (t *transcript) index() {
 	entries := t.entries
 	t.entries, t.waiting, t.latest, t.ids, t.replyFrom = make([]entry, 0, len(entries)), nil, nil, nil, 0
@@ -310,7 +312,7 @@ func (t *transcript) index() {
 	t.changed, t.added, t.moved = nil, false, true
 }
 
-// Rows of the entry changed
+// touch marks the rows for entry i as changed
 func (t *transcript) touch(i int) {
 	if t.changed == nil {
 		t.changed = map[int]bool{}
@@ -318,7 +320,7 @@ func (t *transcript) touch(i int) {
 	t.changed[i] = true
 }
 
-// Rows of every entry from the one given that makes calls changed
+// touchFrom marks the rows as changed for every entry at or after index from that makes tool calls
 func (t *transcript) touchFrom(from int) {
 	for i := from; i < len(t.entries); i++ {
 		if len(t.entries[i].answers) > 0 {
@@ -327,7 +329,7 @@ func (t *transcript) touchFrom(from int) {
 	}
 }
 
-// Rows of every entry with a call that waits for its answer changed
+// touchWaiting marks the rows as changed for every entry with a call that waits for its answer
 func (t *transcript) touchWaiting() {
 	for _, calls := range t.waiting {
 		for _, at := range calls {
@@ -369,7 +371,7 @@ func (t *transcript) replies() []string {
 	return replies
 }
 
-// Whether the session holds any messages: a message the user sent, a reply or a tool's result
+// conversed reports whether the session has any messages: a user message, a reply or a tool result
 func (t *transcript) conversed() bool {
 	for _, e := range t.entries {
 		switch e.message.GetRole() {

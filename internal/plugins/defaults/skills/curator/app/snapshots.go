@@ -12,25 +12,78 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
+	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 	"github.com/nickheyer/icebath/v2/pkg/ui/render"
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Word of /curator that opens the snapshots
+// Argument to /curator that opens the snapshots
 const snapshotsArg = "snapshots"
 
-// purpose returns a snapshot row's reason: the run it preceded when the history still has that run, otherwise the stored reason
+// purpose returns a snapshot row's reason: the run it preceded when the history still has that run, otherwise the stored reason safe to
+// draw
 func (p *page) purpose(snap *curatorv1.Snapshot) string {
 	if id := snap.GetRun(); id != "" {
 		if run := p.find(id); run != nil {
-			if on := render.On(run.GetStarted().AsTime()); on != "" {
+			if on := strs.On(run.GetStarted().AsTime()); on != "" {
 				return "Before the run " + on
 			}
 		}
 		return "Before a run"
 	}
-	return cmp.Or(snap.GetReason(), "Taken by hand")
+	return cmp.Or(plain(snap.GetReason()), "Taken by hand")
+}
+
+// snapshotCells returns a snapshot's row: when it was taken, why, how many skills it holds and its size
+func (p *page) snapshotCells(snap *curatorv1.Snapshot, t theme.Theme) []string {
+	return []string{strs.When(snap.GetCreated().AsTime()), p.purpose(snap), strs.Count(int(snap.GetSkillFiles()), "skill"),
+		render.Dim(strs.Bytes(snap.GetBytes()), t)}
+}
+
+// snapshotDetail returns the lines under the list about a snapshot: why it was taken, what it holds and the id it is kept as, safe to draw
+func (p *page) snapshotDetail(snap *curatorv1.Snapshot, t theme.Theme) []string {
+	return []string{p.purpose(snap) + ".", render.Dim("Holds "+strs.Count(int(snap.GetSkillFiles()), "skill")+" in "+
+		strs.Bytes(snap.GetBytes())+". Kept as "+plain(snap.GetId())+".", t)}
+}
+
+// snapSummary returns the Restore row's detail lines on a snapshot's page: what the snapshot is and has, and how many files changed between
+// it and the skills or the snapshot it is set against
+func (p *page) snapSummary(snap *curatorv1.Snapshot, diff *curatorv1.SnapshotDiffResponse, t theme.Theme) []string {
+	lines := []string{p.purpose(snap) + ", " + strs.When(snap.GetCreated().AsTime()) + ". Has " +
+		strs.Count(int(snap.GetSkillFiles()), "skill") + " in " + strs.Bytes(snap.GetBytes()) + "."}
+	against := "your current skills"
+	if other := plain(diff.GetAgainst()); other != "" {
+		against = "the snapshot taken after it, " + other
+	}
+	changed := len(diff.GetChanges())
+	if changed == 0 {
+		return append(lines, render.Dim("Nothing changed between it and "+against+".", t))
+	}
+	return append(lines, render.Dim(strs.Count(changed, "file")+" of "+strs.Count(len(diff.GetSkills()), "skill")+
+		" changed between it and "+against+".", t))
+}
+
+// restoring is the question asked before every skill, or the skill folder when it is not empty, goes back to the snapshot's copy
+func restoring(snap *curatorv1.Snapshot, folder string) cards.Question {
+	text := "Put every skill back as it was on " + strs.When(snap.GetCreated().AsTime()) + "? Skills made since go."
+	if folder != "" {
+		text = "Put " + plain(folder) + " back as it was on " + strs.When(snap.GetCreated().AsTime()) + "? A skill made there since goes."
+	}
+	return cards.Question{Text: text + " A snapshot of your current skills is taken first, so you can undo this.", Verb: "Restore"}
+}
+
+// changeCells returns a changed file's row on a snapshot's page: what happened to it, its path and how many lines changed
+func changeCells(change *curatorv1.FileChange, t theme.Theme) []string {
+	return []string{changeWord(change.GetKind(), t), plain(change.GetPath()), render.Dim(lineCount(change.GetDiff()), t)}
+}
+
+// folderTitle returns the heading for a changed file's skill folder, safe to draw, or Other files for a file outside any skill
+func folderTitle(folder string) string {
+	if folder == "" {
+		return "Other files"
+	}
+	return plain(folder)
 }
 
 // The snapshots of the skills, newest first: enter reads what changed since one and puts the skills or one skill back, alt+n takes one by
@@ -51,7 +104,7 @@ func (p *page) snapshots() tea.Cmd {
 			return func() tea.Cmd {
 				loaded, failure = true, err
 				if err != nil {
-					return p.hub.Fail(tui.Reason(err))
+					return p.hub.Fail(lang.Reason(err))
 				}
 				listed = response
 				return nil
@@ -90,8 +143,7 @@ func (p *page) snapshots() tea.Cmd {
 		Rows: func() [][]string {
 			rows := make([][]string, len(shown()))
 			for i, snap := range shown() {
-				rows[i] = []string{render.When(snap.GetCreated().AsTime()), p.purpose(snap), strs.Count(int(snap.GetSkillFiles()), "skill"),
-					render.Dim(render.Bytes(snap.GetBytes()), t)}
+				rows[i] = p.snapshotCells(snap, t)
 			}
 			return rows
 		},
@@ -99,9 +151,7 @@ func (p *page) snapshots() tea.Cmd {
 			if i < 0 || i >= len(shown()) {
 				return nil
 			}
-			snap := shown()[i]
-			return []string{p.purpose(snap) + ".", render.Dim("Holds "+strs.Count(int(snap.GetSkillFiles()), "skill")+" in "+
-				render.Bytes(snap.GetBytes())+". Kept as "+snap.GetId()+".", t)}
+			return p.snapshotDetail(shown()[i], t)
 		},
 		Empty: func() string {
 			return tui.Waiting(loaded, failure, "No snapshots yet.")
@@ -126,7 +176,7 @@ func (p *page) snapshots() tea.Cmd {
 					return nil
 				}
 				snap := shown()[i]
-				l.Confirm(cards.Question{Text: "Remove the snapshot of " + render.When(snap.GetCreated().AsTime()) + "? It can't put your " +
+				l.Confirm(cards.Question{Text: "Remove the snapshot of " + strs.When(snap.GetCreated().AsTime()) + "? It can't put your " +
 					"skills back then.", Verb: "Remove", Deletes: true}, func() tea.Cmd { return p.removeSnapshot(snap.GetId(), load) })
 				return nil
 			},
@@ -137,7 +187,7 @@ func (p *page) snapshots() tea.Cmd {
 	return tea.Batch(p.hub.Push(list), load())
 }
 
-// Removes the snapshot of the id, then reads the snapshots again with what was asked once they are read
+// Removes the snapshot with the id, then calls reread to read the snapshot list again and says what was done
 func (p *page) removeSnapshot(id string, reread func() tea.Cmd) tea.Cmd {
 	p.hub.Busy("Removing...")
 	request := &curatorv1.SnapshotRequest{Profile: p.profile, Id: id}
@@ -148,15 +198,16 @@ func (p *page) removeSnapshot(id string, reread func() tea.Cmd) tea.Cmd {
 	})
 }
 
-// Row of the page of a snapshot: a job on the snapshot, or a file that changed since with the folder of its skill
+// Snapshot page row: a job on the snapshot, or a file that changed since, with its skill folder
 type snapRow struct {
 	job    *job
 	change *curatorv1.FileChange
 	folder string
 }
 
-// The page of one snapshot: what changed since, skill by skill with the diff of each file, and putting every skill or one skill back as
-// the snapshot holds it, or removing it. reread reads the list of snapshots again, nil when the page was opened from elsewhere
+// snapshotPage opens a page for one snapshot: what changed since, skill by skill with a diff for each file, putting every skill or one
+// skill back to its snapshot copy, and removing the snapshot. reread reads the snapshot list again, nil when the page was opened from
+// elsewhere
 func (p *page) snapshotPage(id string, reread func() tea.Cmd) tea.Cmd {
 	t := p.kit.Env.Theme
 	var (
@@ -189,7 +240,7 @@ func (p *page) snapshotPage(id string, reread func() tea.Cmd) tea.Cmd {
 			return func() tea.Cmd {
 				loaded, failure = true, err
 				if err != nil {
-					return p.hub.Fail(tui.Reason(err))
+					return p.hub.Fail(lang.Reason(err))
 				}
 				snap, diff = found, changed
 				return nil
@@ -197,28 +248,10 @@ func (p *page) snapshotPage(id string, reread func() tea.Cmd) tea.Cmd {
 		})
 	}
 	// summary returns the Restore row's detail lines: what the snapshot is and has, and how many files changed since.
-	summary := func() []string {
-		lines := []string{p.purpose(snap) + ", " + render.When(snap.GetCreated().AsTime()) + ". Has " +
-			strs.Count(int(snap.GetSkillFiles()), "skill") + " in " + render.Bytes(snap.GetBytes()) + "."}
-		against := "your current skills"
-		if other := diff.GetAgainst(); other != "" {
-			against = "the snapshot taken after it, " + other
-		}
-		changed := len(diff.GetChanges())
-		if changed == 0 {
-			return append(lines, render.Dim("Nothing changed between it and "+against+".", t))
-		}
-		return append(lines, render.Dim(strs.Count(changed, "file")+" of "+strs.Count(len(diff.GetSkills()), "skill")+
-			" changed between it and "+against+".", t))
-	}
-	// Puts the folder of one skill back, or every skill for none, after a question, then reads everything the restore changed again
+	summary := func() []string { return p.snapSummary(snap, diff, t) }
+	// Puts one skill folder back, or every skill when the folder is empty, after a question, then reads everything the restore changed again
 	restore := func(l *cards.List, folder string) {
-		text := "Put every skill back as it was on " + render.When(snap.GetCreated().AsTime()) + "? Skills made since go."
-		if folder != "" {
-			text = "Put " + folder + " back as it was on " + render.When(snap.GetCreated().AsTime()) + "? A skill made there since goes."
-		}
-		l.Confirm(cards.Question{Text: text + " A snapshot of your current skills is taken first, so you can undo this.",
-			Verb: "Restore"}, func() tea.Cmd {
+		l.Confirm(restoring(snap, folder), func() tea.Cmd {
 			p.hub.Busy("Putting back...")
 			request := &curatorv1.RestoreSnapshotRequest{Profile: p.profile, Id: id, Folder: folder}
 			return tui.Call(p.hub, func() (*curatorv1.ChangeResponse, error) {
@@ -245,7 +278,7 @@ func (p *page) snapshotPage(id string, reread func() tea.Cmd) tea.Cmd {
 		for _, change := range diff.GetChanges() {
 			changes = append(changes, snapRow{change: change, folder: skillOf(change.GetPath(), diff.GetSkills())})
 		}
-		// Files of each skill together, the skills by their folders, files of no skill last
+		// Files grouped by skill, the skills sorted by folder, and files outside any skill last
 		last := func(r snapRow) int {
 			if r.folder == "" {
 				return 1
@@ -258,7 +291,7 @@ func (p *page) snapshotPage(id string, reread func() tea.Cmd) tea.Cmd {
 		return append(out, changes...)
 	}
 	list = cards.NewList(p.kit.Env, cards.ListSpec{
-		Title:   "Snapshot of " + id,
+		Title:   "Snapshot of " + plain(id),
 		Glyph:   t.Glyphs.Findings,
 		Key:     Screen + ":snapshot:" + id,
 		Context: cards.HubContext,
@@ -272,18 +305,15 @@ func (p *page) snapshotPage(id string, reread func() tea.Cmd) tea.Cmd {
 					cells[i] = []string{r.job.title, r.job.about, ""}
 					continue
 				}
-				cells[i] = []string{changeWord(r.change.GetKind(), t), r.change.GetPath(), render.Dim(lineCount(r.change.GetDiff()), t)}
+				cells[i] = changeCells(r.change, t)
 			}
 			return cells
 		},
 		Group: func(i int) string {
-			switch r := shown[i]; {
-			case r.job != nil:
+			if shown[i].job != nil {
 				return "Snapshot"
-			case r.folder != "":
-				return r.folder
 			}
-			return "Other files"
+			return folderTitle(shown[i].folder)
 		},
 		Words: func(i int) string {
 			if r := shown[i]; r.change != nil {
@@ -302,7 +332,7 @@ func (p *page) snapshotPage(id string, reread func() tea.Cmd) tea.Cmd {
 		},
 		Empty: func() string {
 			if loaded && failure == nil && snap == nil {
-				return "Snapshot not found: " + id
+				return "Snapshot not found: " + plain(id)
 			}
 			return tui.Waiting(loaded, failure, "")
 		},
@@ -315,7 +345,7 @@ func (p *page) snapshotPage(id string, reread func() tea.Cmd) tea.Cmd {
 			case r.job != nil:
 				return []wm.Hint{{Action: "hub.use", Label: r.job.verb}}
 			case r.folder != "":
-				return []wm.Hint{{Action: "hub.use", Label: "put back " + r.folder}}
+				return []wm.Hint{{Action: "hub.use", Label: "put back " + plain(r.folder)}}
 			}
 			return []wm.Hint{}
 		},
@@ -336,7 +366,7 @@ func (p *page) snapshotPage(id string, reread func() tea.Cmd) tea.Cmd {
 	return tea.Batch(p.hub.Push(list), load())
 }
 
-// Folder of the skill a file belongs to among the folders of the skills that changed: the longest that holds it, empty for none
+// skillOf returns the changed skill folder a file belongs to: the longest folder that contains it, or empty when none does
 func skillOf(file string, folders []string) string {
 	found := ""
 	for _, folder := range folders {
@@ -347,7 +377,7 @@ func skillOf(file string, folders []string) string {
 	return found
 }
 
-// What became of a file, as its row says it
+// changeWord returns the coloured row word for a file change kind: added, removed or changed
 func changeWord(kind string, t theme.Theme) string {
 	switch kind {
 	case "added":
@@ -380,10 +410,11 @@ func lineCount(diff string) string {
 }
 
 // diffLines returns what changed in a file: its diff in color and tabs expanded, each part headed by the line it starts at, and the names
-// of the two copies dim before the first part. The detail pane wraps them to its width.
+// of the two copies dim before the first part. The detail pane wraps them to its width. The skill files wrote the diff, so its path and its
+// text are made safe to draw first, and a carriage return in it breaks the line
 func diffLines(change *curatorv1.FileChange, t theme.Theme) []string {
-	said := []string{render.Heading(change.GetPath(), t)}
-	text := strings.TrimRight(change.GetDiff(), "\n")
+	said := []string{render.Heading(plain(change.GetPath()), t)}
+	text := strings.TrimRight(drawable(change.GetDiff()), "\n")
 	if text == "" {
 		said = append(said, render.Dim("Not text, so no change is shown.", t))
 	}

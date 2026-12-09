@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,14 +27,14 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 )
 
-// A program of the test's own in the place of the one that talks to Photon: it answers what icebath asks of it, keeps the calls, and
-// tells of what the test queues
+// fake is a test program that replaces the program that talks to Photon. It answers each icebath call, keeps the calls, and streams the
+// lines that the test queues
 type fake struct {
 	server *httptest.Server
 	mu     sync.Mutex
 	calls  []call
 	lines  chan string
-	// Paths the program refuses, each with what it answers
+	// refuse maps each path that the program refuses to the answer body it sends
 	refuse map[string]string
 	// The token calls have to carry, any when empty, and the ones they carried
 	token  string
@@ -162,8 +164,8 @@ func TestPhoton(t *testing.T) {
 	if data, _ := os.ReadFile(got.Files[0].Path); string(data) != "png bytes" || !strings.HasPrefix(got.Files[0].Path, link.Folder()) {
 		t.Errorf("the file is kept at %s holding %q", got.Files[0].Path, data)
 	}
-	// What iMessage writes where a file is on its way is no message, nor is word that something was read, nor the pictures a link is
-	// shown with after the link
+	// The object replacement character that iMessage writes while a file is on its way is not a message, and neither is a read receipt or
+	// the pictures that iMessage shows after a link
 	program.lines <- line(t, told("m2", "any;-;+15551234567", "dm", "+15551234567", map[string]any{"type": "text", "text": "￼"}))
 	program.lines <- line(t, told("m3", "any;-;+15551234567", "dm", "+15551234567", map[string]any{"type": "read", "targetMessageId": "x"}))
 	program.lines <- line(t, told("m4", "any;-;+15551234567", "dm", "+15551234567", map[string]any{"type": "richlink", "url": "https://example.com/a",
@@ -174,8 +176,8 @@ func TestPhoton(t *testing.T) {
 	program.lines <- line(t, told("m5", "any;-;+15551234567", "dm", "+15551234567", map[string]any{"type": "attachment",
 		"name": "preview.pluginPayloadAttachment", "data": "eA=="}))
 
-	// Text goes with its formatting unless it has a link, a link alone as the card iMessage shows, and choices as a poll whose pick
-	// comes back as the choice it stands for
+	// Text keeps its formatting unless it has a link, a bare link goes as the card iMessage shows, and choices go as a poll. A picked
+	// poll option comes back as the choice it stands for
 	ctx := context.Background()
 	if _, err := b.Send(ctx, got.Chat, gateway.Outgoing{Text: "**done**"}); err != nil {
 		t.Fatal(err)
@@ -223,7 +225,7 @@ func TestPhoton(t *testing.T) {
 		t.Errorf("the mark came as %+v", mark)
 	}
 
-	// Files go by their paths, a voice message as one, with what they are and their caption
+	// Files go by their paths with their kind and caption, and a voice note keeps the voice kind
 	note := filepath.Join(t.TempDir(), "memo.m4a")
 	os.WriteFile(note, []byte("audio"), 0o600)
 	if _, err := b.Send(ctx, got.Chat, gateway.Outgoing{Files: []gateway.File{{Kind: gateway.Voice, Path: note, Caption: "listen"}}}); err != nil {
@@ -237,7 +239,7 @@ func TestPhoton(t *testing.T) {
 	if typing := program.made("/typing"); len(typing) != 1 || typing[0]["state"] != "start" {
 		t.Errorf("writing was shown as %v", typing)
 	}
-	// A chat nobody wrote in has no message to mark, which is said rather than passed over
+	// A chat without messages has no message to mark, and React and Unreact return an error instead of skipping the mark
 	if err := b.React(ctx, gateway.Chat{ID: "a chat nobody wrote in"}, "", "👀"); err == nil {
 		t.Error("a mark on no message was taken")
 	} else if _, refused := err.(*gateway.Refusal); !refused {
@@ -255,7 +257,7 @@ func TestPhoton(t *testing.T) {
 	if marks, gone := program.made("/react"), program.made("/unreact"); len(marks) != 1 || marks[0]["messageId"] != "m6" || len(gone) != 1 || gone[0]["reactionId"] != "r1" {
 		t.Errorf("the marks went as %v and %v", marks, gone)
 	}
-	// What Photon will never take is given up, and what may work later is tried again by the host
+	// A send that Photon will never accept fails for good, and a send that may work later stays open for the host to try again
 	program.mu.Lock()
 	program.refuse["/send"] = `{"ok":false,"error":"internal sidecar error","error_class":"target_not_allowed","retryable":false}`
 	program.mu.Unlock()
@@ -279,6 +281,83 @@ func TestPhoton(t *testing.T) {
 	}
 }
 
+// TestPhotonRefusesRedirects checks the client for program calls with two loopback servers on two ports. Each call, each probe and each
+// inbound stream read reaches the program address with the program token. A redirect from the program address, to the other port or
+// back to the program address, comes back to the caller as the answer, and the redirect target never gets a request
+func TestPhotonRefusesRedirects(t *testing.T) {
+	standIn(t)
+	cfg := gatewaytest.Config(t, photonconfig.Register, map[string]any{photonconfig.ProjectID: "PROJECT", photonconfig.ProjectSecret: "SECRET"})
+	platform := gatewaytest.Platform(t, func(registry *gateway.Registry) { Register(registry, nil, nil) })
+	link, _ := gatewaytest.Link(t, cfg, platform)
+	conn, err := platform.Connect(context.Background(), link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	b := conn.(*bridge)
+	var mu sync.Mutex
+	var heard []string
+	note := func(server string, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		heard = append(heard, server+" "+r.Method+" "+r.URL.Path+" "+r.Header.Get(tokenHeader))
+	}
+	take := func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		taken := heard
+		heard = nil
+		return taken
+	}
+	away := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { note("away", r) }))
+	t.Cleanup(away.Close)
+	// The program address is /STATUS/TARGET on this server, and every call under it answers STATUS with a redirect to the other port or
+	// to /again on this server
+	home := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		note("home", r)
+		parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/"), "/")
+		if len(parts) < 3 {
+			return
+		}
+		status, err := strconv.Atoi(parts[0])
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		to := "/again"
+		if parts[1] == "away" {
+			to = away.URL + "/stolen"
+		}
+		w.Header().Set("Location", to)
+		w.WriteHeader(status)
+	}))
+	t.Cleanup(home.Close)
+	ctx := context.Background()
+	for _, status := range []int{http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect,
+		http.StatusPermanentRedirect} {
+		for _, target := range []string{"away", "home"} {
+			prefix := "/" + strconv.Itoa(status) + "/" + target
+			token := "TOKEN-" + strconv.Itoa(status) + "-" + target
+			// The program counts as ended, so the inbound stream reader makes one request and returns
+			program := &running{base: home.URL + prefix, token: token, done: make(chan struct{})}
+			close(program.done)
+			err := b.call(ctx, program, "/send", map[string]any{"spaceId": "+15551234567", "text": "hello"}, nil)
+			if failed, ok := errors.AsType[*refusal](err); !ok || failed.status != status {
+				t.Errorf("%d to %s: the call ended with %v, want the redirect as the answer", status, target, err)
+			}
+			if got := b.probe(ctx, program); got != "unsure" {
+				t.Errorf("%d to %s: the probe found Photon %s, want unsure", status, target, got)
+			}
+			b.read(ctx, program)
+			want := []string{"home POST " + prefix + "/send " + token, "home POST " + prefix + "/probe " + token,
+				"home GET " + prefix + "/inbound " + token}
+			if got := take(); !slices.Equal(got, want) {
+				t.Errorf("%d to %s: the servers got %q, want %q", status, target, got, want)
+			}
+		}
+	}
+}
+
 func TestPhotonSignIn(t *testing.T) {
 	_, started := standIn(t)
 	var mu sync.Mutex
@@ -299,7 +378,7 @@ func TestPhotonSignIn(t *testing.T) {
 				io.WriteString(w, `{"error":"authorization_pending"}`)
 				return
 			}
-			// The token comes in a header, and the answer names one the dashboard does not take
+			// The token comes in a header, and the answer body carries another token that the dashboard refuses
 			w.Header().Set("set-auth-token", "DASHBOARD")
 			io.WriteString(w, `{"access_token":"NOT-THIS-ONE"}`)
 		case !authorized && strings.HasPrefix(path, "/api/"):
@@ -346,7 +425,7 @@ func TestPhotonSignIn(t *testing.T) {
 	}
 	t.Cleanup(func() { conn.Close() })
 	if first := <-heard.Told; !strings.Contains(first, "https://app.photon.codes/device") || !strings.Contains(first, "ABCD-1234") {
-		t.Errorf("the user was told %q", first)
+		t.Errorf("the user saw %q", first)
 	}
 	select {
 	case with := <-started:
@@ -356,14 +435,14 @@ func TestPhotonSignIn(t *testing.T) {
 	case <-time.After(20 * time.Second):
 		mu.Lock()
 		defer mu.Unlock()
-		t.Fatalf("the program was never started after the sign-in; Photon was asked %q", asked)
+		t.Fatalf("the program was never started after the sign-in. Photon got the requests %q", asked)
 	}
 	var kept project
 	raw, _ := os.ReadFile(filepath.Join(link.Folder(), "project.json"))
 	if json.Unmarshal(raw, &kept) != nil || kept != (project{ID: "spec1", Secret: "MADE-SECRET", Dashboard: "dash1", Line: "+15559990000"}) {
 		t.Errorf("the project is kept as %s", raw)
 	}
-	// The user's number is named to the project, and they are told which line to text first
+	// The project gets the user's number, and icebath shows the user which line to text first
 	for deadline := time.After(10 * time.Second); ; {
 		select {
 		case said := <-heard.Told:
@@ -371,10 +450,10 @@ func TestPhotonSignIn(t *testing.T) {
 				continue
 			}
 			if !strings.Contains(said, "text +15559990000 once from +15551234567") {
-				t.Errorf("the user was told %q", said)
+				t.Errorf("the user saw %q", said)
 			}
 		case <-deadline:
-			t.Fatal("the user was never told which line to text")
+			t.Fatal("icebath never showed the user which line to text")
 		}
 		break
 	}
@@ -402,7 +481,7 @@ func TestPhotonProgram(t *testing.T) {
 			t.Errorf("the program lacks %s: %v", name, err)
 		}
 	}
-	// What was installed beside the program stays when the program is written again
+	// The packages installed beside the program stay when the program is written again
 	installed := filepath.Join(b.dir(), "node_modules", "spectrum-ts", "marker")
 	os.MkdirAll(filepath.Dir(installed), 0o700)
 	os.WriteFile(installed, []byte("x"), 0o600)
@@ -414,7 +493,7 @@ func TestPhotonProgram(t *testing.T) {
 		t.Error("writing the program again took what was installed beside it")
 	}
 	if source, _ := os.ReadFile(filepath.Join(b.dir(), "index.mjs")); string(source) == "changed" {
-		t.Error("a changed file of the program was left as it was")
+		t.Error("a changed program file kept its old content")
 	}
 	if key := chatKey("any;-;+15551234567"); key != "+15551234567" || chatKey("group;+;abc") != "group;+;abc" {
 		t.Errorf("a chat with one person is kept under %q", key)
@@ -427,8 +506,8 @@ func TestPhotonProgram(t *testing.T) {
 	}
 }
 
-// The program is really started, with a script of the test's own in the place of Node: it is handed the project and a token of its
-// own, says which port it listens on, is started again when it ends saying its connection to Photon stayed broken, and ends with the
+// TestPhotonStarts really starts the program, with a test script in place of Node. The script gets the project and its own token,
+// reports the port it listens on, starts again after it exits with the code for a broken Photon connection, and ends with the
 // connection
 func TestPhotonStarts(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -440,12 +519,11 @@ func TestPhotonStarts(t *testing.T) {
 	port := strconv.Itoa(program.server.Listener.Addr().(*net.TCPAddr).Port)
 	dir := t.TempDir()
 	seen, script := filepath.Join(dir, "seen"), filepath.Join(dir, "node")
-	// The first one started ends as a program does whose connection to Photon stayed broken. The next one stays until what it reads
-	// from ends
+	// The first program exits with the code for a broken Photon connection. The next program stays until its input ends
 	source := "#!/bin/sh\ncase \"$1\" in *index.mjs) ;; *) echo \"$1\" >> '" + seen + ".patched'; exit 0 ;; esac\n" +
 		"echo \"$PHOTON_PROJECT_ID $PHOTON_PROJECT_SECRET $PHOTON_SIDECAR_TOKEN $PHOTON_SIDECAR_PORT $PHOTON_SIDECAR_WATCH_STDIN $PHOTON_READ_RECEIPTS\" >> '" + seen + "'\n" +
 		"echo 'photon-sidecar: listening on 127.0.0.1:" + port + "' >&2\n" +
-		"if [ \"$(wc -l < '" + seen + "')\" -eq 1 ]; then sleep 1; exit 75; fi\ncat > /dev/null\n"
+		"if [ \"$(wc -l < '" + seen + "')\" -eq 1 ]\nthen sleep 1\nexit 75\nfi\ncat > /dev/null\n"
 	if err := os.WriteFile(script, []byte(source), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -458,7 +536,7 @@ func TestPhotonStarts(t *testing.T) {
 	t.Cleanup(func() { commands.Close() })
 	platform := gatewaytest.Platform(t, func(registry *gateway.Registry) { Register(registry, nil, commands) })
 	link, heard := gatewaytest.Link(t, cfg, platform)
-	// What the program needs is installed beside it already, so nothing is fetched
+	// The packages the program needs sit beside it already, so the test fetches nothing
 	if err := os.MkdirAll(filepath.Join(link.Folder(), "sidecar", "node_modules", "spectrum-ts"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -473,10 +551,10 @@ func TestPhotonStarts(t *testing.T) {
 	for deadline := time.Now().Add(20 * time.Second); len(starts()) < 2; time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			conn.Close()
-			t.Fatalf("the program was not started again after it ended; it was started as %q", starts())
+			t.Fatalf("the program was not started again after it ended. Its starts were %q", starts())
 		}
 	}
-	// What arrives is read from the program that runs now
+	// The bridge reads each arriving message from the program that runs now
 	program.lines <- line(t, told("m1", "any;-;+15551234567", "dm", "+15551234567", map[string]any{"type": "text", "text": "hello"}))
 	if got := heard.Next(t); got.Text != "hello" {
 		t.Errorf("the message came as %+v", got)
@@ -501,19 +579,19 @@ func TestPhotonStarts(t *testing.T) {
 		t.Errorf("the program was started with %q", first)
 	}
 	if len(second) != 6 || second[2] == first[2] {
-		t.Errorf("the program started again got the token of the one before: %q", second)
+		t.Errorf("the restarted program got the token from the first start: %q", second)
 	}
 	program.mu.Lock()
 	defer program.mu.Unlock()
 	for _, carried := range program.tokens {
 		if carried != first[2] && carried != second[2] {
-			t.Errorf("a call carried %q, which no program was given", carried)
+			t.Errorf("a call came with the token %q, and icebath never gave a program that token", carried)
 		}
 	}
 	if patched, _ := os.ReadFile(seen + ".patched"); !strings.Contains(string(patched), "patch-spectrum-mixed-attachments.mjs") {
 		t.Errorf("Photon's library was not patched before the program started: %q", patched)
 	}
 	if len(program.calls) == 0 || program.calls[len(program.calls)-1].path != "/shutdown" {
-		t.Errorf("the program was not told to end; its last calls were %+v", program.calls[max(0, len(program.calls)-3):])
+		t.Errorf("icebath never asked the program to shut down. Its last calls were %+v", program.calls[max(0, len(program.calls)-3):])
 	}
 }

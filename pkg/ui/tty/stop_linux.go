@@ -22,7 +22,8 @@ func rtSigaction(act, old *kernelSigaction) error {
 	return nil
 }
 
-// Sends SIGTSTP to the process group at its default action, the returned call putting the runtime handler back
+// stopDefault sets SIGTSTP to its default action and sends SIGTSTP to the process group. It returns a call that restores the runtime
+// handler, and restores the handler itself when the send fails
 func stopDefault() (func() error, error) {
 	var dfl, saved kernelSigaction
 	if err := rtSigaction(&dfl, &saved); err != nil {
@@ -35,7 +36,7 @@ func stopDefault() (func() error, error) {
 	return restore, nil
 }
 
-// Parent process id of a process, read from its proc status
+// parentOf reads the parent process ID for pid from /proc/<pid>/stat
 func parentOf(pid int) (int, error) {
 	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
 	if err != nil {

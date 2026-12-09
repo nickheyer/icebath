@@ -20,14 +20,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Asks the user the questions of the clarify tool on the Watch stream, for at most the time the settings give them
+// Asks the user the clarify tool's questions on the Watch stream, and waits no longer than the settings allow
 func (a *Agent) clarify(ctx context.Context, r *run, questions []tools.Question) (tools.Reply, error) {
 	return a.questioned(ctx, r, questions, "", a.settings(r).GetDuration(agentconfig.ClarifyTimeout))
 }
 
-// Asks the user the questions on the Watch stream, as asked by from when another than the agent asks, and waits until every one is
-// answered, the user dismisses them, the limit runs out when there is one or the context ends, which dismisses them too: a deadline of
-// its own as the time running out, otherwise as the turn stopping. The answers locked by then come back either way
+// Asks the user the questions on the Watch stream, marked as asked by from when someone other than the agent asks. It waits until each
+// question is answered, the user dismisses them, the limit runs out when there is a limit, or the context ends. An ended context
+// dismisses them too: its own deadline counts as the time running out, and any other end as the turn stopping. The answers locked by
+// then come back either way
 func (a *Agent) questioned(ctx context.Context, r *run, questions []tools.Question, from string, limit time.Duration) (reply tools.Reply,
 	err error) {
 	set := &agentv1.Questions{Id: rand.Text(), Answers: map[string]*agentv1.Answer{}, From: from}
@@ -41,7 +42,7 @@ func (a *Agent) questioned(ctx context.Context, r *run, questions []tools.Questi
 	settings := a.settings(r)
 	turn := hooks.TurnOf(ctx)
 	human := hooks.HumanInput{Kind: "clarify", ID: strs.Random(16), Session: r.sessionID(), SessionKey: r.sessionID(), Platform: turn.Platform,
-		Prompt: masked(strings.Join(prompts, "\n")), Turn: turn.ID, Call: hooks.CallOf(ctx)}
+		Prompt: masked(settings, strings.Join(prompts, "\n")), Turn: turn.ID, Call: hooks.CallOf(ctx)}
 	switch {
 	case from != "":
 		human.Kind = "extension"
@@ -103,13 +104,13 @@ func (a *Agent) questioned(ctx context.Context, r *run, questions []tools.Questi
 	if r.questions == set {
 		r.questions, r.settled = nil, nil
 	} else {
-		// Settled by the user just as the wait ended, or put aside for questions that took their place
+		// Settled by the user just as the wait ended, or replaced by newer questions
 		select {
 		case outcome = <-settled:
 		default:
 		}
 	}
-	// Questions that took their place show on, and none waiting clears what was shown
+	// Newer questions stay shown, and when no questions wait the shown questions are cleared
 	if r.questions == nil {
 		r.publish(questionsEvent(&agentv1.Questions{}))
 	}
@@ -119,7 +120,7 @@ func (a *Agent) questioned(ctx context.Context, r *run, questions []tools.Questi
 // How often questions another than the agent puts look whether those the session waits on are over
 const questionsWait = 250 * time.Millisecond
 
-// How questions ended when the context did: a deadline of its own as the time running out, otherwise as the asker giving up
+// How questions ended when the context ended: its own deadline counts as the time running out, and any other end as the asker giving up
 func gaveUp(ctx context.Context) string {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return tools.TimedOut
@@ -127,7 +128,7 @@ func gaveUp(ctx context.Context) string {
 	return tools.Cancelled
 }
 
-// What a set of questions came to: how it ended, and the answers locked by then
+// The result of a question set: how it ended, and the answers locked by then
 func answersOf(set *agentv1.Questions, outcome string) tools.Reply {
 	reply := tools.Reply{Outcome: outcome, Answers: map[string][]string{}}
 	for id, answer := range set.GetAnswers() {
@@ -136,9 +137,10 @@ func answersOf(set *agentv1.Questions, outcome string) tools.Reply {
 	return reply
 }
 
-// Locks the answer of one question of the set, values that are all blank skipping it, and settles the set when it was the last one waiting:
-// the clarify tool hears of it, and the question a command asked has the command go on with the answer. Gives the questions still waiting
-func (a *Agent) Answer(id, set, question string, values []string) ([]string, error) {
+// Locks the answer to one question in the set, skipping the question when every value is blank, and settles the set when it was the last
+// question waiting. The clarify tool then hears the outcome, and for the question a command asked, the command continues with the answer
+// in the request's language. Returns the questions still waiting
+func (a *Agent) Answer(ctx context.Context, id, set, question string, values []string) ([]string, error) {
 	r, err := a.run(id)
 	if err != nil {
 		return nil, err
@@ -176,7 +178,7 @@ func (a *Agent) Answer(id, set, question string, values []string) ([]string, err
 		return remaining, nil
 	}
 	if r.picked != nil {
-		a.pickedAnswer(r, answer.GetValues())
+		a.pickedAnswer(ctx, r, answer.GetValues())
 		return nil, nil
 	}
 	// The user is at the keyboard, so the window of automatic speed runs its length again
@@ -186,8 +188,8 @@ func (a *Agent) Answer(id, set, question string, values []string) ([]string, err
 	return nil, nil
 }
 
-// Dismisses the questions of the set, keeping the answers locked so far. A command that asked one does nothing more
-func (a *Agent) Dismiss(id, set string) error {
+// Dismisses the set's questions, keeping the answers locked so far. A command that asked a question does nothing more
+func (a *Agent) Dismiss(ctx context.Context, id, set string) error {
 	r, err := a.run(id)
 	if err != nil {
 		return err
@@ -198,7 +200,7 @@ func (a *Agent) Dismiss(id, set string) error {
 		return errors.New("Those questions are no longer waiting for an answer.")
 	}
 	if r.picked != nil {
-		a.pickedAnswer(r, nil)
+		a.pickedAnswer(ctx, r, nil)
 		return nil
 	}
 	r.settled <- tools.Cancelled
@@ -206,8 +208,8 @@ func (a *Agent) Dismiss(id, set string) error {
 	return nil
 }
 
-// Event of the questions as they stand, a copy a watcher can send while answers come in. The answer to a secret is never sent, only that
-// one was given
+// Event with the current questions, a copy a watcher can send while answers come in. The answer to a secret is never sent, only the fact
+// that it was given
 func questionsEvent(set *agentv1.Questions) *agentv1.WatchResponse {
 	shown := proto.CloneOf(set)
 	for _, q := range shown.GetQuestions() {
@@ -222,7 +224,7 @@ func (s *service) Answer(ctx context.Context, request *agentv1.AnswerRequest) (*
 	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
 	}
-	remaining, err := s.agent.Answer(request.GetSessionId(), request.GetId(), request.GetQuestionId(), request.GetAnswer().GetValues())
+	remaining, err := s.agent.Answer(ctx, request.GetSessionId(), request.GetId(), request.GetQuestionId(), request.GetAnswer().GetValues())
 	if err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
 	}
@@ -233,7 +235,7 @@ func (s *service) Dismiss(ctx context.Context, request *agentv1.DismissRequest) 
 	if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
 	}
-	if err := s.agent.Dismiss(request.GetSessionId(), request.GetId()); err != nil {
+	if err := s.agent.Dismiss(ctx, request.GetSessionId(), request.GetId()); err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
 	}
 	return &agentv1.DismissResponse{}, nil
