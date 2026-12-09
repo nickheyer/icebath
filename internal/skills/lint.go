@@ -85,7 +85,7 @@ func quoted(values []string) string {
 	return strs.And(parts)
 }
 
-func lintFrontmatter(fm Frontmatter, dir string) []Lint {
+func lintFrontmatter(fm Frontmatter, dir string, width int) []Lint {
 	var out []Lint
 	name := strings.TrimSpace(fm.Name(""))
 	if name != "" && !lintName.MatchString(name) {
@@ -95,8 +95,8 @@ func lintFrontmatter(fm Frontmatter, dir string) []Lint {
 		out = append(out, Lint{"error", "name-dir-mismatch", fmt.Sprintf("The name %s differs from the name of its folder, %s. They must be the same.", name, filepath.Base(dir))})
 	}
 	description := strings.Trim(strings.TrimSpace(text(fm["description"])), `'"`)
-	if n := utf8.RuneCountInString(description); n > IndexDescription {
-		out = append(out, Lint{"warning", "description-length", fmt.Sprintf("The description has %s, and the skill index shows only %s, so the agent never sees the rest. Keep it to one sentence.", strs.Count(n, "character"), strs.Number(IndexDescription))})
+	if n := utf8.RuneCountInString(description); n > width {
+		out = append(out, Lint{"warning", "description-length", fmt.Sprintf("The description has %s, and the skill index shows only %s, so the agent never sees the rest. Keep it to one sentence.", strs.Count(n, "character"), strs.Number(float64(width)))})
 	}
 	var hits []string
 	for _, word := range marketingWords {
@@ -256,9 +256,9 @@ func lintFiles(fm Frontmatter, dir string) []Lint {
 }
 
 // Findings about a SKILL.md text, the checks of its folder only when the folder is given
-func lintText(content, dir string) []Lint {
+func lintText(content, dir string, width int) []Lint {
 	fm, body := Parse(content)
-	out := append(lintFrontmatter(fm, dir), lintBody(body, dir)...)
+	out := append(lintFrontmatter(fm, dir, width), lintBody(body, dir)...)
 	if dir != "" {
 		out = append(out, lintFiles(fm, dir)...)
 	}
@@ -266,10 +266,10 @@ func lintText(content, dir string) []Lint {
 }
 
 // Findings about a SKILL.md on disk, every check of its folder made
-func LintFile(skillMD string) ([]Lint, error) {
+func LintFile(skillMD string, width int) ([]Lint, error) {
 	data, err := os.ReadFile(skillMD)
 	if err != nil {
 		return nil, err
 	}
-	return lintText(strings.TrimPrefix(strings.ToValidUTF8(string(data), ""), "\uFEFF"), filepath.Dir(skillMD)), nil
+	return lintText(strings.TrimPrefix(strings.ToValidUTF8(string(data), ""), "\uFEFF"), filepath.Dir(skillMD), width), nil
 }

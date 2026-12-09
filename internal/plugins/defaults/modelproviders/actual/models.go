@@ -16,13 +16,12 @@ func registerModels(registry *models.Registry) {
 	registry.Register(catalog{})
 }
 
+func (catalog) Kinds() []string { return []string{actualconfig.Name} }
+
 // List reads the models listing at the account's base URL and returns every fact each listed item states. A base URL that names Actual's
 // host or a server on this machine without a path gets /v1 added.
 func (catalog) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
 	route := env.Route
-	if route.Spec != actualconfig.Name {
-		return nil, false
-	}
 	items, ok := models.Fetch(ctx, env.Config, route, actualprovider.NormalizeBaseURL(route.BaseURL)+"/models")
 	if !ok {
 		return nil, false

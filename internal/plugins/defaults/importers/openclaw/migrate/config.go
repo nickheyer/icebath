@@ -176,8 +176,8 @@ func effort(thinking string) string {
 	return ""
 }
 
-// The defaults of its agents: how hard they thought, how long a reply could take, compaction, the user's time zone, the time limit of
-// commands and the Docker sandbox. Its list of agents and their routing kept for the user
+// The defaults of its agents: how hard they thought, how long a reply could take, compaction, the user's time zone, the pause before
+// files, the time limit of commands and the Docker sandbox. Its list of agents and their routing kept for the user
 func (r *reading) agent() {
 	defaults := table(r.settings, "agents", "defaults")
 	model := migrate.Model{Effort: effort(migrate.Text(defaults["thinkingDefault"]))}
@@ -210,9 +210,7 @@ func (r *reading) agent() {
 		r.add(migrate.Thing{Key: "setting/" + config.Timezone, Title: "Time zone", From: r.from("agents", "defaults", "userTimezone"),
 			Option: "agent-config", Value: migrate.Setting{Key: config.Timezone, Value: zone}})
 	}
-	if len(table(defaults, "humanDelay")) > 0 {
-		r.setup.Left = append(r.setup.Left, "Its human delay between messages, which icebath does not add.")
-	}
+	r.pacing(table(defaults, "humanDelay"))
 	if sandbox := table(defaults, "sandbox"); migrate.Text(sandbox["backend"]) == "docker" {
 		r.add(migrate.Thing{Key: "setting/" + terminalconfig.Backend, Title: "Where commands run", From: r.from("agents", "defaults", "sandbox"),
 			Option: "agent-config", Value: migrate.Setting{Key: terminalconfig.Backend, Value: "docker"}})
@@ -223,6 +221,32 @@ func (r *reading) agent() {
 	}
 	r.keep("agent-config", "agents.list", "agents-list.json", "Its other agents, kept for you", dig(r.settings, "agents", "list"))
 	r.keep("agent-config", "bindings", "bindings.json", "How it routed chats to its agents, kept for you", r.settings["bindings"])
+}
+
+// pacing takes its human delay as the pause before each file of a reply: the mode where icebath has it, and the shortest and longest
+// pause of the custom mode
+func (r *reading) pacing(delay map[string]any) {
+	if len(delay) == 0 {
+		return
+	}
+	switch mode := strings.ToLower(migrate.Text(delay["mode"])); mode {
+	case gatewayconfig.DelayOff, gatewayconfig.DelayNatural, gatewayconfig.DelayCustom:
+		r.add(migrate.Thing{Key: "setting/" + gatewayconfig.HumanDelayMode, Title: "Pause before files of a reply",
+			From: r.from("agents", "defaults", "humanDelay", "mode"), Option: "agent-config",
+			Value: migrate.Setting{Key: gatewayconfig.HumanDelayMode, Value: mode}})
+	case "":
+	default:
+		r.setup.Left = append(r.setup.Left, "Its human delay mode "+mode+", which icebath does not have. Pacing here is off, natural or custom.")
+	}
+	for _, bound := range []struct{ field, key, title string }{
+		{"minMs", gatewayconfig.HumanDelayMin, "Shortest pause before a file"},
+		{"maxMs", gatewayconfig.HumanDelayMax, "Longest pause before a file"},
+	} {
+		if ms, ok := migrate.Number(delay[bound.field]); ok {
+			r.add(migrate.Thing{Key: "setting/" + bound.key, Title: bound.title, From: r.from("agents", "defaults", "humanDelay", bound.field),
+				Option: "agent-config", Value: migrate.Setting{Key: bound.key, Value: migrate.Text(ms) + "ms"}})
+		}
+	}
 }
 
 // Keeps the settings of its gateway for the user. Its token stays with it

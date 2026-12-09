@@ -281,6 +281,20 @@ func stampAncestors(ctx context.Context, tx *sql.Tx, id string) error {
 	if err != nil {
 		return err
 	}
+	// One read climbs the parents that ended for compression on the same source and finds whether any compression ancestor it reaches has
+	// no source, and the walk is left out when none has (upstream _UNSET_ANCESTOR_SQL)
+	var unset int
+	err = tx.QueryRowContext(ctx, `WITH RECURSIVE up(pid, n) AS (SELECT parent_session_id, 1 FROM sessions WHERE id = ?1
+		UNION ALL SELECT s.parent_session_id, up.n + 1 FROM up JOIN sessions s ON s.id = up.pid
+		WHERE s.end_reason = 'compression' AND s.source = ?2 AND up.n < ?3)
+		SELECT 1 FROM up JOIN sessions s ON s.id = up.pid WHERE s.end_reason = 'compression'
+		AND LOWER(TRIM(COALESCE(s.source, ''))) IN ('', 'local', 'unknown') LIMIT 1`, id, source, sessions.ChainLimit).Scan(&unset)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
 	current := id
 	for range sessions.ChainLimit {
 		if !parent.Valid || parent.String == "" {

@@ -16,56 +16,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
+	"github.com/nickheyer/icebath/v2/internal/sessions/workers"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
-
-func (s *store) CompressionCooldown(ctx context.Context, id string) (sessions.Cooldown, error) {
-	db, done, err := s.read(ctx)
-	if err != nil {
-		return sessions.Cooldown{}, err
-	}
-	defer done()
-	var c sessions.Cooldown
-	var until, deadline sql.NullFloat64
-	var failure sql.NullString
-	err = db.QueryRowContext(ctx, `SELECT compression_failure_cooldown_until, compression_failure_error, compression_fallback_streak,
-		compression_ineffective_count, compression_recovery_deadline, compression_overload_streak, compressions FROM sessions WHERE id = ?`, id).
-		Scan(&until, &failure, &c.FallbackStreak, &c.IneffectiveCount, &deadline, &c.OverloadStreak, &c.Compressions)
-	if errors.Is(err, sql.ErrNoRows) {
-		return c, sessions.ErrNotFound
-	}
-	if until.Valid {
-		c.Until = fromSeconds(until.Float64)
-	}
-	if deadline.Valid {
-		c.RecoveryDeadline = fromSeconds(deadline.Float64)
-	}
-	c.Error = failure.String
-	return c, err
-}
-
-func (s *store) SetCompressionCooldown(ctx context.Context, id string, c sessions.Cooldown) error {
-	optional := func(t time.Time) any {
-		if t.IsZero() {
-			return nil
-		}
-		return seconds(t)
-	}
-	err := s.write(ctx, func(tx *sql.Tx) error {
-		if err := s.check(ctx, tx, id, true); err != nil {
-			return err
-		}
-		_, err := tx.ExecContext(ctx, `UPDATE sessions SET compression_failure_cooldown_until = ?, compression_failure_error = NULLIF(?, ''),
-			compression_fallback_streak = ?, compression_ineffective_count = ?, compression_recovery_deadline = ?, compression_overload_streak = ?
-			WHERE id = ?`, optional(c.Until), c.Error, c.FallbackStreak, c.IneffectiveCount, optional(c.RecoveryDeadline), c.OverloadStreak, id)
-		return err
-	})
-	if err == nil {
-		s.changed(id)
-	}
-	return err
-}
 
 // unchanged refuses a compaction with ErrStale when the session was edited in place after the summary was made at the given revision, or
 // was already continued
@@ -80,6 +34,47 @@ func unchanged(ctx context.Context, tx *sql.Tx, id string, revision int64) error
 		return err
 	}
 	if current != revision || reason.String == sessions.EndCompression {
+		return sessions.ErrStale
+	}
+	return nil
+}
+
+// heldUnchanged lets a compaction whose revision moved go on while the session was not continued and every stored message the summary
+// read is still active and holds what the summary read, and refuses with ErrStale otherwise
+func heldUnchanged(ctx context.Context, tx *sql.Tx, id string, held []*sessionsv1.Message) error {
+	var reason sql.NullString
+	if err := tx.QueryRowContext(ctx, `SELECT end_reason FROM sessions WHERE id = ?`, id).Scan(&reason); err != nil {
+		return err
+	}
+	if reason.String == sessions.EndCompression {
+		return sessions.ErrStale
+	}
+	var ids []int64
+	for _, m := range held {
+		if m.GetId() > 0 && !slices.Contains(ids, m.GetId()) {
+			ids = append(ids, m.GetId())
+		}
+	}
+	for chunk := range slices.Chunk(ids, 900) {
+		args := make([]any, 0, len(chunk)+1)
+		args = append(args, id)
+		for _, row := range chunk {
+			args = append(args, row)
+		}
+		var active int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM messages WHERE session_id = ? AND active = 1 AND id IN (`+marks(len(chunk))+`)`,
+			args...).Scan(&active); err != nil {
+			return err
+		}
+		if active != len(chunk) {
+			return sessions.ErrStale
+		}
+	}
+	rewritten, err := rewrittenRows(ctx, tx, id, held)
+	if err != nil {
+		return err
+	}
+	if len(rewritten) > 0 {
 		return sessions.ErrStale
 	}
 	return nil
@@ -113,11 +108,11 @@ func asGiven(list []*sessionsv1.Message) func() {
 	}
 }
 
-func (s *store) Compact(ctx context.Context, id string, through, revision int64, list []*sessionsv1.Message) error {
+func (s *store) Compact(ctx context.Context, id string, through, revision int64, list, held []*sessionsv1.Message, patch map[string]any) error {
 	given := asGiven(list)
 	err := s.writeWithin(ctx, transcriptPatience, func(tx *sql.Tx) error {
 		given()
-		return s.compactTx(ctx, tx, compaction{session: id, through: through, revision: &revision, messages: list})
+		return s.compactTx(ctx, tx, compaction{session: id, through: through, revision: &revision, held: held, messages: list, patch: patch})
 	})
 	if err != nil {
 		given()
@@ -138,6 +133,8 @@ type compaction struct {
 	// revision is the transcript revision the summarized messages were read at. A session edited in place since that read, or continued
 	// since, refuses the compaction with ErrStale. Nil checks no revision
 	revision *int64
+	// held are the stored messages the summary read, which let the compaction go on after the revision moved while none of them changed
+	held []*sessionsv1.Message
 	// messages take the place of the folded messages, the summary first. Messages at the start that carry the id of an active stored
 	// message and give the model what it gives stay as they are stored (keptAsStored)
 	messages []*sessionsv1.Message
@@ -187,7 +184,14 @@ func (s *store) compactTx(ctx context.Context, tx *sql.Tx, c compaction) error {
 	}
 	if c.revision != nil {
 		if err := unchanged(ctx, tx, id, *c.revision); err != nil {
-			return err
+			if !errors.Is(err, sessions.ErrStale) || len(c.held) == 0 {
+				return err
+			}
+			// The revision moves on an edit in place of any row, so the rows the summary read are compared one by one, and an edit of
+			// another row lets the compaction go on
+			if err := heldUnchanged(ctx, tx, id, c.held); err != nil {
+				return err
+			}
 		}
 	}
 	if c.patch != nil {
@@ -563,6 +567,10 @@ type publication struct {
 // goalCleared is the status of a goal its session no longer works on, in the goal record that the agent keeps under goalKey
 const goalCleared = "cleared"
 
+// worktreesKey is the one key of workers.Sidecars that belongs to the conversation, the checkouts its lanes worked in, which a
+// continuation takes over from its parent
+const worktreesKey = "_worktrees"
+
 // standingGoal reports whether the stored goal record is a goal its session still holds: a goal with text whose status is not cleared,
 // which a continuation takes over from its parent
 func standingGoal(raw json.RawMessage) bool {
@@ -576,14 +584,21 @@ func standingGoal(raw json.RawMessage) bool {
 	return strings.TrimSpace(goal.Goal) != "" && goal.Status != goalCleared
 }
 
-// continuationConfig returns the model settings of a continuation, NULL for none: those of the parent, with the given settings over them
-// key by key. It also reports whether the standing goal of the parent moves on to the continuation, which it does unless the given
-// settings name a goal of their own
+// continuationConfig returns the model settings of a continuation, NULL for none: those of the parent without the compressor's state of
+// the parent's own transcript, with the given settings over them key by key. It also reports whether the standing goal of the parent
+// moves on to the continuation, which it does unless the given settings name a goal of their own
 func continuationConfig(parent string, given map[string]any) (any, bool, error) {
 	merged := map[string]json.RawMessage{}
 	if parent != "" {
 		if err := json.Unmarshal([]byte(parent), &merged); err != nil || merged == nil {
 			merged = map[string]json.RawMessage{}
+		}
+	}
+	// The usage anchor, the trim runway and the rest of what the compressor keeps of the parent's transcript start over in the
+	// continuation, as upstream carries only the conversation's own keys (_CONVERSATION_MODEL_CONFIG_KEYS)
+	for _, key := range workers.Sidecars {
+		if key != worktreesKey {
+			delete(merged, key)
 		}
 	}
 	_, named := given[goalKey]
@@ -609,8 +624,8 @@ func continuationConfig(parent string, given map[string]any) (any, bool, error) 
 //
 // Each message copied in that is for the model alone carries the row of the parent that a person is shown for its message, folded and for
 // display, right after it, so the continuation shows every message it carries without its parent. An end of the parent that no person
-// chose gives way to the end for compression. The publication is refused when the store does not have the parent, when the parent ended at
-// a boundary or for compression, when it has no messages and when the continuation's id is taken
+// chose gives way to the end for compression. The publication is refused when the store does not have the parent, when the parent ended
+// for any reason but an import, when it has no messages and when the continuation's id is taken
 func (s *store) continueTx(ctx context.Context, tx *sql.Tx, p publication) (string, error) {
 	id := p.parent
 	// The lease is checked before anything about the parent, so a publication under a lease its holder lost is refused as busy also
@@ -649,10 +664,12 @@ func (s *store) continueTx(ctx context.Context, tx *sql.Tx, p publication) (stri
 		return "", err
 	}
 	if parent.GetEnded() != nil {
-		if reason := parent.GetEndReason(); reason == sessions.EndCompression || sessions.Boundary(reason) {
+		// Every end a person or the store chose refuses: a boundary, a summary's, the end of a session whose chat a repair gave to another
+		// (upstream refuses each end that is not automatic, is_automatic_end_reason)
+		if parent.GetEndReason() != sessions.EndImported {
 			return "", fault.CompressionPublishRefused(id, "The session "+id+" ended before its summary was saved, so nothing was written.")
 		}
-		// An end no person chose, such as the end an imported session arrived with, gives way to the end for compression below
+		// The end an imported session arrived with, which no person chose here, gives way to the end for compression below
 		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET ended_at = NULL, end_reason = NULL WHERE id = ?`, id); err != nil {
 			return "", err
 		}
@@ -680,19 +697,33 @@ func (s *store) continueTx(ctx context.Context, tx *sql.Tx, p publication) (stri
 		return "", err
 	}
 	at := seconds(clock)
+	// The continuation takes the surface that made its parent, and while no surface is known for the parent yet the surface it goes on on,
+	// which its compression ancestors take too once the parent is closed (upstream created_surface of the parent, else of the source given)
+	source := parent.GetSource()
+	if createdSurface(source) == "" {
+		if label := createdSurface(cmp.Or(p.surface, parent.GetSurface())); label != "" {
+			source = label
+		}
+	}
+	profile := cmp.Or(p.profile, parent.GetProfile())
+	if profile == "" && s.config != nil {
+		profile = s.config.Profile()
+	}
 	// The continuation keeps the parent's route, peer, prompt, tools, project, billing and marks, and its folder, surface and profile unless
-	// the publication gives its own, and counts every earlier compression in the conversation and the compression that made it
+	// the publication gives its own, a parent without a profile giving the store's, and counts every earlier compression in the conversation
+	// and the compression that made it
 	if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (id, profile, source, surface, owner, owner_since, created_by, relation, conversation_id,
 		subagent_id, transcript_path, account, effort, speed, route_from, user_id, session_key, chat_id, chat_type, thread_id, display_name, origin_json,
 		transport_profile, model, model_config, system_prompt_hash, tool_names, tools_hash, parent_session_id, project_id, started_at, cwd, git_branch,
 		git_repo_root, billing_provider, billing_base_url, billing_mode, pinned, hidden, archived, auto_archived, yolo, last_read_at, compressions)
-		SELECT ?, COALESCE(NULLIF(?, ''), profile), source, COALESCE(NULLIF(?, ''), surface), ?, ?, COALESCE(NULLIF(created_by, ''), ?), ?,
+		SELECT ?, ?, ?, COALESCE(NULLIF(?, ''), surface), ?, ?, COALESCE(NULLIF(created_by, ''), ?), ?,
 		conversation_id, subagent_id, transcript_path, account, effort, speed, route_from, user_id, session_key, chat_id, chat_type, thread_id,
 		display_name, origin_json, transport_profile, COALESCE(NULLIF(?, ''), model), ?, system_prompt_hash, tool_names, tools_hash, id, project_id, ?,
 		COALESCE(NULLIF(?, ''), cwd), git_branch, git_repo_root, billing_provider, billing_base_url, billing_mode,
 		pinned, hidden, archived, auto_archived, yolo, last_read_at, compressions + 1
 		FROM sessions WHERE id = ?`,
-		childID, p.profile, p.surface, s.self(), at, s.self(), sessions.RelationContinuation, p.model, config, at, p.directory, id); err != nil {
+		childID, profile, source, p.surface, s.self(), at, s.self(), sessions.RelationContinuation, p.model, config, at, p.directory,
+		id); err != nil {
 		return "", err
 	}
 	if p.prompt != nil {
@@ -750,6 +781,11 @@ func (s *store) continueTx(ctx context.Context, tx *sql.Tx, p publication) (stri
 		return "", err
 	} else if n != 1 {
 		return "", fault.CompressionPublishRefused(id, "")
+	}
+	// A continuation on a known surface gives it to the compression ancestors that have none, now that the closed parent leads to it
+	// (upstream stamp_compression_ancestors)
+	if err := stampAncestors(ctx, tx, childID); err != nil {
+		return "", err
 	}
 	// The receipt of a local conversation and its route move on to the continuation in the same write, so the conversation never routes to
 	// a session a summary closed (upstream advance_local_target)
@@ -1169,7 +1205,8 @@ func (s *store) Counters(ctx context.Context, id string) (sessions.Counters, err
 	var deadline float64
 	err = db.QueryRowContext(ctx, `SELECT `+countSQL("compression_fallback_streak")+`, `+countSQL("compression_ineffective_count")+`, `+
 		countSQL("compression_overload_streak")+`, CASE WHEN typeof(compression_recovery_deadline) IN ('integer', 'real')
-		THEN compression_recovery_deadline ELSE 0 END FROM sessions WHERE id = ?`, id).Scan(&out.Fallback, &out.Ineffective, &out.Overload, &deadline)
+		THEN compression_recovery_deadline ELSE 0 END, `+countSQL("compressions")+` FROM sessions WHERE id = ?`, id).
+		Scan(&out.Fallback, &out.Ineffective, &out.Overload, &deadline, &out.Compressions)
 	if errors.Is(err, sql.ErrNoRows) {
 		return sessions.Counters{}, nil
 	}

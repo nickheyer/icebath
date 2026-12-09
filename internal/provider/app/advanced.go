@@ -90,14 +90,27 @@ func (p *providers) advanced(name string) tea.Cmd {
 			return []wm.Hint{{Action: "hub.use", Label: "open"}}
 		},
 		Actions: map[string]func(*cards.List, int) tea.Cmd{
-			"hub.use": func(_ *cards.List, i int) tea.Cmd {
+			"hub.use": func(l *cards.List, i int) tea.Cmd {
 				if i < len(rows) {
+					// The address goes through the provider service, which asks for the key of an address on another origin
+					if rows[i].GetKey() == entry.GetSection()+"."+providerconfig.BaseURL {
+						if current := p.find(name); current != nil {
+							return p.address(l, current)
+						}
+						return nil
+					}
 					return p.options.Change(rows[i])
 				}
 				return p.limitsByModel(name)
 			},
 			"hub.remove": func(l *cards.List, i int) tea.Cmd {
 				if i < len(rows) {
+					if rows[i].GetKey() == entry.GetSection()+"."+providerconfig.BaseURL {
+						if current := p.find(name); current != nil {
+							return p.unaddress(l, current)
+						}
+						return nil
+					}
 					return p.options.Reset(l, rows[i])
 				}
 				return nil

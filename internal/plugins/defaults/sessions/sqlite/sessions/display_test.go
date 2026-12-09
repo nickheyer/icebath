@@ -413,7 +413,7 @@ func TestDisplaySlotsSurviveEveryVerb(t *testing.T) {
 	// Compaction folds the first turn and moves the second behind the summary: each moved row keeps its uid, its pairing, its observed flag
 	// and the place where it was first stored
 	summary := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "summary of the first turn", Summary: true, ModelOnly: true}
-	if err := st.Compact(ctx, id, a2.GetId(), revisionOf(t, st, id), []*sessionsv1.Message{summary}); err != nil {
+	if err := st.Compact(ctx, id, a2.GetId(), revisionOf(t, st, id), []*sessionsv1.Message{summary}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	watch.look("Compact")
@@ -457,7 +457,7 @@ func TestDisplaySlotsSurviveEveryVerb(t *testing.T) {
 		t.Errorf("the retracted message shows %q", shown.GetText())
 	}
 	// Marker cleaning clears the text of the folded call and moves no slot
-	if err := st.Maintain(ctx, &sessionsv1.MaintainRequest{Task: sessionsv1.Task_TASK_CLEAN_MARKERS}, func(string, sessions.Tone) {}); err != nil {
+	if err := st.Maintain(ctx, &sessionsv1.MaintainRequest{Task: sessionsv1.Task_TASK_BARE_MARKERS}, func(string, sessions.Tone) {}); err != nil {
 		t.Fatal(err)
 	}
 	watch.look("Maintain")
@@ -685,7 +685,7 @@ func compactShortened(t *testing.T, st *store, id, summary, short string) {
 		}
 		list = append(list, copied)
 	}
-	if err := st.Compact(t.Context(), id, model[len(model)-1].GetId(), revisionOf(t, st, id), list); err != nil {
+	if err := st.Compact(t.Context(), id, model[len(model)-1].GetId(), revisionOf(t, st, id), list, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -807,7 +807,7 @@ func TestShownCountsEachMessageOnce(t *testing.T) {
 	last := proto.Clone(dialogue[5]).(*sessionsv1.Message)
 	last.Id = 0
 	summary := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "SUMMARY", Summary: true, ModelOnly: true}
-	if err := st.Compact(ctx, id, dialogue[5].GetId(), revisionOf(t, st, id), []*sessionsv1.Message{summary, last}); err != nil {
+	if err := st.Compact(ctx, id, dialogue[5].GetId(), revisionOf(t, st, id), []*sessionsv1.Message{summary, last}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	display := shownMessages(t, st, id)

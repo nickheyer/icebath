@@ -5,6 +5,9 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
+// keyHeaders gives the header OpenCode's Messages API reads a key from, x-api-key. Its other APIs read a bearer token
+var keyHeaders = map[provider.APIMode]provider.KeyHeader{provider.ModeAnthropicMessages: provider.KeyXAPIKey}
+
 // shape returns a chat request's reasoning fields for the ask, from the model's known facts: a thinking switch with the effort when a source
 // lists a switch for the model, otherwise the reasoning_effort field. Efforts are moved onto those a source states, and a field the
 // provider refused for the model is changed the way the refusal said.

@@ -35,22 +35,43 @@ const bodyLimit = 64 << 20
 // when they go to the route's origin. headers has what the provider adds (ANTHROPIC_CUSTOM_HEADERS, OpenAI-Project and the provider's
 // own Headers), and query has the provider's Query parameters
 type routing struct {
-	origin  httpx.Origin
+	origin httpx.Origin
+	// twin is the origin of the route's address with localhost written as the IPv4 loopback, which the probes of a server on this machine
+	// ask (ipv4), zero when the address names another host
+	twin    httpx.Origin
 	headers map[string]string
 	query   url.Values
+	trust   httpx.Trust // how the route's origin is checked: the provider's ssl_ca_cert and ssl_verify
+}
+
+// holds reports whether a request to the address goes to the route's origin, as the route's address writes it or with localhost written
+// as the IPv4 loopback
+func (r routing) holds(target string) bool {
+	origin := httpx.BaseOrigin(target)
+	return origin == r.origin || r.twin.Host != "" && origin == r.twin
 }
 
 type routingKey struct{}
 
 // Routed returns a context with requests that carry the route's headers, under their own headers, and its Query parameters when they
-// go to the route's base URL origin, the same scheme, host and port. A route that AWS signs leaves its Query parameters out. The host
-// asks every registrant about a route with this context, so every provider listing, probe or usage reading sends them
+// go to the route's base URL origin, the same scheme, host and port, localhost also as the IPv4 loopback the probes ask, and that check the
+// server there as the provider's settings say. A route that AWS signs leaves its Query parameters out. The host asks every registrant about a route with this context, so every provider
+// listing, probe or usage reading sends them
 func Routed(ctx context.Context, cfg *config.Config, route provider.Route) context.Context {
 	r := routing{origin: httpx.BaseOrigin(route.BaseURL), headers: route.Headers}
-	if route.Sign == nil && route.Provider != "" {
-		r.query = provider.QueryOf(cfg.View(providerconfig.Key).View(route.Provider))
+	if twin := httpx.BaseOrigin(ipv4(strings.TrimSpace(route.BaseURL))); twin != r.origin {
+		r.twin = twin
 	}
-	if r.origin.Host == "" || len(r.headers) == 0 && len(r.query) == 0 {
+	if route.Provider != "" {
+		view := cfg.View(providerconfig.Key).View(route.Provider)
+		r.trust = httpx.Trust{CA: strings.TrimSpace(view.GetString(providerconfig.CACert)),
+			Shown:    strings.TrimSpace(view.WrittenString(providerconfig.CACert)),
+			Insecure: view.Exists() && !view.GetBool(providerconfig.VerifyTLS)}
+		if route.Sign == nil {
+			r.query = provider.QueryOf(view)
+		}
+	}
+	if r.origin.Host == "" || len(r.headers) == 0 && len(r.query) == 0 && r.trust == (httpx.Trust{}) && r.twin.Scheme != "https" {
 		return ctx
 	}
 	return context.WithValue(ctx, routingKey{}, r)
@@ -61,7 +82,7 @@ func Routed(ctx context.Context, cfg *config.Config, route provider.Route) conte
 // request to another scheme, host or port gets neither, so a secret in the route headers never follows it
 func carried(ctx context.Context, target string, headers map[string]string) (string, map[string]string) {
 	r, ok := ctx.Value(routingKey{}).(routing)
-	if !ok || httpx.BaseOrigin(target) != r.origin {
+	if !ok || !r.holds(target) {
 		return target, headers
 	}
 	out := map[string]string{}
@@ -166,7 +187,7 @@ func GetJSON(ctx context.Context, cfg *config.Config, target string, timeout tim
 		return nil, err
 	}
 	if !reply.ok() {
-		return nil, &StatusError{Status: reply.status, URL: target}
+		return nil, &StatusError{Status: reply.status, URL: target, Body: reply.body}
 	}
 	data, err := reply.json()
 	if err != nil {
@@ -179,10 +200,17 @@ func GetJSON(ctx context.Context, cfg *config.Config, target string, timeout tim
 type StatusError struct {
 	Status int
 	URL    string
+	// Body is what the server answered with
+	Body []byte
 }
 
 func (e *StatusError) Error() string {
 	return fmt.Sprintf("%s answered with HTTP status %d", e.URL, e.Status)
+}
+
+// HTTPStatus returns the status the server answered with, which a reader outside this package finds by this method
+func (e *StatusError) HTTPStatus() int {
+	return e.Status
 }
 
 // Status returns the HTTP status in a request error, or 0 when the request did not get an answer
@@ -254,7 +282,20 @@ func send(ctx context.Context, env httpx.Env, method, target string, headers map
 	transport.TLSHandshakeTimeout = min(timeout, 5*time.Second)
 	transport.ResponseHeaderTimeout = timeout
 	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport, CheckRedirect: func(next *http.Request, via []*http.Request) error {
+	trip := http.RoundTripper(transport)
+	// A request to the route's own origin checks its server as the provider's settings say: its CA file added, or no check at all
+	if r, ok := ctx.Value(routingKey{}).(routing); ok && (r.trust != (httpx.Trust{}) || r.twin.Scheme == "https") {
+		own := transport.Clone()
+		// Config tells a CA file it can't use in the log and leaves it out, so its error has nothing more for a request
+		own.TLSClientConfig, _ = r.trust.Config(env)
+		// A request to the IPv4 loopback in place of localhost checks the certificate by the name the route's address gives
+		if r.twin.Host != "" {
+			own.TLSClientConfig.ServerName = r.origin.Host
+		}
+		defer own.CloseIdleConnections()
+		trip = trusted{route: r, own: own, other: transport}
+	}
+	client := &http.Client{Transport: trip, CheckRedirect: func(next *http.Request, via []*http.Request) error {
 		if !follow {
 			return http.ErrUseLastResponse
 		}
@@ -287,6 +328,21 @@ func send(ctx context.Context, env httpx.Env, method, target string, headers map
 	return &answer{status: response.StatusCode, header: response.Header, body: data}, nil
 }
 
+// trusted sends each hop of a request to the route's origin through the transport that checks the server as the provider's settings say,
+// and every hop to another origin, such as a redirect away from it, through the one that checks the server against the profile's
+// authorities alone
+type trusted struct {
+	route      routing
+	own, other *http.Transport
+}
+
+func (t trusted) RoundTrip(request *http.Request) (*http.Response, error) {
+	if t.route.holds(request.URL.String()) {
+		return t.own.RoundTrip(request)
+	}
+	return t.other.RoundTrip(request)
+}
+
 // connectTimeout reports whether the request failed while connecting. A server that took the connection and then went quiet does not
 // count
 func connectTimeout(err error) bool {
@@ -310,19 +366,6 @@ func ProbeGet(ctx context.Context, cfg *config.Config, target string, headers ma
 	return reply.status, reply.body, reply.ok(), nil
 }
 
-// Bearer returns an Authorization header map for key, or an empty map when key is blank.
-func Bearer(key string) map[string]string {
-	return bearer(key)
-}
-
-// bearer returns the Bearer header for a key, or an empty map without a key
-func bearer(key string) map[string]string {
-	if key = strings.TrimSpace(key); key == "" {
-		return map[string]string{}
-	}
-	return map[string]string{"Authorization": "Bearer " + key}
-}
-
 // Request sends one request through the proxy and authorities in the profile environment and returns the JSON object in the answer. An
 // empty body gives an empty object, and any status other than success gives a StatusError. Redirects are followed, without the
 // credentials when they lead to another origin
@@ -333,7 +376,7 @@ func Request(ctx context.Context, cfg *config.Config, method, target string, hea
 		return nil, err
 	}
 	if !reply.ok() {
-		return nil, &StatusError{Status: reply.status, URL: target}
+		return nil, &StatusError{Status: reply.status, URL: target, Body: reply.body}
 	}
 	if len(bytes.TrimSpace(reply.body)) == 0 {
 		return map[string]any{}, nil

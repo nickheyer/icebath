@@ -29,7 +29,7 @@ func (p *picker) guard(row *offer, values map[string]string, hand func(values ma
 		return hand(values)
 	}
 	request := &providerv1.GuardRequest{Provider: row.provider.GetName(), Model: row.model, Profile: p.ask.Profile}
-	if p.ask.Key == "" {
+	if p.ask.Key == "" && p.alone == "" {
 		request.From = value(p.ask, providerconfig.AskFrom, providerconfig.AskFrom)
 		request.Held, _ = strconv.ParseInt(value(p.ask, providerconfig.AskHeld, providerconfig.AskHeld), 10, 64)
 	}
@@ -53,10 +53,10 @@ func (p *picker) guard(row *offer, values map[string]string, hand func(values ma
 func (p *picker) affirm(row *offer, values map[string]string, response *providerv1.GuardResponse, hand func(values map[string]string) tea.Cmd) tea.Cmd {
 	intro := strings.Split(response.GetText(), "\n\n")
 	var choices []tui.Choice
-	if p.ask.Key == "" {
+	if p.ask.Key == "" && p.alone == "" {
 		choices = append(choices, tui.Choice{ID: useOnce, Title: "Use once"})
 	}
-	if p.ask.Key != "" || response.GetLasting() {
+	if p.ask.Key != "" || p.alone != "" || response.GetLasting() {
 		choices = append(choices, tui.Choice{ID: useAlways, Title: "Always use"})
 	}
 	choices = append(choices, tui.Choice{ID: useOther, Title: "Choose another model"})

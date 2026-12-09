@@ -61,8 +61,9 @@ func EnvValue(name, value string, secret bool) (string, string) {
 	return cleaned.String(), b.String()
 }
 
-// Refusal of a write of a credential to the .env when the value is a masked copy of a key, nil for any other write. A credential is a
-// variable whose name says so by Secret or that a setting declares secret. The stored values are those the variable holds now, in the
+// Refusal of a write of a credential to the .env when the value is a masked copy of a key, a *MaskError naming the variable, nil for any
+// other write. A credential is a variable whose name says so by Secret or that a setting declares secret. The stored values are those the
+// variable holds now, in the
 // .env and in the environment of the profile: a password is refused a marker or a masked copy of one of them, any other credential every
 // mask. The value is judged as the .env would keep it, so a control left after a mask hides nothing
 func EnvRefusal(name, value string, secret bool, stored ...string) error {
@@ -79,8 +80,7 @@ func EnvRefusal(name, value string, secret bool, stored ...string) error {
 	if !WriteBack(name, value, held) {
 		return nil
 	}
-	return fmt.Errorf("icebath did not save %s, because the value is a masked copy of a key, not the key itself. Enter the real key, or "+
-		"leave %s as it is.", name, name)
+	return &MaskError{Variable: name}
 }
 
 // The value without the characters no line of the .env keeps: every control below a space but the TAB of a value that is no credential,

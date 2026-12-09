@@ -154,9 +154,9 @@ func TestALongChatIsShortenedBeforeAReply(t *testing.T) {
 		}
 		return streaks[r.Key]
 	}
-	held := func() sessions.Cooldown {
+	held := func() sessions.CooldownSnapshot {
 		t.Helper()
-		row, err := store.CompressionCooldown(g.ctx, session)
+		row, err := store.CooldownSnapshot(g.ctx, session)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -164,14 +164,10 @@ func TestALongChatIsShortenedBeforeAReply(t *testing.T) {
 	}
 	lift := func() {
 		t.Helper()
-		row := held()
-		row.Until, row.Error = time.Time{}, ""
-		if err := store.SetCompressionCooldown(g.ctx, session, row); err != nil {
-			t.Fatal(err)
-		}
+		store.ClearCooldown(g.ctx, session)
 	}
 	base := cfg.GetDuration(gatewayconfig.CleanupCooldown)
-	within := func(row sessions.Cooldown, wait time.Duration) bool {
+	within := func(row sessions.CooldownSnapshot, wait time.Duration) bool {
 		left := time.Until(row.Until)
 		return left > wait-time.Minute && left <= wait
 	}

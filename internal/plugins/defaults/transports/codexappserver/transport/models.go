@@ -32,6 +32,11 @@ func (c *Codex) Format() provider.APIMode {
 	return provider.ModeCodexAppServer
 }
 
+// Kinds returns nil: the Codex app lists for the routes of its own request format, whatever the kind of their provider
+func (c *Codex) Kinds() []string {
+	return nil
+}
+
 // List returns the models Codex offers a provider on the Codex app with Codex's own sign-in, as its account reaches them whatever the
 // provider lists, in Codex's order: each with its name, whether Codex hides it or starts with it, and the efforts it takes. false for a
 // route Codex reaches with the provider's account, whose kind lists them, and when Codex can't be asked.

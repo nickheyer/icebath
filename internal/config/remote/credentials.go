@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -99,8 +100,12 @@ func (b *Backend) token(ctx context.Context, env Env) (string, error) {
 			ttl = seconds
 		}
 	}
+	wait := time.Duration(math.MaxInt64)
+	if ns := max(ttl-30, 0) * float64(time.Second); ns < float64(math.MaxInt64) {
+		wait = time.Duration(ns)
+	}
 	b.mu.Lock()
-	b.grants[key] = grant{expires: now.Add(time.Duration(max(ttl-30, 0) * float64(time.Second))), token: accessToken}
+	b.grants[key] = grant{expires: now.Add(wait), token: accessToken}
 	b.mu.Unlock()
 	return accessToken, nil
 }

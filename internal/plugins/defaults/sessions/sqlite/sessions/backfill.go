@@ -175,6 +175,43 @@ func seed(ctx context.Context, q querier, prefix string) error {
 	return setMeta(ctx, q, prefix+"_progress", "0")
 }
 
+// reseedLost starts the backfill of the index over in the caller's write when its highest id is recorded and the marker of how far it got
+// is gone or is no whole number, as upstream's _reseed_missing_progress does. The backfill would read such a marker as zero and index again
+// what the index may hold already, so the index is emptied first unless it holds nothing, and the new backfill covers every stored message,
+// since the emptying also takes out what the triggers indexed past the old highest id. A highest id that is no whole number above zero
+// names no backfill, and its markers go
+func reseedLost(ctx context.Context, q querier, i index) error {
+	high, marked, err := meta(ctx, q, i.prefix+"_high_water")
+	if err != nil || !marked {
+		return err
+	}
+	if total, err := strconv.ParseInt(strings.TrimSpace(high), 10, 64); err != nil || total <= 0 {
+		_, err := q.ExecContext(ctx, `DELETE FROM state_meta WHERE key IN (?, ?)`, i.prefix+"_high_water", i.prefix+"_progress")
+		return err
+	}
+	done, kept, err := meta(ctx, q, i.prefix+"_progress")
+	if err != nil {
+		return err
+	}
+	if _, unread := strconv.ParseInt(strings.TrimSpace(done), 10, 64); kept && unread == nil || !queryable(ctx, q, i.table) {
+		return nil
+	}
+	if queryable(ctx, q, i.table+"_docsize") {
+		var indexed int
+		if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM `+i.table+`_docsize)`).Scan(&indexed); err != nil {
+			return err
+		}
+		if indexed > 0 {
+			if _, err := q.ExecContext(ctx, `INSERT INTO `+i.table+`(`+i.table+`) VALUES ('delete-all')`); err != nil {
+				return err
+			}
+		}
+	}
+	log.Warn().Str("index", i.table).Msg("The session search index backfill had lost the mark of how far it got, so it starts over from an " +
+		"empty index")
+	return seed(ctx, q, i.prefix)
+}
+
 // Whether the search indexes were detached after damage, as the file says, which another process may have changed
 func (s *store) isStale(ctx context.Context, q querier) bool {
 	_, stale, err := meta(ctx, q, staleKey)
@@ -286,6 +323,9 @@ func (s *store) chunk(ctx context.Context, i index, rows int) (bool, int64, int6
 	var indexed, total, covered int64
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		covered = 0
+		if err := reseedLost(ctx, tx, i); err != nil {
+			return err
+		}
 		from, high, running, err := progressOf(ctx, tx, i.prefix)
 		if err != nil || !running {
 			done, indexed, total = true, from, high
@@ -1027,11 +1067,8 @@ func (s *store) RetrySearchRecovery(ctx context.Context) bool {
 // Starts mending the indexes in the background of a running server, when it has started
 func (s *store) remend() {
 	s.mu.Lock()
-	ctx := s.background
-	s.mu.Unlock()
-	if ctx != nil {
-		go s.mend(ctx)
-	}
+	defer s.mu.Unlock()
+	s.spawn(s.mend)
 }
 
 // Indexing reports the backfill of the word, trigram and bigram indexes that is furthest from done, nil while none runs, as

@@ -82,7 +82,7 @@ func (p *Program) Start(opts RunOptions, front Frontend) (err error) {
 		}
 	}()
 
-	if err := p.Server.Become(p.pr.Hand(boot)); err != nil {
+	if err := p.Server.Become(p.pr.Hand(ctx, boot)); err != nil {
 		return err
 	}
 	if boot.Marked {
@@ -120,7 +120,7 @@ func (p *Program) Start(opts RunOptions, front Frontend) (err error) {
 		launch.StartupOf(ctx).Recording(p.self.Exiting)
 	}
 
-	if err := p.pr.Load(picked, by, os.Stderr); err != nil {
+	if err := p.pr.Load(ctx, picked, by, os.Stderr); err != nil {
 		return err
 	}
 	if serving {

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/provider"
@@ -82,4 +83,18 @@ func (c *client) Count(ctx context.Context, request *provider.Request) (int, err
 		return 0, errors.New("OpenAI's count of the request did not say a number of tokens.")
 	}
 	return *answer.InputTokens, nil
+}
+
+// Wired returns the rough tokens of the body the request would go out as, when that body asks for the provider's own compaction and
+// replays from its checkpoint, so it holds less than the session's messages. False for every other body, which holds them all
+func (c *client) Wired(ctx context.Context, request *provider.Request) (int, bool) {
+	p, err := c.prepare(ctx, request, nil)
+	if err != nil {
+		return 0, false
+	}
+	items, _ := p.body["input"].([]any)
+	if _, ok := p.body["context_management"]; !ok || !slices.ContainsFunc(items, checkpoint) {
+		return 0, false
+	}
+	return transport.Tokens(p.body), true
 }

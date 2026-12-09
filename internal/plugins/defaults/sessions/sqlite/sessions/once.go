@@ -15,6 +15,8 @@ import (
 // the look for an earlier row with the key and the insert share one write, so two processes that store the same result store it once
 
 func (s *store) AppendOnce(ctx context.Context, id, key string, message *sessionsv1.Message) (int64, bool, error) {
+	// The row keeps the key as UTF-8, as insert stores every text, so the look for an earlier row uses the key as it is kept
+	key = storedText(key)
 	if key == "" {
 		return 0, false, fault.Refuse(fault.ReasonInvalidParams, "key", "A detached result needs a key so it is stored once.")
 	}
@@ -61,16 +63,18 @@ func (s *store) AppendOnce(ctx context.Context, id, key string, message *session
 	return row, stored, nil
 }
 
-// onceRow returns the id of the first row that holds the once key in the session or in an earlier segment of its compression lineage, and 0
-// when none holds it. The lineage runs from the session up through each session it continues as a summary's continuation, while the session
-// it continues ended by that summary. Rows of every state count, a rewound or folded row too, since the result reached the conversation
-// once already
+// onceRow returns the id of a row that holds the once key in the session or in an earlier segment of its compression lineage, and 0 when
+// none holds it. The lineage runs from the session up through each session it continues as a summary's continuation, while the session it
+// continues ended by that summary. Rows of every state count, a rewound or folded row too, since the result reached the conversation once
+// already. The active row of the session comes first, the copy a compaction or a continuation carried in place of the first row, so a
+// caller reads the row the model has; else the first row
 func onceRow(ctx context.Context, q querier, id, key string) (int64, error) {
 	var row int64
 	err := q.QueryRowContext(ctx, `WITH RECURSIVE lineage(id) AS (SELECT ?1
 		UNION SELECT s.parent_session_id FROM sessions s JOIN lineage l ON s.id = l.id JOIN sessions p ON p.id = s.parent_session_id
 		WHERE p.end_reason = ?2 AND s.relation = ?3)
-		SELECT m.id FROM messages m WHERE m.once_key = ?4 AND m.session_id IN (SELECT id FROM lineage) ORDER BY m.id LIMIT 1`,
+		SELECT m.id FROM messages m WHERE m.once_key = ?4 AND m.session_id IN (SELECT id FROM lineage)
+		ORDER BY m.session_id = ?1 AND m.active = 1 DESC, m.id LIMIT 1`,
 		id, sessions.EndCompression, sessions.RelationContinuation, key).Scan(&row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil

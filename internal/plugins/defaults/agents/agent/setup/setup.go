@@ -120,7 +120,7 @@ func (s steps) prove(ctx context.Context, cfg *config.Config) (setup.Proof, erro
 // Blank returns the blank slate's step limit, which is Max steps' default.
 func (s steps) Blank(cfg *config.Config) []setup.Blank {
 	_, setting, _ := cfg.Setting(agentconfig.MaxTurns)
-	return []setup.Blank{{Key: agentconfig.MaxTurns, To: agentconfig.Steps, Title: setting.Title, Said: setting.Say(agentconfig.Steps)}}
+	return []setup.Blank{{Key: agentconfig.MaxTurns, To: 0, Title: setting.Title, Said: setting.Say(0)}}
 }
 
 // Which tool calls get a line in the session, by the value of Tool lines

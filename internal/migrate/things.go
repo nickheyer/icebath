@@ -31,6 +31,8 @@ type Provider struct {
 	API string
 	// Where its key is read from, a variable as the program names it. The key itself when the program keeps one
 	Variable, Key string
+	// Header the program sends its key in: bearer, x-api-key, api-key or x-goog-api-key. Empty leaves the header to the kind
+	KeyHeader string
 	// Program whose sign-in on this computer its account uses, such as Claude Code, instead of a key
 	SignIn string
 	// Every model the program lists for it

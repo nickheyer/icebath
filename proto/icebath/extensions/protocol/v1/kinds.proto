@@ -2015,6 +2015,8 @@ message ModelProvider {
   string auth = 11;
   // Headers every request carries
   map<string, string> headers = 12;
+  // Header its API keys go in: bearer, x-api-key, api-key or x-goog-api-key. Empty or anything else is bearer
+  string key_header = 31;
   // Every model the provider serves, with the facts the provider states for each, when it does not list them (lists is not set) or its
   // listing can't be read. The default model is the one marked default
   repeated ProviderModel models = 15;

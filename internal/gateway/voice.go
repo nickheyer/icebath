@@ -151,7 +151,8 @@ func (g *Gateway) voices(ctx context.Context, link *Link) map[string]string {
 }
 
 // voiceMode returns the chat voice mode. An app without an audience for recordings always gets voiceOff. When the chat set a mode with
-// /voice, that mode applies. When it did not, the chat gets voiceAll if the profile speaks replies, and voiceOff if the profile does not
+// /voice, that mode applies. When it did not, the chat gets voiceOff if the profile does not speak replies, voiceSpoken if the profile
+// speaks only the replies to voice, and voiceAll for any other scope
 func (g *Gateway) voiceMode(ctx context.Context, link *Link, chat Chat) string {
 	if link.Platform.Soundless {
 		return voiceOff
@@ -163,10 +164,12 @@ func (g *Gateway) voiceMode(ctx context.Context, link *Link, chat Chat) string {
 	switch {
 	case mode == voiceOff || mode == voiceSpoken || mode == voiceAll:
 		return mode
-	case link.Config.GetBool(speechconfig.SpeakReplies):
-		return voiceAll
+	case !link.Config.GetBool(speechconfig.SpeakReplies):
+		return voiceOff
+	case link.Config.GetString(speechconfig.SpeakScope) == speechconfig.ScopeVoiceOnly:
+		return voiceSpoken
 	}
-	return voiceOff
+	return voiceAll
 }
 
 // setVoiceMode stores the chat voice mode in memory and in the profile session store

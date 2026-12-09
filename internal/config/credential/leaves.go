@@ -86,10 +86,18 @@ func Refuse(written any, held func() any, prefix []string, secret func(path []st
 	return &MaskError{Paths: bad}
 }
 
-// Refusal of a write that puts a masked copy of a key where a credential is kept, which writes nothing: the keys of every such place
-type MaskError struct{ Paths []string }
+// Refusal of a write that puts a masked copy of a key where a credential is kept, which writes nothing: the keys of every such place, or
+// the variable of the .env the write was for
+type MaskError struct {
+	Paths    []string
+	Variable string
+}
 
 func (e *MaskError) Error() string {
+	if e.Variable != "" {
+		return fmt.Sprintf("icebath did not save %s, because the value is a masked copy of a key, not the key itself. Enter the real key, or "+
+			"leave %s as it is.", e.Variable, e.Variable)
+	}
 	switch len(e.Paths) {
 	case 0:
 		return "The value holds a masked copy of a key, not the key itself, so nothing was saved. Enter the real key, or a ${NAME} reference " +

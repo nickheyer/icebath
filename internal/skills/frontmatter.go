@@ -12,6 +12,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -291,9 +292,8 @@ func tags(v any) []string {
 	return out
 }
 
-// IndexDescription is the system prompt's budget for one description in the skills index: clip cuts a longer one at a word and ends it
-// with "...", and skill_view gives the model the full description.
-const IndexDescription = 60
+// Characters of one description the skills index of the system prompt shows when skills.index_desc_limit does not set more
+const IndexWidthDefault = 60
 
 // MaxName and MaxDescription are the Agent Skills specification's limits for a skill's name and description, which skill_manage enforces on
 // every write.
@@ -302,6 +302,19 @@ const (
 	MaxDescription = 1024
 )
 
+// Characters of one description the skills index shows: skills.index_desc_limit held within IndexWidthDefault and MaxDescription,
+// IndexWidthDefault for a nil config or a value that is not a whole number
+func IndexWidth(cfg *config.Config) int {
+	if cfg == nil {
+		return IndexWidthDefault
+	}
+	width, ok := config.Whole(cfg.Get(skillsconfig.IndexDescLimit))
+	if !ok {
+		return IndexWidthDefault
+	}
+	return max(IndexWidthDefault, min(width, MaxDescription))
+}
+
 const spaceClass = `\t\n\v\f\r \x1c-\x1f\x85\p{Z}`
 
 var (
@@ -309,16 +322,16 @@ var (
 	clipTrail = regexp.MustCompile(`[` + spaceClass + `.,;:\-–—(/]+\n?\z`)
 )
 
-// clip returns a description within the IndexDescription budget, cut at a word and ended with "..." when longer.
-func clip(description string) string {
-	if utf8.RuneCountInString(description) <= IndexDescription {
+// clip returns a description within the width, cut at a word and ended with "..." when longer.
+func clip(description string, width int) string {
+	if utf8.RuneCountInString(description) <= width {
 		return description
 	}
-	head := strs.Head(description, IndexDescription-2)
+	head := strs.Head(description, width-2)
 	if at := lastSpace.FindStringIndex(head); at != nil && at[0] > 0 {
 		return clipTrail.ReplaceAllString(head[:at[0]], "") + "..."
 	}
-	return strs.Fit(description, IndexDescription, "...")
+	return strs.Fit(description, width, "...")
 }
 
 // Text of a file with a byte order mark dropped and bytes that are not UTF-8 replaced

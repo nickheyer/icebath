@@ -97,7 +97,7 @@ message SetupRequest {
   string project_id = 4;
 }
 
-// What the next fetch does with one secret: export, override, skip_set or skip_token
+// What the next fetch does with one secret: export, override, skip_set, skip_token, skip_protected or skip_invalid
 message Row {
   string name = 1;
   string action = 2;

@@ -238,13 +238,13 @@ func edgeBlock(err error) string {
 
 // backoff returns the wait before the next attempt, doubling with each attempt, or the server's Retry-After when that is longer
 func backoff(err error, attempt int) time.Duration {
-	delay := math.Pow(2, float64(attempt))
+	delay := time.Duration(math.Pow(2, float64(attempt)) * float64(time.Second))
 	if he, ok := errors.AsType[*HTTPError](err); ok && he.Header != nil {
 		if wait, ok := httpx.RetryAfter(he.Header.Get("Retry-After")); ok {
-			delay = math.Max(delay, wait.Seconds())
+			delay = max(delay, wait)
 		}
 	}
-	return time.Duration(delay * float64(time.Second))
+	return delay
 }
 
 // How a retried request waits and learns of progress

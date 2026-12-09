@@ -451,7 +451,8 @@ func (s *service) Stored(ctx context.Context, request *sessionsv1.StoredRequest)
 // StoredPage reads one page of the stored transcript of a session of the profile of cfg without attaching to it, the way upstream's
 // session.transcript reads one: no agent is built, no viewer joins and nothing is written. Its rows are the shown messages of the session
 // that holds the conversation now, or of its whole resume lineage while that lineage is within the resume limit, each compaction handoff a
-// shown message holds as a row of its own just before it, and before them, when tool results on the page answer calls of an earlier page,
+// shown message holds as a row of its own just before it, a summary that no shown message follows yet as such a row at the newest end, and
+// before them, when tool results on the page answer calls of an earlier page,
 // one hidden agent row with those calls. A page holds at most limit rows, handoff rows included, plus the tool results that stay with their
 // call, and at most two MiB, cutting a single row that is larger alone to its identity and the head of its text, marked truncated. Images
 // keep their type and drop their bytes, which Expand reads, unless the request asks for them inline. Latest pages back from the newest
@@ -533,7 +534,7 @@ const (
 // storedKey places a shown message for a stored read: where the read orders it and the id of the first stored row of its message, which no
 // compaction or rotation moves. A key with sent set names a message whose group of handoffs and the message itself was cut between two
 // pages: oldest first the items of the group already sent, newest first the items still to send. The next page reads from that message
-// again
+// again. A key with position 0 names a compaction row that no message held when the page was read, by the id of its summary
 type storedKey struct {
 	position, durable, sent int64
 }
@@ -843,9 +844,22 @@ func (r *storedRead) page(ctx context.Context, after *storedKey, whole bool) (st
 	if err != nil {
 		return storedPage{}, err
 	}
-	handoffs, err := r.handoffs(ctx, w)
+	handoffs, alone, err := r.handoffs(ctx, w, after)
 	if err != nil {
 		return storedPage{}, err
+	}
+	// A compaction row that no message holds is an entry of its own at the newest end of the window, keyed by its summary with no place
+	if len(alone) > 0 {
+		w.rows, w.keys = slices.Clip(w.rows), slices.Clip(w.keys)
+		for _, standing := range alone {
+			w.rows = append(w.rows, standing.row)
+			w.keys = append(w.keys, storedKey{durable: standing.row.GetId()})
+			handoffs = append(handoffs, nil)
+		}
+		if !r.latest {
+			edge := w.keys[len(w.keys)-1]
+			w.edge = &edge
+		}
 	}
 	items := storedItems(w.keys, handoffs, r.latest, after)
 	results := make([]bool, len(items))
@@ -906,6 +920,9 @@ type storedWindow struct {
 	edge     *storedKey
 	segments []string
 	earlier  func(ctx context.Context, candidates []*sessionsv1.Message) (map[sessions.Handoff]bool, error)
+	// The window index, below 0 before the window, of the first message of the read past the summary with the id, which stands alone after
+	// its segment's last shown row, and false while no message is past it. Nil for a read of one segment, where no message ever is
+	holder func(id int64) (int, bool)
 }
 
 // window reads up to count shown messages past after in reading order, from it when its key holds a sent count: across the whole lineage
@@ -995,7 +1012,18 @@ func (r *storedRead) lineageWindow(ctx context.Context, after *storedKey, count 
 			before = append(before, paged.Message.GetId())
 		}
 	}
+	holder := func(id int64) (int, bool) {
+		at := slices.IndexFunc(keys, func(k storedKey) bool { return k.durable > id })
+		if at < 0 {
+			return 0, false
+		}
+		return at - start, true
+	}
+	w.holder = holder
 	w.earlier = func(ctx context.Context, _ []*sessionsv1.Message) (map[sessions.Handoff]bool, error) {
+		if len(before) == 0 {
+			return map[sessions.Handoff]bool{}, nil
+		}
 		found, err := r.store.HandoffRows(ctx, before, r.lineage)
 		if err != nil {
 			return nil, err
@@ -1003,6 +1031,11 @@ func (r *storedRead) lineageWindow(ctx context.Context, after *storedKey, count 
 		var held []*sessionsv1.Message
 		for _, id := range before {
 			held = append(held, found[id]...)
+		}
+		for _, m := range found[0] {
+			if at, placed := holder(m.GetId()); placed && at < 0 {
+				held = append(held, m)
+			}
 		}
 		return occurrences(held), nil
 	}
@@ -1014,7 +1047,8 @@ func (r *storedRead) lineageWindow(ctx context.Context, after *storedKey, count 
 func (r *storedRead) segmentWindow(ctx context.Context, after *storedKey, count int) (storedWindow, error) {
 	var from *sessions.PageKey
 	if after != nil {
-		from = &sessions.PageKey{Position: after.position, Durable: after.durable}
+		// The key of a compaction row that no message held has no place, and its summary's id stands for one
+		from = &sessions.PageKey{Position: cmp.Or(after.position, after.durable), Durable: after.durable}
 	}
 	page, err := r.store.SegmentPage(ctx, r.target, r.latest, from, count, after != nil && after.sent > 0)
 	if err != nil {
@@ -1029,6 +1063,10 @@ func (r *storedRead) segmentWindow(ctx context.Context, after *storedKey, count 
 		w.edge = &storedKey{position: page.Edge.Position, durable: page.Edge.Durable}
 	}
 	start := page.Start
+	if len(page.Messages) == 0 && !r.latest {
+		// Oldest first an empty page lies past every shown message
+		start = math.MaxInt64
+	}
 	w.earlier = func(ctx context.Context, candidates []*sessionsv1.Message) (map[sessions.Handoff]bool, error) {
 		if start == 0 {
 			return map[sessions.Handoff]bool{}, nil
@@ -1047,9 +1085,13 @@ func (r *storedRead) segmentWindow(ctx context.Context, after *storedKey, count 
 }
 
 // handoffs returns, for each row of the window, the compaction handoffs shown just before it: one for each handoff stored on the row or on
-// an earlier copy of its message. Each handoff shows once in the whole transcript, before the first row that holds it, wherever the page
-// starts, so one that a row before the window holds is left out
-func (r *storedRead) handoffs(ctx context.Context, w storedWindow) ([][]storedHandoff, error) {
+// an earlier copy of its message, and first each summary standing alone after its segment's last shown row that the row is the first
+// message of the read past. Each handoff shows once in the whole transcript, before the first row that holds it, wherever the page starts,
+// so one that a row before the window holds is left out. It also returns, in display order, the compaction rows of the summaries standing
+// alone that no message of the read is past yet, which stand at the newest end after the window's rows: oldest first those past the cursor
+// once the window reaches the newest end, and newest first all of them from the newest end, or those before the summary the cursor names
+// at its place, which stand there still when a message that landed since is past them
+func (r *storedRead) handoffs(ctx context.Context, w storedWindow, after *storedKey) ([][]storedHandoff, []storedHandoff, error) {
 	out := make([][]storedHandoff, len(w.rows))
 	var ids []int64
 	for _, m := range w.rows {
@@ -1057,25 +1099,83 @@ func (r *storedRead) handoffs(ctx context.Context, w storedWindow) ([][]storedHa
 			ids = append(ids, m.GetId())
 		}
 	}
-	found, err := r.store.HandoffRows(ctx, ids, w.segments)
-	if err != nil {
-		return nil, err
+	named := r.latest && after != nil && after.position == 0 && after.sent == 0
+	ending := (!r.latest && !w.beyond) || (r.latest && after == nil)
+	asked := ids
+	if named {
+		asked = append(slices.Clone(ids), after.durable)
 	}
+	var found map[int64][]*sessionsv1.Message
+	if len(asked) > 0 || ending {
+		var err error
+		if found, err = r.store.HandoffRows(ctx, asked, w.segments); err != nil {
+			return nil, nil, err
+		}
+	}
+	place := func(id int64) (int, bool) {
+		if w.holder == nil {
+			return 0, false
+		}
+		return w.holder(id)
+	}
+	// Each summary standing alone goes before the window row it stands before, or past the window's rows while no message is past it. The
+	// ones the cursor's pages sent already only keep a summary with the same text off the page
+	lead := map[int][]*sessionsv1.Message{}
+	var standing, sent []*sessionsv1.Message
+	var spot int
+	var spotted bool
+	if named {
+		spot, spotted = place(after.durable)
+	}
+	for _, m := range found[0] {
+		at, placed := place(m.GetId())
+		switch {
+		case placed && at >= 0 && at < len(w.rows):
+			lead[at] = append(lead[at], m)
+		case named && m.GetId() >= after.durable:
+			sent = append(sent, m)
+		case named:
+			if placed == spotted && at == spot {
+				standing = append(standing, m)
+			}
+		case placed || !ending:
+		case after == nil || m.GetId() > after.durable:
+			standing = append(standing, m)
+		default:
+			sent = append(sent, m)
+		}
+	}
+	// Newest first the summaries before the one the cursor names in its session stand at its place, whether or not a message is past them
+	if named {
+		for _, m := range found[after.durable] {
+			switch {
+			case m.GetId() >= after.durable:
+				sent = append(sent, m)
+			case !slices.ContainsFunc(standing, func(s *sessionsv1.Message) bool { return s.GetId() == m.GetId() }):
+				standing = append(standing, m)
+			}
+		}
+	}
+	slices.SortFunc(standing, func(a, b *sessionsv1.Message) int { return cmp.Compare(a.GetId(), b.GetId()) })
 	var candidates []*sessionsv1.Message
-	for _, id := range ids {
-		candidates = append(candidates, found[id]...)
+	for i, m := range w.rows {
+		if m.GetId() != 0 {
+			candidates = append(append(candidates, lead[i]...), found[m.GetId()]...)
+		}
 	}
+	candidates = append(candidates, standing...)
 	seen := map[sessions.Handoff]bool{}
 	if len(candidates) > 0 {
+		var err error
 		if seen, err = w.earlier(ctx, candidates); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	for i, m := range w.rows {
 		if m.GetId() == 0 {
 			continue
 		}
-		for _, held := range found[m.GetId()] {
+		for _, held := range slices.Concat(lead[i], found[m.GetId()]) {
 			occurrence := handoffOf(held)
 			if seen[occurrence] {
 				continue
@@ -1088,7 +1188,23 @@ func (r *storedRead) handoffs(ctx context.Context, w storedWindow) ([][]storedHa
 			out[i] = append(out[i], storedHandoff{row: handoffRow(held, summary, compacted), compacted: compacted})
 		}
 	}
-	return out, nil
+	for occurrence := range occurrences(sent) {
+		seen[occurrence] = true
+	}
+	var alone []storedHandoff
+	for _, m := range standing {
+		occurrence := handoffOf(m)
+		if seen[occurrence] {
+			continue
+		}
+		summary, compacted, ok := compactionSummary(m)
+		if !ok {
+			continue
+		}
+		seen[occurrence] = true
+		alone = append(alone, storedHandoff{row: handoffRow(m, summary, compacted), compacted: compacted})
+	}
+	return out, alone, nil
 }
 
 // handoffOf returns the occurrence of a stored handoff: its uid and its stored text, which every copy of it keeps
@@ -1211,6 +1327,17 @@ func storedItems(keys []storedKey, handoffs [][]storedHandoff, latest bool, afte
 		} else {
 			groups[0] = first[min(sent, len(first)):]
 		}
+	}
+	// Oldest first past a compaction row that no message held, the message that holds it since leads with it and the summaries before it,
+	// which the cursor's pages sent already, so they count as sent
+	if len(groups) > 0 && !latest && after != nil && after.position == 0 && after.sent == 0 {
+		first := groups[0]
+		held := handoffs[first[0].index]
+		sent := 0
+		for sent < len(held) && held[sent].row.GetId() <= after.durable {
+			sent++
+		}
+		groups[0] = first[sent:]
 	}
 	return slices.Concat(groups...)
 }

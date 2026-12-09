@@ -23,6 +23,28 @@ const (
 // on the seq the index read through, with every member answering until the runtime fills in the pick with Routing
 const Route = "route"
 
+// What a scheduled job writes into a room is a message of the user whose author id starts with PostPrefix for a result and with
+// NoticePrefix for a notice that a run failed, which Scheduled tells apart as ScheduledPost and ScheduledNotice
+const (
+	PostPrefix      = "cron:"
+	NoticePrefix    = "cron-notice:"
+	ScheduledPost   = "post"
+	ScheduledNotice = "notice"
+)
+
+// Scheduled returns ScheduledNotice or ScheduledPost for the author of a message that a scheduled job posted, and "" for the user
+func Scheduled(actor room.Actor) string {
+	switch {
+	case actor.Kind != room.ActorUser:
+		return ""
+	case strings.HasPrefix(actor.ID, NoticePrefix):
+		return ScheduledNotice
+	case strings.HasPrefix(actor.ID, PostPrefix):
+		return ScheduledPost
+	}
+	return ""
+}
+
 // Who answers the first round of a discussion, and who gave the message to them
 type opener struct {
 	members []room.Member
@@ -185,6 +207,8 @@ func Plan(found room.Room, shot room.Snapshot, limits Limits, rosters [][]room.M
 				ask = fmt.Sprintf(assignedAsk, opened.lead.Handle)
 			case round == 0 && opened.routed:
 				ask = routedAsk
+			case jobOf(source) != "" && direct(found.Members, asked, member, round):
+				ask = fmt.Sprintf(jobAsk, jobOf(source))
 			case direct(found.Members, asked, member, round):
 				ask = mustAnswer
 			}
@@ -324,6 +348,13 @@ func configured(settings room.Settings) error {
 // queues the routing task of the lead, the same task again until it ended
 func open(found room.Room, shot room.Snapshot, source room.Event, asked room.Message, settings room.Settings, notes []string) (opener,
 	*Decision, error) {
+	// A scheduled job's notice starts no round, and its post goes to the members it names alone, never to the lead or the router call
+	switch Scheduled(source.Actor) {
+	case ScheduledNotice:
+		return opener{}, nil, nil
+	case ScheduledPost:
+		return opener{members: addressed([]string{asked.Text}, found.Members, false)}, nil, nil
+	}
 	first := opener{members: addressed([]string{asked.Text}, found.Members, true)}
 	if !opens(found, source, asked, shot.Events) {
 		return first, nil, nil

@@ -16,14 +16,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// messageColumns are the columns of the messages table that scanMessage reads, in its order. The refusal notice is read from the JSON the
-// display_metadata column keeps for a client
+// messageColumns are the columns of the messages table that scanMessage reads, in its order. The refusal notice and the data use list are
+// read from the JSON the display_metadata column keeps for a client
 const messageColumns = `id, role, COALESCE(content, ''), COALESCE(tool_calls, ''), COALESCE(tool_call_id, ''), COALESCE(tool_name, ''), timestamp,
 	COALESCE(token_count, 0), COALESCE(finish_reason, ''), COALESCE(reasoning, ''), failed, payload, active, compacted, summary, COALESCE(api_content, ''),
 	COALESCE(display_kind, ''), model_only, message_uid, COALESCE(absorbed_message_uids, ''), COALESCE(platform_message_id, ''),
 	COALESCE(tool_call_uids, ''), COALESCE(tool_call_uid, ''), observed, COALESCE(once_key, ''), COALESCE(admission, ''),
 	COALESCE(json_extract(CASE WHEN json_valid(display_metadata) THEN display_metadata ELSE '{}' END, '$.content_refused.notice'), ''),
-	COALESCE(effect_disposition, '')`
+	COALESCE(effect_disposition, ''), CASE json_type(CASE WHEN json_valid(display_metadata) THEN display_metadata ELSE '{}' END, '$.data_use')
+	WHEN 'array' THEN json_extract(display_metadata, '$.data_use') ELSE '' END`
 
 var roles = map[sessionsv1.Role]string{
 	sessionsv1.Role_ROLE_USER:      "user",
@@ -55,16 +56,17 @@ type storedCall struct {
 // values insert encodes, so the version equals the one insert stamped and the one rowVersion computes for the message
 func scanMessage(row scanner) (*sessionsv1.Message, error) {
 	m := &sessionsv1.Message{}
-	var roleText, calls, absorbed, callUIDs string
+	var roleText, calls, absorbed, callUIDs, use string
 	var at float64
 	var payload []byte
 	var failed, compacted, summary, modelOnly, observed int
 	var active int
 	if err := row.Scan(&m.Id, &roleText, &m.Text, &calls, &m.ToolCallId, &m.ToolName, &at, &m.Tokens, &m.FinishReason, &m.Reasoning, &failed, &payload,
 		&active, &compacted, &summary, &m.Sent, &m.Display, &modelOnly, &m.Uid, &absorbed, &m.PlatformId, &callUIDs, &m.ToolCallUid, &observed, &m.Once,
-		&m.Admission, &m.Refused, &m.EffectDisposition); err != nil {
+		&m.Admission, &m.Refused, &m.EffectDisposition, &use); err != nil {
 		return nil, err
 	}
+	m.DataUse = dataUse(use)
 	m.Removed = active == 0 && compacted == 0
 	m.Role, m.Time = role(roleText), trustedStamp(at)
 	m.Failed, m.Compacted, m.Summary, m.ModelOnly, m.Observed = failed != 0, compacted != 0, summary != 0, modelOnly != 0, observed != 0
@@ -88,6 +90,21 @@ func trustedStamp(seconds float64) *timestamppb.Timestamp {
 		return nil
 	}
 	return timestampOf(fromSeconds(seconds))
+}
+
+// dataUse returns the texts of the data use list a row's display metadata keeps, in order, and nil for none (upstream lift_data_use)
+func dataUse(list string) []string {
+	var items []any
+	if list == "" || json.Unmarshal([]byte(list), &items) != nil {
+		return nil
+	}
+	var out []string
+	for _, item := range items {
+		if use, ok := item.(string); ok {
+			out = append(out, use)
+		}
+	}
+	return out
 }
 
 // encodeCalls returns the text the tool_calls column keeps for the calls: a JSON list in the shape providers send. It returns an empty text,

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/nickheyer/icebath/v2/internal/contexts"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
@@ -247,7 +248,7 @@ func loadedView(messages []*sessionsv1.Message) {
 // does
 func unmarked(messages []*sessionsv1.Message) {
 	for _, m := range messages {
-		if m.GetRole() == sessionsv1.Role_ROLE_ASSISTANT && len(m.GetToolCalls()) > 0 && staleMarker.MatchString(strings.TrimSpace(m.GetText())) {
+		if contexts.Marked(m) {
 			m.Text, m.Version = "", ""
 		}
 	}

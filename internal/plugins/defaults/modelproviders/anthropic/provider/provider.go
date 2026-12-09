@@ -26,6 +26,7 @@ func (specs) Specs() []provider.Spec {
 		ModelsURL:          provider.ModelsURL(base + "/v1"),
 		Mode:               provider.ModeAnthropicMessages,
 		Auth:               provider.AuthAPIKey,
+		KeyHeader:          provider.KeyXAPIKey,
 		KeyEnv:             []string{anthropicconfig.APIKeyEnv, anthropicconfig.TokenEnv, anthropicconfig.OAuthTokenEnv},
 		UserEnv:            []string{anthropicconfig.OAuthTokenEnv},
 		Aliases:            []string{"claude", "claude-oauth", "claude-code"},

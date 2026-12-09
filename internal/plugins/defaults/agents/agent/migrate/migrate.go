@@ -411,7 +411,7 @@ func (l landers) planIdentity(_ context.Context, cfg *config.Config, thing migra
 	switch {
 	case there && strings.Contains(held, strings.TrimSpace(v.Text)):
 		fit.State, fit.Does = migrate.Same, "SOUL.md says it already"
-	case !there || strings.TrimSpace(held) == "" || strings.TrimSpace(held) == strings.TrimSpace(provider.Identity):
+	case !there || strings.TrimSpace(held) == "" || strings.TrimSpace(held) == strings.TrimSpace(provider.Persona):
 		fit.State, fit.Does = migrate.Fresh, "Writes who the agent is into SOUL.md, in place of the identity it starts with"
 	default:
 		fit.State, fit.Held = migrate.Differs, "SOUL.md says who the agent is otherwise"

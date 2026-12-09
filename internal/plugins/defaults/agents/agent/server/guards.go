@@ -9,7 +9,9 @@ import (
 	delegationconfig "github.com/nickheyer/icebath/v2/internal/delegation/config"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	agentprompt "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/prompt"
+	providerserver "github.com/nickheyer/icebath/v2/internal/provider/server"
 	providertarget "github.com/nickheyer/icebath/v2/internal/provider/target"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // Takes every write a user asks for of the settings of the agent that must be kept whole or name a provider: the provider of new
@@ -22,7 +24,7 @@ func (a *Agent) guard(cfg *config.Config) {
 	cfg.Guard(agentconfig.Fallbacks, resolver.ListGuard())
 	cfg.Guard(delegationconfig.Provider, resolver.ProviderGuard())
 	cfg.Guard(delegationconfig.Fallbacks, resolver.ListGuard())
-	cfg.Guard(agentconfig.Aliases, config.Guard{Check: a.checkShortcut, Write: a.writeShortcut})
+	cfg.Guard(agentconfig.Aliases, config.Guard{Check: a.checkShortcut, Noted: a.writeShortcut})
 	cfg.Guard(agentconfig.MixturePresets, config.Guard{Check: a.checkMixture, Write: a.writeMixture})
 	cfg.Guard(agentconfig.Personalities, config.Guard{Check: checkPersonality})
 }
@@ -50,8 +52,8 @@ func (a *Agent) writeProvider(cfg *config.Config, key string, value any) (bool, 
 	return true, cfg.SetAll(map[string]any{key: value, agentconfig.Model: nil})
 }
 
-// Refusal of a model shortcut a write would leave without its model, with a name a key can't hold, a provider the profile has not got, or
-// an address or a key of its own, which only a provider holds
+// Refusal of a model shortcut a write would leave without its model, with a name a key can't hold, a provider the profile has not got, an
+// address that is no web address, a key variable that names no variable, or a field a shortcut has not got
 func (a *Agent) checkShortcut(cfg *config.Config, key string, value any) error {
 	for name, entry := range written(cfg, agentconfig.Aliases, key, value) {
 		if entry == nil {
@@ -63,6 +65,7 @@ func (a *Agent) checkShortcut(cfg *config.Config, key string, value any) error {
 		}
 		// An entry is kept as it is written, a reference to a variable in it standing for what the variable holds when it is read: it is
 		// judged by what it comes to then, so a provider given by a variable is taken as the provider it names
+		raw := fields
 		if read, ok := cfg.Expanded(fields).(map[string]any); ok {
 			fields = read
 		}
@@ -72,10 +75,23 @@ func (a *Agent) checkShortcut(cfg *config.Config, key string, value any) error {
 		if aliasField(fields[providertarget.ShortcutModel]) == "" {
 			return fmt.Errorf("The shortcut %s needs a model.", name)
 		}
-		for field := range fields {
-			if field != providertarget.ShortcutModel && field != providertarget.ShortcutProvider {
-				return fmt.Errorf("A shortcut has a model and its provider, not %s. Add your own server as a provider in "+
-					"/providers and use it in the shortcut %s.", field, name)
+		for field, value := range fields {
+			text := aliasField(value)
+			switch field {
+			case providertarget.ShortcutModel, providertarget.ShortcutProvider, providertarget.ShortcutKey:
+			case providertarget.ShortcutBase:
+				origin := httpx.BaseOrigin(text)
+				if text != "" && !config.Referencing(text) && (origin.Host == "" || origin.Scheme != "http" && origin.Scheme != "https") {
+					return fmt.Errorf("The shortcut %s needs an address that starts with http:// or https://, not %s.", name,
+						aliasField(raw[field]))
+				}
+			case providertarget.ShortcutKeyEnv:
+				if text != "" && !config.Referencing(text) && !config.EnvName(text) {
+					return fmt.Errorf("The key variable of the shortcut %s must be the name of a variable, such as BOX_API_KEY, not %s.",
+						name, aliasField(raw[field]))
+				}
+			default:
+				return fmt.Errorf("A shortcut has a model, its provider, an address, an API key and a key variable, not %s.", field)
 			}
 		}
 		if err := a.checkProvider(cfg, key, fields[providertarget.ShortcutProvider]); err != nil {
@@ -85,8 +101,9 @@ func (a *Agent) checkShortcut(cfg *config.Config, key string, value any) error {
 	return nil
 }
 
-// Keeps a model shortcut with the provider a user typed by its kind or an alias kept by its id
-func (a *Agent) writeShortcut(cfg *config.Config, key string, value any) (bool, error) {
+// Keeps a model shortcut with the provider a user typed by its kind or an alias kept by its id. A shortcut moved to another route
+// leaves behind the address and key that belonged to the old one, which the note says
+func (a *Agent) writeShortcut(cfg *config.Config, key string, value any) (string, bool, error) {
 	resolver := providertarget.Resolver{Providers: a.providers}
 	value = rewritten(agentconfig.Aliases, key, value, func(field string, v any) any {
 		if field == providertarget.ShortcutProvider {
@@ -95,9 +112,11 @@ func (a *Agent) writeShortcut(cfg *config.Config, key string, value any) (bool, 
 		return v
 	})
 	if err := a.checkShortcut(cfg, key, value); err != nil {
-		return false, err
+		return "", false, err
 	}
-	return true, cfg.Set(key, value)
+	// A shortcut moved to another route leaves the old route's address and key behind: the one rule of the route guard
+	writes, note := providerserver.Rerouted(cfg, a.providers, agentconfig.Aliases, key, value)
+	return note, true, cfg.SetAll(writes)
 }
 
 // Refusal of a mixture whose acting provider the profile has not got, or one of whose advisers names no provider of the profile

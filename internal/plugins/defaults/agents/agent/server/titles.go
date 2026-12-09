@@ -3,6 +3,7 @@ package server
 import (
 	"cmp"
 	"context"
+	"errors"
 	"slices"
 	"strings"
 
@@ -12,6 +13,8 @@ import (
 	auxiliaryconfig "github.com/nickheyer/icebath/v2/internal/auxiliary/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
+	"github.com/nickheyer/icebath/v2/internal/sessions/workers"
 	"github.com/nickheyer/icebath/v2/internal/skills"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
@@ -77,7 +80,7 @@ func (a *Agent) title(ctx context.Context, r *run, store sessions.Store, aux *au
 		return
 	}
 	if derived := sessions.DeriveTitle(message, preview); derived != "" {
-		if stored, err := store.SetTitle(ctx, r.sessionID(), derived, sessions.TitleDerived); err != nil {
+		if stored, err := a.retitle(ctx, store, r, derived, sessions.TitleDerived); err != nil {
 			log.Debug().Str("session", r.sessionID()).Err(err).Msg("Instant title failed")
 		} else if stored != "" {
 			a.titled(r, stored)
@@ -141,14 +144,21 @@ func (a *Agent) upgradeTitle(ctx context.Context, r *run, store sessions.Store, 
 	if title == "" {
 		return
 	}
-	stored, err := store.SetTitle(ctx, r.sessionID(), title, source)
+	stored, err := a.retitle(ctx, store, r, title, source)
 	if err != nil {
-		next, nextErr := store.NextTitle(ctx, session.GetProfile(), title)
+		next, nextErr := "", error(nil)
+		// The stream numbers a title only for the execution whose own write the store just answered as taken
+		if stream := r.writesThrough(); stream != nil && errors.Is(err, errTitleTaken) {
+			next, nextErr = workers.NextTitle(ctx, stream, title)
+		}
+		if next == "" || nextErr != nil {
+			next, nextErr = store.NextTitle(ctx, session.GetProfile(), title)
+		}
 		if nextErr != nil || next == title {
 			log.Debug().Str("session", r.sessionID()).Err(err).Msg("Failed to set auto-generated title")
 			return
 		}
-		if stored, err = store.SetTitle(ctx, r.sessionID(), next, source); err != nil {
+		if stored, err = a.retitle(ctx, store, r, next, source); err != nil {
 			log.Debug().Str("session", r.sessionID()).Err(err).Msg("Failed to set auto-generated title")
 			return
 		}
@@ -156,6 +166,41 @@ func (a *Agent) upgradeTitle(ctx context.Context, r *run, store sessions.Store, 
 	if stored != "" {
 		a.titled(r, stored)
 	}
+}
+
+// errTitleTaken is the failure of a title the store answered a write of the receipt stream as taken, reserved or too long
+var errTitleTaken = errors.New(workers.TitleUnavailableText)
+
+// retitle sets the title of the session at the authority of source and returns the stored title, empty when a title with more authority
+// kept its place or the title is the one the session has. While the run writes through a receipt stream, the title is a write of that
+// stream, and a title the store did not take is errTitleTaken. A write the store refused because the execution of its turn takes no
+// write any more, as once its turn ended, and a run without a stream set the title with the store's own verb. Any other failure of the
+// stream is returned: a write whose outcome is unknown may have landed, and a refusal that stands stops every later write of the turn
+func (a *Agent) retitle(ctx context.Context, store sessions.Store, r *run, title, source string) (string, error) {
+	id := r.sessionID()
+	stream := r.writesThrough()
+	if stream == nil {
+		return store.SetTitle(ctx, id, title, source)
+	}
+	result, blind, err := receipted(ctx, store, stream, func() (workers.TitleResult, error) {
+		return workers.SetTitle(ctx, stream, &title, workers.TitleSource(source))
+	})
+	switch {
+	case err != nil:
+		if _, stopped := errors.AsType[*workers.Stopped](err); stopped || !errors.Is(err, fault.ErrStaleGeneration) {
+			return "", err
+		}
+		return store.SetTitle(ctx, id, title, source)
+	case result.Error != "":
+		return "", errTitleTaken
+	case !blind && !result.Value:
+		return "", nil
+	}
+	session, err := store.Get(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	return session.GetTitle(), nil
 }
 
 // Tells the watchers the session's new title, once for each change

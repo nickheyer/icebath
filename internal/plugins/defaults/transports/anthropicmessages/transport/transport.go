@@ -84,11 +84,21 @@ func (e *slowError) Error() string { return e.failure.Error() }
 func (e *slowError) Unwrap() error { return e.failure }
 
 // The request as it is sent again at standard speed once the organization was found to have no fast mode capacity for its model, or the
-// fast deployment of the model refused it: every field that asks for a tier left out, the usual deployment asked
+// fast deployment of the model refused it: every field that asks for a tier left out, those nested in extra_body too, the usual deployment
+// asked
 func standard(request *provider.Request, facts provider.Facts) *provider.Request {
 	copied := *request
-	copied.Extra = facts.WithoutTier(request.Extra)
+	copied.Extra = untiered(request.Extra, facts)
 	return &copied
+}
+
+// untiered returns the request fields with every field that asks for a tier taken out, at each level of extra_body
+func untiered(extra map[string]any, facts provider.Facts) map[string]any {
+	out := facts.WithoutTier(extra)
+	if nested, ok := out["extra_body"].(map[string]any); ok {
+		out["extra_body"] = untiered(nested, facts)
+	}
+	return out
 }
 
 // Streams one request, sent again where a refusal can be fixed. A request whose fast mode the organization has no capacity for goes again
@@ -113,7 +123,7 @@ func (c *client) Stream(ctx context.Context, request *provider.Request, fn provi
 		if slowed {
 			asked = standard(request, known.Facts)
 		}
-		p, err := c.prepare(ctx, asked, known)
+		p, err := c.build(ctx, asked, known, slowed)
 		if err != nil {
 			return nil, err
 		}
@@ -192,7 +202,7 @@ func (c *client) recover(p *prepared, err error, fn provider.StreamFunc) (bool, 
 		return false, false
 	}
 	text := strings.ToLower(failure.Message)
-	if failure.StatusCode == 400 && strings.Contains(text, "long context beta") && strings.Contains(text, "not yet available") {
+	if failure.StatusCode == 400 && strings.Contains(text, "long context beta") && strings.Contains(text, "yet available") {
 		if _, dropped := c.r.drop1M.LoadOrStore(c.key(), true); !dropped {
 			log.Info().Msgf("Anthropic rejected the 1M context beta for %s; retrying without it for this client.", p.model)
 			return true, false
@@ -235,6 +245,7 @@ func (c *client) stream(ctx context.Context, p *prepared, fn provider.StreamFunc
 		return nil, false, p.refused.Transport(ctx, sent(watch.Failed(ctx, err)))
 	}
 	defer response.Body.Close()
+	opened(fn, response)
 	if attempt.Err() != nil {
 		return nil, false, p.refused.Transport(ctx, sent(watch.Failed(ctx, attempt.Err())))
 	}
@@ -316,6 +327,7 @@ func (c *client) refusal(p *prepared, response *http.Response, data []byte) erro
 
 // One request that isn't streamed, waited on for its answer under the silent request limit
 func (c *client) complete(ctx context.Context, p *prepared, fn provider.StreamFunc) (*provider.Response, error) {
+	fn = serial(fn)
 	address, payload, err := p.target(false)
 	if err != nil {
 		return nil, err
@@ -324,7 +336,7 @@ func (c *client) complete(ctx context.Context, p *prepared, fn provider.StreamFu
 	watch := &transport.Watch{Timeouts: transport.Timeouts{Stale: p.limits.Call(ctx, p.call.Ask.Requested(), 1)}, Model: p.model, Tokens: p.tokens,
 		Emit: fn, Known: p.knowledge}
 	response, err := transport.Await(ctx, watch, func(ctx context.Context) (*provider.Response, error) {
-		return c.once(ctx, p, address, payload, timeouts)
+		return c.once(ctx, p, address, payload, timeouts, fn)
 	})
 	if err != nil {
 		return nil, err
@@ -332,8 +344,30 @@ func (c *client) complete(ctx context.Context, p *prepared, fn provider.StreamFu
 	return response, transport.Replay(response, fn)
 }
 
-// The request sent once and its whole answer read, within its time limit
-func (c *client) once(ctx context.Context, p *prepared, address string, payload []byte, timeouts transport.Timeouts) (*provider.Response, error) {
+// opened tells the consumer of a request that the provider's answer arrived, with its headers, before its status is judged, so the rate
+// limits a refusal states are kept as well
+func opened(fn provider.StreamFunc, response *http.Response) {
+	if fn != nil {
+		_ = fn(provider.StreamEvent{Kind: provider.EventOpened, Header: response.Header})
+	}
+}
+
+// serial passes the events on one at a time, for a request whose answer opens on another goroutine than the one telling its wait
+func serial(fn provider.StreamFunc) provider.StreamFunc {
+	if fn == nil {
+		return nil
+	}
+	var mu sync.Mutex
+	return func(event provider.StreamEvent) error {
+		mu.Lock()
+		defer mu.Unlock()
+		return fn(event)
+	}
+}
+
+// The request sent once and its whole answer read, within its time limit, its answer told to fn as it opens
+func (c *client) once(ctx context.Context, p *prepared, address string, payload []byte, timeouts transport.Timeouts,
+	fn provider.StreamFunc) (*provider.Response, error) {
 	limit := timeouts.Request
 	bounded, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
@@ -352,6 +386,7 @@ func (c *client) once(ctx context.Context, p *prepared, address string, payload 
 		return nil, p.refused.Transport(ctx, transport.Timed(timedOut(err), transport.PhaseConnect))
 	}
 	defer response.Body.Close()
+	opened(fn, response)
 	data, err := io.ReadAll(response.Body)
 	if err != nil {
 		return nil, p.refused.Transport(ctx, transport.Timed(timedOut(err), transport.PhaseRead))

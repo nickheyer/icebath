@@ -36,7 +36,11 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 		}
 	}
 	if cfg.GetBool(speechconfig.SpeakReplies) {
-		voice.Rows = append(voice.Rows, status.Row{Label: "Replies", Value: "Read aloud"})
+		replies := "Read aloud"
+		if cfg.GetString(speechconfig.SpeakScope) == speechconfig.ScopeVoiceOnly {
+			replies = "Read aloud, in chats only the replies to voice"
+		}
+		voice.Rows = append(voice.Rows, status.Row{Label: "Replies", Value: replies})
 	}
 	hearing := status.Row{Label: "Recognizer", Value: "Turned off", Mark: status.Off}
 	if cfg.GetBool(speechconfig.STTEnabled) {

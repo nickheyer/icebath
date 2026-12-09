@@ -62,7 +62,7 @@ func TestCleanMarkersDryRunWritesNothing(t *testing.T) {
 	st, ids, _, _ := messagesContractMarkers(t)
 	before := messagesContractRows(t, st, ids)
 	var lines []string
-	if err := st.Maintain(t.Context(), &sessionsv1.MaintainRequest{Task: sessionsv1.Task_TASK_CLEAN_MARKERS, DryRun: true, Backup: true},
+	if err := st.Maintain(t.Context(), &sessionsv1.MaintainRequest{Task: sessionsv1.Task_TASK_BARE_MARKERS, DryRun: true, Backup: true},
 		func(line string, _ sessions.Tone) { lines = append(lines, line) }); err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func TestCleanMarkersClearsOnlyTheBareMarkers(t *testing.T) {
 			messages, calls := rowsCounts(t, st, id)
 			counted[id] = counts{messages, calls}
 		}
-		request := &sessionsv1.MaintainRequest{Task: sessionsv1.Task_TASK_CLEAN_MARKERS, Backup: backup}
+		request := &sessionsv1.MaintainRequest{Task: sessionsv1.Task_TASK_BARE_MARKERS, Backup: backup}
 		if err := st.Maintain(ctx, request, func(string, sessions.Tone) {}); err != nil {
 			t.Fatal(err)
 		}

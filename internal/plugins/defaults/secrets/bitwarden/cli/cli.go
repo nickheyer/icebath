@@ -205,6 +205,10 @@ func status(c *cli.Console, action string) string {
 		return c.Paint("Left alone, because it holds the access token", cli.Dim)
 	case "override":
 		return c.Paint("Set already, and replaced by the value from Bitwarden", cli.Yellow)
+	case "skip_protected":
+		return c.Paint("Left alone, because icebath itself sets it", cli.Dim)
+	case "skip_invalid":
+		return c.Paint("Left alone, because no variable can have that name", cli.Dim)
 	case "skip_set":
 		return c.Paint("Set already, and kept", cli.Dim)
 	}
@@ -468,6 +472,10 @@ func action(c *cli.Console, kind string) string {
 	switch kind {
 	case "skip_token":
 		return c.Paint("Left alone, because it holds the access token", cli.Dim)
+	case "skip_protected":
+		return c.Paint("Left alone, because icebath itself sets it", cli.Dim)
+	case "skip_invalid":
+		return c.Paint("Left alone, because no variable can have that name", cli.Dim)
 	case "skip_set":
 		return c.Paint("Left alone, because it is set already", cli.Dim)
 	case "exported":

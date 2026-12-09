@@ -106,10 +106,10 @@ func (a *Agent) Bind(ctx context.Context, cfg *config.Config, id, cwd, from stri
 		env.Visible = func(host string) string { return a.terminal.Visible(settings, host) }
 	}
 	r.mu.Lock()
-	started := r.started
+	started, asker, viewer := r.started, r.asker, r.viewer
 	r.mu.Unlock()
 	asking := approvals.Context{Session: id, Config: settings, Source: surfaceOf(session), Finite: r.finite.Load(), Started: started,
-		Fork: forkContext(ctx)}
+		Asker: asker, Viewer: viewer, Viewing: r.viewed, Fork: forkContext(ctx)}
 	env.Clarify = func(ctx context.Context, questions []tools.Question) (tools.Reply, error) {
 		return a.questioned(ctx, r, questions, from, 0)
 	}
@@ -118,9 +118,18 @@ func (a *Agent) Bind(ctx context.Context, cfg *config.Config, id, cwd, from stri
 		env.Notify = func(notice tools.Notice) error { return a.deliver(r, notice) }
 	}
 	if c := r.subagent(); c != nil {
-		// A subagent's session answers what it would ask as the subagent's own calls are answered, and nobody is asked anything there
+		// A subagent's session answers what it would ask as the subagent's own calls are answered: a background subagent holding a lease on
+		// the session that delegated asks in that session's windows and chats, any other answers by the delegation settings, and nobody is
+		// asked in the subagent's own session. It asks as the session at the top of its tree runs: on its surface, and as a run of one query
+		// when that session is one
 		env.Platform, env.Delegated, env.Clarify = c.platform, c.delegated(), nil
-		asking.Answer = c.answer
+		asking.Source, asking.Finite = c.platform, c.root().finite.Load()
+		asking.Started, asking.Asker = c.origin.now()
+		if !c.approve && c.lease != nil {
+			asking.Session, asking.Lease = c.owner, c.lease
+		} else {
+			asking.Answer = c.answer
+		}
 	}
 	if _, route, err := a.current(r); err == nil {
 		env.Aux = a.helpers(r, settings, route)

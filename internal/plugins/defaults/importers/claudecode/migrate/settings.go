@@ -13,6 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	"github.com/nickheyer/icebath/v2/internal/migrate"
+	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
@@ -123,7 +124,8 @@ func (r *reading) model() {
 	// The endpoint comes before the model that goes through it, and before its key, which lands as its account
 	if address := strings.TrimSpace(env["ANTHROPIC_BASE_URL"]); address != "" && r.provider() == endpoint {
 		r.add(migrate.Thing{Key: "provider/" + endpoint, Title: "Endpoint of Claude Code", From: r.from("env", "ANTHROPIC_BASE_URL"),
-			Option: optModel, Value: migrate.Provider{Name: endpoint, Title: "Claude Code endpoint", Address: address, API: "anthropic"}})
+			Option: optModel, Value: migrate.Provider{Name: endpoint, Title: "Claude Code endpoint", Address: address, API: "anthropic",
+				KeyHeader: keyHeader(env)}})
 	}
 	if name == "" && effort == "" {
 		return
@@ -156,7 +158,8 @@ func (r *reading) keys() {
 			// The key the endpoint takes, its token first as Claude Code sends it first
 			if !taken["endpoint"] {
 				r.add(migrate.Thing{Key: "provider/" + endpoint + "/key", Title: "Key of the endpoint of Claude Code", From: r.from("env", variable),
-					Option: optKeys, Secret: true, Value: migrate.Provider{Name: endpoint, Address: address, API: "anthropic", Key: key}})
+					Option: optKeys, Secret: true, Value: migrate.Provider{Name: endpoint, Address: address, API: "anthropic", Key: key,
+						KeyHeader: keyHeader(env)}})
 			}
 			taken["endpoint"], taken[variable] = true, true
 			continue
@@ -177,6 +180,18 @@ func (r *reading) keys() {
 	if helper := migrate.Text(r.settings["apiKeyHelper"]); helper != "" {
 		r.left("Claude Code ran " + helper + " for its key; give the key on the Providers page, or keep it in ANTHROPIC_API_KEY.")
 	}
+}
+
+// Header Claude Code sends the endpoint's key in: a bearer token for ANTHROPIC_AUTH_TOKEN, which it reads first, x-api-key for
+// ANTHROPIC_API_KEY, and empty when neither is set
+func keyHeader(env map[string]string) string {
+	switch {
+	case strings.TrimSpace(env["ANTHROPIC_AUTH_TOKEN"]) != "":
+		return providerconfig.BearerHeader
+	case strings.TrimSpace(env["ANTHROPIC_API_KEY"]) != "":
+		return providerconfig.XAPIKeyHeader
+	}
+	return ""
 }
 
 // Whether a variable holds a key, a token or a password, by its name

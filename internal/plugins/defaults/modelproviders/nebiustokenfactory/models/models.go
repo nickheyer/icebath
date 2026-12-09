@@ -20,11 +20,12 @@ func Register(registry *models.Registry) {
 	registry.Register(listing{})
 }
 
+func (listing) Kinds() []string {
+	return []string{nebiustokenfactoryconfig.Name}
+}
+
 // List returns every model Nebius lists for the key, read from its verbose listing on its own address, with every fact each row states.
 func (listing) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
-	if env.Route.Spec != nebiustokenfactoryconfig.Name {
-		return nil, false
-	}
 	items, ok := models.Fetch(ctx, env.Config, env.Route, target(env.Route.BaseURL))
 	if !ok {
 		return nil, false

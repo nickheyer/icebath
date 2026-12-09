@@ -31,13 +31,38 @@ const contextBudget = 8000
 const answerHeading = "\n## Answer\n"
 
 // The prompt of a run: the hint, the context of this run alone, the outputs of the jobs it reads, its notepad, its script's output and
-// what its monitor saw, then its own prompt
-func (s *Store) prompt(ctx context.Context, job *Job, jobs []*Job, script, monitor string) string {
+// what its monitor saw, then its own prompt. The second result says whether it carries data besides what the user gave it, read in the
+// same pass: data may quote commands, so such a prompt is scanned with the rows prose can't trip
+func (s *Store) prompt(ctx context.Context, job *Job, jobs []*Job, script, monitor string) (string, bool) {
 	var b strings.Builder
 	b.WriteString(hint)
 	if extra := strings.TrimSpace(job.ManualRunPrompt); extra != "" {
 		fmt.Fprintf(&b, "## Run context\nThis run was started with the following context. Use it only for this run.\n\n%s\n\n", extra)
 	}
+	answers, notes := s.answers(job, jobs), s.notesSection(ctx, job.ID)
+	b.WriteString(answers)
+	b.WriteString(notes)
+	if script != "" {
+		fmt.Fprintf(&b, "## Output of the script\nA script gathered what follows before this run. Use it as context.\n\n```\n%s\n```\n\n", script)
+	}
+	if monitor != "" {
+		b.WriteString(monitor + "\n\n")
+	}
+	b.WriteString(job.Prompt)
+	return b.String(), script != "" || monitor != "" || answers != "" || notes != ""
+}
+
+// What the user gave a run, which a run scans with the strict rows: the job's prompt and the context given for this run alone
+func userPrompt(job *Job) string {
+	if extra := strings.TrimSpace(job.ManualRunPrompt); extra != "" {
+		return job.Prompt + "\n\n## Run Context\n" + extra
+	}
+	return job.Prompt
+}
+
+// The answers of the last runs the job reads, each under its heading, empty when none of them has one
+func (s *Store) answers(job *Job, jobs []*Job) string {
+	var b strings.Builder
 	for _, ref := range job.ContextFrom {
 		id := strings.TrimSpace(ref)
 		self := isSelf(job, ref)
@@ -63,14 +88,6 @@ func (s *Store) prompt(ctx context.Context, job *Job, jobs []*Job, script, monit
 				id, last)
 		}
 	}
-	b.WriteString(s.notesSection(ctx, job.ID))
-	if script != "" {
-		fmt.Fprintf(&b, "## Output of the script\nA script gathered what follows before this run. Use it as context.\n\n```\n%s\n```\n\n", script)
-	}
-	if monitor != "" {
-		b.WriteString(monitor + "\n\n")
-	}
-	b.WriteString(job.Prompt)
 	return b.String()
 }
 

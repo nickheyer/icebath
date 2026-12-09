@@ -40,13 +40,19 @@ type Pages interface {
 	// end when latest and at the oldest end otherwise.
 	SegmentPage(ctx context.Context, id string, latest bool, after *PageKey, count int, inclusive bool) (SegmentPage, error)
 	// HandoffRows returns, for each shown message among shown (rows of the lineage segments), the stored rows that can hold a compaction
-	// handoff: the row itself when it can, and every earlier stored copy of its message (same message_uid) that can, in id order. A row
-	// can hold one when it is a user or assistant row that is a summary or whose text holds a compaction marker; the caller confirms each.
-	// A shown message without candidates has no entry.
+	// handoff: first each summary standing alone before the message, then every earlier stored copy of its message (same message_uid)
+	// that can, then the row itself when it can, each group in id order. A summary standing alone is a row only the model reads that holds
+	// a handoff, whose message no person is shown and that is not the marker of a rolling summary; it stands before the first message
+	// after it in its session that a person is shown. A row can hold one when it is a user or assistant row that is a summary or whose
+	// text holds a compaction marker; the caller confirms each. A shown message without candidates has no entry, and a summary standing
+	// alone that shown names gets the same entry, so the summaries before it in its session are found whether or not a message holds them.
+	// Under the key 0 come, in id order, the summaries standing alone in each of segments above every row of that segment whose message a
+	// person is shown: no message of their session holds them, and the caller shows each before the first message of its read whose
+	// place is above the summary's id, or at the newest end while there is none. Those are read even when shown is empty.
 	HandoffRows(ctx context.Context, shown []int64, segments []string) (map[int64][]*sessionsv1.Message, error)
 	// HandoffsBefore returns the stored copies of handoffs that a shown message of the segment at a slot below before holds, found the
-	// way HandoffRows finds them, in id order. A handoff with a uid matches the copies with that uid; one without matches only the copies
-	// stored without a uid, by their stored text.
+	// way HandoffRows finds them, a summary standing alone held by the message it stands before, in id order. A handoff with a uid
+	// matches the copies with that uid; one without matches only the copies stored without a uid, by their stored text.
 	HandoffsBefore(ctx context.Context, id string, before int64, handoffs []Handoff) ([]*sessionsv1.Message, error)
 	// CallsBefore returns the tool calls, with their uids, of the limit newest assistant rows that call tools among the segments with an
 	// id below before, rows of every visibility, nearest first.

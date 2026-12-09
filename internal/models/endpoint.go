@@ -37,13 +37,12 @@ func (m *Models) Endpoint(ctx context.Context, cfg *config.Config, route provide
 	if s.blackholedHost(normalized) {
 		return nil, false
 	}
-	headers := bearer(route.APIKey)
-	maps.Copy(headers, route.Headers)
+	headers := listingHeaders(route, minted(ctx, route))
 	ctx = Routed(ctx, cfg, route)
 	local := route.Local || Local(normalized)
 	server := ""
 	if local {
-		server = m.ServerType(ctx, cfg, normalized, route.APIKey)
+		server = m.ServerType(ctx, cfg, normalized, headers)
 	}
 	if server != "" {
 		for _, lister := range m.Registry.endpointListers() {
@@ -52,6 +51,7 @@ func (m *Models) Endpoint(ctx context.Context, cfg *config.Config, route provide
 				continue
 			}
 			if err == nil {
+				s.reached(normalized)
 				return rows, true
 			}
 			if connectTimeout(err) {
@@ -69,15 +69,26 @@ func (m *Models) Endpoint(ctx context.Context, cfg *config.Config, route provide
 	}
 	var failed error
 	var failedAt [2]string
+	// A refusal of the key at one of the two is the reason given when neither lists, over what the other answered
+	var refused *Unlisted
 	for _, candidate := range [][2]string{{normalized, written}, {twin(normalized), twin(written)}} {
 		if s.blackholedHost(normalized) {
 			break
 		}
 		root := ipv4(candidate[0])
 		reply, err := send(ctx, cfg.Getenv, "GET", root+"/models", headers, nil, 10*time.Second, true)
+		if err == nil {
+			s.reached(normalized)
+		}
 		if err == nil && (reply.status == 401 || reply.status == 403) {
-			log.Debug().Int("status", reply.status).Str("url", candidate[1]+"/models").Msg("A models listing was refused, so its twin was not asked")
-			return nil, false
+			log.Debug().Int("status", reply.status).Str("url", candidate[1]+"/models").Msg("A models listing was refused, so its twin is asked")
+			if refused == nil {
+				noted(ctx, func(u *Unlisted) {
+					kept := *u
+					refused = &kept
+				})
+			}
+			continue
 		}
 		if err == nil && !reply.ok() {
 			err = &StatusError{Status: reply.status, URL: root + "/models"}
@@ -105,7 +116,26 @@ func (m *Models) Endpoint(ctx context.Context, cfg *config.Config, route provide
 		log.Debug().Str("url", written+"/models").Str("error", failedAs(failed.Error(), failedAt[0], failedAt[1])).
 			Msg("A models listing could not be read")
 	}
+	if refused != nil {
+		noted(ctx, func(u *Unlisted) { *u = *refused })
+	}
 	return nil, false
+}
+
+// listingHeaders returns the headers of a request for the models at the route's address, with the key in the form the provider sends it
+// outside its API, then the route's own headers over them whatever their case.
+func listingHeaders(route provider.Route, key string) map[string]string {
+	headers := map[string]string{"Accept": "application/json", "User-Agent": provider.UserAgent("icebath-cli")}
+	maps.Copy(headers, route.ModelsKeyForm().Headers(key))
+	for name, value := range route.Headers {
+		for prior := range headers {
+			if strings.EqualFold(prior, name) {
+				delete(headers, prior)
+			}
+		}
+		headers[name] = value
+	}
+	return headers
 }
 
 // failedAs returns the text of a request's failure with the address read, and its host, put back as the settings write them.
@@ -280,8 +310,12 @@ func listedPrices(model map[string]any) map[string]string {
 			}
 		}
 	}
+	// A limit object in the models.dev layout gives token counts under input and output, which are no prices
+	priced := maps.Clone(model)
+	delete(priced, "limit")
+	delete(priced, "limits")
 	var result map[string]string
-	walk(model, func(object map[string]any) bool {
+	walk(priced, func(object map[string]any) bool {
 		lower := map[string]any{}
 		for key, value := range object {
 			lower[strings.ToLower(key)] = value

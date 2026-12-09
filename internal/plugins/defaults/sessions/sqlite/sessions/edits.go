@@ -5,11 +5,17 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
+	"strconv"
 	"strings"
+	"time"
 
+	"github.com/nickheyer/icebath/v2/internal/contexts"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // The row edits of sessions.Rows: each changes rows of one session in one write, moves the transcript revision through the row trigger
@@ -120,6 +126,117 @@ func (s *store) editCount(ctx context.Context, id string, counts bool, edit func
 		s.changed(id)
 	}
 	return changed, nil
+}
+
+// bareMarkers clears the text of every stored reply that calls tools and whose text is a bare tool marker (contexts.BareMarker), in every
+// state, in the sessions of the request's profile or of every profile when it names none (upstream purge_stale_tool_call_markers). Every
+// read already shows such a reply without text, so the clearing ends the mending on each read. Only the text changes: the calls, the
+// state, the slot and the counts of the session stay. A dry run tells the rows it would clear and writes nothing. With backup, the store is
+// copied beside itself before the write, and only when a row will change. The replies of a session that another live process runs stay
+// for that process, which alone writes its transcript
+func (s *store) bareMarkers(ctx context.Context, r *sessionsv1.MaintainRequest, progress sessions.Progress) error {
+	progress("Looking for replies saved as a bare tool marker...", sessions.ToneSaid)
+	of, args := "", []any{}
+	if profile := r.GetProfile(); profile != "" {
+		of, args = " AND session_id IN (SELECT id FROM sessions WHERE profile = ?)", []any{profile}
+	}
+	// find returns, in row order, each reply that is a bare marker and the session that stores it
+	find := func(q querier) ([]int64, []string, error) {
+		rows, err := q.QueryContext(ctx, `SELECT id, session_id, COALESCE(content, '') FROM messages WHERE role = 'assistant'
+			AND tool_calls IS NOT NULL AND tool_calls <> ''`+of+` ORDER BY id`, args...)
+		if err != nil {
+			return nil, nil, err
+		}
+		defer rows.Close()
+		var ids []int64
+		var in []string
+		for rows.Next() {
+			var id int64
+			var session, content string
+			if err := rows.Scan(&id, &session, &content); err != nil {
+				return nil, nil, err
+			}
+			if contexts.BareMarker(content) {
+				ids, in = append(ids, id), append(in, session)
+			}
+		}
+		return ids, in, rows.Err()
+	}
+	// The look and the copy go through the writer, since the readers of a database with a rollback journal refuse every change
+	db, done, err := s.writing(ctx)
+	if err != nil {
+		return err
+	}
+	ids, in, err := find(db)
+	if err == nil && len(ids) > 0 && !r.GetDryRun() && r.GetBackup() {
+		backup := fmt.Sprintf("%s.pre-clean-markers-backup-%s", s.path, time.Now().Format("20060102_150405"))
+		if _, err = db.ExecContext(ctx, `VACUUM INTO ?`, backup); err == nil {
+			progress("  Backed up the database to "+backup+".", sessions.ToneSaid)
+		}
+	}
+	done()
+	if err != nil {
+		return translate(s.path, err)
+	}
+	if len(ids) == 0 {
+		return &sessions.Unneeded{Text: "No reply is saved as a bare tool marker, so there is nothing to clear."}
+	}
+	if r.GetDryRun() {
+		listed := make([]string, len(ids))
+		for i, id := range ids {
+			listed[i] = strconv.FormatInt(id, 10)
+		}
+		rows := "row"
+		if len(ids) != 1 {
+			rows = strs.Plural(rows)
+		}
+		progress(fmt.Sprintf("Would clear the text of %s in %s: %s %s.", strs.Count(len(ids), "reply"), strs.Count(len(strs.Unique(in)), "session"),
+			rows, strings.Join(listed, ", ")), sessions.ToneSaid)
+		return nil
+	}
+	var cleared, spared []string
+	err = s.write(ctx, func(tx *sql.Tx) error {
+		found, in, err := find(tx)
+		if err != nil {
+			return err
+		}
+		// Each session is checked once, in the write that clears its replies
+		ids, cleared, spared = nil, nil, nil
+		for i, id := range found {
+			session := in[i]
+			if slices.Contains(spared, session) {
+				continue
+			}
+			if !slices.Contains(cleared, session) {
+				err := s.check(ctx, tx, session, false)
+				if _, elsewhere := errors.AsType[*sessions.Elsewhere](err); elsewhere {
+					spared = append(spared, session)
+					continue
+				}
+				if err != nil {
+					return err
+				}
+				cleared = append(cleared, session)
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE messages SET content = '' WHERE id = ?`, id); err != nil {
+				return err
+			}
+			ids = append(ids, id)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if len(spared) > 0 {
+		progress("  The replies of "+strs.Count(len(spared), "session")+" stay as they are, because another terminal runs them.", sessions.ToneWarn)
+	}
+	if len(ids) == 0 {
+		return &sessions.Unneeded{Text: "No reply was cleared. The sessions with these replies are running in another terminal."}
+	}
+	s.changed(cleared...)
+	progress("Cleared the text of "+strs.Count(len(ids), "reply")+" in "+strs.Count(len(cleared), "session")+".", sessions.ToneGood)
+	return nil
 }
 
 // metadataText returns the JSON object text a display_metadata column keeps for the metadata, and an empty text, which stores NULL, for no

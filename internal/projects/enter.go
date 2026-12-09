@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rs/zerolog/log"
+
 	"github.com/nickheyer/icebath/v2/internal/acp"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/git"
@@ -84,16 +86,25 @@ type Moved struct {
 	Branch, Root, Project, Title string
 }
 
-// Records the session's move to the folder with the folder's git facts, has its commands follow where the place they run in reaches it,
+// Records the session's move to the folder, then the folder's git facts, has its commands follow where the place they run in reaches it,
 // and tells every feature: the projects' own hearing, and what hears of sessions that moved. The line the user is told of where its
 // commands start
 func (p *Projects) moved(ctx context.Context, cfg *config.Config, store sessions.Store, session, from, folder string, project Project) (string,
 	error) {
+	// The move lands before the git probe runs, with the git facts of the folder left before it cleared, so a slow probe never holds it. The
+	// probe's facts land only while the session is still in the folder under this move, so a later move is never given this folder's facts
+	generation, err := store.SetDirectory(ctx, session, folder, "", "", true)
+	if err != nil {
+		return "", err
+	}
+	if generation == 0 {
+		return "", sessions.ErrNotFound
+	}
 	root := git.Root(ctx, folder, nil)
 	branch, _ := git.Output(ctx, folder, nil, 5*time.Second, "branch", "--show-current")
 	branch = strings.TrimSpace(branch)
-	if err := store.Update(ctx, session, sessions.Change{Directory: &folder, GitBranch: &branch, GitRoot: &root}); err != nil {
-		return "", err
+	if _, err := store.PublishGit(ctx, session, folder, generation, branch, root); err != nil {
+		log.Warn().Str("session", session).Err(err).Msg("The git branch and repository of a session's new folder could not be recorded")
 	}
 	// Its commands follow where the place they run in reaches the folder, and the user is told where they start
 	followed := p.terminal.Follow(cfg, session, folder)

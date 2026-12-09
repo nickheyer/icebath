@@ -193,10 +193,12 @@ type sending struct {
 // refused, with files grouped the way Platform.bundles groups them, whether the app showed the full text as Markdown, and the thread
 // that the post started
 type progress struct {
-	Message int64  `json:"message"`
-	Voice   int    `json:"voice,omitempty"`
-	Parts   int    `json:"parts,omitempty"`
-	Files   int    `json:"files,omitempty"`
+	Message int64 `json:"message"`
+	Voice   int   `json:"voice,omitempty"`
+	Parts   int   `json:"parts,omitempty"`
+	Files   int   `json:"files,omitempty"`
+	// Files of the next group that went one at a time after the app refused them together
+	Singles int    `json:"singles,omitempty"`
 	Rich    bool   `json:"rich,omitempty"`
 	Thread  string `json:"thread,omitempty"`
 	// Text posted above and below the message text, for example the model thinking and the line naming the answering model
@@ -364,6 +366,55 @@ func (g *Gateway) postSealed(ctx context.Context, link *Link, chat Chat, text st
 	}
 	// Files that reached the chat, in the form the reply named them
 	var delivered []File
+	// The files of a reply each wait the one pause drawn for it, which nothing else posted waits
+	var wait time.Duration
+	if len(files) > 0 && (how.role == Answer || how.role == Interim) {
+		wait = link.pace()
+	}
+	// Sends one message of files after the pause. Only the end of the context stops it: a file the app refused is told in the chat and
+	// the rest still go
+	group := func(bundle []File) error {
+		// The pause before a group the app refused stands for the pause before the first of its files sent alone
+		due := true
+		if made.Singles == 0 {
+			if err := paced(ctx, wait); err != nil {
+				return err
+			}
+			due = false
+			err := send(Outgoing{Files: bundle, Reply: quote()})
+			switch {
+			case err == nil:
+				delivered = append(delivered, reachedOf(bundle, files, named)...)
+				return nil
+			case ctx.Err() != nil:
+				return ctx.Err()
+			case len(bundle) == 1:
+				refused(bundle[0], err)
+				return nil
+			}
+		}
+		// Images the app would not take together go one at a time, so one it refuses keeps none of the others back
+		for j := made.Singles; j < len(bundle); j++ {
+			if due {
+				if err := paced(ctx, wait); err != nil {
+					return err
+				}
+			}
+			due = true
+			file := bundle[j]
+			if err := send(Outgoing{Files: []File{file}, Reply: quote()}); err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				refused(file, err)
+			} else {
+				delivered = append(delivered, reachedOf([]File{file}, files, named)...)
+			}
+			made.Singles = j + 1
+		}
+		return nil
+	}
+	var stopped error
 	for i, bundle := range link.Platform.bundles(files) {
 		if i < made.Files {
 			continue
@@ -371,36 +422,24 @@ func (g *Gateway) postSealed(ctx context.Context, link *Link, chat Chat, text st
 		// A file withheld while its copy was made goes in a separate message, which explains the reason instead of carrying the file
 		if why, ok := sealed.withheld[bundle[0].Path]; ok && len(bundle) == 1 {
 			refused(bundle[0], Refuse(errors.New(why)))
-			made.Files = i + 1
+			made.Files, made.Singles = i+1, 0
 			continue
 		}
-		switch err := send(Outgoing{Files: bundle, Reply: quote()}); {
-		case err == nil:
-			delivered = append(delivered, reachedOf(bundle, files, named)...)
-		case len(bundle) == 1:
-			refused(bundle[0], err)
-		default:
-			// Images the app would not take together go one at a time, so one it refuses keeps none of the others back
-			for _, file := range bundle {
-				if err := send(Outgoing{Files: []File{file}, Reply: quote()}); err != nil {
-					refused(file, err)
-					continue
-				}
-				delivered = append(delivered, reachedOf([]File{file}, files, named)...)
-			}
+		if stopped = group(bundle); stopped != nil {
+			break
 		}
-		made.Files = i + 1
+		made.Files, made.Singles = i+1, 0
 	}
 	sent.Thread = made.Thread
-	if len(sent.IDs) == 0 && len(failed) > 0 {
+	if stopped == nil && len(sent.IDs) == 0 && len(failed) > 0 {
 		return sent, made, errors.Join(failed...)
 	}
 	// The chat now has the files, so a later answer there that names one of them without a tag does not send it again while the file is
-	// unchanged. A file only one user received does not count as received by the chat
+	// unchanged, also when the context ended before the rest went. A file only one user received does not count as received by the chat
 	if !how.private {
-		g.remember(ctx, link, place, before.reached(delivered))
+		g.remember(context.WithoutCancel(ctx), link, place, before.reached(delivered))
 	}
-	return sent, made, nil
+	return sent, made, stopped
 }
 
 // A code fence opening at the start of a line, and the text after the fence

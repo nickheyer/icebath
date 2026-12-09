@@ -318,13 +318,22 @@ func workerWatermark(ctx context.Context, tx *sql.Tx, session string, payload *j
 }
 
 // workerReopen is the operation compression.reopen: it takes an empty payload and reopens the session when a summary ended it, no
-// continuation came from it and no unexpired summary lock is on it, deleting an expired lock on the way (reopenOrphan judges the lock by
-// its expiry alone). It answers {"value": <whether it reopened the session>}
+// continuation came from it and no live summary lock is on it, deleting on the way a lock that expired or whose holder process is gone, as
+// the store's own ReopenOrphan does. It answers {"value": <whether it reopened the session>}
 func (s *store) workerReopen(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 	if err := compressionKeys(payload, nil); err != nil {
 		return nil, err
 	}
-	reopened, err := s.reopenOrphan(ctx, tx, session, "")
+	// A lock whose holder is a process that is gone is reclaimed, as the store's own ReopenOrphan reclaims it (endedLockHolder)
+	var holder, ended string
+	switch err := tx.QueryRowContext(ctx, `SELECT holder FROM compression_locks WHERE session_id = ?`, session).Scan(&holder); {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
+		return nil, err
+	case !s.holderLives(holder):
+		ended = holder
+	}
+	reopened, err := s.reopenOrphan(ctx, tx, session, ended)
 	if err != nil {
 		return nil, err
 	}

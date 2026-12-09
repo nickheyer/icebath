@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -18,6 +19,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/config/credential"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -45,44 +47,121 @@ type scope struct {
 	// Set when the stores are to be fetched again on the next read, the report of before kept until then, so what a store that fails in
 	// that fetch set stays
 	stale atomic.Bool
+	// Set under the lock of the host once Export or Delete took the scope from its profile: it publishes nothing from then on, and a read of
+	// it reads the scope that replaced it
+	replaced bool
 }
 
 // Keeps the values the stores supplied, has every scrub mask them as the profile's secret source values, and tells the settings, before
 // anything reads them, when they are other values than before. What is masked is each value as a program of the profile gets it: a
 // credential without the characters outside ASCII that clean takes out, and for a variable a store supplied that env, the variables the
 // profile has without its stores, held already, the value env holds. Called under the lock of the scope
-func (s *scope) keep(c *config.Config, env map[string]string) {
+func (s *scope) keep(h *Secrets, c *config.Config, env map[string]string) {
 	values := maps.Clone(s.report.Values)
-	was := s.held.Swap(&values)
 	masked := map[string]string{}
 	for _, source := range s.report.Sources {
 		for _, name := range source.Existing {
 			if value := env[name]; value != "" {
-				masked[name] = readable(name, value)
+				masked[name] = h.readable(c, name, value)
 			}
 		}
 	}
 	for name, value := range values {
-		masked[name] = readable(name, value)
+		masked[name] = h.readable(c, name, value)
 	}
-	// Published before the settings are told, so the logs and every scrub mask the values before anything reads them
-	redact.Publish(c.Profile(), redact.SourcesOrigin, masked, redact.Least)
+	// Published before the settings are told, so the logs and every scrub mask the values before anything reads them, and under the lock of
+	// the host, as Export and Delete replace a scope, so a scope replaced while it fetched never publishes over what replaced it
+	h.mu.Lock()
+	replaced := s.replaced
+	if !replaced {
+		redact.Publish(c.Profile(), redact.SourcesOrigin, masked, redact.Least)
+	}
+	h.mu.Unlock()
+	if replaced {
+		return
+	}
+	was := s.held.Swap(&values)
 	if was == nil && len(values) > 0 || was != nil && !maps.Equal(*was, values) {
 		c.Freshened(c.Profile())
 	}
 }
 
 // The value of the variable as a program of the profile gets it: a credential without the characters outside ASCII, which clean takes out
-func readable(name, value string) string {
-	if !config.Credential(name) {
+func (h *Secrets) readable(c *config.Config, name, value string) string {
+	if !strings.ContainsFunc(value, outsideASCII) || !h.header(c, name) {
 		return value
 	}
 	return strings.Map(func(r rune) rune {
-		if r > unicode.MaxASCII {
+		if outsideASCII(r) {
 			return -1
 		}
 		return r
 	}, value)
+}
+
+func outsideASCII(r rune) bool {
+	return r > unicode.MaxASCII
+}
+
+// Whether the value of the variable goes into a header of a request, which carries ASCII alone: a name ending in _API_KEY, _TOKEN or
+// _SECRET, a variable a setting declared Secret reads before its file, or one whose ${NAME} a setting declared Secret holds. The settings
+// are read without the stores, so the environment never asks itself, and alike for every session of the profile, as its scope is one
+func (h *Secrets) header(c *config.Config, name string) bool {
+	if credential.HeaderEnv(name) {
+		return true
+	}
+	// One reading makes the sections that come and go once for every key asked below
+	plain := c.Plain().Reading()
+	for _, section := range plain.Sections() {
+		for _, setting := range section.Settings {
+			if secretEnv(setting, false, name) {
+				return true
+			}
+		}
+	}
+	return slices.ContainsFunc(plain.Readers(name), func(key string) bool { return secretKey(plain, key) })
+}
+
+// Whether the setting, or a field of its entries, is declared Secret, itself or by a setting it is part of, and reads the variable before
+// its file
+func secretEnv(setting config.Setting, above bool, name string) bool {
+	secret := above || setting.Secret
+	if secret && slices.ContainsFunc(setting.Env, func(env string) bool { return sameVariable(env, name) }) {
+		return true
+	}
+	if setting.Entry == nil {
+		return false
+	}
+	return slices.ContainsFunc(setting.Entry.Fields, func(field config.Setting) bool { return secretEnv(field, secret, name) })
+}
+
+// Whether two names name one variable: alike, or on Windows alike in any case
+func sameVariable(a, b string) bool {
+	return a == b || runtime.GOOS == "windows" && strings.EqualFold(a, b)
+}
+
+// Whether the settings declare the part at the key Secret: a setting at the key or above it, or a part of the entries of a table or of the
+// records of a list at the key or above it
+func secretKey(c *config.Config, key string) bool {
+	parts := config.Parts(key)
+	for i, part := range parts {
+		parts[i] = config.Escape(part)
+	}
+	for n := len(parts); n > 0; n-- {
+		_, setting, ok := c.Setting(strings.Join(parts[:n], "."))
+		if !ok {
+			continue
+		}
+		if setting.Secret {
+			return true
+		}
+		for m := n + 1; m <= len(parts); m++ {
+			if part, ok := setting.Part(strings.Join(parts[n:m], ".")); ok && part.Secret {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // The report of a fetch with what each store that failed in it set the time before kept, as an outage of a store is no revocation of what
@@ -150,20 +229,38 @@ func mark(c *config.Config) string {
 // tells it
 func (h *Secrets) scoped(c *config.Config) (Report, map[string]string) {
 	profile := c.Profile()
-	h.mu.Lock()
-	if !h.serving {
-		// A process that serves no profiles, such as the app of a backend elsewhere, asks no store. Nor does one before it serves
+	for {
+		h.mu.Lock()
+		if !h.serving {
+			// A process that serves no profiles, such as the app of a backend elsewhere, asks no store. Nor does one before it serves
+			h.mu.Unlock()
+			return Report{}, gaps(c)
+		}
+		s := h.scopes[profile]
+		if s == nil {
+			s = &scope{}
+			h.scopes[profile] = s
+		}
+		ctx := h.base
 		h.mu.Unlock()
-		return Report{}, gaps(c)
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		// A scope Export or Delete replaced is read again from what replaced it, as no scrub masks what it holds
+		if report, fills, current := s.read(ctx, h, c); current {
+			return report, fills
+		}
 	}
-	s := h.scopes[profile]
-	if s == nil {
-		s = &scope{}
-		h.scopes[profile] = s
-	}
-	h.mu.Unlock()
+}
+
+// What the stores supplied the scope and the variables of its .op.env, fetched now when they have not been or another fetch or sync made
+// them stale; false when Export or Delete replaced the scope before or while it fetched
+func (s *scope) read(ctx context.Context, h *Secrets, c *config.Config) (Report, map[string]string, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if !h.current(s) {
+		return Report{}, nil, false
+	}
 	// Another process fetched the stores again or a sync set their values since, or this one was asked to: this one fetches them again
 	stale := s.stale.Swap(false)
 	path := stampPath(c)
@@ -176,12 +273,20 @@ func (h *Secrets) scoped(c *config.Config) (Report, map[string]string) {
 		s.marked = markOf(path)
 		s.fills = gaps(plain)
 		env := h.unscoped(plain, s.fills)
-		s.report = carried(s.report, h.apply(context.Background(), plain, env, false))
+		s.report = carried(s.report, h.apply(ctx, plain, env, false))
 		s.ready = true
-		s.keep(c, env)
+		s.keep(h, c, env)
 		h.say(plain, s.report)
 	}
-	return s.report, s.fills
+	return s.report, s.fills, h.current(s)
+}
+
+// Whether the scope is still the one its profile reads, not one Export or Delete replaced. Taken under the lock of the scope, as the lock of
+// the host always is after a scope's and never before it
+func (h *Secrets) current(s *scope) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return !s.replaced
 }
 
 // Variables that fill in what neither the shell nor the profile's .env sets: its .op.env unless a 1Password service account token is set
@@ -194,7 +299,7 @@ func gaps(c *config.Config) map[string]string {
 // Variables the profile has without any store: its .env over this process's own, which the .env beside the icebath program stands over when
 // the profile has none, and the files that fill in what none of them sets
 func (h *Secrets) unscoped(c *config.Config, gaps map[string]string) map[string]string {
-	env := config.Process()
+	env := c.ProcessEnv()
 	for name, value := range gaps {
 		if _, set := env[name]; !set {
 			env[name] = value
@@ -207,38 +312,86 @@ func (h *Secrets) unscoped(c *config.Config, gaps map[string]string) map[string]
 }
 
 // Value a store set for the profile and the store, when it is the one the profile reads: one a store set authoritatively wins over the
-// .env, one set only because nothing held it yields to a value the .env gained since
-func shown(report Report, dotenv map[string]string, name string) (string, string, bool) {
+// .env, one set only because nothing held it yields to a value the .env gained since, unless that value is a reference a store resolves
+func (h *Secrets) shown(c *config.Config, report Report, dotenv map[string]string, name string) (string, string, bool) {
 	applied, ok := report.Applied[name]
 	if !ok {
 		return "", "", false
 	}
-	if _, local := dotenv[name]; local && !applied.Authoritative {
+	if local, set := dotenv[name]; set && !applied.Authoritative && !h.Referenced(c, local) {
 		return "", "", false
 	}
 	return report.Values[name], applied.Source, true
 }
 
+// Referenced reports whether the value is a reference that a store of the profile resolves, such as op://Private/OpenAI/credential: it
+// starts with the scheme of such a store and ://, spaces before it aside. A store's value for the variable stands in for it, so the
+// reference never goes out as a key
+func (h *Secrets) Referenced(c *config.Config, value string) bool {
+	_, ok := h.resolver(c, value)
+	return ok
+}
+
+// Store of the profile whose references the value is one of, false for a value that is no such reference
+func (h *Secrets) resolver(c *config.Config, value string) (Source, bool) {
+	value = strings.TrimLeftFunc(value, unicode.IsSpace)
+	if !strings.Contains(value, "://") {
+		return nil, false
+	}
+	for _, source := range h.all(c) {
+		if scheme := source.Spec().Scheme; scheme != "" && strings.HasPrefix(value, scheme+"://") {
+			return source, true
+		}
+	}
+	return nil, false
+}
+
 // Value of the variable for the profile: what its stores set, otherwise its .env, otherwise the .env beside the icebath program when the
-// profile has none, otherwise this process's, otherwise its .op.env and the .env beside the program
+// profile has none, otherwise this process's, otherwise its .op.env and the .env beside the program. A credential that is a reference a
+// store of the profile resolves, which no store supplied, reads as unset, as the reference is no key
 func (h *Secrets) Lookup(c *config.Config, name string) (string, bool) {
 	report, gaps := h.scoped(c)
 	dotenv := c.Dotenv()
-	if value, _, ok := shown(report, dotenv, name); ok {
+	if value, _, ok := h.shown(c, report, dotenv, name); ok {
 		return h.clean(c, name, value), true
 	}
-	if value, ok := dotenv[name]; ok {
-		return h.clean(c, name, value), true
+	value, ok := dotenv[name]
+	if !ok {
+		over, _ := c.Layers()
+		value, ok = over[name]
 	}
-	over, _ := c.Layers()
-	if value, ok := over[name]; ok {
-		return h.clean(c, name, value), true
+	if !ok {
+		value, ok = c.LookupProcess(name)
 	}
-	if value, ok := os.LookupEnv(name); ok {
-		return h.clean(c, name, value), true
+	if !ok {
+		value, ok = gaps[name]
 	}
-	value, ok := gaps[name]
-	return h.clean(c, name, value), ok
+	if !ok {
+		return "", false
+	}
+	if source, referenced := h.resolver(c, value); referenced && h.header(c, name) {
+		h.unresolved(c, name, source.Spec())
+		return "", false
+	}
+	return h.clean(c, name, value), true
+}
+
+// Tells the user on the profile once that the credential is a reference the store did not resolve, so icebath leaves it unset
+func (h *Secrets) unresolved(c *config.Config, name string, spec Spec) {
+	profile := c.Profile()
+	key := profile + "/" + name + "/" + spec.Scheme + "://"
+	h.mu.Lock()
+	warned := h.warned[key]
+	h.warned[key] = true
+	h.mu.Unlock()
+	if warned {
+		return
+	}
+	store := cmp.Or(spec.Label, spec.Name)
+	text := fmt.Sprintf("%s is a reference to %s, which did not supply it, so icebath leaves %s unset rather than send the reference as a "+
+		"key. Check %s in /secrets, or set %s to the key itself.", name, store, name, store, name)
+	log.Warn().Str("profile", profile).Msg(text)
+	h.tell(profile, text)
 }
 
 // Every variable of the profile
@@ -247,7 +400,7 @@ func (h *Secrets) Environ(c *config.Config) map[string]string {
 	dotenv := c.Dotenv()
 	env := h.unscoped(c, gaps)
 	for name := range report.Applied {
-		if value, _, ok := shown(report, dotenv, name); ok {
+		if value, _, ok := h.shown(c, report, dotenv, name); ok {
 			env[name] = value
 		}
 	}
@@ -260,7 +413,7 @@ func (h *Secrets) Environ(c *config.Config) map[string]string {
 // Store that supplied the variable the profile reads, by its short name, empty for one of the .env or this process
 func (h *Secrets) Origin(c *config.Config, name string) string {
 	report, _ := h.scoped(c)
-	_, source, ok := shown(report, c.Dotenv(), name)
+	_, source, ok := h.shown(c, report, c.Dotenv(), name)
 	if !ok {
 		return ""
 	}
@@ -288,10 +441,21 @@ func (h *Secrets) Serve(teller Teller) {
 	}
 }
 
+// Within hands over the process context, which the fetches a read starts run under, so a fetch as the process starts leases the startup
+// watchdog. The context's end does not cut a fetch short
+func (h *Secrets) Within(ctx context.Context) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.base = context.WithoutCancel(ctx)
+}
+
 // Forgets what the stores supplied the deleted profile, so no scrub masks those values for it any more, and what it was told
 func (h *Secrets) Delete(profile string) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if s := h.scopes[profile]; s != nil {
+		s.replaced = true
+	}
 	delete(h.scopes, profile)
 	redact.Publish(profile, redact.SourcesOrigin, map[string]string{}, redact.Least)
 	delete(h.told, profile)
@@ -314,6 +478,9 @@ func (h *Secrets) Reset(c *config.Config) Report {
 // Sets the variables for the profile as the store supplied them, over the .env and what was there, until its stores are fetched again:
 // what a sync exports
 func (h *Secrets) Export(c *config.Config, source string, values map[string]string) {
+	// One sync at a time, so a second one starts from what the first set rather than both from what was there before them
+	h.exporting.Lock()
+	defer h.exporting.Unlock()
 	report, gaps := h.scoped(c)
 	// A report of no fetch holds no maps, so the copies are made whole
 	pinned := Report{Sources: report.Sources, Conflicts: report.Conflicts, Values: map[string]string{}, Applied: map[string]Applied{}}
@@ -323,28 +490,36 @@ func (h *Secrets) Export(c *config.Config, source string, values map[string]stri
 		pinned.Values[name] = value
 		pinned.Applied[name] = Applied{Source: source, Authoritative: true}
 	}
-	// The other processes fetch the stores again, which now hold what the sync set
-	stamp := mark(c)
 	env := h.unscoped(c.Plain(), gaps)
+	// Locked before any reader can find it and before the lock of the host, as every scope's lock is
+	s := &scope{ready: true, report: pinned, fills: gaps}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	s := &scope{ready: true, report: pinned, fills: gaps, stamp: stamp, marked: markOf(stampPath(c))}
+	if old := h.scopes[c.Profile()]; old != nil {
+		old.replaced = true
+	}
 	h.scopes[c.Profile()] = s
-	// Told while no reader can reach the scope yet, so the logs mask the values before anything reads them
-	s.keep(c, env)
+	h.mu.Unlock()
+	// The other processes fetch the stores again, which now hold what the sync set. Marked once the scope is in place, so a read here waits
+	// for it rather than finding the scope it replaces stale
+	s.stamp = mark(c)
+	s.marked = markOf(stampPath(c))
+	// Told before any reader gets past the lock of the scope, so the logs mask the values before anything reads them
+	s.keep(h, c, env)
 }
 
 // Credential with the characters outside ASCII taken out, which a header can't carry, the user on the profile told once for each
 // variable
 func (h *Secrets) clean(c *config.Config, name, value string) string {
-	if !config.Credential(name) || !strings.ContainsFunc(value, func(r rune) bool { return r > unicode.MaxASCII }) {
+	if !strings.ContainsFunc(value, outsideASCII) || !h.header(c, name) {
 		return value
 	}
 	var kept strings.Builder
 	var odd []string
 	stripped := 0
 	for _, r := range value {
-		if r <= unicode.MaxASCII {
+		if !outsideASCII(r) {
 			kept.WriteRune(r)
 			continue
 		}

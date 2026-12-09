@@ -96,12 +96,43 @@ type Backend struct {
 	closed   bool
 	// Called with the name of a profile each time it takes new settings, before any reader sees them. nil for none
 	installed atomic.Pointer[func(profile string)]
+	// Progress lease of the startup watchdog, which every call to the plane that holds up a caller takes. nil for none
+	leasing atomic.Pointer[func(expected time.Duration, phase string)]
 }
 
 // Has the function called with the name of a profile each time the profile takes new settings, before any reader sees them. It runs while
 // the profile is locked, so it returns at once and reads nothing of the profile
 func (b *Backend) OnInstall(installed func(profile string)) {
 	b.installed.Store(&installed)
+}
+
+// Phase of the startup watchdog's progress lease that a call to the plane takes
+const leasePhase = "remote_settings"
+
+type leaseKey struct{}
+
+// Has every call to the plane that holds up a caller, a first fetch, a refresh or a write, take the progress lease of the startup watchdog
+// for as long as it may wait, and each wait between the tries of a first fetch too. A poll holds up no caller, so it takes none
+func (b *Backend) Leasing(lease func(expected time.Duration, phase string)) {
+	b.leasing.Store(&lease)
+}
+
+// The context with the progress lease Leasing handed over, which every request sent under it takes
+func (b *Backend) leased(ctx context.Context) context.Context {
+	if b == nil {
+		return ctx
+	}
+	if held := b.leasing.Load(); held != nil && *held != nil {
+		return context.WithValue(ctx, leaseKey{}, *held)
+	}
+	return ctx
+}
+
+// Takes the progress lease the context carries for as long as the wait may take, nothing when it carries none
+func lease(ctx context.Context, expected time.Duration) {
+	if take, ok := ctx.Value(leaseKey{}).(func(expected time.Duration, phase string)); ok {
+		take(expected, leasePhase)
+	}
 }
 
 // Whether the settings of the profile were fetched in this process, so reading them asks the plane nothing
@@ -148,7 +179,7 @@ func (b *Backend) Profile(ctx context.Context, name string, env Env) (*Profile, 
 		b.fetching[name] = lock
 	}
 	b.mu.Unlock()
-	p, err := b.boot(ctx, name, env, lock)
+	p, err := b.boot(b.leased(ctx), name, env, lock)
 	if err != nil {
 		return nil, err
 	}
@@ -208,6 +239,7 @@ func (b *Backend) boot(ctx context.Context, name string, env Env, lock *sync.Mut
 			wait, delays = min(wait, retryCap), delays[1:]
 			log.Warn().Msgf("Remote Config: fetch for profile %s failed (%s), retrying in %.0fs", strconv.Quote(name), failed,
 				wait.Seconds())
+			lease(ctx, wait)
 			select {
 			case <-ctx.Done():
 				return nil, ctx.Err()
@@ -406,7 +438,7 @@ func (p *Profile) Locks() []Lock {
 
 // Fetches the settings again when they changed, an error leaving them as they were
 func (p *Profile) Refresh(ctx context.Context) error {
-	_, err := p.fetch(ctx, true, "", false)
+	_, err := p.fetch(p.backend.leased(ctx), true, "", false)
 	if err != nil {
 		p.mu.Lock()
 		p.failure = err.Error()
@@ -607,6 +639,7 @@ func (p *Profile) prepare(made *edit) (*pathMap, []Path, error) {
 // came while it was checked, and in a second try when the plane answers that another write came first. A change that comes to nothing
 // sends nothing
 func (p *Profile) send(ctx context.Context, build func() (*pathMap, []Path, error)) error {
+	ctx = p.backend.leased(ctx)
 	token, err := p.backend.bearer(ctx, p.env)
 	if err != nil {
 		if _, ok := errors.AsType[*CredentialError](err); ok {

@@ -17,6 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/memlock"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -130,8 +131,9 @@ func (g *Gateway) requested(ctx context.Context, cfg *config.Config, store sessi
 			}
 			return fmt.Errorf("This session is moving to %s right now. Wait until it continues there, then run /handoff again if you "+
 				"want it somewhere else.", title)
+		case state.State.Requestable():
+			// The move settled since the request, so it is asked for once more
 		}
-		// The move settled since the request, so it is asked for once more
 	}
 	return errors.New("The session's move to a chat app changed while this one was asked for, so it was not moved. Run /handoff again.")
 }
@@ -418,7 +420,8 @@ func (g *Gateway) adopt(ctx context.Context, link *Link, store sessions.Store, s
 	r := g.routes[key]
 	created := r == nil
 	if created {
-		r = &route{Key: key, Profile: link.Profile(), Platform: link.Platform.Name, Chat: chat, User: from, Updated: time.Now()}
+		r = &route{Key: key, Profile: link.Profile(), Platform: link.Platform.Name, Chat: chat, User: from, Updated: time.Now(),
+			mu: memlock.New("route")}
 		g.routes[key] = r
 	}
 	g.mu.Unlock()

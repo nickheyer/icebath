@@ -129,8 +129,18 @@ type state struct {
 	Paused  bool      `json:"paused,omitempty"`
 	LastRun time.Time `json:"last_run,omitzero"`
 	Runs    int       `json:"runs,omitempty"`
+	// First look of the curator at the profile, which starts the clock of the first run
+	Since time.Time `json:"since,omitzero"`
 	// Runs newest last
 	History []Run `json:"history,omitempty"`
+}
+
+// When the clock of the next run started: the last run, or before any run the curator's first look at the profile. Zero before both
+func (s state) clock() time.Time {
+	if s.LastRun.IsZero() {
+		return s.Since
+	}
+	return s.LastRun
 }
 
 // Something a run tells as it goes: a step it took, or what it does now
@@ -336,7 +346,19 @@ func (c *Curator) due(ctx context.Context, cfg *config.Config, now time.Time) bo
 	if st.Paused || c.running(cfg) {
 		return false
 	}
-	if !st.LastRun.IsZero() && now.Sub(st.LastRun) < cfg.GetDuration(curatorconfig.Every) {
+	// The first look at a profile starts the clock and runs nothing, so a new profile is first tidied one interval later, never on the tick
+	// the curator first sees it
+	if st.clock().IsZero() {
+		if err := c.change(cfg, func(fresh *state) {
+			if fresh.clock().IsZero() {
+				fresh.Since = now
+			}
+		}); err != nil {
+			log.Debug().Str("profile", cfg.Profile()).Err(err).Msg("the curator could not start the clock of the profile")
+		}
+		return false
+	}
+	if now.Sub(st.clock()) < cfg.GetDuration(curatorconfig.Every) {
 		return false
 	}
 	store, err := c.sessions.Of(cfg)
@@ -744,10 +766,11 @@ func (c *Curator) merge(ctx context.Context, cfg *config.Config, scope *skills.S
 	if note != "" {
 		emit(Event{Line: note, Tone: curatorv1.Tone_TONE_WARN})
 	}
-	text := mergePrompt + "\n\n" + mergeEnd
+	rules := mergePrompt(skills.IndexWidth(cfg))
+	text := rules + "\n\n" + mergeEnd
 	allowed := slices.Clone(skills.Tools)
 	if run.Preview {
-		text = previewPrompt + "\n\n" + mergePrompt + "\n\n" + previewEnd
+		text = previewPrompt + "\n\n" + rules + "\n\n" + previewEnd
 		allowed = slices.DeleteFunc(allowed, func(name string) bool { return name == skills.ManageTool })
 	}
 	text += "\n\nSkills you may merge or archive, with how they were used:\n" + strings.Join(candidates, "\n")
@@ -841,6 +864,16 @@ func (c *Curator) State(cfg *config.Config) (paused, running bool, last time.Tim
 	history = slices.Clone(st.History)
 	slices.Reverse(history)
 	return st.Paused, c.running(cfg), st.LastRun, st.Runs, history
+}
+
+// When the next run of the profile is due once the user is away: one interval after its last run, or before any run one interval after
+// the curator first looked at it. Zero before the curator's first look
+func (c *Curator) Next(cfg *config.Config) time.Time {
+	start := c.read(cfg).clock()
+	if start.IsZero() {
+		return time.Time{}
+	}
+	return start.Add(cfg.GetDuration(curatorconfig.Every))
 }
 
 // Puts back every change the run made, newest first, through the change log, each logged as a change of the user's. Answers what came

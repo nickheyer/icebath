@@ -23,7 +23,7 @@ const (
 	serverTTL     = time.Hour
 	serverMissTTL = 5 * time.Minute
 	// blackholeTTL is how long probes skip a host after one timed out connecting.
-	blackholeTTL = 30 * time.Second
+	blackholeTTL = time.Minute
 	// probeDiskTTL is how long another process trusts the kind of server found at an address, and probeTTL is how long this process trusts
 	// the facts that a server stated about a model.
 	probeDiskTTL = 5 * time.Minute
@@ -118,6 +118,15 @@ func (s *state) blackhole(base string) {
 	}
 }
 
+// reached forgets that a probe to the host timed out connecting, once a request to it got an answer.
+func (s *state) reached(base string) {
+	if key := hostKey(base); key != "" {
+		s.mu.Lock()
+		delete(s.blackholed, key)
+		s.mu.Unlock()
+	}
+}
+
 // blackholedHost reports whether a probe to the host timed out connecting a moment ago.
 func (s *state) blackholedHost(base string) bool {
 	key := hostKey(base)
@@ -161,8 +170,9 @@ type verdict struct {
 	at   time.Time
 }
 
-// ServerType identifies an unclaimed local server using registered ServerProber plugins.
-func (m *Models) ServerType(ctx context.Context, cfg *config.Config, base, key string) string {
+// ServerType identifies an unclaimed local server using registered ServerProber plugins, each asking with the headers given, which carry
+// the key in the form the route sends it.
+func (m *Models) ServerType(ctx context.Context, cfg *config.Config, base string, headers map[string]string) string {
 	normalized := ipv4(strings.TrimRight(strings.TrimSpace(base), "/"))
 	if normalized == "" || m.Kind(normalized) != "" {
 		return ""
@@ -186,12 +196,13 @@ func (m *Models) ServerType(ctx context.Context, cfg *config.Config, base, key s
 	}
 	found := ""
 	for _, prober := range m.Registry.serverProbers() {
-		kind, hit, to := prober.ProbeServer(ctx, cfg, normalized, key)
+		kind, hit, to := prober.ProbeServer(ctx, cfg, normalized, headers)
 		if to {
 			s.blackhole(root)
 			break
 		}
 		if hit {
+			s.reached(root)
 			found = kind
 			break
 		}
@@ -228,10 +239,11 @@ func (s *state) memoProbe(key probeKey, probe func() (provider.Facts, bool)) (pr
 	return facts.Clone(), found
 }
 
-// show returns an Ollama server's show reply for the model, asked through the profile's network settings. It is nil when the server does
-// not answer.
-func show(ctx context.Context, cfg *config.Config, root, key, model string, timeout time.Duration) (map[string]any, error) {
-	reply, err := send(ctx, cfg.Getenv, "POST", root+"/api/show", bearer(key), []byte(`{"name":`+strconv.Quote(model)+`}`), timeout, false)
+// show returns an Ollama server's show reply for the model, asked with the headers through the profile's network settings. It is nil when
+// the server does not answer.
+func show(ctx context.Context, cfg *config.Config, root string, headers map[string]string, model string, timeout time.Duration) (map[string]any,
+	error) {
+	reply, err := send(ctx, cfg.Getenv, "POST", root+"/api/show", headers, []byte(`{"name":`+strconv.Quote(model)+`}`), timeout, false)
 	if err != nil || reply.status != 200 {
 		return nil, err
 	}
@@ -293,13 +305,17 @@ func (m *Models) OllamaShow(ctx context.Context, cfg *config.Config, route provi
 		return provider.Facts{}, false
 	}
 	s := m.of(cfg)
+	ctx = Routed(ctx, cfg, route)
 	return s.memoProbe(probeKey{"ollama_show", route.Model, base}, func() (provider.Facts, bool) {
 		root := serverRoot(base)
 		if s.blackholedHost(root) {
 			return provider.Facts{}, false
 		}
-		data, err := show(ctx, cfg, root, route.APIKey, route.Model, 5*time.Second)
-		if err != nil && connectTimeout(err) {
+		data, err := show(ctx, cfg, root, listingHeaders(route, minted(ctx, route)), route.Model, 5*time.Second)
+		switch {
+		case err == nil:
+			s.reached(root)
+		case connectTimeout(err):
 			s.blackhole(root)
 		}
 		return shownFacts(route.Model, data, route.Local || Local(base))
@@ -318,7 +334,8 @@ func (m *Models) Served(ctx context.Context, cfg *config.Config, route provider.
 	if !local && m.Kind(base) != "" {
 		return provider.Facts{}, false
 	}
-	kind := m.ServerType(ctx, cfg, base, route.APIKey)
+	ctx = Routed(ctx, cfg, route)
+	kind := m.ServerType(ctx, cfg, base, listingHeaders(route, minted(ctx, route)))
 	if kind != "" {
 		env := m.env(cfg, route, false)
 		for _, prober := range m.Registry.modelProbers() {

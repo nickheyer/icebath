@@ -72,21 +72,11 @@ type applier struct {
 // variable keeps it, a variable set already stays unless the store overrides and it is not kept local, no store sets another's credential
 func (h *Secrets) apply(ctx context.Context, cfg *config.Config, env map[string]string, fresh bool) Report {
 	report := Report{Values: map[string]string{}, Applied: map[string]Applied{}}
-	var enabled []Source
-	for _, source := range h.Asked(cfg) {
-		if h.Enabled(cfg, source.Spec().Name) {
-			enabled = append(enabled, source)
-		}
-	}
+	enabled := h.enabled(cfg)
 	if len(enabled) == 0 {
 		return report
 	}
-	preserve := map[string]bool{}
-	for _, name := range cfg.GetStringSlice(secretsconfig.Preserve) {
-		if name = strings.TrimSpace(name); name != "" {
-			preserve[name] = true
-		}
-	}
+	preserve := h.preserved(cfg)
 	profile := ""
 	if cfg.GetBool(secretsconfig.ProfileAlias) && cfg.Profile() != "default" {
 		profile = cfg.Profile()
@@ -98,8 +88,39 @@ func (h *Secrets) apply(ctx context.Context, cfg *config.Config, env map[string]
 		fetch := Fetch{Config: cfg, Env: maps.Clone(env), Fresh: fresh}
 		fetching.Go(func() { results[i] = h.fetch(ctx, source, fetch) })
 	}
+	protected := h.protectedEnv(cfg, enabled)
+	fetching.Wait()
+	direct := map[string]bool{}
+	for _, result := range results {
+		if result.OK() {
+			for name := range result.Secrets {
+				direct[name] = true
+			}
+		}
+	}
+	a := &applier{h: h, cfg: cfg, env: env, report: &report, protected: protected, preserve: preserve, claimed: map[string]string{}}
+	for i, source := range enabled {
+		a.source(source.Spec(), results[i], profile, direct)
+	}
+	return report
+}
+
+// Names in secrets.preserve_existing, whose value no store replaces once the shell or the .env sets it
+func (h *Secrets) preserved(cfg *config.Config) map[string]bool {
+	preserve := map[string]bool{}
+	for _, name := range cfg.GetStringSlice(secretsconfig.Preserve) {
+		if name = strings.TrimSpace(name); name != "" {
+			preserve[name] = true
+		}
+	}
+	return preserve
+}
+
+// Variables no store sets for the profile, by who keeps them: the credential of each of the stores, and while the settings come from
+// Remote Config where they come from and which bearer goes to its plane
+func (h *Secrets) protectedEnv(cfg *config.Config, stores []Source) map[string]string {
 	protected := map[string]string{}
-	for _, source := range enabled {
+	for _, source := range stores {
 		spec := source.Spec()
 		if spec.TokenSetting != "" || spec.TokenEnv != "" {
 			if token := h.TokenEnv(cfg, spec); token != "" {
@@ -115,20 +136,18 @@ func (h *Secrets) apply(ctx context.Context, cfg *config.Config, env map[string]
 			protected[name] = "Remote Config"
 		}
 	}
-	fetching.Wait()
-	direct := map[string]bool{}
-	for _, result := range results {
-		if result.OK() {
-			for name := range result.Secrets {
-				direct[name] = true
-			}
+	return protected
+}
+
+// Stores the profile turned on, in the order a fetch asks them
+func (h *Secrets) enabled(cfg *config.Config) []Source {
+	var enabled []Source
+	for _, source := range h.Asked(cfg) {
+		if h.Enabled(cfg, source.Spec().Name) {
+			enabled = append(enabled, source)
 		}
 	}
-	a := &applier{h: h, cfg: cfg, env: env, report: &report, protected: protected, preserve: preserve, claimed: map[string]string{}}
-	for i, source := range enabled {
-		a.source(source.Spec(), results[i], profile, direct)
-	}
-	return report
+	return enabled
 }
 
 func (a *applier) source(spec Spec, result Result, profile string, direct map[string]bool) {
@@ -170,7 +189,7 @@ func (a *applier) set(report *SourceReport, spec Spec, override bool, name, valu
 		report.Invalid = append(report.Invalid, name)
 		return false
 	}
-	if _, protected := a.protected[name]; protected {
+	if _, protected := a.protected[name]; protected || config.LaunchOnly(name) {
 		report.Protected = append(report.Protected, name)
 		return false
 	}
@@ -180,7 +199,8 @@ func (a *applier) set(report *SourceReport, spec Spec, override bool, name, valu
 			"variable from one store, or put the other first in Order in /secrets.", a.label(owner), spec.Label, name, a.label(owner)))
 		return false
 	}
-	existed := a.env[name] != ""
+	// A reference a store resolves, such as an op:// one left in the .env, is no value the store's would replace
+	existed := a.env[name] != "" && !a.h.Referenced(a.cfg, a.env[name])
 	if existed && (a.preserve[name] || !override) {
 		report.Existing = append(report.Existing, name)
 		return false

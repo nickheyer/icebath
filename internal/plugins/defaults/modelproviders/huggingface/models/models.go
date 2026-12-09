@@ -38,13 +38,14 @@ func Register(registry *models.Registry) {
 	registry.Register(listing{})
 }
 
+func (listing) Kinds() []string {
+	return []string{huggingfaceconfig.Name}
+}
+
 // List returns every model the router lists. Each model's row states what all its live inference providers state in common, and a
 // hidden row for each provider, under the router's id for that provider (the model id, a colon and the provider), states that
 // provider's own window, output cap, abilities and price.
 func (listing) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
-	if env.Route.Spec != huggingfaceconfig.Name {
-		return nil, false
-	}
 	items, ok := models.Fetch(ctx, env.Config, env.Route, "")
 	if !ok {
 		return nil, false

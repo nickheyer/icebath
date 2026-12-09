@@ -410,10 +410,10 @@ func (s *store) rewindIn(ctx context.Context, tx *sql.Tx, id string, plan sessio
 
 // turnOf splits a stored user row into the handoff a summary carrier keeps for the model and the turn the user sent, either of them nil.
 // The handoff of a carrier is a hidden, model-only summary row with the carrier's time that holds the handoff alone, through its end
-// marker. The turn of a carrier is what it says besides the handoff, unless a display kind other than hidden marks the carrier as a row
-// icebath wrote. Any other user row is a turn when it has no display kind or the steer kind. A turn is a copy as the user sent it: without
-// a display kind, a text sent in place of its own or a provider record, and without a row id when it came out of a carrier. It must carry
-// something to act on that icebath did not write itself
+// marker, and the carrier's data use, which the summary it holds carries. The turn of a carrier is what it says besides the handoff, unless
+// a display kind other than hidden marks the carrier as a row icebath wrote. Any other user row is a turn when it has no display kind or
+// the steer kind. A turn is a copy as the user sent it: without a display kind, a text sent in place of its own, a provider record or a
+// data use, and without a row id when it came out of a carrier. It must carry something to act on that icebath did not write itself
 func turnOf(m *sessionsv1.Message) (handoff, turn *sessionsv1.Message) {
 	if m == nil || m.GetRole() != sessionsv1.Role_ROLE_USER {
 		return nil, nil
@@ -422,7 +422,7 @@ func turnOf(m *sessionsv1.Message) (handoff, turn *sessionsv1.Message) {
 	switch {
 	case contexts.IsSummary(m):
 		handoff = &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: contexts.HandoffOnly(contexts.Text(m)), Summary: true, ModelOnly: true,
-			Display: "hidden", Time: m.GetTime()}
+			Display: "hidden", Time: m.GetTime(), DataUse: slices.Clone(m.GetDataUse())}
 		if display != "" && display != "hidden" {
 			return handoff, nil
 		}
@@ -435,7 +435,7 @@ func turnOf(m *sessionsv1.Message) (handoff, turn *sessionsv1.Message) {
 	default:
 		turn = contexts.Copy(m)
 	}
-	turn.Sent, turn.Carriers, turn.Display, turn.Summary, turn.Absorbed = "", nil, "", false, nil
+	turn.Sent, turn.Carriers, turn.Display, turn.Summary, turn.Absorbed, turn.DataUse = "", nil, "", false, nil, nil
 	if !contexts.RealUser(turn) {
 		return handoff, nil
 	}

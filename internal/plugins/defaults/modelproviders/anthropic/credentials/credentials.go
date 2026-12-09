@@ -1,14 +1,20 @@
 package credentials
 
 import (
+	"bytes"
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/credentials"
 	anthropicconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/anthropic/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // How long before its expiry a sign-in of icebath's own is renewed
@@ -47,11 +53,10 @@ func (source) Credential(account credentials.Account) (credentials.Credential, b
 		return credential, true
 	}
 	if token := strings.TrimSpace(fields.GetString(anthropicconfig.OAuthToken)); credentials.Usable(token) {
-		return credentials.Credential{APIKey: token, Auth: provider.AuthOAuth, Origin: credentials.Saved}, true
+		return credentials.Credential{APIKey: token, Auth: provider.AuthOAuth, Origin: credentials.Saved, Identity: credentials.Fingerprint(token)}, true
 	}
 	if found, ok := account.Lookup(anthropicconfig.APIKey); ok {
-		found.Auth = auth(found.APIKey)
-		return found, true
+		return keyed(found), true
 	}
 	if account.Program() != claudeCode {
 		return credentials.Credential{}, false
@@ -69,11 +74,20 @@ func outside(account credentials.Account) (credentials.Credential, bool) {
 	}
 	for _, variable := range []string{anthropicconfig.TokenEnv, anthropicconfig.OAuthTokenEnv, anthropicconfig.APIKeyEnv} {
 		if found, ok := account.Lookup("", variable); ok && strings.TrimSpace(found.APIKey) == token {
-			found.Auth = auth(token)
-			return found, true
+			return keyed(found), true
 		}
 	}
 	return claudeCodeCredential(env, token), true
+}
+
+// Credential of a key kept in an account or read from a variable: a sign-in or setup token, which nothing renews, is its own principal, and
+// an API key names none
+func keyed(found credentials.Credential) credentials.Credential {
+	found.Auth = auth(found.APIKey)
+	if found.Auth == provider.AuthOAuth {
+		found.Identity = credentials.Fingerprint(found.APIKey)
+	}
+	return found
 }
 
 // The sign-in of Claude Code on this computer as it keeps it, one run out included while it can be renewed
@@ -85,15 +99,51 @@ func borrowedSignIn(env PoolEnv) (credentials.Credential, bool) {
 	return claudeCodeCredential(env, token), true
 }
 
-// Credential of a token of the sign-in of Claude Code, with when that sign-in runs out
+// Credential of a token of the sign-in of Claude Code, with when that sign-in runs out and who it is of: the account its record or Claude
+// Code's state file names, which stays through every renewal, otherwise its refresh token, otherwise the token itself
 func claudeCodeCredential(env PoolEnv, token string) credentials.Credential {
 	credential := credentials.Credential{APIKey: token, Auth: auth(token), Origin: credentials.External, Source: claudeCode}
-	if creds := ReadClaudeCodeCredentials(env); creds != nil {
-		if ms, ok := anyFloat(creds["expiresAt"]); ok && ms > 0 {
-			credential.Expires = time.UnixMilli(int64(ms))
-		}
+	creds := ReadClaudeCodeCredentials(env)
+	if ms, ok := anyFloat(creds["expiresAt"]); ok && ms > 0 {
+		credential.Expires = time.UnixMilli(int64(ms))
 	}
+	credential.Identity = cmp.Or(extractAnthropicIdentity(creds), claudeCodeAccount(env), credentials.Fingerprint(credentials.Text(creds["refreshToken"])),
+		credentials.Fingerprint(token))
 	return credential
+}
+
+// What Claude Code's state file names the account of its sign-in by, by the path of the file, read again once the file changes
+var claudeAccounts credentials.Files[string]
+
+// Account of the sign-in of Claude Code as Claude Code's state file names it: its email, otherwise its id. The file is .claude.json in the
+// folder CLAUDE_CONFIG_DIR names, otherwise in the home folder. Empty when the file names none
+func claudeCodeAccount(env PoolEnv) string {
+	var path string
+	if dir := env.getenv(claudeConfigEnv); dir != "" {
+		path = filepath.Join(fsx.ExpandHome(dir), ".claude.json")
+	} else {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			home = os.Getenv("HOME")
+		}
+		path = filepath.Join(home, ".claude.json")
+	}
+	return claudeAccounts.Read(path, func() string {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return ""
+		}
+		var state struct {
+			Account struct {
+				Email string `json:"emailAddress"`
+				ID    string `json:"accountUuid"`
+			} `json:"oauthAccount"`
+		}
+		if json.Unmarshal(bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf")), &state) != nil {
+			return ""
+		}
+		return cmp.Or(strings.TrimSpace(state.Account.Email), strings.TrimSpace(state.Account.ID))
+	})
 }
 
 // How a token signs in: a sign-in or setup token, otherwise an API key

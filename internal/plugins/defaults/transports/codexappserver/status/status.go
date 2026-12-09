@@ -64,7 +64,8 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	}
 	row.Rows = append(row.Rows, signIn, status.Row{Label: "Folder", Value: standing.Folder},
 		status.Row{Label: "Sandbox", Value: said(cfg, codexappconfig.Sandbox)},
-		status.Row{Label: "Tools offered", Value: said(cfg, codexappconfig.Tools)})
+		status.Row{Label: "Tools offered", Value: said(cfg, codexappconfig.Tools)},
+		status.Row{Label: "MCP servers", Value: said(cfg, codexappconfig.Servers)})
 	running := status.Row{Label: "App servers", Value: "None running"}
 	if len(standing.Live) > 0 {
 		running.Value = fmt.Sprintf("%d running", len(standing.Live))

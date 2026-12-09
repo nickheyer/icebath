@@ -147,7 +147,7 @@ func (a *Agent) liveIn(ctx context.Context, profile, window string, own bool) ([
 
 // startOf returns when the run's conversation began: when the first session in its compression chain was made. It is read once and kept
 // in the run, because it never changes, so a session far down a chain of compressions keeps its start. A read that fails, or a store that
-// can't be reached (nil), gives the session's own start for now, and the start is read again next time.
+// can't be reached (nil), gives the session's own start this time, and the start is read again next time.
 func (a *Agent) startOf(r *run, store sessions.Store, session *sessionsv1.Session) *timestamppb.Timestamp {
 	r.mu.Lock()
 	started := r.beganAt
@@ -252,7 +252,7 @@ func (a *Agent) Edit(ctx context.Context, id string, message int64, text string,
 	if busy {
 		return 0, errors.New("A reply is still running. Stop it first, then change your message.")
 	}
-	sent, err := a.sent(r)
+	history, sent, err := a.sent(r)
 	if err != nil {
 		return 0, err
 	}
@@ -270,7 +270,7 @@ func (a *Agent) Edit(ctx context.Context, id string, message int64, text string,
 			removed++
 		}
 	}
-	if err := a.takeBack(r, sent[at]); err != nil || strings.TrimSpace(text) == "" {
+	if _, err := a.takeBack(r, history, at, message, false); err != nil || strings.TrimSpace(text) == "" {
 		return removed, err
 	}
 	return removed, a.Message(ctx, id, text, false, interrupted)

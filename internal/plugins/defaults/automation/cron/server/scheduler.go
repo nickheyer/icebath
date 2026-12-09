@@ -29,6 +29,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/workers"
 	"github.com/nickheyer/icebath/v2/internal/skills"
 	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -521,13 +522,15 @@ func (s *Scheduler) prepare(ctx context.Context, cfg *config.Config, store *Stor
 		}
 		monitor = block
 	}
-	if problem := scanPrompt(job.Prompt); problem != "" {
-		return outcome{status: statusError, failure: problem}, ""
-	}
-	assembled := store.prompt(ctx, job, jobs, script, monitor)
-	if len(job.Skills) > 0 || script != "" || monitor != "" {
+	assembled, injected := store.prompt(ctx, job, jobs, script, monitor)
+	skilled := len(job.Skills) > 0
+	if skilled || injected {
 		var problem string
-		if assembled, problem = scanAssembled(assembled); problem != "" {
+		// What the user gave the run gets the strict scan too where data alone, no skill, joined it
+		if assembled, problem = scanAssembled(assembled); problem == "" && !skilled {
+			problem = scanPrompt(userPrompt(job))
+		}
+		if problem != "" {
 			return outcome{status: statusError, failure: problem}, ""
 		}
 	} else if problem := scanPrompt(assembled); problem != "" {
@@ -609,6 +612,10 @@ func (s *Scheduler) deliver(cfg *config.Config, ran *runner.Run, job *Job, resul
 	default:
 		return
 	}
+	// What leaves for a chat, a room or any other place is masked once here whatever the profile says, the job's name too
+	delivery.Title = redact.Egress(cfg.Profile(), delivery.Title, false, false)
+	delivery.Text = redact.Egress(cfg.Profile(), delivery.Text, false, false)
+	delivery.Masked = true
 	if addresses == runner.Local && delivery.Failure {
 		// A failure of a job that delivers nowhere is still told in the app
 		addresses = "notice"
@@ -679,7 +686,24 @@ func (s *Scheduler) Fire(ctx context.Context, cfg *config.Config, ref, extra str
 	if err != nil {
 		return err
 	}
+	// The context given for this run alone is the user's text, refused before the run starts when the strict scan of a prompt flags it
+	if problem := scanPrompt(extra); problem != "" {
+		return errors.New(problem)
+	}
 	if !s.start(cfg, job.ID, extra, "") {
+		return errRunning
+	}
+	return nil
+}
+
+// Runs the job now in the background for an outside event, such as a webhook's, what the event says given to the agent for this run
+// alone. The event is not refused here: a run whose event the strict scan of a prompt flags fails, and the failure is kept with the job
+func (s *Scheduler) Event(ctx context.Context, cfg *config.Config, ref, event string) error {
+	job, err := s.Job(ctx, cfg, ref)
+	if err != nil {
+		return err
+	}
+	if !s.start(cfg, job.ID, event, "") {
 		return errRunning
 	}
 	return nil

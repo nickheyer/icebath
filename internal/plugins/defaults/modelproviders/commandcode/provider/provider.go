@@ -38,7 +38,6 @@ func (specs) Specs() []provider.Spec {
 		Mode:               provider.ModeAnthropicMessages,
 		Auth:               provider.AuthAPIKey,
 		KeyEnv:             []string{commandcodeconfig.APIKeyEnv},
-		Aliases:            []string{"commandcode-claude"},
 		VisionToolMessages: true,
 		ModelsDevID:        commandcodeconfig.ChatName,
 	}}

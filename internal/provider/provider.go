@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -13,7 +16,9 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/registry"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -60,13 +65,21 @@ type Spec struct {
 	ModelsURL  string
 	Mode       APIMode
 	Auth       AuthKind
+	// KeyHeader is the header that the kind's API keys go in, the default of every provider's Key header setting. Empty sends a bearer token
+	KeyHeader KeyHeader
+	// KeyHeaders maps an API to the header that the kind's API keys go in over that API, over KeyHeader, for a vendor whose APIs read a key
+	// from different headers. A provider whose Key header setting is set sends its keys in that header over every API
+	KeyHeaders map[APIMode]KeyHeader
 	KeyEnv     []string
 	Aliases    []string
 	Headers    map[string]string
 	Local      bool
 	Aggregator bool
 	Hidden     bool
-	Vision     bool
+	// Owned reports the kind of a provider of the profile that leaves the address to the user, as Own reads the kind before the provider's
+	// own address is applied. False on a kind as its plugin registers it, where Own tells
+	Owned  bool
+	Vision bool
 	// VisionToolMessages reports whether the kind's API takes pictures inside tool results.
 	VisionToolMessages bool
 	// RefuseToolImages reports whether the kind refuses images inside tool results even for models that see images.
@@ -96,6 +109,9 @@ type Spec struct {
 	// Account lists the fields that every provider account with this kind keeps, each keyed by its name below the account. Without
 	// fields, an account keeps an API key
 	Account []config.Setting
+	// Bound lists the kind settings that hold or name a credential for the provider's address, such as the variable a custom provider
+	// reads its key from. A move of the provider to another origin removes them with the accounts' keys
+	Bound []string
 	// HeaderSources lists the headers that providers with this kind send from variables and from their settings, such as OpenAI-Project
 	// from OPENAI_PROJECT_ID. Additional checks each header and joins it to every request
 	HeaderSources []HeaderSource
@@ -119,7 +135,10 @@ type Spec struct {
 	ProcessArgs                []string
 	ProcessCommandEnvVars      []string
 	ProcessArgsEnvVar          string
-	Hostname                   string
+	// CatalogFiles lists the files where the program of a kind that runs one keeps its sign-in, a path that starts at the home folder
+	// written with ~. A change to one of them reads the models the program offers again
+	CatalogFiles []string
+	Hostname     string
 	// FixedTemperature is the temperature for every request with this kind. When nil, each request uses the temperature it requests.
 	FixedTemperature          *float64
 	AccountCard               map[string]string
@@ -142,6 +161,9 @@ type Spec struct {
 	// ProbeAlways reports whether the kind's context windows change with the models it serves, so a found window is asked again
 	// instead of kept
 	ProbeAlways bool
+	// ListingRefusesKey reports whether the kind's models listing answers 401 even for a working key, so a refused listing says nothing
+	// about the key
+	ListingRefusesKey bool
 	// TierShares maps each tier name in the reply to the share of the standard model price that a request served by the tier costs. It
 	// is for a vendor that prices its tiers as one share of every model price instead of model by model, such as the decimal 0.5 for half
 	TierShares map[string]string
@@ -149,14 +171,19 @@ type Spec struct {
 	// known model facts. For example, a deployment in a data zone bills 1.1. An empty share means the published prices. Billed is nil
 	// when every provider with this kind has the same prices
 	Billed func(settings config.View, facts Facts) string
-	// Adjust changes the model facts for one provider's settings, such as a larger window that a setting asks the provider to give. It
-	// is nil when no setting with this kind changes a fact.
-	Adjust func(settings config.View, facts *Facts)
+	// Adjust changes the model facts for one provider's settings and the route the facts are for, such as a larger window that a setting
+	// asks the provider to give, or a speed tier that the region of the route's address does not serve. It is nil when no setting or
+	// route with this kind changes a fact.
+	Adjust func(route Route, settings config.View, facts *Facts)
 	// PriceSource returns the route's model prices from a price list that the kind publishes outside its models listing, such as a
 	// cloud's public retail price list. It returns the standard price and the price at each speed or service tier, keyed by tier name.
 	// The pricing code asks it when neither the listing nor the models.dev registry states a price. ok is false when the list has no
 	// price for the model. PriceSource is nil when the kind has no such list
 	PriceSource func(ctx context.Context, cfg *config.Config, route Route, facts Facts) (standard Price, tiers map[string]Price, ok bool)
+	// Native reports whether an address away from the origin of BaseURL is one more where the vendor's own API answers, so the speed and
+	// service modes models.dev states for the kind's models hold there too, such as a data-residency host that serves the same tiers. Nil
+	// for a kind with none
+	Native func(address string) bool
 	// ListPrices is the domain for a first-party API billed per token at the models.dev list prices, for requests sent there over https
 	ListPrices string
 	// Included reports whether a subscription covers the requests instead of billing them
@@ -203,6 +230,9 @@ type Spec struct {
 	// RejectionHint returns lines to add to a refusal error from the address with the status and message, such as what the address
 	// cannot serve
 	RejectionHint func(status int, baseURL, message string) []string
+	// Classify is the kind's own reading of a refusal, which the wire asks before the request's own Classify. It may set the failure's
+	// reason, kind and decisions, such as a relay's throttle of one upstream model that must not bench the key for the others
+	Classify func(failure *APIError)
 	// Backoff plans retry n, counted from 1, for a request that the kind refused with the failure, given the known route model facts and
 	// the caller's own wait. It returns the wait, the total retries allowed, the reason for waiting and the schedule name, such as a
 	// longer schedule for an overload that the kind reports. Every caller reads it through Spec.Retry, and ok false keeps the caller's
@@ -306,11 +336,63 @@ func ModelsURL(base string) string {
 	return strings.TrimRight(base, "/") + "/models"
 }
 
+// Locate returns the file a launch of a provider's program runs, the way every launch finds it: a name with a path separator is the file it
+// names, a leading ~ and each $NAME read from the environment, a variable it lacks left unread, a relative one taken from this process's
+// working folder; any other name is looked up on this process's search path, then in the user's own folder of programs, .local/bin below
+// the home folder the environment names. false when no program is found
+func Locate(command string, lookup func(name string) (string, bool)) (string, bool) {
+	command = strings.TrimSpace(command)
+	if command == "" {
+		return "", false
+	}
+	env := func(name string) string {
+		value, _ := lookup(name)
+		return value
+	}
+	if strings.ContainsAny(command, "/"+string(filepath.Separator)) {
+		named, err := filepath.Abs(os.Expand(fsx.ExpandFrom(command, env), func(name string) string {
+			if value, ok := lookup(name); ok {
+				return value
+			}
+			return "${" + name + "}"
+		}))
+		if err != nil {
+			return "", false
+		}
+		found, err := exec.LookPath(named)
+		return found, err == nil
+	}
+	if found, err := exec.LookPath(command); err == nil {
+		return found, true
+	}
+	home := fsx.ExpandFrom("~", env)
+	if home == "~" {
+		return "", false
+	}
+	found, err := exec.LookPath(filepath.Join(home, ".local", "bin", command))
+	return found, err == nil
+}
+
 func (s Spec) Label() string {
 	if s.DisplayName != "" {
 		return s.DisplayName
 	}
 	return s.Name
+}
+
+// Owns reports whether the address is the kind's own, where a credential from outside the provider's accounts, such as the kind's key
+// variable or another program's sign-in, may go: the host of the kind's own address or a host below it, a host in a domain the kind names
+// in Hostnames or MetadataHostnames, or any address for a kind whose address is the user's to give
+func (s Spec) Owns(address string) bool {
+	if s.Own() {
+		return true
+	}
+	if httpx.BaseHost(address) == "" {
+		return false
+	}
+	domains := append([]string{httpx.BaseHost(s.BaseURL)}, s.Hostnames...)
+	domains = append(domains, s.MetadataHostnames...)
+	return slices.ContainsFunc(domains, func(domain string) bool { return httpx.BaseHostMatches(address, domain) })
 }
 
 // effortTitles maps each effort to the title that the user reads
@@ -351,7 +433,9 @@ type Route struct {
 	Headers map[string]string
 	Mode    APIMode
 	Auth    AuthKind
-	Local   bool
+	// KeyHeader is the header that the route's API key goes in: the provider's Key header setting, which starts at the kind's own
+	KeyHeader KeyHeader
+	Local     bool
 	// Account is the provider account with the credential that the route carries. It is empty when the credential comes from the
 	// environment or another program
 	Account string
@@ -376,11 +460,50 @@ type Route struct {
 	// to a subagent. A route without them runs the program its provider sets
 	Command string
 	Args    []string
+	// Token gives the key for each request, for a credential minted as requests go out, such as the token a key command prints. It is
+	// nil for a key kept as is
+	Token func(ctx context.Context) (string, error)
+	// Identity is who the route's credential signs in as, or the command its key comes from. It is never a secret, and empty for a key
+	// kept as is
+	Identity string
 }
 
 // Shown returns the route address for the user, written the way the source settings write it, with every ${NAME} kept
 func (r Route) Shown() string {
 	return r.Address.Put(r.BaseURL)
+}
+
+// Key returns the key that the route's requests go with: the one Token gives now for a minted credential, otherwise APIKey. A probe sends
+// it, and drops a failed mint the way it drops a missing key
+func (r Route) Key(ctx context.Context) (string, error) {
+	if r.Token == nil {
+		return strings.TrimSpace(r.APIKey), nil
+	}
+	key, err := r.Token(ctx)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(key), nil
+}
+
+// KeyForm returns the form the route's credential goes in over the route's API: a bearer token for a sign-in's token, which is never an
+// API key, then the header the route's kind names for that API, otherwise the route's KeyHeader
+func (r Route) KeyForm() KeyHeader {
+	if r.Resolved != nil && r.Auth != AuthOAuth && r.Auth != AuthGCPOAuth {
+		if form, ok := r.Resolved.KeyHeaders[r.Mode]; ok {
+			return form
+		}
+	}
+	return r.ModelsKeyForm()
+}
+
+// ModelsKeyForm returns the form the route's credential goes in outside the route's API, such as a request for the provider's models or
+// a probe of its server: a bearer token for a sign-in's token, otherwise the route's KeyHeader
+func (r Route) ModelsKeyForm() KeyHeader {
+	if r.Auth == AuthOAuth || r.Auth == AuthGCPOAuth {
+		return KeyBearer
+	}
+	return r.KeyHeader
 }
 
 // Written is a setting text the way the user wrote it, with every ${NAME} kept, and the text that icebath reads for use
@@ -414,6 +537,10 @@ type Keeper struct {
 	// Recover returns the route for sending the refused request again, with a renewed credential or another account's credential. It
 	// returns false when no route would do better, which leaves the failure to the caller's own retries and fallbacks
 	Recover func(ctx context.Context, failure *APIError) (Route, bool)
+	// Replace renews the route's own credential and returns its new key, for a refused read that must stay on the same account, such as
+	// a read of the account's usage. It never moves to another account and never sets the account aside. It returns false when the
+	// credential cannot be renewed
+	Replace func(ctx context.Context) (string, bool)
 }
 
 // ReasoningRequest is the requested reasoning: an effort, or none, false or disabled to turn reasoning off. An empty effort keeps the
@@ -562,6 +689,9 @@ const (
 	// EventProgress reports the current state of a provider step, such as the last line that a command printed. Text has the state,
 	// Call has the call id and Tool has the tool name
 	EventProgress EventKind = "progress"
+	// EventOpened is the provider's answer arriving, before any of the reply, whatever its status: Header has its headers, Limits the
+	// rate limits that a provider which states them some other way reported, such as an agent program's account windows
+	EventOpened EventKind = "opened"
 )
 
 type StreamEvent struct {
@@ -571,6 +701,14 @@ type StreamEvent struct {
 	Message *sessionsv1.Message
 	// Call is the tool call id for a progress line, and Tool is the tool name
 	Call, Tool string
+	// Header has the headers of an opened answer
+	Header http.Header
+	// Limits has the rate limits that an opened answer reported other than in its headers. It is nil when the answer reported none
+	Limits *RateLimits
+	// Ran marks a step that calls one of the provider's own tools, which the agent did not dispatch: it counts where the session's calls
+	// are counted. Paths are the files such a step changed, as the provider names them, set on the step of its result
+	Ran   bool
+	Paths []string
 }
 
 // Delivers reports whether the event delivers part of the reply, text, reasoning or a step, which a request sent again would deliver
@@ -634,6 +772,9 @@ type APIError struct {
 	// Own reports whether the message is icebath's own failure explanation and next step, such as giving up on a silent request,
 	// instead of the provider's words
 	Own bool
+	// WindowOpen reports that the provider said the account's own windows stand open, so the refusal is a passing throttle and never a
+	// spent account
+	WindowOpen bool
 }
 
 func (e *APIError) Error() string {
@@ -859,6 +1000,28 @@ func (r *Registry) Primary() (provider, model string, ok bool) {
 		}
 	}
 	return "", "", false
+}
+
+// Chooser is a registrant that keeps a profile's choice of provider in a setting, such as the provider that a feature sends its own
+// requests to. Choice returns the setting key, and a sign-out clears that setting when its value is the provider being signed out
+type Chooser interface {
+	Choice() string
+}
+
+// Choices returns the keys of the settings where registrants keep a profile's choice of provider, each once, in the order the registrants
+// registered
+func (r *Registry) Choices() []string {
+	var keys []string
+	for _, registrant := range r.leaves() {
+		chooser, ok := registrant.(Chooser)
+		if !ok {
+			continue
+		}
+		if key := strings.TrimSpace(chooser.Choice()); key != "" && !slices.Contains(keys, key) {
+			keys = append(keys, key)
+		}
+	}
+	return keys
 }
 
 // Shortcutted is the registrant that owns the model shortcuts table, where each short name stands for a provider model. ShortcutsKey

@@ -15,6 +15,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	transportconfig "github.com/nickheyer/icebath/v2/internal/transport/config"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
@@ -89,7 +90,8 @@ type Caching struct {
 }
 
 // machinePaced lists the session sources that run at machine pace. Their prompts are cached for five minutes when the cache time is auto.
-var machinePaced = []string{"subagent", "cron", "oneshot", "webhook", "kanban", "api", "tool", "batch"}
+var machinePaced = []string{"subagent", "cron", "oneshot", "webhook", "kanban", "api", "api_server", "tool", "batch", "curator", "a2a",
+	"msgraph_webhook", "gateway_hygiene"}
 
 // cacheOff lists the cache time setting values that turn caching off.
 var cacheOff = []string{transportconfig.CacheOff, "false", "disabled", "no", "none"}
@@ -100,9 +102,9 @@ var cacheOff = []string{transportconfig.CacheOff, "false", "disabled", "no", "no
 // completions at any address except a server on this machine. The Anthropic Messages API places the markers on content blocks in the
 // Anthropic layout, and chat completions place them on the OpenAI message shape. The cache counts in the reply, or a marker refusal from
 // the provider, then teach icebath whether the model caches. The cache lasts the longer time when the setting asks for that time, until the
-// provider refuses the longer lifetime for the model.
+// provider refuses the longer lifetime for the model, and never past the longest time the route's provider may keep a prompt cached.
 func (r *Registry) Caching(cfg *config.Config, request *provider.Request, route provider.Route, facts provider.Facts) Caching {
-	ttl := cacheTime(cfg, request)
+	ttl := cacheTime(cfg, request, route)
 	if ttl == "" {
 		return Caching{}
 	}
@@ -125,8 +127,9 @@ func (r *Registry) Caching(cfg *config.Config, request *provider.Request, route 
 }
 
 // cacheTime returns how long the request's prompt is cached as the cache duration setting asks: the longer time, or the shorter one for a
-// session run at a machine's pace when the setting is automatic. Empty when the setting turns caching off.
-func cacheTime(cfg *config.Config, request *provider.Request) string {
+// session run at a machine's pace when the setting is automatic, the shorter one too when the route's provider may keep a prompt no longer.
+// Empty when the setting turns caching off.
+func cacheTime(cfg *config.Config, request *provider.Request, route provider.Route) string {
 	ttl := strings.ToLower(strings.TrimSpace(cfg.GetString(transportconfig.PromptCacheTTL)))
 	if slices.Contains(cacheOff, ttl) {
 		return ""
@@ -141,16 +144,25 @@ func cacheTime(cfg *config.Config, request *provider.Request) string {
 			ttl = transportconfig.CacheShort
 		}
 	}
-	if ttl != transportconfig.CacheLong {
+	if ttl != transportconfig.CacheLong || cacheCeiling(cfg, route) == transportconfig.CacheShort {
 		return transportconfig.CacheShort
 	}
 	return ttl
 }
 
-// LongCache reports whether the cache duration setting asks for the longer cache for the request. A wire uses it for a provider that sets
-// the cache lifetime in a separate field.
-func LongCache(cfg *config.Config, request *provider.Request) bool {
-	return cacheTime(cfg, request) == transportconfig.CacheLong
+// cacheCeiling returns the longest time the route's provider may keep a prompt cached, as its prompt_cache_max_ttl says: 5m or 1h, empty
+// for no limit beyond the time picked
+func cacheCeiling(cfg *config.Config, route provider.Route) string {
+	if strings.TrimSpace(route.Provider) == "" {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSpace(cfg.View(providerconfig.Key).View(route.Provider).GetString(providerconfig.PromptCacheMaxTTL)))
+}
+
+// LongCache reports whether the cache duration setting asks for the longer cache for the request to the route, which its provider may keep
+// that long. A wire uses it for a provider that sets the cache lifetime in a separate field.
+func LongCache(cfg *config.Config, request *provider.Request, route provider.Route) bool {
+	return cacheTime(cfg, request, route) == transportconfig.CacheLong
 }
 
 // litellmRoute reports whether a route is a LiteLLM proxy, by a whole litellm token in the provider name or the host

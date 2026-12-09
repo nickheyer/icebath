@@ -69,7 +69,7 @@ func UserAgent(product string) string {
 const IdentityAuthor = "Nicholas W. Heyer"
 
 // Persona a request that carries no system prompt of its own is sent with where the API wants one
-const Identity = "You are Icebath Agent, built by " + IdentityAuthor + ". Be direct: match the length of your reply to the weight of the ask. A " +
+const Persona = "You are Icebath Agent, built by " + IdentityAuthor + ". Be direct: match the length of your reply to the weight of the ask. A " +
 	"one-line question gets a one-line answer, and finished work gets a short report of what changed, what's verified, and what's left, never " +
 	"a play-by-play. No filler (\"Great question,\" \"I'd be happy to\"), no restating the request back, no re-summarizing what you " +
 	"already said, no narrating tool calls the user can see. Plain claims over adjectives. When unsure, say so plainly. Agree because it's " +

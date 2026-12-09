@@ -29,15 +29,17 @@ var (
 	// A store as the target of an overwrite: a credential folder with anything in it, but sessions/ only as the folder itself, so a new
 	// transcript written into it stays clean
 	storeRoot = storePattern(true)
-	// The icebath home itself, or everything in it: ~/.icebath, ~/.icebath/ and ~/.icebath/*
-	homeBare = homeRoot + `/?\*?` + pathWordEnd
+	// The icebath home itself, the folder of its profiles or one profile's folder, each also as everything in it: ~/.icebath, ~/.icebath/,
+	// ~/.icebath/* and ~/.icebath/profiles/work/
+	homeBare = homeRoot + `(?:/profiles(?:/[^/\s"'` + "`" + `]+)?)?/?\*?` + pathWordEnd
 	// A store or the home itself
 	storePath = `(?:` + storeFile + `|` + homeBare + `)`
 )
 
-// Pattern of the stores of config.ProtectedStores below the icebath home: each store, the -wal, -shm and -journal sidecars of a SQLite
-// store, and any path inside a folder store, up to the end of the path word. Neighbours such as state.db.bak and sessions-old.tar are
-// not stores. With rootOnly, sessions counts only as the folder itself
+// Pattern of the stores of config.ProtectedStores below the icebath home or below any profile's folder in it, as every profile, the
+// default one too, keeps its own: each store, the -wal, -shm and -journal sidecars of a SQLite store, and any path inside a folder store,
+// up to the end of the path word. Neighbours such as state.db.bak and sessions-old.tar are not stores. With rootOnly, sessions counts
+// only as the folder itself
 func storePattern(rootOnly bool) string {
 	alts := make([]string, len(config.ProtectedStores))
 	for i, store := range config.ProtectedStores {
@@ -51,5 +53,5 @@ func storePattern(rootOnly bool) string {
 			alts[i] += `(?:/[^\s"'` + "`" + `;|&<>()]*)?`
 		}
 	}
-	return homeRoot + `/(?:` + strings.Join(alts, "|") + `)` + pathWordEnd
+	return homeRoot + `/(?:profiles/[^/\s"'` + "`" + `]+/)?(?:` + strings.Join(alts, "|") + `)` + pathWordEnd
 }

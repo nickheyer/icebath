@@ -201,8 +201,8 @@ func (s *Scheduler) tellIncident(cfg *config.Config, job *Job, i *incidents.Inci
 	if host == nil || !host.Has(cfg, hooks.CronIncident) {
 		return
 	}
-	event := hooks.JobIncident{Profile: cfg.Profile(), Job: i.Job, Name: job.Title(), ID: i.ID, State: i.State, Kind: i.Kind, Error: i.Error,
-		Failures: i.Failures, First: epoch(i.First), Last: epoch(i.Last)}
+	event := hooks.JobIncident{Profile: cfg.Profile(), Job: i.Job, Name: redact.Egress(cfg.Profile(), job.Title(), false, false), ID: i.ID,
+		State: i.State, Kind: i.Kind, Error: i.Error, Failures: i.Failures, First: epoch(i.First), Last: epoch(i.Last)}
 	go host.Fire(context.Background(), cfg, event)
 }
 

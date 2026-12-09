@@ -9,6 +9,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/gateway"
 	telegramconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/telegram/config"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
@@ -44,7 +45,7 @@ func callOutside(ctx context.Context, cfg *config.Config, method string, params,
 	}
 	base, _ := addresses(cfg.GetString(telegramconfig.BaseURL), cfg.GetString(telegramconfig.FileURL), token)
 	logger := log.With().Str("app", telegramconfig.Name).Logger()
-	env, ways := reach(cfg, httpx.Env(cfg.Getenv), base, &logger)
+	env, ways := reach(cfg, gateway.Env(cfg), base, &logger)
 	ctx, cancel := context.WithTimeout(ctx, webhookWait)
 	defer cancel()
 	// The call reads the answer, sits out a short flood wait and hides the token like every call of the connected bot (do)

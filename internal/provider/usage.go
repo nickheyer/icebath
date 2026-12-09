@@ -1,14 +1,19 @@
 package provider
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
+	"net/http"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/nickheyer/icebath/v2/pkg/clock"
 	providerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -51,6 +56,14 @@ type AccountUsage struct {
 	Identity string
 	// Windows shown as bars under the plan's name, as for a plan sold by its usage windows
 	Bars bool
+	// Raw is the decoded body the provider answered with, no headers and no credential, for an integration that reads a field the reading
+	// does not carry. nil when the reading fetched no JSON body
+	Raw map[string]any
+}
+
+// Available reports whether the reading says something of the account: a window or a line of its own, and no reason it can't be read
+func (u *AccountUsage) Available() bool {
+	return u != nil && (len(u.Windows) > 0 || len(u.Details) > 0) && u.Unavailable == ""
 }
 
 // Reading of an account fetched now, titled as account limits
@@ -74,6 +87,11 @@ func (u *AccountUsage) Message() *providerv1.AccountUsage {
 		}
 		message.Windows = append(message.Windows, w)
 	}
+	if u.Raw != nil {
+		if raw, err := json.Marshal(u.Raw); err == nil {
+			message.RawJson = string(raw)
+		}
+	}
 	return message
 }
 
@@ -81,6 +99,11 @@ func (u *AccountUsage) Message() *providerv1.AccountUsage {
 func UsageOf(message *providerv1.AccountUsage) *AccountUsage {
 	u := &AccountUsage{Provider: message.GetProvider(), Source: message.GetSource(), Fetched: message.GetFetched().AsTime(), Title: message.GetTitle(),
 		Plan: message.GetPlan(), Details: message.GetDetails(), Unavailable: message.GetUnavailable(), Bars: message.GetBars()}
+	if raw := message.GetRawJson(); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &u.Raw); err != nil {
+			u.Raw = nil
+		}
+	}
 	for _, window := range message.GetWindows() {
 		w := UsageWindow{Label: window.GetLabel(), Detail: window.GetDetail(), Model: window.GetModel()}
 		if window.Used != nil {
@@ -226,4 +249,76 @@ func roughly(d time.Duration) string {
 		return pair(hours, "hour", minutes, "minute")
 	}
 	return strs.Count(max(minutes, 1), "minute")
+}
+
+// UsageTime reads a moment a usage answer states: a JSON number as seconds since the epoch, a text as an ISO 8601 time, one that names
+// no zone being in UTC. false for anything else, for an empty text and for a moment outside the years 1 to 9999
+func UsageTime(value any) (time.Time, bool) {
+	switch v := value.(type) {
+	case string:
+		return clock.ISO(v, time.UTC)
+	case json.Number:
+		n, err := v.Float64()
+		if err != nil {
+			return time.Time{}, false
+		}
+		return epoch(n, false)
+	case float64:
+		return epoch(v, false)
+	case float32:
+		return epoch(float64(v), false)
+	case int:
+		return epoch(float64(v), false)
+	case int64:
+		return epoch(float64(v), false)
+	}
+	return time.Time{}, false
+}
+
+// An error that carries the HTTP status a server answered with
+type statusError interface {
+	error
+	HTTPStatus() int
+}
+
+// UsageFailure names why a usage read failed with no text a provider, a transport or a plugin chose, as that text can carry a credential
+// no redaction recognizes: the HTTP status with its standard phrase, the sentence of a failure icebath worded itself, otherwise the Go
+// types of the error and of each cause it wraps. Empty for no error
+func UsageFailure(err error) string {
+	if err == nil {
+		return ""
+	}
+	if failure, ok := errors.AsType[*APIError](err); ok && failure.StatusCode > 0 {
+		return statusFailure(failure, failure.StatusCode)
+	}
+	if failure, ok := errors.AsType[statusError](err); ok && failure.HTTPStatus() > 0 {
+		return statusFailure(failure, failure.HTTPStatus())
+	}
+	if failure, ok := errors.AsType[*APIError](err); ok && failure.Own {
+		return failure.Error()
+	}
+	var names []string
+	for cause := err; cause != nil; cause = errors.Unwrap(cause) {
+		// A context's own errors have a fixed text, and a wrapper fmt.Errorf makes names nothing of the cause
+		switch name := typeName(cause); {
+		case cause == context.DeadlineExceeded, cause == context.Canceled:
+			names = append(names, cause.Error())
+		case name != "fmt.wrapError" && name != "fmt.wrapErrors":
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 {
+		return typeName(err)
+	}
+	return strings.Join(names, ": ")
+}
+
+// Line of a failure that carries an HTTP status: its type, the status and the standard phrase of the status
+func statusFailure(failure error, status int) string {
+	return strings.TrimRight(fmt.Sprintf("%s: HTTP %d %s", typeName(failure), status, http.StatusText(status)), " ")
+}
+
+// Go type of an error with its package and without the pointer, such as net.OpError
+func typeName(err error) string {
+	return strings.TrimPrefix(fmt.Sprintf("%T", err), "*")
 }

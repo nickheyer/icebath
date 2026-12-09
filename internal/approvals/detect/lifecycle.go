@@ -14,6 +14,7 @@ import (
 
 	"github.com/dlclark/regexp2/v2"
 	"github.com/rs/zerolog/log"
+	"golang.org/x/text/cases"
 
 	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
@@ -25,12 +26,12 @@ import (
 // agent with it. Scripts the command runs are read and checked too
 
 // Shapes of a command that targets the gateway's lifecycle, each anchored on a name of its own
-var lifecyclePattern = regexp2.MustCompile(
+var lifecyclePattern = regexp2.MustCompile(dialect(
 	`(?i)(?:(?<![/\w.\-])icebath(?:\.(?:exe|cmd|bat|com|ps1))?\s+gateway\s+(?:restart|stop|uninstall)\b)`+
 		`|(?:launchctl\s+(?:kickstart|unload|load|stop|restart|submit|bootstrap|bootout|remove|disable)\b[^\n]*\bicebath[.\-]?gateway)`+
 		`|(?:systemctl\s+(?:-\S+\s+)*(?:restart|stop|start)\b[^\n]*\bicebath[.\-]?gateway)`+
 		`|(?:\b(?:p?kill|taskkill|stop-process)\b[^\n]*\bicebath\b[^\n]*\bgateway)`+
-		`|(?:\b(?:p?kill|taskkill|stop-process)\b[^\n]*\bgateway\b[^\n]*\bicebath)`, regexp2.None)
+		`|(?:\b(?:p?kill|taskkill|stop-process)\b[^\n]*\bgateway\b[^\n]*\bicebath)`), regexp2.None)
 
 // The restart with a profile flag, refused only when it names the profile the guard runs for
 var profileLifecycle = regexp2.MustCompile(dialect(
@@ -43,22 +44,22 @@ var hostImage = func() string {
 	if err != nil || exe == "" {
 		return ""
 	}
-	return strings.ToLower(filepath.Base(exe))
+	return pythonLowerName(filepath.Base(exe))
 }()
 
 var (
-	interpreterImage = regexp.MustCompile(`^pythonw?(?:\d+(?:\.\d+)*)?(?:\.exe)?\n?$`)
-	ereTail          = regexp.MustCompile(`[.*+?\\\[\](){}|].*$`)
-	wildcardsOnly    = regexp.MustCompile(`^[.*+?$\s]*$`)
-	killVerb         = regexp.MustCompile(`(?i)\b(?:kill|taskkill|stop-process)\b`)
-	gatewayCmdline   = regexp.MustCompile(`(?i)icebath_cli|\bicebath\b[^\n]*\bgateway\b|\bgateway\b[^\n]*\bicebath\b`)
-	taskkillFilter   = regexp.MustCompile(`(?i)^\s*['"]?imagename\s+eq\s+(\S+)`)
+	interpreterImage = regexp.MustCompile(`^pythonw?(?:\p{Nd}+(?:\.\p{Nd}+)*)?(?:\.exe)?\n?$`)
+	ereTail          = regexp.MustCompile(`[.*+?\\\[\](){}|].*\n?$`)
+	wildcardsOnly    = regexp.MustCompile(`^[.*+?$` + strs.SpaceClass + `]*$`)
+	killVerb         = regexp2.MustCompile(dialect(`(?i)\b(?:kill|taskkill|stop-process)\b`), regexp2.None)
+	gatewayCmdline   = regexp2.MustCompile(dialect(`(?i)icebath_cli|\bicebath\b[^\n]*\bgateway\b|\bgateway\b[^\n]*\bicebath\b`), regexp2.None)
+	taskkillFilter   = regexp2.MustCompile(dialect(`(?i)^\s*['"]?imagename\s+eq\s+(\S+)`), regexp2.None)
 	continuation     = regexp.MustCompile(`\\\r?\n[ \t]*`)
 	listPunctuation  = regexp.MustCompile(`[\[\],]+`)
-	launchctlVerb    = regexp.MustCompile(`(?i)\blaunchctl\s+(?:kickstart|unload|load|stop|restart|bootout|kill|disable|remove)\b`)
-	gatewayLabel     = regexp.MustCompile(`(?i)\bicebath[.\-]?gateway\b`)
+	launchctlVerb    = regexp2.MustCompile(dialect(`(?i)\blaunchctl\s+(?:kickstart|unload|load|stop|restart|bootout|kill|disable|remove)\b`), regexp2.None)
+	gatewayLabel     = regexp2.MustCompile(dialect(`(?i)\bicebath[.\-]?gateway\b`), regexp2.None)
 	dotArgument      = regexp.MustCompile(`^\.[A-Za-z]`)
-	pipeToShell      = regexp.MustCompile(`\|\s*&?\s*(?:sudo\s+)?(?:sh|bash|dash|ksh|zsh|xargs|eval|source)\b`)
+	pipeToShell      = regexp2.MustCompile(dialect(`\|\s*&?\s*(?:sudo\s+)?(?:sh|bash|dash|ksh|zsh|xargs|eval|source)\b`), regexp2.None)
 )
 
 var pkillArgOptions = strs.Set("-g", "--pgroup", "-G", "--group", "-P", "--parent", "-s", "--session", "-t", "--terminal", "-u", "--euid", "-U",
@@ -102,7 +103,7 @@ const maxPeels = 8
 
 // Whether a process or image name is the program hosting the server, a prefix of it counting when substring is set
 func hostName(value string, substring bool) bool {
-	name := strings.TrimSuffix(strings.ToLower(strings.Trim(strings.TrimSpace(value), `"'`)), ".exe")
+	name := strings.TrimSuffix(pythonLowerName(strings.Trim(strings.TrimFunc(value, strs.Space), `"'`)), ".exe")
 	if name == "" {
 		return false
 	}
@@ -131,9 +132,9 @@ func reachesHost(pattern string, fullCmdline, exact bool) bool {
 		}
 	}
 	if !hostName(head, !exact) {
-		return fullCmdline && gatewayCmdline.MatchString(core)
+		return fullCmdline && matches(gatewayCmdline, core)
 	}
-	return strings.TrimSpace(rest) == "" || wildcardsOnly.MatchString(rest) || strings.Contains(strings.ToLower(rest), "icebath")
+	return strings.TrimFunc(rest, strs.Space) == "" || wildcardsOnly.MatchString(rest) || strings.Contains(pythonLowerName(rest), "icebath")
 }
 
 // Whether the killer or lister with the arguments would pick the server's program
@@ -164,11 +165,11 @@ func killerReachesHost(name string, args []string) bool {
 		return slices.ContainsFunc(operands, func(op string) bool { return reachesHost(op, full, exact) })
 	case "taskkill":
 		for i := 0; i+1 < len(args); i++ {
-			option, value := strings.TrimLeft(strings.ToLower(args[i]), "/-"), args[i+1]
+			option, value := strings.TrimLeft(pythonLowerName(args[i]), "/-"), args[i+1]
 			if option == "im" && hostName(value, false) {
 				return true
 			}
-			if m := taskkillFilter.FindStringSubmatch(value); option == "fi" && m != nil && hostName(m[1], false) {
+			if m, _ := taskkillFilter.FindStringMatch(value); option == "fi" && m != nil && hostName(m.GroupByNumber(1).String(), false) {
 				return true
 			}
 		}
@@ -177,7 +178,7 @@ func killerReachesHost(name string, args []string) bool {
 	var values []string
 	for i, arg := range args {
 		option, inline, _ := strings.Cut(arg, ":")
-		switch lower := strings.ToLower(option); {
+		switch lower := pythonLowerName(option); {
 		case lower == "-name" || lower == "-processname" || lower == "-n":
 			switch {
 			case inline != "":
@@ -208,12 +209,12 @@ func segmentKillsHost(tokens []string, killers map[string]bool) bool {
 		candidates = append(candidates, index)
 	}
 	for i, token := range tokens {
-		if killers[strings.TrimSuffix(strings.ToLower(executableName(token)), ".exe")] {
+		if killers[strings.TrimSuffix(pythonLowerName(executableName(token)), ".exe")] {
 			candidates = append(candidates, i)
 		}
 	}
 	for _, at := range candidates {
-		name := strings.TrimSuffix(strings.ToLower(executableName(tokens[at])), ".exe")
+		name := strings.TrimSuffix(pythonLowerName(executableName(tokens[at])), ".exe")
 		if killers[name] && killerReachesHost(name, tokens[at+1:]) {
 			return true
 		}
@@ -224,7 +225,7 @@ func segmentKillsHost(tokens []string, killers map[string]bool) bool {
 // Whether the text holds a process killer aimed at the program hosting the server
 func ContainsHostKill(text string) bool {
 	normalized := continuation.ReplaceAllString(text, " ")
-	verb := killVerb.MatchString(normalized)
+	verb := matches(killVerb, normalized)
 	for _, segment := range lifecycleSegments(normalized) {
 		joined := strings.Join(segment, " ")
 		candidates := [][]string{segment}
@@ -256,7 +257,7 @@ func ContainsLifecycle(text, profile string) bool {
 		if named == "" {
 			named = m.GroupByNumber(2).String()
 		}
-		if named = strings.Trim(strings.TrimSpace(named), `"'`); profile != "" && strings.EqualFold(named, strings.TrimSpace(profile)) {
+		if named = strings.Trim(strings.TrimSpace(named), `"'`); profile != "" && cases.Fold().String(named) == cases.Fold().String(strings.TrimSpace(profile)) {
 			return true
 		}
 	}
@@ -269,7 +270,7 @@ func ContainsLifecycle(text, profile string) bool {
 			return true
 		}
 	}
-	return launchctlVerb.MatchString(normalized) && gatewayLabel.MatchString(normalized) || ContainsHostKill(normalized)
+	return matches(launchctlVerb, normalized) && matches(gatewayLabel, normalized) || ContainsHostKill(normalized)
 }
 
 // Lines of the text split at newlines outside quotes
@@ -422,7 +423,7 @@ func executedIndex(segment []string) (int, bool) {
 func ContainsLaunchctlSubmit(command string) bool {
 	for _, segment := range lifecycleSegments(command) {
 		if index, ok := executedIndex(segment); ok && executableName(segment[index]) == "launchctl" && index+1 < len(segment) {
-			if verb := strings.ToLower(segment[index+1]); verb == "submit" || verb == "bootstrap" {
+			if verb := pythonLowerName(segment[index+1]); verb == "submit" || verb == "bootstrap" {
 				return true
 			}
 		}
@@ -439,7 +440,7 @@ func maskDataArguments(text string) string {
 	var out []string
 	changed := false
 	for _, line := range lines {
-		if pipeToShell.MatchString(line) {
+		if matches(pipeToShell, line) {
 			out = append(out, line)
 			continue
 		}

@@ -64,6 +64,12 @@ var llamacppNames = []string{"llamacpp", "llama.cpp", "llama-cpp"}
 // prepare shapes the request for the wire from the facts known about its model. After a refusal teaches icebath something, the rebuild
 // passes the updated facts in known. Otherwise prepare reads the current facts from the models host.
 func (c *client) prepare(ctx context.Context, request *provider.Request, known *transport.Model) (*prepared, error) {
+	return c.build(ctx, request, known, false)
+}
+
+// build shapes the request as prepare does. A request sent again at the usual tier passes usual, and then none of its fields asks for a
+// tier
+func (c *client) build(ctx context.Context, request *provider.Request, known *transport.Model, usual bool) (*prepared, error) {
 	cfg := cmp.Or(request.Config, c.r.config)
 	if known == nil {
 		known = transport.Know(ctx, c.r.models, cfg, c.route, request.Model)
@@ -79,7 +85,7 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 		known: known}
 	p.llamacpp = slices.Contains(llamacppNames, strings.ToLower(c.route.Provider)) ||
 		slices.Contains(llamacppNames, strings.ToLower(c.route.Spec)) ||
-		local && c.r.models.ServerType(ctx, cfg, c.route.BaseURL, c.route.APIKey) == "llamacpp"
+		local && c.r.models.ServerType(models.Routed(ctx, cfg, c.route), cfg, c.route.BaseURL, c.route.ModelsKeyForm().Headers(c.route.APIKey)) == "llamacpp"
 	call := &provider.Call{Context: ctx, Route: c.route, Model: request.Model, Settings: settings, Config: cfg, SessionID: request.SessionID, Source: request.Source,
 		Scope: transport.Scope(request), Affinity: transport.Affinity(ctx, request), Images: images(request.Messages), UserTurn: request.UserTurn,
 		Kind: c.r.providers.Spec, Facts: known.Facts}
@@ -143,16 +149,18 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 		maps.Copy(extra, shaped)
 		maps.Copy(top, over)
 	}
-	headers, _ := top["extra_headers"].(map[string]string)
+	headers := headerTable(top["extra_headers"])
 	delete(top, "extra_headers")
 	maps.Copy(body, top)
 	if format := request.Format; format != nil && !slices.Contains(spec.UnsupportedResponseFormats, "json_schema") {
 		body["response_format"] = map[string]any{"type": "json_schema", "json_schema": map[string]any{"name": format.Name, "schema": format.Schema,
 			"strict": format.Strict}}
 	}
-	if nested, ok := request.Extra["extra_body"].(map[string]any); ok {
-		maps.Copy(extra, nested)
-	}
+	// The fields the provider's settings add go over the kind's, and the request's own go over them
+	provided := transport.ExtraBody(settings, request.Model)
+	nested, _ := request.Extra["extra_body"].(map[string]any)
+	maps.Copy(extra, provided)
+	maps.Copy(extra, nested)
 	if p.nativeGemini {
 		maps.DeleteFunc(extra, func(key string, _ any) bool {
 			return key != "thinking_config" && key != "thinkingConfig" && key != "max_output_tokens"
@@ -160,8 +168,20 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 	}
 	maps.Copy(body, extra)
 	for key, value := range request.Extra {
-		if _, nested := value.(map[string]any); key != "extra_body" || !nested {
+		if key == "extra_headers" {
+			maps.Copy(headers, headerTable(value))
+			continue
+		}
+		if _, table := value.(map[string]any); key != "extra_body" || !table {
 			body[key] = value
+		}
+	}
+	// A tier the provider refused for the model, or any tier once the request goes again at the usual one, is left out whichever source
+	// asked it: the kind's fields, the provider's extra_body, the request's own or those it nests in extra_body
+	if tier := known.Facts.AskedTier(body); usual || tier != "" && known.Facts.TierRefused(provider.ModeChatCompletions, tier) {
+		body = known.Facts.WithoutTier(body)
+		if left, ok := known.Facts.WithoutTier(map[string]any{"extra_headers": headers})["extra_headers"].(map[string]string); ok {
+			headers = left
 		}
 	}
 	if sent, ok := body[capField].(int); ok && thinks(body) && known.Facts.MaxOutput > sent {
@@ -286,8 +306,21 @@ func (c *client) capField() string {
 	return "max_tokens"
 }
 
-// Hosts that take an Azure api-key header beside the bearer token
-var azureHosts = []string{"openai.azure.com", "cognitiveservices.azure.com", "services.ai.azure.com"}
+// headerTable returns the headers that an extra_headers field holds, by name, leaving out a header without a value
+func headerTable(value any) map[string]string {
+	out := map[string]string{}
+	switch table := value.(type) {
+	case map[string]string:
+		maps.Copy(out, table)
+	case map[string]any:
+		for name, v := range table {
+			if v != nil {
+				out[name] = cast.ToString(v)
+			}
+		}
+	}
+	return out
+}
 
 // headers builds the request headers in this order: the icebath user agent, the route headers, the kind headers, the headers from the kind
 // claiming the route address, the extra transport and provider headers, the session affinity header, then the credential. It returns a
@@ -314,11 +347,8 @@ func (c *client) headers(p *prepared, cfg *config.Config, settings config.View, 
 	if err := transport.Extra(h, cfg, p.spec, c.route, settings, p.call.Affinity, true); err != nil {
 		return nil, err
 	}
-	if key := strings.TrimSpace(c.route.APIKey); key != "" && c.route.Sign == nil {
-		h.Set("Authorization", "Bearer "+key)
-		if slices.ContainsFunc(azureHosts, func(host string) bool { return httpx.BaseHostMatches(c.route.BaseURL, host) }) {
-			h.Set("api-key", key)
-		}
+	if c.route.Sign == nil {
+		c.route.KeyForm().Set(h, c.route.APIKey)
 	}
 	h.Set("Content-Type", "application/json")
 	h.Set("Accept", "application/json, text/event-stream")

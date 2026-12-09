@@ -11,10 +11,11 @@ import (
 	"github.com/dlclark/regexp2/v2"
 
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Shell metacharacters, quotes and blanks that end a path word
-const pathStop = `\s'"` + "`" + `;|&<>()`
+// Shell metacharacters, quotes and blanks that end a path word; the blanks are Python's whitespace, which regexp2's \s lacks part of
+const pathStop = strs.SpaceClass + `'"` + "`" + `;|&<>()`
 
 // Path below a folded home, captured so its separators can be rewritten to /
 const pathTail = `(?<tail>(?:[/\\][^/\\` + pathStop + `]*)+)`
@@ -26,7 +27,7 @@ var (
 )
 
 // Variables a shell names a home folder through, read for the spellings of the icebath home below them
-var homeVariables = []string{"HOME", "LOCALAPPDATA", "APPDATA", "USERPROFILE"}
+var homeVariables = []string{"HOME", "LOCALAPPDATA", "APPDATA", "USERPROFILE", "XDG_CONFIG_HOME"}
 
 // Fold of one spelling of a home folder into the form the rules match
 type fold struct {
@@ -69,7 +70,7 @@ func prefixPattern(path string) *regexp2.Regexp {
 	}
 	lead := sep + `*`
 	if len(parts) == 1 {
-		lead = `(?<![\w.~$}/\\-])` + sep + `+`
+		lead = `(?<![\p{L}\p{N}_.~$}/\\-])` + sep + `+`
 	}
 	spelled := make([]string, len(parts))
 	for i, part := range parts {
@@ -88,7 +89,7 @@ func barePattern(path string) *regexp2.Regexp {
 	for i, part := range parts {
 		spelled[i] = spellComponent(part)
 	}
-	return regexp2.MustCompile(`(?<![^\s'"`+"`"+`=;|&<>(])[/\\]*`+strings.Join(spelled, `[/\\]+`)+`[/\\]?(?=[`+pathStop+`*]|$)`, regexp2.None)
+	return regexp2.MustCompile(`(?<![^`+strs.SpaceClass+`'"`+"`"+`=;|&<>(])[/\\]*`+strings.Join(spelled, `[/\\]+`)+`[/\\]?(?=[`+pathStop+`*]|$)`, regexp2.None)
 }
 
 // The Git Bash spellings /c/Users/me and /C/Users/me of C:\Users\me; none for a path without a drive
@@ -109,7 +110,7 @@ func pathBelow(root, path string) (string, bool) {
 	for i, want := range rootParts {
 		got := pathParts[i]
 		if runtime.GOOS == "windows" {
-			got, want = strings.ToLower(got), strings.ToLower(want)
+			got, want = pythonLowerName(got), pythonLowerName(want)
 		}
 		if got != want {
 			return "", false

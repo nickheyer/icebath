@@ -104,6 +104,7 @@ func (b *deadlineBody) Close() error {
 // Sends a request carrying a credential for the profile whose environment is given within the time, refusing every redirect it is
 // answered with
 func send(req *http.Request, env Env, timeout time.Duration) (*http.Response, error) {
+	lease(req.Context(), timeout)
 	ctx, cancel := context.WithTimeout(req.Context(), timeout)
 	resp, err := credentialed(env).Do(req.WithContext(ctx))
 	if err != nil {

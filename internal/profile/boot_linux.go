@@ -4,6 +4,7 @@ package profile
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -18,6 +19,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/launch"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -82,8 +84,8 @@ func Booted(prepares bool) (Boot, error) {
 // account joins the groups of the sockets the features reach (Joins), the data volume, the settings folder of this process, is handed to it
 // with its runtime files, and each feature that prepares the container does so (Prepare). Then its runtime folder is made private to it,
 // which a process started as the account makes itself. The account this process becomes, the zero one for a process that becomes no one:
-// outside the image, started as a user of it, or kept root
-func (p *Profiles) Hand(boot Boot) server.Account {
+// outside the image, started as a user of it, or kept root. The hand-over of the data volume leases the startup watchdog of the context
+func (p *Profiles) Hand(ctx context.Context, boot Boot) server.Account {
 	defer func() {
 		p.mu.Lock()
 		p.boot = boot
@@ -100,7 +102,7 @@ func (p *Profiles) Hand(boot Boot) server.Account {
 	}
 	if boot.Prepares {
 		boot.join(p.Registry.Joins())
-		boot.volume(p.config.Dir())
+		boot.volume(ctx, p.config.Dir())
 		done, err := p.Registry.Prepare(boot.Account)
 		for _, line := range done {
 			boot.did(line)
@@ -146,10 +148,11 @@ func (b *Boot) join(joins []Socket) {
 	}
 }
 
-// Hands the data volume to the account, made should it be missing, its runtime files and everything else below it, never through a link
-func (b *Boot) volume(dir string) {
+// Hands the data volume to the account, made should it be missing, its runtime files and everything else below it, never through a link,
+// under a progress lease of the startup watchdog the context carries
+func (b *Boot) volume(ctx context.Context, dir string) {
 	began := time.Now()
-	h, err := hand(dir, b.Account.UID, b.Account.GID, b.before.UID, b.before.GID, 0o700)
+	h, err := hand(dir, b.Account.UID, b.Account.GID, b.before.UID, b.before.GID, 0o700, volumePhase, launch.StartupOf(ctx))
 	if err != nil {
 		b.problem("volume", "The data volume "+dir+" was not given to "+b.Account.Name+". "+strs.Full(err.Error()))
 		return

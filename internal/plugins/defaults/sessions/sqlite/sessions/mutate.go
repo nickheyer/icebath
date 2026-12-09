@@ -71,7 +71,8 @@ func (s *store) prepareChange(mutation authority.Mutation) (change, error) {
 }
 
 // importFiled returns, for an import within sessions.ImportMaxSessions, the project each session id of the payload stays filed under:
-// the project_id an entry names when this computer keeps that project and has not archived it. Every other command reads none
+// the project_id an entry names when this computer keeps that project and has not archived it, and the empty text for an entry whose
+// project_id is the empty text, a session the user took out of every project. Every other command reads none
 func (s *store) importFiled(command authority.Command) map[string]any {
 	imported, ok := command.(authority.Import)
 	if !ok || len(imported.Sessions) > sessions.ImportMaxSessions {
@@ -84,9 +85,16 @@ func (s *store) importFiled(command authority.Command) map[string]any {
 			continue
 		}
 		id, _ := object.Value("id").(string)
-		project, _ := object.Value("project_id").(string)
-		if id, project = strings.TrimSpace(id), strings.TrimSpace(project); id != "" && project != "" && s.registry.Filed(project) {
-			filed[id] = project
+		if id = strings.TrimSpace(id); id == "" {
+			continue
+		}
+		project, text := object.Value("project_id").(string)
+		switch trimmed := strings.TrimSpace(project); {
+		case text && project == "":
+			// An explicit detach stays one, as upstream keeps the empty project id
+			filed[id] = ""
+		case trimmed != "" && s.registry.Filed(trimmed):
+			filed[id] = trimmed
 		}
 	}
 	return filed
@@ -594,10 +602,11 @@ func (s *store) userTitle(ctx context.Context, tx *sql.Tx, id, title string) ([]
 
 // rewindInTransaction takes back the transcript of a local conversation from the target user message, inside the write of its mutation.
 // The transcript is the target of the receipt of the conversation whose creation id is the session, validated, or the session itself
-// when it holds no receipt, and a transcript that compression closed refuses, naming the tip that takes its writes. Both sessions must be
-// idle. The target must be an active user message of the transcript, else invalid_params for target_message_id, with the detail
-// authority.CompactedTargetDetail when a compression summarized it. The target and every active message after it are taken back; a
-// summary carrier keeps its handoff as a new hidden message the model reads, and so does a summary row when the command asks to keep it.
+// when it holds no receipt. Both sessions must be idle. The target must be an active user message of the transcript, else invalid_params
+// for target_message_id, with the detail authority.CompactedTargetDetail when a compression summarized it; then a transcript that
+// compression closed refuses, naming the tip that takes its writes. The target and every active message after it are taken back; a
+// summary carrier keeps its handoff as a new hidden message the model reads, and a command that asks to keep the handoff of a target that
+// is no summary carrier with a turn the user sent refuses invalid_params.
 // The runtime generation of the session moves forward. The result counts the messages taken back and holds the target message with the
 // prompt the user typed, as the protojson object of the message, the newest active message left and the message that keeps the handoff,
 // each null when there is none
@@ -616,17 +625,6 @@ func (s *store) rewindInTransaction(ctx context.Context, tx *sql.Tx, session str
 	if err := s.requireIdle(ctx, tx, both...); err != nil {
 		return applied{}, err
 	}
-	var reason sql.NullString
-	if err := tx.QueryRowContext(ctx, `SELECT end_reason FROM sessions WHERE id = ?`, physical).Scan(&reason); err != nil {
-		return applied{}, err
-	}
-	if reason.String == sessions.EndCompression {
-		tip, err := tipOn(ctx, tx, physical)
-		if err != nil {
-			return applied{}, err
-		}
-		return applied{}, &fault.CompressionClosed{Session: physical, Tip: tip}
-	}
 	var role string
 	err = tx.QueryRowContext(ctx, `SELECT role FROM messages WHERE id = ? AND session_id = ? AND active = 1`, command.Target, physical).Scan(&role)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -642,13 +640,26 @@ func (s *store) rewindInTransaction(ctx context.Context, tx *sql.Tx, session str
 		}
 		return applied{}, fault.Refuse(fault.ReasonInvalidParams, "target_message_id", "target user message is no longer in session history")
 	}
+	// The write guards of the transcript run after the target checks, as upstream's rewind_in_transaction runs them: a live summary lock,
+	// a live turn lease and last a transcript that compression closed, naming the tip that takes its writes
+	if err := s.ledgerGuards(ctx, tx, physical); err != nil {
+		return applied{}, err
+	}
 	target, err := scanMessage(tx.QueryRowContext(ctx, `SELECT `+messageColumns+` FROM messages WHERE id = ? AND session_id = ?`, command.Target,
 		physical))
 	if err != nil {
 		return applied{}, err
 	}
 	handoff, turn := turnOf(target)
-	keep := handoff != nil && (turn != nil || command.PreserveHandoff != nil && *command.PreserveHandoff)
+	preserve := command.PreserveHandoff != nil && *command.PreserveHandoff
+	switch {
+	case preserve && turn == nil:
+		return applied{}, fault.Refuse(fault.ReasonInvalidParams, "target_message_id", "rewind target is not a user-originated turn")
+	case preserve && handoff == nil:
+		return applied{}, fault.Refuse(fault.ReasonInvalidParams, "preserve_compaction_handoff",
+			"preserve_compaction_handoff requires an active composite carrier")
+	}
+	keep := handoff != nil && turn != nil
 	rewound, err := takeBack(ctx, tx, physical, target.GetId(), target.GetId())
 	if err != nil {
 		return applied{}, err

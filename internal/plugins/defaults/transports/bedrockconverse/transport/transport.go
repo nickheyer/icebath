@@ -10,6 +10,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -92,6 +93,8 @@ type prepared struct {
 	aliases    map[string]string
 	// Tool choice the request's fields ask, which goes in the toolConfig
 	chosen choice
+	// Headers the request's fields and its kind add, such as those a service tier is asked with
+	headers map[string]string
 	// What is known of the model, and where the request's replies and refusals teach about it
 	knowledge *transport.Model
 }
@@ -108,6 +111,12 @@ func (c *client) kind(cfg *config.Config) provider.Spec {
 // prepare builds the request from what is known of its model: known when it is built again after a refusal taught something, otherwise
 // what the models host knows now.
 func (c *client) prepare(ctx context.Context, request *provider.Request, known *transport.Model) (*prepared, error) {
+	return c.build(ctx, request, known, false)
+}
+
+// build shapes the request as prepare does. A request sent again at the usual tier passes usual, and then none of its fields asks for a
+// tier, neither its own nor those the provider's settings add
+func (c *client) build(ctx context.Context, request *provider.Request, known *transport.Model, usual bool) (*prepared, error) {
 	cfg := cmp.Or(request.Config, c.r.config)
 	spec := c.kind(cfg)
 	settings := cfg.View(providerconfig.Key).View(c.route.Provider)
@@ -133,21 +142,21 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 	p.cache = cfg.GetString(transportconfig.PromptCacheTTL) != transportconfig.CacheOff
 	tools, aliases := transport.Reserved(request.Tools, spec.ReservedTools)
 	p.aliases = aliases
-	p.chosen = choiceOf(request.Extra["tool_choice"])
+	p.chosen = choiceOf(choiceAsked(request.Extra))
 	p.body = c.body(p, tools)
+	p.headers = map[string]string{}
 	if spec.Shape != nil {
 		extra, top := spec.Shape(p.call)
-		maps.Copy(p.body, extra)
-		maps.Copy(p.body, top)
-		delete(p.body, "extra_headers")
-	}
-	// The tool choice goes in the toolConfig, since Converse refuses a tool_choice field
-	for key, value := range request.Extra {
-		if key != "tool_choice" {
-			p.body[key] = value
+		for _, fields := range []map[string]any{extra, top} {
+			over(p.body, fields)
+			maps.Copy(p.headers, headersOf(fields))
 		}
 	}
-	if tier := known.Facts.AskedTier(p.body); tier != "" && known.Facts.TierRefused(provider.ModeBedrockConverse, tier) {
+	// The provider's extra_body fields, then its model's, go over the request as it was built and under the request's own fields
+	layer(p.body, transport.ExtraBody(settings, model), owned(p.chosen))
+	over(p.body, request.Extra)
+	maps.Copy(p.headers, headersOf(request.Extra))
+	if tier := known.Facts.AskedTier(p.body); usual || tier != "" && known.Facts.TierRefused(provider.ModeBedrockConverse, tier) {
 		p.body = known.Facts.WithoutTier(p.body)
 	}
 	p.body = known.Facts.ApplyRefused(p.body)
@@ -217,15 +226,22 @@ func (c *client) Stream(ctx context.Context, request *provider.Request, fn provi
 		if err == nil || delivered || ctx.Err() != nil {
 			return response, err
 		}
-		again, stopped := slower.Again(ctx, err, request, "Amazon Bedrock", known, fn)
+		// The tier is read from the body sent, which holds the fields that the provider's settings add as well
+		view := *request
+		view.Extra = p.body
+		again, stopped := slower.Again(ctx, err, &view, "Amazon Bedrock", known, fn)
 		if stopped != nil {
 			return nil, stopped
 		}
 		if again != nil {
-			if p, err = c.prepare(ctx, again, known); err != nil {
+			if slower.Refused() {
+				usual := *request
+				usual.Extra = known.Facts.WithoutTier(request.Extra)
+				request = &usual
+			}
+			if p, err = c.build(ctx, request, known, slower.Refused()); err != nil {
 				return nil, err
 			}
-			request = again
 			continue
 		}
 		failure, _ := errors.AsType[*provider.APIError](err)
@@ -235,7 +251,7 @@ func (c *client) Stream(ctx context.Context, request *provider.Request, fn provi
 		}
 		if known.Taught(err, p.body, readConverse) {
 			transport.Say(fn, provider.EventStatus, "The provider turned down part of the request, so it is sent again with that part changed.")
-			if p, err = c.prepare(ctx, request, known); err != nil {
+			if p, err = c.build(ctx, request, known, slower.Refused()); err != nil {
 				return nil, err
 			}
 			continue
@@ -273,7 +289,7 @@ func denied(text string) bool {
 	return false
 }
 
-// HTTP request of the body at the model's operation, signed when the route signs, otherwise with its Bedrock API key as the bearer
+// HTTP request of the body at the model's operation, signed when the route signs, otherwise carrying its API key as its provider sets
 func (c *client) request(ctx context.Context, p *prepared, operation string) (*http.Request, []byte, error) {
 	payload, err := json.Marshal(p.body)
 	if err != nil {
@@ -294,6 +310,9 @@ func (c *client) request(ctx context.Context, p *prepared, operation string) (*h
 			call.Header.Set(name, value)
 		}
 	}
+	for name, value := range p.headers {
+		call.Header.Set(name, value)
+	}
 	if err := transport.Extra(call.Header, p.call.Config, p.spec, c.route, p.settings, p.call.Affinity, false); err != nil {
 		return nil, nil, err
 	}
@@ -301,8 +320,8 @@ func (c *client) request(ctx context.Context, p *prepared, operation string) (*h
 		if err := c.route.Sign(call, payload); err != nil {
 			return nil, nil, fmt.Errorf("The request to %s could not be signed: %w", c.route.Provider, err)
 		}
-	} else if key := strings.TrimSpace(c.route.APIKey); key != "" {
-		call.Header.Set("Authorization", "Bearer "+key)
+	} else {
+		c.route.KeyForm().Set(call.Header, c.route.APIKey)
 	}
 	return call, payload, nil
 }
@@ -324,7 +343,9 @@ func (c *client) stream(ctx context.Context, p *prepared, fn provider.StreamFunc
 	if p.call.Facts.AskedTier(p.body) == "flex" {
 		timeouts = timeouts.Flex()
 	}
-	watch := &transport.Watch{Timeouts: timeouts, Model: p.model, Tokens: p.tokens, Emit: fn, Known: p.knowledge}
+	tell := &told{fn: fn}
+	defer tell.end()
+	watch := &transport.Watch{Timeouts: timeouts, Model: p.model, Tokens: p.tokens, Emit: tell.stream(), Known: p.knowledge}
 	attempt, cancel := context.WithCancel(ctx)
 	defer cancel()
 	call, payload, err := c.request(attempt, p, "converse-stream")
@@ -341,11 +362,14 @@ func (c *client) stream(ctx context.Context, p *prepared, fn provider.StreamFunc
 		return nil, false, p.refused.Transport(ctx, sent(watch.Failed(ctx, err)))
 	}
 	defer response.Body.Close()
+	if err := tell.opened(response.Header); err != nil {
+		return nil, false, err
+	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		data, _ := io.ReadAll(io.LimitReader(response.Body, transport.ErrorBodyLimit))
 		return nil, false, refusal(p, response, data)
 	}
-	s := newStream(p, fn, response.Header)
+	s := newStream(p, tell.stream(), response.Header)
 	events := transport.NewEventStream(response.Body)
 	next := func() (*transport.Frame, error) {
 		for {
@@ -389,7 +413,9 @@ func (c *client) complete(ctx context.Context, p *prepared, fn provider.StreamFu
 	if p.call.Facts.AskedTier(p.body) == "flex" {
 		timeouts, quiet = timeouts.Flex(), quiet.Flex()
 	}
-	watch := &transport.Watch{Timeouts: quiet, Model: p.model, Tokens: p.tokens, Emit: fn, Known: p.knowledge}
+	// The answer opens in the goroutine Await runs the call in, so its consumer is told it in turn with the wait's lines
+	tell := &told{fn: fn}
+	watch := &transport.Watch{Timeouts: quiet, Model: p.model, Tokens: p.tokens, Emit: tell.stream(), Known: p.knowledge}
 	response, err := transport.Await(ctx, watch, func(ctx context.Context) (*provider.Response, error) {
 		bounded, cancel := context.WithTimeout(ctx, timeouts.Request)
 		defer cancel()
@@ -402,6 +428,9 @@ func (c *client) complete(ctx context.Context, p *prepared, fn provider.StreamFu
 			return nil, p.refused.Transport(ctx, transport.Timed(err, transport.PhaseConnect))
 		}
 		defer response.Body.Close()
+		if err := tell.opened(response.Header); err != nil {
+			return nil, err
+		}
 		data, err := io.ReadAll(response.Body)
 		if err != nil {
 			return nil, p.refused.Transport(ctx, transport.Timed(err, transport.PhaseRead))
@@ -420,6 +449,7 @@ func (c *client) complete(ctx context.Context, p *prepared, fn provider.StreamFu
 		reply.Header = response.Header
 		return reply, nil
 	})
+	tell.end()
 	if err != nil {
 		return nil, err
 	}
@@ -742,4 +772,167 @@ func (s *stream) ordered() []any {
 		}
 	}
 	return out
+}
+
+// choiceAsked returns the tool choice the request's fields ask: the top-level one, otherwise the one among the fields nested in its
+// extra_body. nil when they ask none
+func choiceAsked(extra map[string]any) any {
+	if value, ok := extra["tool_choice"]; ok {
+		return value
+	}
+	if nested, ok := extra["extra_body"].(map[string]any); ok {
+		return choiceAsked(nested)
+	}
+	return nil
+}
+
+// owned returns the fields of the body the request's tool choice decides, which a provider's extra_body leaves as the request has them:
+// the whole toolConfig for a choice of none, which goes without tools, and the choice in it for any other choice
+func owned(chosen choice) map[string]any {
+	switch chosen.kind {
+	case "":
+		return nil
+	case "none":
+		return map[string]any{"toolConfig": true}
+	}
+	return map[string]any{"toolConfig": map[string]any{"toolChoice": true}}
+}
+
+// over puts the request's own fields over the body: those nested in its extra_body, then its other fields over them, but the tool choice,
+// which goes in the toolConfig since Converse refuses a tool_choice field, and the extra_headers, which go with the request as headers
+func over(body, extra map[string]any) {
+	if nested, ok := extra["extra_body"].(map[string]any); ok {
+		over(body, nested)
+	}
+	for key, value := range extra {
+		switch key {
+		case "extra_body", "extra_headers", "tool_choice":
+		default:
+			body[key] = cloned(value)
+		}
+	}
+}
+
+// headersOf returns the headers the request's fields add, such as those a service tier is asked with: the extra_headers nested in its
+// extra_body, then its own over them
+func headersOf(extra map[string]any) map[string]string {
+	headers := map[string]string{}
+	if nested, ok := extra["extra_body"].(map[string]any); ok {
+		maps.Copy(headers, headersOf(nested))
+	}
+	switch table := extra["extra_headers"].(type) {
+	case map[string]string:
+		maps.Copy(headers, table)
+	case map[string]any:
+		for name, value := range table {
+			if value != nil {
+				headers[name] = fmt.Sprint(value)
+			}
+		}
+	}
+	return headers
+}
+
+// layer puts the provider's fields into the body: an object into the body's object key by key, a list after the entries of the body's
+// list, any other value in place of the body's. A field own holds keeps what the body has, and stays out of a body without it
+func layer(body, fields, own map[string]any) {
+	for key, value := range fields {
+		mine, kept := own[key]
+		inner, nested := mine.(map[string]any)
+		if kept && !nested {
+			continue
+		}
+		if object, ok := value.(map[string]any); ok {
+			if held, holds := body[key].(map[string]any); holds || nested {
+				target := maps.Clone(held)
+				if target == nil {
+					target = map[string]any{}
+				}
+				layer(target, object, inner)
+				if holds || len(target) > 0 {
+					body[key] = target
+				}
+				continue
+			}
+		} else if nested {
+			continue
+		}
+		if list, ok := value.([]any); ok {
+			if held, holds := body[key].([]any); holds {
+				body[key] = joined(held, list)
+				continue
+			}
+		}
+		body[key] = cloned(value)
+	}
+}
+
+// joined returns the body's list with each of the provider's entries the list does not hold already after it
+func joined(held, list []any) []any {
+	out := slices.Clone(held)
+	for _, entry := range list {
+		if !slices.ContainsFunc(out, func(have any) bool { return reflect.DeepEqual(have, entry) }) {
+			out = append(out, cloned(entry))
+		}
+	}
+	return out
+}
+
+// cloned returns a copy of a value the settings or the request hold, its objects and lists copied all the way down, so the body sent
+// never changes them
+func cloned(value any) any {
+	switch typed := value.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(typed))
+		for key, inner := range typed {
+			out[key] = cloned(inner)
+		}
+		return out
+	case []any:
+		out := make([]any, len(typed))
+		for i, inner := range typed {
+			out[i] = cloned(inner)
+		}
+		return out
+	}
+	return value
+}
+
+// told passes the events of one attempt to its consumer one at a time, whichever goroutine of the attempt tells them, and none once the
+// attempt ended
+type told struct {
+	mu    sync.Mutex
+	fn    provider.StreamFunc
+	ended bool
+}
+
+// stream returns the consumer as the attempt tells it its events, nil for none
+func (t *told) stream() provider.StreamFunc {
+	if t.fn == nil {
+		return nil
+	}
+	return t.event
+}
+
+func (t *told) event(event provider.StreamEvent) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.ended {
+		return nil
+	}
+	return t.fn(event)
+}
+
+// opened tells the consumer that an answer of the provider arrived, with its headers, before its status is judged
+func (t *told) opened(header http.Header) error {
+	if t.fn == nil {
+		return nil
+	}
+	return t.event(provider.StreamEvent{Kind: provider.EventOpened, Header: header})
+}
+
+func (t *told) end() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.ended = true
 }

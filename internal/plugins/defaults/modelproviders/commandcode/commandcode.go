@@ -8,5 +8,5 @@ import (
 func Register(registries *plugins.Registries) {
 	provider.Register(registries.Provider)
 	registerCredentials(registries.Credentials)
-	registerModels(registries.Models)
+	registerModels(registries.Models, registries.Provider)
 }

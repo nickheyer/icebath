@@ -198,7 +198,7 @@ func (p *pool) choosing(ctx context.Context, instance provider.Instance) (func()
 		return nil, ctx.Err()
 	}
 	free := func() { <-lock }
-	if !instance.Rotate || p.config == nil || profile == "" {
+	if !turns(instance) || p.config == nil || profile == "" {
 		return free, nil
 	}
 	sum := sha256.Sum256([]byte(key))

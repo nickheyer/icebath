@@ -93,6 +93,8 @@ type Worktrees struct {
 	terminal *terminal.Terminal
 	// Origin's branches of each repository as the reads of the worktrees found them lately
 	origins origins
+	// The git discovery of the pins of running subagent records, kept a short while (LivePins)
+	memo pinCache
 }
 
 func New(cfg *config.Config, stores *sessions.Sessions, host *terminal.Terminal) *Worktrees {

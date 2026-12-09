@@ -85,9 +85,6 @@ const (
 // ContextFileWait is the default project file wait.
 const ContextFileWait = 5 * time.Second
 
-// Steps is the default step limit for a reply. It is higher than the limit for a subagent because a reply can be long work.
-const Steps = 200
-
 // ToolLimit is the default tool batch limit.
 const ToolLimit = 7 * time.Minute
 
@@ -100,6 +97,15 @@ const TraceFolder = "moa_traces"
 // NeedsModel is the error detail sent when a message is refused because no model is set.
 // The terminal app then opens the Model step and keeps the message.
 const NeedsModel = "icebath.agent.NeedsModel"
+
+// Error details sent when a message from the terminal app is refused because no route can take it: no provider is set up or connected,
+// the provider needs a new sign-in, its accounts are out of credit, or it waits out a rate limit, with the reset time in the message
+const (
+	ProviderNotConfigured        = "icebath.agent.ProviderNotConfigured"
+	ProviderCredentialsExhausted = "icebath.agent.ProviderCredentialsExhausted"
+	ProviderRateLimited          = "icebath.agent.ProviderRateLimited"
+	ProviderSignIn               = "icebath.agent.ProviderSignIn"
+)
 
 // Kinds of a quick command: a shell command run, another slash command
 const (

@@ -188,10 +188,10 @@ func listed(cfg *config.Config, projects []bitwardensecrets.Project, refusal *bi
 
 // What the next start would do with each secret pulled
 func (s *service) preview(cfg *config.Config, pulled map[string]string, warnings []string) *bitwardenv1.Preview {
-	tokenEnv, existing, override := s.store.TokenEnv(cfg), s.store.Host().Existing(cfg), cfg.GetBool(bitwardenconfig.Override)
+	judge := s.store.Host().Judge(cfg.Plain(), s.store.Spec(), s.store.Host().Existing(cfg))
 	preview := &bitwardenv1.Preview{Warnings: warnings}
 	for _, name := range slices.Sorted(maps.Keys(pulled)) {
-		preview.Rows = append(preview.Rows, &bitwardenv1.Row{Name: name, Action: secrets.Action(name, tokenEnv, existing, override)})
+		preview.Rows = append(preview.Rows, &bitwardenv1.Row{Name: name, Action: judge(name)})
 	}
 	return preview
 }

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rs/zerolog/log"
+
 	"github.com/nickheyer/icebath/v2/internal/approvals"
 	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
 	"github.com/nickheyer/icebath/v2/internal/checkpoints"
@@ -20,6 +22,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 	"github.com/nickheyer/icebath/v2/internal/skills"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
@@ -72,7 +75,7 @@ func (a *Agent) Retry(id string) error {
 	if busy {
 		return errors.New(replyRunning)
 	}
-	sent, err := a.sent(r)
+	history, sent, err := a.sent(r)
 	if err != nil {
 		return err
 	}
@@ -80,13 +83,31 @@ func (a *Agent) Retry(id string) error {
 		return errNothingToRetry
 	}
 	last := sent[len(sent)-1]
-	if err := a.takeBack(r, last); err != nil {
+	rewound, err := a.takeBack(r, history, len(sent)-1, last.GetId(), true)
+	if err != nil {
 		return err
+	}
+	// A summary carrier is sent again as the turn it carries, without the handoff the rewind kept for the model
+	if contexts.IsSummary(last) {
+		last = rewound.Live
+	}
+	r.mu.Lock()
+	principal := a.principalOf(r)
+	r.mu.Unlock()
+	// The message is admitted before it queues, outside the run's lock, as a message the user sends is: a refusal of the admission ledger
+	// reaches the user, and a message the store could not record queues all the same and runs without its row
+	admission, err := a.admitNow(r, principal, "", last.GetText(), nil, nil)
+	switch {
+	case err != nil && refusedFor(err):
+		r.ledger.forget(admission)
+		return a.turnRefusal(a.ctx, r, err)
+	case err != nil:
+		log.Warn().Str("session", r.sessionID()).Err(err).Msg("Could not record the message sent to the session")
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	// The message sent again was sent before anything that waits, so it goes first, and what was held behind it goes after it
-	again := resent(last).admitted(a.admit(r, last.GetText()))
+	again := resent(last).admitted(admission)
 	again.seq = r.next()
 	r.queue = slices.Insert(r.queue, 0, again)
 	r.release()
@@ -133,7 +154,7 @@ func (a *Agent) rewind(r *run, count int) (time.Time, error) {
 	if busy {
 		return time.Time{}, errors.New(replyRunning)
 	}
-	sent, err := a.sent(r)
+	history, sent, err := a.sent(r)
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -145,7 +166,7 @@ func (a *Agent) rewind(r *run, count int) (time.Time, error) {
 	}
 	target := sent[len(sent)-count]
 	since := a.spanStart(r, target)
-	if err := a.takeBack(r, target); err != nil {
+	if _, err := a.takeBack(r, history, len(sent)-count, target.GetId(), false); err != nil {
 		return time.Time{}, err
 	}
 	return since, nil
@@ -200,54 +221,65 @@ func (a *Agent) undoHint(r *run, since time.Time) string {
 	return "Your files keep the changes those replies made: " + strs.And(files) + ". To undo them, type /rollback and restore a checkpoint."
 }
 
-// Messages the user sent in the session that the model sees, oldest first, read outside the run's lock
-func (a *Agent) sent(r *run) ([]*sessionsv1.Message, error) {
+// The messages of the session that the model sees and, oldest first, the user turns among them, read outside the run's lock: the turns
+// the store's rewind counts, a summary carrier among them when it carries a turn the user sent, so an ordinal of these names the turn
+// RewindTurn takes back
+func (a *Agent) sent(r *run) (history, sent []*sessionsv1.Message, err error) {
 	store, err := a.store()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	messages, err := store.Messages(a.ctx, r.sessionID(), sessions.Model)
+	id := r.sessionID()
+	history, err = store.Messages(a.ctx, id, sessions.Model)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var sent []*sessionsv1.Message
-	for _, message := range messages {
-		if message.GetRole() == sessionsv1.Role_ROLE_USER && message.GetDisplay() != "auto_continue" && message.GetDisplay() != "hidden" {
-			sent = append(sent, message)
+	plan, err := store.PlanRewind(a.ctx, id, 0, sessions.RewindAsk{Warm: history})
+	switch {
+	case errors.Is(err, sessions.ErrRewindTarget):
+		return history, nil, nil
+	case err != nil:
+		return nil, nil, err
+	}
+	byID := make(map[int64]*sessionsv1.Message, len(history))
+	for _, m := range history {
+		byID[m.GetId()] = m
+	}
+	sent = make([]*sessionsv1.Message, 0, len(plan.Users))
+	for _, place := range plan.Users {
+		m := byID[plan.Active[place]]
+		if m == nil {
+			return nil, nil, &fault.RewindRefused{Session: id, Reason: fault.RewindHistoryChanged}
 		}
+		sent = append(sent, m)
 	}
-	return sent, nil
+	return history, sent, nil
 }
 
-// Takes back the user's message and everything after it, telling the watchers how many of the shown messages are kept, called outside the
-// run's lock. A message a compaction merged its summary into leaves the summary behind for the model
-func (a *Agent) takeBack(r *run, target *sessionsv1.Message) error {
+// Takes back the user turn at the ordinal of the turns sent counts, the row target, and everything after it, telling the watchers how
+// many of the shown messages are kept, called outside the run's lock. The store rewinds in one write that holds the history the run read
+// and keeps the handoff of a summary carrier for the model, so the turn goes and the summary stays together or not at all, and a history
+// changed since it was read refuses. With retry the turn must be one that can be sent again. It returns what the rewind did
+func (a *Agent) takeBack(r *run, history []*sessionsv1.Message, ordinal int, target int64, retry bool) (sessions.TurnRewind, error) {
 	store, err := a.store()
 	if err != nil {
-		return err
+		return sessions.TurnRewind{}, err
 	}
 	r.writing.Lock()
 	defer r.writing.Unlock()
-	if _, err := store.Rewind(a.ctx, r.sessionID(), target.GetId()); err != nil {
-		return err
-	}
-	if target.GetSummary() && target.GetRole() == sessionsv1.Role_ROLE_USER {
-		if handoff := contexts.HandoffOnly(contexts.Text(target)); handoff != "" {
-			kept := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: handoff, Summary: true, ModelOnly: true, Display: "hidden"}
-			if err := store.Append(a.ctx, r.sessionID(), kept); err != nil {
-				return err
-			}
-		}
+	rewound, err := store.RewindTurn(a.ctx, r.sessionID(), ordinal, sessions.RewindAsk{Warm: history, Retryable: retry})
+	if err != nil {
+		return sessions.TurnRewind{}, err
 	}
 	keep, err := store.Shown(a.ctx, r.sessionID())
 	if err != nil {
-		return err
+		return sessions.TurnRewind{}, err
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.forget(target.GetId() - 1)
+	r.forget(target - 1)
 	r.publish(&agentv1.WatchResponse{Event: &agentv1.WatchResponse_Rewind{Rewind: &agentv1.Rewind{Messages: uint32(keep)}}})
-	return nil
+	return rewound, nil
 }
 
 // Answers the session's approval prompts yes, the oldest, the one named or all of them, giving how many were answered
@@ -401,7 +433,7 @@ func (a *Agent) checkModel(ctx context.Context, r *run, name, model string) mode
 	if !ok {
 		return models.Verdict{Accepted: true}
 	}
-	route, err := a.viewing(r)(instance, model)
+	route, err := a.viewing(r).Route(instance, model)
 	if err != nil {
 		return models.Verdict{Accepted: true}
 	}

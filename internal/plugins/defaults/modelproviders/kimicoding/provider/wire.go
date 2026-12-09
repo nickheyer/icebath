@@ -46,3 +46,7 @@ func codingRoute(r provider.Route, _ config.View) provider.Route {
 	}
 	return r
 }
+
+// keyHeaders gives the header Moonshot's Anthropic Messages API, the coding endpoint's, reads a key from, x-api-key. Its chat completions
+// API and its models listing read a bearer token
+var keyHeaders = map[provider.APIMode]provider.KeyHeader{provider.ModeAnthropicMessages: provider.KeyXAPIKey}

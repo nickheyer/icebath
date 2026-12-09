@@ -26,6 +26,7 @@ func (specs) Specs() []provider.Spec {
 		ModelsURL:                 provider.ModelsURL(base),
 		Mode:                      provider.ModeChatCompletions,
 		Auth:                      provider.AuthAPIKey,
+		KeyHeader:                 provider.KeyGoogAPIKey,
 		KeyEnv:                    []string{geminiconfig.GoogleAPIKeyEnv, geminiconfig.GeminiAPIKeyEnv},
 		Aliases:                   []string{"google", "google-gemini", "google-ai-studio"},
 		VisionToolMessages:        true,

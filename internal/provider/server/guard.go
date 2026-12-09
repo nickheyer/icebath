@@ -1,10 +1,12 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -16,12 +18,16 @@ import (
 	modelsconfig "github.com/nickheyer/icebath/v2/internal/models/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
+	providertarget "github.com/nickheyer/icebath/v2/internal/provider/target"
+	"github.com/nickheyer/icebath/v2/internal/tools/redact"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Takes every write a user asks for of a provider's settings and of the model list's settings that name providers, so that the page,
 // the command line and the settings service end in the same function and none stores what another would refuse
 func (s *service) guard() {
-	s.config.Guard(providerconfig.Key, config.Guard{Check: s.checkProvider, Write: s.writeProvider, Rename: s.renameProvider})
+	s.config.Guard(providerconfig.Key, config.Guard{Check: s.checkProvider, Noted: s.writeProvider, Rename: s.renameProvider})
 	s.config.Guard(modelsconfig.Overrides, config.Guard{Check: s.checkLimits, Write: s.writeLimits, Rename: s.renameLimits})
 }
 
@@ -55,87 +61,119 @@ func placed(key string) place {
 }
 
 // Makes a write of a provider's settings through the one function of what it changes: removing or renaming the provider or an account,
-// its address, its models, the account it uses, an account's key or variable, taking turns, its place, and the places its credential is
-// left out of. What no function owns is checked, then left to the generic write
-func (s *service) writeProvider(cfg *config.Config, key string, value any) (bool, error) {
+// its address, its models, the account it uses, an account's key or variable, taking turns, its place, the places its credential is left
+// out of, and turning it on or off. What no function owns is checked, then left to the generic write. Turning a provider off says which
+// settings still pick it
+func (s *service) writeProvider(cfg *config.Config, key string, value any) (string, bool, error) {
 	ctx := context.Background()
 	at := placed(key)
 	if at.provider == "" {
 		if value != nil {
-			return false, errors.New("Providers are added one at a time, in /providers.")
+			return "", false, errors.New("Providers are added one at a time, in /providers.")
 		}
-		for _, instance := range s.providers.Instances(cfg) {
-			if _, err := s.providers.Remove(ctx, cfg, instance.ID); err != nil {
-				return true, err
+		for _, instance := range s.providers.Every(cfg) {
+			if _, err := s.remove(ctx, cfg, instance.ID); err != nil {
+				return "", true, err
 			}
 		}
-		return true, nil
+		return "", true, nil
 	}
 	instance, ok := s.providers.Instance(cfg, at.provider)
 	if !ok || instance.ID != at.provider {
-		return false, fmt.Errorf("The profile has no provider named %s.", at.provider)
+		return "", false, fmt.Errorf("The profile has no provider named %s.", at.provider)
 	}
 	text, _ := value.(string)
 	switch {
 	case at.setting == "":
 		if value != nil {
-			return false, errors.New("Add providers in /providers. A provider can't be written as one value.")
+			return "", false, errors.New("Add providers in /providers. A provider can't be written as one value.")
 		}
-		_, err := s.providers.Remove(ctx, cfg, instance.ID)
-		return true, err
+		_, err := s.remove(ctx, cfg, instance.ID)
+		return "", true, err
 	case at.setting == providerconfig.Accounts && at.account == "":
 		if value != nil {
-			return false, errors.New("An account is added in /providers, once the provider is connected.")
+			return "", false, errors.New("An account is added in /providers, once the provider is connected.")
 		}
 		for _, name := range instance.Accounts {
 			if _, err := s.providers.RemoveAccount(ctx, cfg, instance.ID, name); err != nil {
-				return true, err
+				return "", true, err
 			}
 		}
-		return true, nil
+		return "", true, nil
 	case at.account != "":
-		return s.writeAccount(ctx, cfg, instance, at, value)
+		done, err := s.writeAccount(ctx, cfg, instance, at, value)
+		return "", done, err
 	case len(at.rest) > 0:
 		if at.setting != providerconfig.ModelTimeouts {
-			return false, nil
+			return "", false, nil
 		}
 		// A key names a model and then at most one of the limits it takes, so more parts are the pieces of a name with dots in it
 		if len(at.rest) > 2 || len(at.rest) == 2 && !slices.Contains(timeoutFields, at.rest[1]) {
-			return false, fmt.Errorf("%s Set that model's timeouts in /providers, on the %s page under Advanced › Model timeouts.", dottedModel,
+			return "", false, fmt.Errorf("%s Set that model's timeouts in /providers, on the %s page under Advanced › Model timeouts.", dottedModel,
 				instance.Label())
 		}
 		if value != nil && !timed(cfg, instance, at.rest[0]) {
-			return false, s.checkModel(ctx, cfg, instance, at.rest[0])
+			return "", false, s.checkModel(ctx, cfg, instance, at.rest[0])
 		}
-		return false, nil
+		return "", false, nil
 	}
 	switch at.setting {
 	case providerconfig.Type:
-		return false, fmt.Errorf("The kind for %s can't change. Add a provider with the other kind instead.", instance.Label())
+		return "", false, fmt.Errorf("The kind for %s can't change. Add a provider with the other kind instead.", instance.Label())
 	case providerconfig.Title:
 		_, err := s.providers.Rename(ctx, cfg, instance.ID, text)
-		return true, err
+		return "", true, err
 	case providerconfig.BaseURL:
-		return true, s.providers.SetAddress(cfg, instance.ID, text)
+		_, err := s.providers.SetAddress(ctx, cfg, instance.ID, text, nil)
+		if moved, ok := errors.AsType[*provider.Moved](err); ok {
+			return "", true, errors.New(strings.TrimSuffix(moved.Error(), " Enter the API key for the new address to save this change.") +
+				" Change the address in /providers, which asks for the key for the new address.")
+		}
+		return "", true, err
 	case providerconfig.DefaultModel:
-		return true, s.setDefaultModel(ctx, cfg, instance, text)
+		return "", true, s.setDefaultModel(ctx, cfg, instance, text)
 	case providerconfig.Models:
-		return true, s.setModels(ctx, cfg, instance, value)
+		return "", true, s.setModels(ctx, cfg, instance, value)
 	case providerconfig.Account:
-		return true, s.providers.UseAccount(cfg, instance.ID, text)
+		return "", true, s.providers.UseAccount(cfg, instance.ID, text)
 	case providerconfig.Ignored:
-		return true, s.setIgnored(cfg, instance, value)
+		return "", true, s.setIgnored(cfg, instance, value)
+	case providerconfig.Enabled:
+		on, switched := toggled(cfg, key, value)
+		if !switched {
+			break
+		}
+		if err := s.providers.SetEnabled(cfg, instance.ID, on); err != nil || on {
+			return "", true, err
+		}
+		return s.offNote(cfg, instance), true, nil
 	case providerconfig.ModelTimeouts:
 		table, _ := value.(map[string]any)
 		for _, model := range slices.Sorted(maps.Keys(table)) {
 			if !timed(cfg, instance, model) {
 				if err := s.checkModel(ctx, cfg, instance, model); err != nil {
-					return false, err
+					return "", false, err
 				}
 			}
 		}
 	}
-	return false, s.checkProvider(cfg, key, value)
+	return "", false, s.checkProvider(cfg, key, value)
+}
+
+// Whether a write of a toggle under the key turns it on, nil putting its default back, and whether the write says it at all: false for a
+// reference to a variable, kept as written by the generic write, and for a value the toggle can't take, which that write refuses
+func toggled(cfg *config.Config, key string, value any) (bool, bool) {
+	_, setting, known := cfg.Setting(key)
+	if value == nil {
+		on, _ := setting.Default.(bool)
+		return on, known
+	}
+	if text, ok := value.(string); ok && config.Referencing(text) {
+		return false, false
+	}
+	taken, set, _ := setting.Taken(value)
+	on, ok := taken.(bool)
+	return on, known && set && ok
 }
 
 // Makes a rename a user asks for under providers through the one function of what it renames: a provider or one of its accounts kept
@@ -213,7 +251,7 @@ func (s *service) writeAccount(ctx context.Context, cfg *config.Config, instance
 	case providerconfig.Title:
 		_, err := s.providers.RenameAccount(ctx, cfg, instance.ID, at.account, text)
 		return true, err
-	case providerconfig.APIKeyField, providerconfig.KeyEnv:
+	case providerconfig.APIKeyField, providerconfig.KeyEnv, providerconfig.KeyCmd:
 		if strings.TrimSpace(text) == "" {
 			if !credentials.Of(instance, at.account).Holds(at.field) {
 				return false, fmt.Errorf("The account %s has no other sign-in, so it was not changed. Remove the account instead.",
@@ -291,7 +329,8 @@ func (s *service) checkProvider(cfg *config.Config, key string, value any) error
 		if !slices.ContainsFunc(instance.Accounts, func(name string) bool { return instance.AccountFields(name).GetBool(providerconfig.InRotation) }) {
 			return fmt.Errorf("No %s account is in rotation yet. Turn on Takes turns for the accounts to rotate.", instance.Label())
 		}
-	case at.setting == providerconfig.Account && text != "" && text != providerconfig.Sequential && !slices.Contains(instance.Accounts, text):
+	case at.setting == providerconfig.Account && text != "" && !slices.Contains([]string{providerconfig.Sequential, providerconfig.RoundRobin,
+		providerconfig.Random}, text) && !slices.Contains(instance.Accounts, text):
 		return fmt.Errorf("%s has no account named %s.", instance.Label(), text)
 	case at.setting == providerconfig.BaseURL && text != "":
 		return provider.WrittenAddress(cfg, text)
@@ -508,7 +547,8 @@ func checkEntry(model string, value any) error {
 }
 
 // Fields an entry of limits and abilities sets
-var overrideFields = []string{modelsconfig.OverrideContext, modelsconfig.OverrideTools, modelsconfig.OverrideVision, modelsconfig.OverrideReasoning}
+var overrideFields = []string{modelsconfig.OverrideContext, modelsconfig.OverrideTools, modelsconfig.OverrideVision, modelsconfig.OverrideReasoning,
+	modelsconfig.OverrideCaching, modelsconfig.OverrideAnswer, modelsconfig.OverrideDeveloper}
 
 // Why a field of an entry of limits and abilities can't take the value
 func checkField(field string, value any) error {
@@ -520,7 +560,8 @@ func checkField(field string, value any) error {
 		if n, ok := config.Whole(value); !ok || n < 0 {
 			return errors.New("The context window is a whole number of tokens.")
 		}
-	case modelsconfig.OverrideTools, modelsconfig.OverrideVision, modelsconfig.OverrideReasoning:
+	case modelsconfig.OverrideTools, modelsconfig.OverrideVision, modelsconfig.OverrideReasoning, modelsconfig.OverrideCaching,
+		modelsconfig.OverrideAnswer, modelsconfig.OverrideDeveloper:
 		if _, ok := value.(bool); !ok {
 			return fmt.Errorf("%s takes true or false.", field)
 		}
@@ -536,4 +577,247 @@ func refusal(err error) error {
 		return connect.NewError(connect.CodePermissionDenied, locked.Refusal())
 	}
 	return connect.NewError(connect.CodeFailedPrecondition, err.Error())
+}
+
+// Fields of a model shortcut that hold or name the key of the route it runs on
+var shortcutKeys = []string{providertarget.ShortcutKey, providertarget.ShortcutKeyEnv}
+
+// Rerouted is a write of the model shortcuts kept under the table as it is to be made: the keys to write in one batch with their values,
+// and a note saying what the write took out. A key a shortcut keeps belongs to the route it was given for, its provider and its address,
+// so a write that moves a shortcut to another route leaves the old route's key and address behind. A provider given alone takes out an
+// address the new provider does not own and then, with no address left, the key; an address nothing can tell the owner of stays, and the
+// note says requests go there. An address given alone, or taken out, takes out the key unless the route stays the same or the shortcut
+// runs on a provider whose address is the user's to give and stays on the origin. A whole shortcut, or the whole table, takes out a
+// carried address the new provider does not own and every key field carried over unchanged from the old route, while a key the write
+// changed is its own. Values are said masked. The one guard of the table calls it, as a key has one guard
+func Rerouted(cfg *config.Config, providers *provider.Registry, table, key string, value any) (map[string]any, string) {
+	writes := map[string]any{key: value}
+	r := rerouting{cfg: cfg, providers: providers}
+	rest := strings.TrimPrefix(strings.TrimPrefix(key, table), ".")
+	name, field, single := strings.Cut(rest, ".")
+	switch {
+	case rest == "":
+		entries, ok := value.(map[string]any)
+		if !ok {
+			return writes, ""
+		}
+		held, _ := cfg.Stored(table).(map[string]any)
+		out := maps.Clone(entries)
+		var notes []string
+		for _, entry := range slices.Sorted(maps.Keys(entries)) {
+			old, had := held[entry].(map[string]any)
+			next, ok := entries[entry].(map[string]any)
+			if !had || !ok {
+				continue
+			}
+			kept, note := r.carried(table+"."+entry, old, next)
+			out[entry] = kept
+			if note != "" {
+				notes = append(notes, note)
+			}
+		}
+		writes[key] = out
+		return writes, strings.Join(notes, " ")
+	case !single:
+		old, had := cfg.Stored(key).(map[string]any)
+		next, ok := value.(map[string]any)
+		if !had || !ok {
+			return writes, ""
+		}
+		kept, note := r.carried(key, old, next)
+		writes[key] = kept
+		return writes, note
+	}
+	entry := table + "." + name
+	old, _ := cfg.Stored(entry).(map[string]any)
+	switch field {
+	case providertarget.ShortcutProvider:
+		return writes, r.reprovided(writes, entry, old, value)
+	case providertarget.ShortcutBase:
+		return writes, r.moved(writes, entry, old, value)
+	}
+	return writes, ""
+}
+
+// What the route guard of the model shortcuts reads: the settings of the profile and its providers
+type rerouting struct {
+	cfg       *config.Config
+	providers *provider.Registry
+}
+
+// Text of a value of a shortcut with every reference in it read, trimmed
+func (r rerouting) text(value any) string {
+	return strings.TrimSpace(cast.ToString(r.cfg.Expanded(value)))
+}
+
+// Provider a shortcut names as two routes are told apart: its id lowercased with its references read, auto read as none
+func (r rerouting) id(value any) string {
+	if id := strings.ToLower(r.text(value)); id != "auto" {
+		return id
+	}
+	return ""
+}
+
+// Route a shortcut runs on as two routes are told apart: the provider it names, and its address as provider.RouteAddress reads it with
+// its references read
+func (r rerouting) route(entry map[string]any) (string, string) {
+	return r.id(entry[providertarget.ShortcutProvider]), provider.RouteAddress(r.text(entry[providertarget.ShortcutBase]))
+}
+
+// Whether the provider a shortcut names has an address that is the user's to give, as a server of their own's has, whose key binds to the
+// origin of the address rather than to the address. With no provider named, the first provider of that sort, which a shortcut with an
+// address of its own runs on
+func (r rerouting) own(id string) bool {
+	if id != "" {
+		instance, ok := r.providers.Instance(r.cfg, id)
+		return ok && instance.Own
+	}
+	return slices.ContainsFunc(r.providers.Instances(r.cfg), func(instance provider.Instance) bool { return instance.Own && instance.Known })
+}
+
+// Takes each of the fields of the shortcut that holds something out with the write, and says it by its key with its value masked
+func (r rerouting) drop(writes map[string]any, entry string, old map[string]any, fields ...string) []string {
+	var said []string
+	for _, field := range fields {
+		if !filled(old[field]) {
+			continue
+		}
+		writes[entry+"."+field] = nil
+		said = append(said, entry+"."+field+" ("+masked(field, old[field])+")")
+	}
+	return said
+}
+
+// Provider a shortcut names as a note says it, as written, the provider in effect for none
+func whose(entry any) string {
+	return cmp.Or(strings.TrimSpace(cast.ToString(entry)), "the provider in effect")
+}
+
+// What a write of the provider alone takes out of the shortcut, as a note: an address the new provider does not own, and with no address
+// left the key, which belonged to the old route. An address nothing can tell the owner of stays, which the note says. From no provider and
+// no address, a key written in the shortcut itself was given for the provider named now and stays
+func (r rerouting) reprovided(writes map[string]any, entry string, old map[string]any, value any) string {
+	was, now := r.id(old[providertarget.ShortcutProvider]), r.id(value)
+	if was == now {
+		return ""
+	}
+	before, after := whose(old[providertarget.ShortcutProvider]), whose(value)
+	address := r.text(old[providertarget.ShortcutBase])
+	var cleared []string
+	unknown, left := false, address != ""
+	if address != "" {
+		switch owned, known := r.providers.Owns(r.cfg, now, address); {
+		case owned:
+		case !known:
+			unknown = true
+		default:
+			cleared, left = r.drop(writes, entry, old, providertarget.ShortcutBase), false
+		}
+	}
+	if !unknown && !left {
+		fields := shortcutKeys
+		if len(cleared) == 0 && was == "" {
+			fields = []string{providertarget.ShortcutKeyEnv}
+		}
+		cleared = append(cleared, r.drop(writes, entry, old, fields...)...)
+	}
+	switch {
+	case len(cleared) > 0:
+		return "Cleared " + strs.And(cleared) + ": that route belonged to " + before + ", not " + after + ". The shortcut runs at the address of " +
+			after + " now. Give it an address again if you meant a server of your own."
+	case unknown:
+		return "The address " + masked(providertarget.ShortcutBase, old[providertarget.ShortcutBase]) + " of " + entry + " was set under " + before +
+			" and still applies to " + after + ", so its requests go there. If it is not an address of " + after + ", clear " + entry + "." +
+			providertarget.ShortcutBase + "."
+	}
+	return ""
+}
+
+// What a write of the address alone takes out of the shortcut, as a note: its key, which was given for the old address, unless the route
+// stays the same or the shortcut runs on a provider whose address is the user's to give and stays on the origin, whose key binds to the
+// origin. Taking the address out moves the shortcut to its provider's own address, which takes the key out the same way
+func (r rerouting) moved(writes map[string]any, entry string, old map[string]any, value any) string {
+	id, was := r.route(old)
+	now := provider.RouteAddress(r.text(value))
+	if was == now || r.own(id) && was != "" && now != "" && httpx.SameBaseOrigin(was, now) {
+		return ""
+	}
+	cleared := r.drop(writes, entry, old, shortcutKeys...)
+	if len(cleared) == 0 {
+		return ""
+	}
+	place := func(address any) string {
+		if filled(address) {
+			return masked(providertarget.ShortcutBase, address)
+		}
+		return "the address of " + whose(old[providertarget.ShortcutProvider])
+	}
+	return "Cleared " + strs.And(cleared) + ": the key was given for " + place(old[providertarget.ShortcutBase]) + ", not " + place(value) +
+		". Give the shortcut the key for its new address."
+}
+
+// The shortcut a write of it whole keeps, and what that took out as a note. When the write moves it to another route, an address carried
+// over from the old route that the new provider does not own goes, and so does each key field the write carries over unchanged from the
+// old route, as written there or as it reads, unless the address carried stays or the shortcut runs on a provider whose address is the
+// user's to give and stays on the origin. A key the write changed is its own. From no provider and no address, a key written in the
+// shortcut itself was given for the route named now and stays
+func (r rerouting) carried(entry string, old, next map[string]any) (map[string]any, string) {
+	wasID, was := r.route(old)
+	nowID, now := r.route(next)
+	if wasID == nowID && was == now {
+		return next, ""
+	}
+	kept := maps.Clone(next)
+	address := strings.TrimRight(r.text(next[providertarget.ShortcutBase]), "/")
+	carried := address != "" && provider.RouteAddress(address) == was
+	var cleared []string
+	if carried && nowID != wasID {
+		if owned, _ := r.providers.Owns(r.cfg, nowID, address); !owned {
+			shown := masked(providertarget.ShortcutBase, next[providertarget.ShortcutBase])
+			cleared = append(cleared, entry+"."+providertarget.ShortcutBase+" ("+shown+")")
+			delete(kept, providertarget.ShortcutBase)
+			carried = false
+		}
+	}
+	if !carried && !(r.own(nowID) && httpx.SameBaseOrigin(was, address)) {
+		fields := shortcutKeys
+		if wasID == "" && was == "" {
+			fields = []string{providertarget.ShortcutKeyEnv}
+		}
+		for _, field := range fields {
+			value, there := kept[field]
+			if !there || !reflect.DeepEqual(value, old[field]) && !reflect.DeepEqual(value, r.cfg.Expanded(old[field])) {
+				continue
+			}
+			delete(kept, field)
+			if filled(value) {
+				cleared = append(cleared, entry+"."+field+" ("+masked(field, value)+")")
+			}
+		}
+	}
+	if len(cleared) == 0 {
+		return kept, ""
+	}
+	return kept, "Cleared " + strs.And(cleared) + ", kept for the route the shortcut ran on before."
+}
+
+// Whether a value of a shortcut holds something: text other than spaces, or any other value but none
+func filled(value any) bool {
+	if text, ok := value.(string); ok {
+		return strings.TrimSpace(text) != ""
+	}
+	return value != nil
+}
+
+// Value of a field of a shortcut as a note says it: an address with the user info and the credential parameters it carries masked, a key
+// by its first and last characters unless it is a reference to the variable that holds it, and the name of a variable as it is
+func masked(field string, value any) string {
+	text := strings.TrimSpace(cast.ToString(value))
+	switch {
+	case field == providertarget.ShortcutBase:
+		return redact.LogURLs(text, false)
+	case field == providertarget.ShortcutKey && !config.Reference(text):
+		return redact.Short(text)
+	}
+	return text
 }

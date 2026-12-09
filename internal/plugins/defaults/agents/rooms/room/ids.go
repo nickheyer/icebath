@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"unicode/utf8"
 
+	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -36,6 +37,14 @@ func exact(text, what string) error {
 	}
 	if id != text {
 		return refuse(causeInvalid, "%s is not a valid %s: it has leading or trailing spaces.", strconv.Quote(text), what)
+	}
+	return nil
+}
+
+// Refusal of a profile that is not named as profiles are, which allows an underscore that an id of the rooms does not
+func profiled(name string) error {
+	if !config.Named(name) || len(name) > maxID {
+		return refuse(causeInvalid, "%s is not the name of a profile.", strconv.Quote(name))
 	}
 	return nil
 }

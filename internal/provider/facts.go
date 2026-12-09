@@ -91,6 +91,9 @@ type Facts struct {
 	Temperature Tri `json:"temperature,omitempty"`
 	Structured  Tri `json:"structured,omitempty"`
 	Caching     Tri `json:"caching,omitempty"`
+	// DeveloperInstructions reports whether the model takes its instructions as a developer message at the start of a Responses request's
+	// input instead of in the instructions field.
+	DeveloperInstructions Tri `json:"developer_instructions,omitempty"`
 
 	Reasoning Reasoning `json:"reasoning,omitzero"`
 	// APIs lists the APIs the provider serves the model over, as its listing names them, the one it prefers first.
@@ -102,8 +105,11 @@ type Facts struct {
 	Voices []string `json:"voices,omitempty"`
 
 	// Rank is the model's place in the provider's own order, 1 first. It is 0 when the provider gives no order.
-	Rank       int       `json:"rank,omitempty"`
-	Hidden     bool      `json:"hidden,omitempty"`
+	Rank   int  `json:"rank,omitempty"`
+	Hidden bool `json:"hidden,omitempty"`
+	// Gated is true for a model that only the account's own listing offers, such as one the account's plan opens or one the account owns
+	// itself. A kept listing the provider has not confirmed since leaves it out of a catalog
+	Gated      bool      `json:"gated,omitempty"`
 	Deprecated bool      `json:"deprecated,omitempty"`
 	Default    bool      `json:"default,omitempty"`
 	Released   time.Time `json:"released,omitzero"`
@@ -162,6 +168,7 @@ func (f *Facts) Fill(other Facts) {
 	tri(&f.Temperature, other.Temperature)
 	tri(&f.Structured, other.Structured)
 	tri(&f.Caching, other.Caching)
+	tri(&f.DeveloperInstructions, other.DeveloperInstructions)
 	f.Reasoning.fill(other.Reasoning)
 	for name, mode := range other.Modes {
 		if _, stated := f.Modes[name]; !stated {
@@ -175,6 +182,7 @@ func (f *Facts) Fill(other Facts) {
 		f.Price = other.Price
 	}
 	f.Hidden = f.Hidden || other.Hidden
+	f.Gated = f.Gated || other.Gated
 	f.Deprecated = f.Deprecated || other.Deprecated
 	f.Default = f.Default || other.Default
 	if f.Released.IsZero() {

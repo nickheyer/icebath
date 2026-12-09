@@ -519,7 +519,7 @@ func TestIntegrityCheckUnderAWatchdog(t *testing.T) {
 	if got := integrityCheck(ctx, path, time.Minute); got != sessions.IntegrityOK {
 		t.Fatalf("the quick check under a watchdog answers %q", got)
 	}
-	stop := leaseWhile(ctx, integrityPhase)
+	stop := leaseWhile(ctx, integrityPhase, integrityLease)
 	stop()
 	stop()
 }

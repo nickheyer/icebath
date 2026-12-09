@@ -160,14 +160,23 @@ func Folder(cfg *config.Config, name string) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), "gateway", name)
 }
 
-// HTTP client for app requests, using the proxy and certificate authorities from the profile environment. No timeout when zero
+// HTTP client for app requests, using the proxy and certificate authorities of the environment Env gives. No timeout when zero
 func (l *Link) Client(timeout time.Duration) *http.Client {
-	return httpx.Client(l.Config.Getenv, timeout)
+	return httpx.Client(l.Env(), timeout)
 }
 
-// The profile environment, which sets the proxy and the certificate authorities for app sockets
+// The environment that sets the proxy and the certificate authorities for app requests and sockets, as Env gives it
 func (l *Link) Env() httpx.Env {
-	return l.Config.Getenv
+	return Env(l.Config)
+}
+
+// Env is the profile environment while the profile trusts it for chat apps, else that environment without its proxy and certificate
+// authority variables, so every chat app connection goes direct and checks its server against the system's authorities
+func Env(cfg *config.Config) httpx.Env {
+	if cfg.GetBool(gatewayconfig.TrustEnv) {
+		return cfg.Getenv
+	}
+	return httpx.Untrusted(cfg.Getenv)
 }
 
 // Logger with records that name the app and the profile. Before the process log receives a record, said rewrites its text: the message,
@@ -582,6 +591,8 @@ func fingerprint(cfg *config.Config, platform Platform) string {
 		hosted = append(hosted, gatewayconfig.Display(name, leaf))
 	}
 	hash := sha256.New()
+	// The proxy switch counts too, so turning it makes every connection again on the environment Env gives
+	fmt.Fprintf(hash, "%s=%v\x00", gatewayconfig.TrustEnv, cfg.Get(gatewayconfig.TrustEnv))
 	if section, ok := cfg.Section(gatewayconfig.Platform(name)); ok {
 		for _, setting := range section.Settings {
 			if slices.Contains(hosted, setting.Key) {

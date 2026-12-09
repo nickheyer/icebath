@@ -128,14 +128,18 @@ func stripInvisible(text string) (string, []string) {
 	return string(cleaned), slices.Sorted(maps.Keys(seen))
 }
 
-// Folds dotted capital I (U+0130) and dotless i (U+0131) to ASCII i so regexp2 IgnoreCase matches them like Python's IGNORECASE
+// Folds dotted capital I (U+0130) and dotless i (U+0131) to ASCII i, and long s (U+017F) to ASCII s, so regexp2 IgnoreCase matches them
+// like Python's IGNORECASE
 func foldI(text string) string {
-	if !strings.ContainsAny(text, "\u0130\u0131") {
+	if !strings.ContainsAny(text, "\u0130\u0131\u017f") {
 		return text
 	}
 	return strings.Map(func(r rune) rune {
-		if r == 0x130 || r == 0x131 {
+		switch r {
+		case 0x130, 0x131:
 			return 'i'
+		case 0x17f:
+			return 's'
 		}
 		return r
 	}, text)
@@ -150,7 +154,7 @@ func firstPatternError(text string, sets ...[]cronPattern) string {
 			input := folded
 			if row.id == "forget_rules" {
 				if !hasMasked {
-					masked = prompt.MaskNegatedForget(text)
+					masked = prompt.MaskNegatedForget(folded)
 					hasMasked = true
 				}
 				input = masked

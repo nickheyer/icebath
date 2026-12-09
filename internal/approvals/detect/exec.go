@@ -1,6 +1,7 @@
 package detect
 
 import (
+	"iter"
 	"regexp"
 	"slices"
 	"strings"
@@ -15,9 +16,9 @@ var interpreters = []struct {
 	family string
 	re     *regexp.Regexp
 }{
-	{"python", regexp.MustCompile(`\A(?:py(?:\.exe)?|python[23]?(?:\.\d+)*(?:\.exe)?)\z`)},
+	{"python", regexp.MustCompile(`\A(?:py(?:\.exe)?|python[23]?(?:\.\p{Nd}+)*(?:\.exe)?)\z`)},
 	{"node", regexp.MustCompile(`\A(?:node(?:js)?(?:\.exe)?)\z`)},
-	{"perl", regexp.MustCompile(`\A(?:perl[0-9]*(?:\.\d+)*(?:\.exe)?)\z`)},
+	{"perl", regexp.MustCompile(`\A(?:perl[0-9]*(?:\.\p{Nd}+)*(?:\.exe)?)\z`)},
 	{"ruby", regexp.MustCompile(`\A(?:ruby[0-9.]*(?:\.exe)?)\z`)},
 	{"php", regexp.MustCompile(`\A(?:php(?:\.exe)?)\z`)},
 	{"powershell", regexp.MustCompile(`\A(?:powershell(?:\.exe)?|pwsh(?:\.exe)?)\z`)},
@@ -78,7 +79,7 @@ const maxEvalNesting = 8
 
 // Interpreter family a program word names, empty when it names none
 func interpreterFamily(word string) string {
-	name := strings.ToLower(shell.Base(word))
+	name := pythonLowerName(shell.Base(word))
 	for _, entry := range interpreters {
 		if entry.re.MatchString(name) {
 			return entry.family
@@ -99,7 +100,7 @@ func execFlag(fam string, args []string) string {
 		}
 		if arg == "--" || !powershell && !strings.HasPrefix(arg, "-") {
 			// Deno runs inline code through a bare eval subcommand, the first word after its global options
-			if fam == "deno" && strings.ToLower(arg) == "eval" {
+			if fam == "deno" && pythonLowerName(arg) == "eval" {
 				return "eval"
 			}
 			break
@@ -107,7 +108,7 @@ func execFlag(fam string, args []string) string {
 		option, _, equals := strings.Cut(arg, "=")
 		comparable := option
 		if powershell {
-			comparable = strings.ToLower(option)
+			comparable = pythonLowerName(option)
 		}
 		if flags[comparable] {
 			return comparable
@@ -245,7 +246,7 @@ func powershellPayload(args []string) (string, bool) {
 			skip = false
 			continue
 		}
-		option := strings.ToLower(arg)
+		option := pythonLowerName(arg)
 		if option == "-command" || option == "-c" {
 			payload := strings.Join(args[i+1:], " ")
 			return payload, payload != ""
@@ -265,49 +266,55 @@ type finding struct {
 	has         bool
 }
 
-// Ways the command runs code it carries: interpreter flags and heredocs, shell -c, programs read only tools run
-func execFindings(l shell.Lexer, command string) []finding {
-	var out []finding
-	for segment := range l.Segments(command) {
-		for ws := range l.CommandWords(segment) {
-			executable := l.Deobfuscate(ws.Word)
-			tokens, ok := shell.SegmentTokens(segment, ws.Start)
-			name := strings.ToLower(shell.Base(executable))
-			fam := interpreterFamily(executable)
-			if !ok {
-				if fam != "" || programFlags[name] != nil {
-					out = append(out, finding{description: MalformedExec})
-				}
-				continue
-			}
-			if len(tokens) == 0 {
-				continue
-			}
-			args := tokens[1:]
-			switch {
-			case fam != "" && execFlag(fam, args) != "":
-				f := finding{description: "script execution via -e/-c flag"}
-				if fam == "powershell" {
-					f.payload, f.has = powershellPayload(args)
-				}
-				out = append(out, f)
-			case fam != "" && slices.ContainsFunc(args, func(arg string) bool { return strings.HasPrefix(arg, "<<") }):
-				out = append(out, finding{description: "script execution via heredoc"})
-			default:
-				if shell.Shells[name] {
-					if found, payload, has := bashExecPayload(args); found {
-						out = append(out, finding{"shell command via -c/-lc flag", payload, has})
+// Ways the command runs code it carries: interpreter flags and heredocs, shell -c, programs read only tools run. Read as they are asked
+// for, so a caller that stops at one spends no budget on the rest
+func execFindings(l shell.Lexer, command string) iter.Seq[finding] {
+	return func(yield func(finding) bool) {
+		for segment := range l.Segments(command) {
+			for ws := range l.CommandWords(segment) {
+				executable := l.Deobfuscate(ws.Word)
+				tokens, ok := shell.SegmentTokens(segment, ws.Start)
+				name := pythonLowerName(shell.Base(executable))
+				fam := interpreterFamily(executable)
+				if !ok {
+					if (fam != "" || programFlags[name] != nil) && !yield(finding{description: MalformedExec}) {
+						return
 					}
+					continue
 				}
-				if programFlags[name] != nil {
-					if option, program, ok := programFlag(name, args); ok {
-						out = append(out, finding{"arbitrary program execution via " + name + " " + option, program, true})
+				if len(tokens) == 0 {
+					continue
+				}
+				args := tokens[1:]
+				switch {
+				case fam != "" && execFlag(fam, args) != "":
+					f := finding{description: "script execution via -e/-c flag"}
+					if fam == "powershell" {
+						f.payload, f.has = powershellPayload(args)
+					}
+					if !yield(f) {
+						return
+					}
+				case fam != "" && slices.ContainsFunc(args, func(arg string) bool { return strings.HasPrefix(arg, "<<") }):
+					if !yield(finding{description: "script execution via heredoc"}) {
+						return
+					}
+				default:
+					if shell.Shells[name] {
+						if found, payload, has := bashExecPayload(args); found && !yield(finding{"shell command via -c/-lc flag", payload, has}) {
+							return
+						}
+					}
+					if programFlags[name] != nil {
+						if option, program, ok := programFlag(name, args); ok &&
+							!yield(finding{"arbitrary program execution via " + name + " " + option, program, true}) {
+							return
+						}
 					}
 				}
 			}
 		}
 	}
-	return out
 }
 
 // Shell code eval runs: its words joined by spaces. eval takes no options, so only a leading -- is its own
@@ -323,7 +330,7 @@ func evalPayload(args []string) string {
 func eachEval(l shell.Lexer, command string, each func(code string) bool) {
 	for segment := range l.Segments(command) {
 		for ws := range l.CommandWords(segment) {
-			if strings.ToLower(shell.Base(l.Deobfuscate(ws.Word))) != "eval" {
+			if pythonLowerName(shell.Base(l.Deobfuscate(ws.Word))) != "eval" {
 				continue
 			}
 			tokens, ok := shell.SegmentTokens(l.CommandAt(segment, ws.Start), 0)
@@ -346,35 +353,37 @@ type payload struct {
 // Code of each program bearing option and each eval of the source. Eval code is one level deeper; past maxEvalNesting it is left unread
 // and the source goes into capped, so the caller refuses what it could not read
 func nestedPayloads(l shell.Lexer, source string, depth int, capped *[]string) []payload {
-	var out []payload
-	for _, f := range execFindings(l, source) {
-		if f.has && f.payload != "" {
-			out = append(out, payload{f.payload, depth})
+	return slices.Collect(nestedPayloadSeq(l, source, depth, capped))
+}
+
+// The payloads of nestedPayloads, read as they are asked for; the source goes into capped only when the caller reads them all
+func nestedPayloadSeq(l shell.Lexer, source string, depth int, capped *[]string) iter.Seq[payload] {
+	return func(yield func(payload) bool) {
+		for f := range execFindings(l, source) {
+			if f.has && f.payload != "" && !yield(payload{f.payload, depth}) {
+				return
+			}
+		}
+		switch {
+		case depth < maxEvalNesting:
+			eachEval(l, source, func(code string) bool { return yield(payload{code, depth + 1}) })
+		case capped != nil:
+			held := false
+			eachEval(l, source, func(string) bool {
+				held = true
+				return false
+			})
+			if held {
+				*capped = append(*capped, source)
+			}
 		}
 	}
-	switch {
-	case depth < maxEvalNesting:
-		eachEval(l, source, func(code string) bool {
-			out = append(out, payload{code, depth + 1})
-			return true
-		})
-	case capped != nil:
-		held := false
-		eachEval(l, source, func(string) bool {
-			held = true
-			return false
-		})
-		if held {
-			*capped = append(*capped, source)
-		}
-	}
-	return out
 }
 
 // Whether a command position word is one that runs shell text it is given, so quoted text in the command is code rather than prose
 func hasCarrier(l shell.Lexer, command string) bool {
 	for ws := range l.CommandWords(command) {
-		if carriers[strings.ToLower(shell.Base(l.Deobfuscate(ws.Word)))] {
+		if carriers[pythonLowerName(shell.Base(l.Deobfuscate(ws.Word)))] {
 			return true
 		}
 	}

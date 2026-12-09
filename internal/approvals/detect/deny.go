@@ -23,7 +23,7 @@ func (r *Reader) ReadDeny(command string, each func(variant string) bool) (compl
 	stopped := false
 	floored := shell.New(command)
 	if floored.Run(func() {
-		for _, variant := range r.variants(floored, command, 0, &capped, true) {
+		for variant := range r.variantSeq(floored, command, 0, &capped, true) {
 			if !each(variant) {
 				stopped = true
 				return

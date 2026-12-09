@@ -32,7 +32,7 @@ func (specs) Specs() []provider.Spec {
 		Name:                      antigravityconfig.Name,
 		SignIn:                    true,
 		DisplayName:               antigravityconfig.Title,
-		Description:               "Gemini, Claude and GPT-OSS through your Google AI Pro or Ultra plan, signed in as Antigravity signs in",
+		Description:               "The models of your Google AI Pro or Ultra plan, signed in as Antigravity signs in",
 		SignupURL:                 "https://one.google.com/about/google-ai-plans/",
 		BaseURL:                   antigravityconfig.BaseURL,
 		BaseURLEnv:                antigravityconfig.BaseURLEnv,
@@ -47,7 +47,7 @@ func (specs) Specs() []provider.Spec {
 		ExtraBody:                 extraBody,
 		RequestHeaders:            requestHeaders,
 		AccountUsage:              accountUsage,
-		Assist:                    &provider.Assist{Shape: shape, Thinking: claude, Tools: tools, Plain: true},
+		Assist:                    &provider.Assist{Shape: shape, Thinking: signs, Tools: tools, Plain: true},
 		Settings: []config.Setting{
 			{Key: antigravityconfig.SignInFlow, Title: "Sign-in method", About: "How you sign in to your Google account.",
 				Help:    "Automatic uses a browser on this computer when one can open here, and pasting the address the browser ends on otherwise.",
@@ -118,27 +118,40 @@ func rewrite(call *provider.Call, request map[string]any) {
 	}
 }
 
-// Whether the request's model is Claude, which takes its thinking back as thought parts with their signatures
-func claude(call *provider.Call) bool {
-	return antigravitymodels.Family(call.Model) == "claude"
+// Maker of the models the backend serves as its own, as its listing states it
+const own = "google"
+
+// signs reports whether the request's model takes its thinking back as its maker's own thought parts, each with its signature, as the maker
+// its facts state says
+func signs(call *provider.Call) bool {
+	return antigravitymodels.Signs(call.Facts.Vendor, call.Kind)
 }
 
-// tools says how the request's model takes the schemas of tools: strict for every model, flattened for Claude, and with placeholders for
-// Claude and the Pro models of Gemini 3, whose function calling is validated
+// foreign reports whether the request's model is of a maker other than the backend's own, as its facts state it. A model of a maker no
+// source states counts as the backend's own
+func foreign(call *provider.Call) bool {
+	maker := strings.TrimSpace(call.Facts.Vendor)
+	return maker != "" && !strings.EqualFold(maker, own)
+}
+
+// tools says how the request's model takes the schemas of tools: strict for every model, and for a model whose maker signs its thinking
+// flattened and with a required stand-in property in every object that requires nothing, as the validated function calling it is sent
+// with insists on. Any other model goes without the stand-ins until a refusal of a schema that requires nothing teaches the wire to send
+// them
 func tools(call *provider.Call) provider.Schemas {
-	model := strings.ToLower(call.Model)
-	return provider.Schemas{Strict: true, Flatten: claude(call),
-		Placeholders: claude(call) || strings.HasPrefix(model, "gemini-3-pro") || strings.HasPrefix(model, "gemini-3.1-pro")}
+	signed := signs(call)
+	return provider.Schemas{Strict: true, Flatten: signed, Placeholders: signed}
 }
 
-// Thinking budgets of Claude through Antigravity, by the effort asked
+// Thinking budgets of a model whose maker signs its thinking, by the effort asked
 var budgets = map[string]int{"minimal": 1024, "low": 4096, "medium": 16384, "high": 32768, "xhigh": 49152, "max": 63999}
 
-// Least budget Claude thinks with, below which thinking is left out
+// Least budget such a model thinks with, below which thinking is left out
 const leastBudget = 1024
 
-// shape makes a request Antigravity's: the variant of its model at the effort asked, the thinking each family takes, Claude's validated
-// function calling, the turns Gemini insists on, and the ids and labels of its conversation
+// shape makes a request Antigravity's: the variant of its model at the effort asked, the thinking its maker takes, the validated function
+// calling of a model whose maker signs its thinking, the turns the backend insists on for any other model, and the ids and labels of its
+// conversation
 func shape(call *provider.Call, envelope, request map[string]any) {
 	asked, _ := envelope["model"].(string)
 	effort := call.Facts.Reasoned(call.Ask, provider.GeminiFields).Effort
@@ -150,27 +163,23 @@ func shape(call *provider.Call, envelope, request map[string]any) {
 		request["generationConfig"] = generation
 	}
 	rewrite(call, request)
-	family := antigravitymodels.Family(wire)
-	switch family {
-	case "claude":
-		claudeThinking(call, request, generation)
+	signed := signs(call)
+	if signed {
+		signedThinking(call, request, generation)
 		validated(request, generation)
 		dropEmpty(request)
-	case "gpt":
-		// Its effort is part of its id
-		delete(generation, "thinkingConfig")
-	default:
+	} else {
 		bookend(request)
 	}
-	conversation(call, envelope, request, wire, family)
+	conversation(call, envelope, request, wire, signed)
 	if call.Settings.GetBool(antigravityconfig.UseCredits) {
 		envelope["enabledCreditTypes"] = []string{codeassist.OneCredits}
 	}
 }
 
-// claudeThinking gives Claude its thinking as a budget below its output cap, or none: when the budget would be below the least, or when a
-// turn of tool calls in the history has no signed thinking, which Claude refuses beside thinking
-func claudeThinking(call *provider.Call, request, generation map[string]any) {
+// signedThinking gives a model whose maker signs its thinking that thinking as a budget below its output cap, or none: when the budget
+// would be below the least, or when a turn of tool calls in the history has no signed thinking, which such a model refuses beside thinking
+func signedThinking(call *provider.Call, request, generation map[string]any) {
 	thinking, ok := generation["thinkingConfig"].(map[string]any)
 	if !ok {
 		return
@@ -228,7 +237,8 @@ func unsignedCalls(request map[string]any) bool {
 	return false
 }
 
-// validated turns on Claude's validated function calling, unless the request calls no tools or asks for JSON
+// validated turns on the validated function calling a model whose maker signs its thinking is sent with, unless the request calls no tools
+// or asks for JSON
 func validated(request, generation map[string]any) {
 	if request["tools"] == nil || generation["responseMimeType"] != nil {
 		return
@@ -241,7 +251,7 @@ func validated(request, generation map[string]any) {
 	request["toolConfig"] = map[string]any{"functionCallingConfig": map[string]any{"mode": "VALIDATED"}}
 }
 
-// dropEmpty takes out the empty text parts Claude refuses, and the turns left with none
+// dropEmpty takes out the empty text parts a model whose maker signs its thinking refuses, and the turns left with none
 func dropEmpty(request map[string]any) {
 	contents, _ := request["contents"].([]map[string]any)
 	kept := contents[:0]
@@ -260,7 +270,7 @@ func dropEmpty(request map[string]any) {
 	request["contents"] = kept
 }
 
-// bookend starts and ends the turns with the user's, as Gemini through Antigravity insists on
+// bookend starts and ends the turns with the user's, as the backend insists on for a model whose maker does not sign its thinking
 func bookend(request map[string]any) {
 	contents, _ := request["contents"].([]map[string]any)
 	pad := func() map[string]any {
@@ -278,10 +288,11 @@ func bookend(request map[string]any) {
 // Namespace of the ids a conversation's cascade and trajectory are made from
 var conversations = uuid.MustParse("4f0c3f86-9a5e-4c84-9a4b-5d1ad5a7e0c2")
 
-// What icebath keeps of each conversation's requests: when the last went out, and whether it used a model other than Gemini
+// What icebath keeps of each conversation's requests: when the last went out, whether it used a model whose maker signs its thinking, and
+// whether it used a model of a maker other than the backend's own
 type kept struct {
 	last           int64
-	claude, others bool
+	signed, others bool
 }
 
 var (
@@ -294,7 +305,7 @@ const heldMost = 4096
 
 // conversation gives the request the ids and labels of its conversation: a cascade and a trajectory made from icebath's session, a request
 // id of the step it is at, a session id hashed from the cascade, and the labels Antigravity's requests carry
-func conversation(call *provider.Call, envelope, request map[string]any, wire, family string) {
+func conversation(call *provider.Call, envelope, request map[string]any, wire string, signed bool) {
 	session := strings.TrimSpace(call.SessionID)
 	if session == "" {
 		session = uuid.NewString()
@@ -313,9 +324,9 @@ func conversation(call *provider.Call, envelope, request map[string]any, wire, f
 	}
 	at := max(time.Now().UnixMilli(), state.last+1)
 	state.last = at
-	state.claude = state.claude || family == "claude"
-	state.others = state.others || family != "gemini"
-	usedClaude, usedOthers := state.claude, state.others
+	state.signed = state.signed || signed
+	state.others = state.others || signed || foreign(call)
+	usedSigned, usedOthers := state.signed, state.others
 	keptMu.Unlock()
 	hash := fnv.New64a()
 	hash.Write([]byte(cascade))
@@ -327,7 +338,7 @@ func conversation(call *provider.Call, envelope, request map[string]any, wire, f
 		}
 	}
 	requestType := "agent"
-	if strings.Contains(strings.ToLower(wire), "image") {
+	if slices.Contains(call.Facts.Outputs, "image") {
 		requestType = "image_gen"
 		envelope["requestId"] = fmt.Sprintf("image_gen/%d/%s/0", at, uuid.NewString())
 	} else {
@@ -336,8 +347,8 @@ func conversation(call *provider.Call, envelope, request map[string]any, wire, f
 	envelope["userAgent"], envelope["requestType"] = "antigravity", requestType
 	request["sessionId"] = strconv.FormatInt(int64(hash.Sum64()), 10)
 	labels := map[string]any{"cascade_id": cascade, "root_cascade_id": cascade, "trajectory_id": trajectory, "last_step_index": strconv.Itoa(step),
-		"request_id": fmt.Sprintf("%s-%d", trajectory, turns), "used_claude": strconv.FormatBool(usedClaude),
-		"used_claude_conservative": strconv.FormatBool(usedClaude), "used_non_gemini_model": strconv.FormatBool(usedOthers)}
+		"request_id": fmt.Sprintf("%s-%d", trajectory, turns), "used_claude": strconv.FormatBool(usedSigned),
+		"used_claude_conservative": strconv.FormatBool(usedSigned), "used_non_gemini_model": strconv.FormatBool(usedOthers)}
 	if enum := antigravitymodels.Enum(call.Facts, wire); enum != "" {
 		labels["model_enum"] = enum
 	}
@@ -373,7 +384,7 @@ func accountUsage(ctx context.Context, cfg *config.Config, route provider.Route)
 		return nil, err
 	}
 	var limits []codeassist.Limit
-	for _, facts := range antigravitymodels.Catalog(payload) {
+	for _, facts := range antigravitymodels.Catalog(payload, nil) {
 		if left, resets, ok := antigravitymodels.Remaining(facts); ok {
 			limits = append(limits, codeassist.Limit{Label: cmp.Or(facts.Title, facts.ID), Remaining: left, Resets: resets, Model: true})
 		}

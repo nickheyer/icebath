@@ -16,7 +16,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/roster"
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/runner"
-	"github.com/nickheyer/icebath/v2/internal/sessions"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -199,24 +198,18 @@ func (v *Verbs) newest(ctx context.Context, name string) *sessionsv1.Session {
 	return listed[0]
 }
 
-// preview returns the session's newest message from a person or the bot, whole on one line. It is empty when there is none or the session
-// can't be read.
+// preview returns the session's newest active message from a person or the bot whose text is not blank, whole on one line, read as the
+// store's one probe of it. It is empty when there is none or the session can't be read.
 func (v *Verbs) preview(ctx context.Context, name, session string) string {
 	store, err := v.host.Store(v.config.In(name))
 	if err != nil {
 		return ""
 	}
-	messages, err := store.Messages(ctx, session, sessions.Display)
-	if err != nil {
+	text, found, err := store.LatestDialogue(ctx, session)
+	if err != nil || !found {
 		return ""
 	}
-	for _, message := range slices.Backward(messages) {
-		role := message.GetRole()
-		if (role == sessionsv1.Role_ROLE_USER || role == sessionsv1.Role_ROLE_ASSISTANT) && strings.TrimSpace(message.GetText()) != "" {
-			return strs.Line(message.GetText())
-		}
-	}
-	return ""
+	return strs.Line(text)
 }
 
 // One bot of this icebath or of a peer of the profile that asks, with the newest of its messages, as many as asked for

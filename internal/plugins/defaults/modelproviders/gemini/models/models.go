@@ -45,22 +45,22 @@ func Register(registry *models.Registry) {
 	registry.Register(listing{})
 }
 
+func (listing) Kinds() []string {
+	return []string{geminiconfig.Name}
+}
+
 // List returns every model Google lists for the key, following every page, with every fact each row states.
 func (listing) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
 	route := env.Route
-	if route.Spec != geminiconfig.Name {
-		return nil, false
-	}
 	base := strings.TrimRight(strings.TrimSpace(route.BaseURL), "/")
 	if base == "" {
 		base = geminiconfig.BaseURL
 	}
 	// The OpenAI compatible surface has the native listing at its parent path.
 	base = strings.TrimSuffix(base, "/openai")
-	headers := map[string]string{"Accept": "application/json", "User-Agent": provider.UserAgent("icebath-cli")}
-	if key := strings.TrimSpace(route.APIKey); key != "" {
-		headers["x-goog-api-key"] = key
-	}
+	headers := map[string]string{"Accept": "application/json", "User-Agent": provider.UserAgent("icebath-cli"),
+		"X-Goog-Api-Client": provider.UserAgent("icebath-agent")}
+	maps.Copy(headers, route.ModelsKeyForm().Headers(route.APIKey))
 	maps.Copy(headers, route.Headers)
 	ctx = models.Routed(ctx, env.Config, route)
 	var rows []provider.Facts

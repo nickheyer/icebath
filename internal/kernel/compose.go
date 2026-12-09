@@ -68,6 +68,7 @@ import (
 	contextssetup "github.com/nickheyer/icebath/v2/internal/contexts/setup"
 	contextsstatus "github.com/nickheyer/icebath/v2/internal/contexts/status"
 	"github.com/nickheyer/icebath/v2/internal/credentials"
+	credentialsconfig "github.com/nickheyer/icebath/v2/internal/credentials/config"
 	"github.com/nickheyer/icebath/v2/internal/debug"
 	debugmonitoring "github.com/nickheyer/icebath/v2/internal/debug/monitoring"
 	debugrunner "github.com/nickheyer/icebath/v2/internal/debug/runner"
@@ -404,6 +405,8 @@ import (
 // A frontend adds its own facets afterwards and is passed to Start.
 func ComposeHeadless(ctx context.Context, end context.CancelFunc, cfg *config.Config, mods ...Module) *Program {
 	prog := &Program{ctx: ctx, end: end, Config: cfg, mods: mods}
+	// Remote settings fetched and the image defaults seeded as the process starts take a progress lease from its startup watchdog
+	cfg.Leasing(launch.StartupOf(ctx).Lease)
 	prog.initCoreHosts()
 	prog.wireRuntimeAndExtensions()
 	prog.wireDiagnosticsAndLifecycle()
@@ -439,6 +442,7 @@ func (p *Program) initCoreHosts() {
 	osvconfig.Register(cfg)
 	powerconfig.Register(cfg)
 	mediacacheconfig.Register(cfg)
+	credentialsconfig.Register(cfg)
 
 	p.lg = logs.New(cfg)
 	p.di = diagnostics.New(cfg)
@@ -463,6 +467,8 @@ func (p *Program) initCoreHosts() {
 	p.cr.Keep(cfg)
 	p.m = models.New(cfg, &p.p.Registry)
 	p.cr.Know(p.m)
+	// A provider of a named profile with no accounts of its own borrows the default profile's accounts through every profile's providers
+	p.cr.Lend(&p.p.Registry)
 
 	p.hk = hooks.New(cfg)
 	p.hk.Register(hooks.Sites(slices.Concat(
@@ -473,6 +479,8 @@ func (p *Program) initCoreHosts() {
 
 	p.tl = tools.New(cfg, p.hk)
 	p.s = sessions.New(cfg, p.hk)
+	// Store work outside a request runs under the process context, which carries the startup watchdog
+	p.s.Within(p.ctx)
 	// A session store asks the profiles whether a profile still exists before it writes a record kept for that profile
 	p.s.Profiling(p.pr.Exists)
 	p.sl = slash.New()
@@ -519,6 +527,8 @@ func (p *Program) wireRuntimeAndExtensions() {
 	projectshooks.Register(p.pj, p.hk)
 
 	p.sc = secrets.New(cfg)
+	// Store fetches run under the process context, which carries the startup watchdog
+	p.sc.Within(p.ctx)
 	p.scc = secretscli.New()
 	p.ssc = sessionscli.New(p.launchSession)
 	p.va = vault.New(cfg)
@@ -992,7 +1002,8 @@ func (p *Program) wireFacets() {
 	profileslash.Register(sl)
 	profilecli.Register(c)
 	appserver.Register(srv, cfg)
-	configserver.Register(srv, cfg, &pt.Registry, credentials.Lifecycle{Providers: &pt.Registry, Credentials: &cr.Registry}, gw)
+	// config check says what the saved place tools come to and which chat apps are set up but turned off
+	configserver.Register(srv, cfg, &pt.Registry, credentials.Lifecycle{Providers: &pt.Registry, Credentials: &cr.Registry}, gw, tl)
 	configcli.Register(c)
 
 	providers := providerserver.Register(srv, cfg, pt, t, cr, m)

@@ -34,7 +34,7 @@ var (
 // whose own command holds shadowcopy and then delete, in the text or in the script of a carrier (cmd /c, pwsh, powershell, start, call,
 // doas, wsl, xargs, ssh host), walked the same way. depth counts the carriers already entered, past maxWmicDepth none is entered
 func wmicShadowDelete(l shell.Lexer, text string, depth int) bool {
-	if !strings.Contains(strings.ToLower(text), "wmic") {
+	if !strings.Contains(pythonLowerName(text), "wmic") {
 		return false
 	}
 	for ws := range l.CommandWords(text) {
@@ -43,7 +43,7 @@ func wmicShadowDelete(l shell.Lexer, text string, depth int) bool {
 		if i := strings.LastIndexAny(name, `\/`); i >= 0 {
 			name = name[i+1:]
 		}
-		name = strings.TrimSuffix(strings.ToLower(strings.Trim(l.Deobfuscate(name), `"'`)), ".exe")
+		name = strings.TrimSuffix(pythonLowerName(strings.Trim(l.Deobfuscate(name), `"'`)), ".exe")
 		switch {
 		case name == "wmic":
 			if matches(wmicDelete, " "+l.CommandAt(text, ws.End)) {

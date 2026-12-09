@@ -71,7 +71,11 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 		if here {
 			session = call.SessionID
 		}
-		return codexappserver.Use(ctx, c.codex, c.providers, call.Config, name, session, verb == "on")
+		switched, err := codexappserver.Use(ctx, c.codex, c.providers, call.Config, name, session, verb == "on")
+		if err != nil {
+			return "", err
+		}
+		return strings.Join(switched.Lines, "\n"), nil
 	case verb == "signin" && (len(rest) == 0 || len(rest) == 1 && strings.EqualFold(rest[0], "device")):
 		if limited {
 			return "", errors.New("Signing Codex in is not available in this chat. Use Codex app settings in /providers in an icebath terminal on the computer it runs on.")
@@ -109,12 +113,13 @@ func (c commands) provider(cfg *config.Config) string {
 func help() string {
 	return "/codex " + usage + "\n" +
 		"Without arguments, /codex shows the Codex app status: the codex program, the account Codex signs in with, the providers that run " +
-		"on it, and its app servers.\n" +
+		"on it, what this session's Codex thread is handed of the MCP servers and Codex's plugins, and its app servers.\n" +
 		"  on, off: this session's provider runs on the Codex app, or on icebath's built-in agent, starting with the next message (with " +
-		"here, in only this session)\n" +
+		"here, in only this session), and says what Codex is handed\n" +
 		"  signin: signs in Codex's own account, in a browser on this computer, or with device by a code typed on another device\n" +
 		"  signout: signs out Codex's own account\n" +
-		"The Codex app settings are in Codex app settings in /providers."
+		"The Codex app settings are in Codex app settings in /providers. MCP servers there picks whether Codex runs the profile's MCP " +
+		"servers itself, icebath runs them, or Codex gets none of them."
 }
 
 // How the Codex app stands for the session's profile, as text
@@ -148,6 +153,9 @@ func (c commands) status(ctx context.Context, call *slash.Call) string {
 		} else {
 			b.WriteString("This session runs on icebath's own agent, through " + mine + ".\n")
 		}
+	}
+	for _, line := range codexappserver.HandoverLines(cfg, codexappserver.Handover(ctx, c.codex, cfg, call.SessionID, call.Cwd)) {
+		b.WriteString(line + "\n")
 	}
 	if len(standing.Live) == 0 {
 		b.WriteString("App servers running: none\n")

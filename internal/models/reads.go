@@ -3,6 +3,7 @@ package models
 import (
 	"context"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -84,6 +85,18 @@ func (r *Reads[T]) Keep(key string, value T, keep time.Duration) {
 		r.kept[key] = entry
 	}
 	entry.value, entry.until, entry.have = value, time.Now().Add(keep), true
+}
+
+// Drops what was read for every key that starts with the prefix, every key for an empty prefix, a read under way included: whoever waits
+// for that read still gets its answer, and the next Get of the key reads again
+func (r *Reads[T]) Drop(prefix string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for key := range r.kept {
+		if strings.HasPrefix(key, prefix) {
+			delete(r.kept, key)
+		}
+	}
 }
 
 // Drops the reads past their time and none running, then the oldest while too many are kept. Called with mu held

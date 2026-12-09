@@ -87,11 +87,21 @@ func (a *Agent) footed(ctx context.Context, r *run, settings *config.Config, mes
 		return
 	}
 	r.mu.Lock()
-	var still *footer.Record
+	var kept *footer.Record
 	if r.unmade != nil && r.unmade.Len() > 0 {
-		still = r.unmade.Still(footer.StatOf)
+		kept = &footer.Record{}
+		for _, path := range r.unmade.Paths() {
+			if failure, ok := r.unmade.Get(path); ok {
+				kept.Failed(path, failure)
+			}
+		}
 	}
 	r.mu.Unlock()
+	// The files are looked at on disk outside the run's lock
+	var still *footer.Record
+	if kept != nil {
+		still = kept.Still(footer.StatOf)
+	}
 	text := footer.Text(still)
 	if text == "" {
 		return

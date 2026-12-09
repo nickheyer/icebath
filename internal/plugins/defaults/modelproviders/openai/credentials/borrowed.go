@@ -56,6 +56,16 @@ func token(auth map[string]any, name string) string {
 	return strings.TrimSpace(value)
 }
 
+// accountHeaders returns the account headers of the Codex CLI's sign-in: those its access token's claims state, with the account id its
+// auth.json keeps winning over the claim, as the Codex CLI sends it
+func accountHeaders(auth map[string]any, access string) map[string]string {
+	headers := openaimodels.AccountHeaders(access)
+	if id := token(auth, "account_id"); id != "" {
+		headers[openaimodels.AccountHeader] = id
+	}
+	return headers
+}
+
 func uses(account credentials.Account) bool {
 	return account.Spec() == openaiconfig.Name && account.Name != "" && account.Program() == CodexCLI
 }
@@ -70,7 +80,7 @@ func (b *borrowed) Credential(account credentials.Account) (credentials.Credenti
 		return credentials.Credential{}, false
 	}
 	return credentials.Credential{APIKey: access, BaseURL: Inference(account), Auth: provider.AuthOAuth, Origin: credentials.External, Source: CodexCLI,
-		Headers: openaimodels.AccountHeaders(access), Expires: credentials.JWTExpiry(access), Identity: cmp.Or(Identity(token(auth, "id_token")), Identity(access))}, true
+		Headers: accountHeaders(auth, access), Expires: credentials.JWTExpiry(access), Identity: cmp.Or(Identity(token(auth, "id_token")), Identity(access))}, true
 }
 
 func (b *borrowed) Why(account credentials.Account) (string, bool) {

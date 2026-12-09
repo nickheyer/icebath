@@ -11,6 +11,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
+	"github.com/nickheyer/icebath/v2/internal/approvals"
 	"github.com/nickheyer/icebath/v2/internal/contexts"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
@@ -61,9 +62,10 @@ type steer struct {
 // Finish reason of an answer kept as interim while the turn goes on to read the guidance that came meanwhile
 const steeredReply = "steered"
 
-// The user's steer as the message it is sent as when no step of the reply reads it, in its place among what they sent
-func (s *steer) queued() queued {
-	return queued{text: s.text, display: s.display, voice: s.voice, admission: s.admission, seq: s.seq, platform: s.platform}
+// The user's steer as the message it is sent as when no step of the reply reads it, in its place among what they sent, for the person
+// who asked in the turn it joined
+func (s *steer) queued(asker approvals.Asker) queued {
+	return queued{text: s.text, display: s.display, voice: s.voice, admission: s.admission, seq: s.seq, platform: s.platform, asker: asker}
 }
 
 // Next number in the order of what the session's queue and steering hold, r.mu held
@@ -188,8 +190,9 @@ func (c *child) under(r *run) bool {
 }
 
 // Sends the user's guidance to the reply running, read at the next step of the session's own agent and of every subagent running under
-// it. false when no reply runs, the guidance not taken
-func (a *Agent) steerAll(ctx context.Context, r *run, text string, voice bool, platform string) bool {
+// it. The sender is the chat id of the person who sent it, empty for a window, a run or an agent. false when no reply runs, the guidance
+// not taken
+func (a *Agent) steerAll(ctx context.Context, r *run, text string, voice bool, platform, sender string) bool {
 	r.mu.Lock()
 	if !r.busy || r.child != nil {
 		r.mu.Unlock()
@@ -197,18 +200,27 @@ func (a *Agent) steerAll(ctx context.Context, r *run, text string, voice bool, p
 	}
 	s := &steer{seq: r.next(), text: text, from: fromPerson, voice: voice, admission: a.admit(r, text), platform: platform}
 	r.steering = append(r.steering, s)
-	// A person's message joining the turn makes it the person's turn rather than an unattended one icebath started
-	r.started = ""
+	r.joined(sender)
 	// A long tool hands its work to the background, so the agent reads the guidance sooner
 	r.yield.Store(true)
 	r.publishQueue()
 	r.mu.Unlock()
 	// The user is at the keyboard, so the window of automatic speed runs its length again
-	a.heard(r)
+	a.present(r)
 	for _, c := range a.owned(ctx, r.sessionID()) {
 		a.share(r, s, c)
 	}
 	return true
+}
+
+// joined records a person's message from the sender joining the running turn, r.mu held. It makes the turn the person's rather than an
+// unattended one icebath started, and a turn that carries another sender's message too has no single person who asked, so only the
+// approvers answer its prompts
+func (r *run) joined(sender string) {
+	r.started = ""
+	if r.asker.ID != sender {
+		r.asker.ID, r.asker.Name = "", ""
+	}
 }
 
 // Start of what a person whose message the reply running reads at its next step is told
@@ -273,6 +285,12 @@ func (a *Agent) steerOne(r *run, c *child, text string) (bool, string) {
 	r.publishQueue()
 	r.mu.Unlock()
 	if c.take(&steer{from: fromPerson, of: s}) {
+		// A subagent of the turn running carries the person's message into that turn, and one a turn that ended left running does not
+		r.mu.Lock()
+		if o := c.origin; o != nil && o.r == r && !o.ended {
+			r.joined("")
+		}
+		r.mu.Unlock()
 		return true, ""
 	}
 	r.mu.Lock()
@@ -643,7 +661,7 @@ func (c *child) missed(s *steer) {
 		return
 	}
 	top.steering = slices.DeleteFunc(top.steering, func(other *steer) bool { return other == s })
-	top.place(s.queued())
+	top.place(s.queued(top.asker))
 	top.publishQueue()
 	c.a.notify(top, "“"+c.named()+"” finished before it read your message, so it is sent as your next message.")
 	if err := c.a.kick(top); err != nil {
@@ -681,7 +699,7 @@ func (a *Agent) unsteered(r *run) {
 		if s.to != nil {
 			return false
 		}
-		r.place(s.queued())
+		r.place(s.queued(r.asker))
 		moved++
 		return true
 	})

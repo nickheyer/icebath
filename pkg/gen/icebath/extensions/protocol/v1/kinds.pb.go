@@ -15014,6 +15014,8 @@ type ModelProvider struct {
 	Auth string `protobuf:"bytes,11,opt,name=auth,proto3" json:"auth,omitempty"`
 	// Headers every request carries
 	Headers map[string]string `protobuf:"bytes,12,rep,name=headers,proto3" json:"headers,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// Header its API keys go in: bearer, x-api-key, api-key or x-goog-api-key. Empty or anything else is bearer
+	KeyHeader string `protobuf:"bytes,31,opt,name=key_header,json=keyHeader,proto3" json:"key_header,omitempty"`
 	// Every model the provider serves, with the facts the provider states for each, when it does not list them (lists is not set) or its
 	// listing can't be read. The default model is the one marked default
 	Models []*ProviderModel `protobuf:"bytes,15,rep,name=models,proto3" json:"models,omitempty"`
@@ -15155,6 +15157,13 @@ func (x *ModelProvider) GetHeaders() map[string]string {
 		return x.Headers
 	}
 	return nil
+}
+
+func (x *ModelProvider) GetKeyHeader() string {
+	if x != nil {
+		return x.KeyHeader
+	}
+	return ""
 }
 
 func (x *ModelProvider) GetModels() []*ProviderModel {
@@ -26637,7 +26646,7 @@ const file_icebath_extensions_protocol_v1_kinds_proto_rawDesc = "" +
 	"\x0eReferenceOffer\x12\x14\n" +
 	"\x05value\x18\x01 \x01(\tR\x05value\x12\x18\n" +
 	"\adisplay\x18\x02 \x01(\tR\adisplay\x12\x12\n" +
-	"\x04meta\x18\x03 \x01(\tR\x04meta\"\xe0\a\n" +
+	"\x04meta\x18\x03 \x01(\tR\x04meta\"\xff\a\n" +
 	"\rModelProvider\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x14\n" +
@@ -26653,7 +26662,9 @@ const file_icebath_extensions_protocol_v1_kinds_proto_rawDesc = "" +
 	"\akey_env\x18\n" +
 	" \x03(\tR\x06keyEnv\x12\x12\n" +
 	"\x04auth\x18\v \x01(\tR\x04auth\x12T\n" +
-	"\aheaders\x18\f \x03(\v2:.icebath.extensions.protocol.v1.ModelProvider.HeadersEntryR\aheaders\x12E\n" +
+	"\aheaders\x18\f \x03(\v2:.icebath.extensions.protocol.v1.ModelProvider.HeadersEntryR\aheaders\x12\x1d\n" +
+	"\n" +
+	"key_header\x18\x1f \x01(\tR\tkeyHeader\x12E\n" +
 	"\x06models\x18\x0f \x03(\v2-.icebath.extensions.protocol.v1.ProviderModelR\x06models\x12\x14\n" +
 	"\x05lists\x18\x10 \x01(\bR\x05lists\x12\x14\n" +
 	"\x05local\x18\x11 \x01(\bR\x05local\x12\x1e\n" +

@@ -60,6 +60,8 @@ type Delivery struct {
 	Failure bool `json:"failure,omitempty"`
 	// The text goes as it is, with no heading naming what it is of. A failure keeps its heading
 	Bare bool `json:"bare,omitempty"`
+	// The title and the text were masked for egress where the result was made, so a place that masks what it sends takes them as they are
+	Masked bool `json:"masked,omitempty"`
 }
 
 // Heading of a delivery as a user reads it: what it is of, and that it did not finish when it failed. Empty for a bare result

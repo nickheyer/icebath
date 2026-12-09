@@ -17,6 +17,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
+	"github.com/nickheyer/icebath/v2/internal/launch"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
@@ -41,6 +42,9 @@ const rescuePolicy = "Transcripts and ledgers are copied. Every epoch of the dam
 
 // rescueReserve caps how long a rescue into the database file that the settings name waits for the first-open lock of that file
 const rescueReserve = 30 * time.Second
+
+// recoverLease is the progress lease a rescue takes from the startup watchdog at each of its steps and each line of its progress
+const recoverLease = 15 * time.Minute
 
 // tableReport is the inspection result for one table: whether its columns could be read, its columns, the row count, nil when the rows
 // could not be counted, and any error.
@@ -168,9 +172,14 @@ func rescueVerdict(out rescued) (string, sessions.Tone) {
 // ErrRecoverySafety, a source without readable sessions and messages refuses with ErrRecoverySource unless recovery.Partial is set, and
 // every other failure is an ErrRecovery
 func (s *store) rescueTranscripts(ctx context.Context, source, output string, recovery sessions.Recovery) (map[string]any, rescued, error) {
-	progress := recovery.Progress
-	if progress == nil {
-		progress = func(string, sessions.Tone) {}
+	watchdog := launch.StartupOf(ctx)
+	renew := func() { watchdog.Lease(recoverLease, "sessions_recover") }
+	renew()
+	progress := func(line string, tone sessions.Tone) {
+		renew()
+		if recovery.Progress != nil {
+			recovery.Progress(line, tone)
+		}
 	}
 	safety := sessions.ErrRecoverySafety
 	switch {
@@ -213,6 +222,7 @@ func (s *store) rescueTranscripts(ctx context.Context, source, output string, re
 			copied = append(copied, filepath.Base(snapshot)+sidecar)
 		}
 	}
+	renew()
 	inspection := inspectCopy(ctx, snapshot)
 	doc := map[string]any{"source": source, "source_bundle": copied, "source_fingerprint": before, "disk_space": space}
 	if recovery.Inspect {
@@ -317,9 +327,11 @@ func (s *store) rescueTranscripts(ctx context.Context, source, output string, re
 		}
 		parents = map[string]int64{"sessions_made": standing, "usage_rows_retained": usage}
 	}
+	renew()
 	if err := unplaced.keepSkipped(ctx, from, copies); err != nil {
 		return nil, rescued{}, failed(err)
 	}
+	renew()
 	cleanup, err := finalize(ctx, staged, recovery.Partial, unplaced)
 	if err != nil {
 		return nil, rescued{}, failed(err)
@@ -334,6 +346,7 @@ func (s *store) rescueTranscripts(ctx context.Context, source, output string, re
 		}
 		doc["stand_ins"], doc["fts_rebuild"] = parents, rebuilt
 	}
+	renew()
 	verified, checks, sessionCount, messageCount := verify(ctx, staged, copies, cleanup, recovery.Partial, s.indexedKeys()...)
 	if bestEffort {
 		verified = verifyBestEffort(ctx, staged, notes, checks)

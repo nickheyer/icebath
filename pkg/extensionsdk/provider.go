@@ -62,6 +62,15 @@ const (
 	AuthSignIn = "sign_in"
 )
 
+// Header the API keys of a provider go in: a bearer token, the default, or the key in x-api-key with the anthropic-version header that
+// form needs, in api-key or in x-goog-api-key. The Key header setting a user gives a provider wins over the kind's
+const (
+	KeyBearer     = "bearer"
+	KeyXAPIKey    = "x-api-key"
+	KeyAPIKey     = "api-key"
+	KeyGoogAPIKey = "x-goog-api-key"
+)
+
 // Kinds of the parts of a reply as it streams: its text, its reasoning, the start of a tool call with the tool's name, a line the user is
 // shown, a line shown in place while the request waits, and activity that shows nothing but keeps the request alive
 const (
@@ -147,6 +156,8 @@ type ModelProvider struct {
 	// Variables its API key is read from, the first set winning, and how its accounts sign in, one of the Auth values
 	KeyEnv []string
 	Auth   string
+	// Header its API keys go in, one of the Key values, a bearer token when empty
+	KeyHeader string
 	// Headers every request carries
 	Headers map[string]string
 	// Models is the provider's listing when List is nil or its listing fails: every model it serves, with the facts the provider states
@@ -282,9 +293,16 @@ func (m ModelProvider) bind() (*binding, error) {
 	default:
 		return nil, fmt.Errorf("model provider %s signs in as %s, which is none of api_key, none or sign_in", name, auth)
 	}
+	keyHeader := strings.ToLower(strings.TrimSpace(m.KeyHeader))
+	switch keyHeader {
+	case "", KeyBearer, KeyXAPIKey, KeyAPIKey, KeyGoogAPIKey:
+	default:
+		return nil, fmt.Errorf("model provider %s sends its keys in %s, which is none of bearer, x-api-key, api-key or x-goog-api-key", name,
+			m.KeyHeader)
+	}
 	spec := &protocolv1.ModelProvider{Name: name, Title: m.Title, About: m.About, Site: m.Site, Aliases: m.Aliases, Wire: wireName,
-		BaseUrl: m.BaseURL, BaseUrlEnv: m.BaseURLEnv, ModelsUrl: m.ModelsURL, KeyEnv: variables(m.KeyEnv), Auth: auth, Headers: m.Headers,
-		Models: m.Models, Lists: m.List != nil, Local: m.Local,
+		BaseUrl: m.BaseURL, BaseUrlEnv: m.BaseURLEnv, ModelsUrl: m.ModelsURL, KeyEnv: variables(m.KeyEnv), Auth: auth, KeyHeader: keyHeader,
+		Headers: m.Headers, Models: m.Models, Lists: m.List != nil, Local: m.Local,
 		Aggregator: m.Aggregator, Vision: m.Vision, OmitTemperature: m.OmitTemperature, DefaultMaxTokens: count(m.DefaultMaxTokens),
 		ReservedTools: m.ReservedTools, ShortToolIds: m.ShortToolIDs, Tokenizers: m.Tokenizers,
 		Counts: m.Count != nil, Prepares: m.Prepare != nil, AsksHeaders: m.RequestHeaders != nil, AsksBody: m.RequestBody != nil,

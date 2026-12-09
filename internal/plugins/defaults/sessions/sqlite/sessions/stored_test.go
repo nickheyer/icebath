@@ -232,7 +232,7 @@ func TestSegmentPageFollowsACompaction(t *testing.T) {
 		t.Fatalf("the newest page reads %v", got)
 	}
 	summary := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: contexts.Handoff + "\none", Summary: true, ModelOnly: true}
-	if err := st.Compact(ctx, id, stored[2].GetId(), compressionRevision(t, st, id), []*sessionsv1.Message{summary}); err != nil {
+	if err := st.Compact(ctx, id, stored[2].GetId(), compressionRevision(t, st, id), []*sessionsv1.Message{summary}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	rest, err := st.SegmentPage(ctx, id, true, first.Edge, 10, false)

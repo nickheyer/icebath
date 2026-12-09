@@ -137,12 +137,12 @@ var dangerousRules = []rule{
 	{pattern: `\bkillall\s+(-[^\s]*\s+)*-s\s+(KILL|SIGKILL|9)\b`, description: "force kill processes (killall -s KILL)"},
 	{pattern: `\bkillall\s+(-[^\s]*\s+)*-r\b`, description: "kill processes by regex (killall -r)"},
 	{pattern: `:\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:`, description: "fork bomb"},
-	{description: "pipe remote content to shell", match: func(_ shell.Lexer, text string) bool { return pipeRemoteToShell(text) }},
+	{description: "pipe remote content to shell", match: func(l shell.Lexer, text string) bool { return pipeRemoteToShell(l, text) }},
 	{pattern: `(?<![\w.-])(?:` + shells + `)\s+<\s*<?\s*\(\s*(curl|wget)\b`, description: "execute remote script via process substitution"},
 	{pattern: cmdPos + `(?:source|\.)\s+<\s*\(\s*(curl|wget)\b`, description: "execute remote script via process substitution"},
 	{pattern: `(?:\beval\b|\bsource\b|\.)\s*["']?(?:\$\(\s*|` + "`" + `\s*)(?:curl|wget)\b`, description: "execute remote content via command substitution"},
 	{description: "execute a just-downloaded file", match: func(l shell.Lexer, text string) bool { return fetchThenRun.search(l, text) }},
-	{description: "reverse shell via /dev/tcp or /dev/udp redirect", match: func(_ shell.Lexer, text string) bool { return devSocketRedirect(text) }},
+	{description: "reverse shell via /dev/tcp or /dev/udp redirect", match: func(l shell.Lexer, text string) bool { return devSocketRedirect(l, text) }},
 	// The flag may be quoted (nc "-e" sh h 1 still passes -e); a blank led # starts a comment, so nc -z h 80 # -e note stays quiet; the
 	// flag is case sensitive (-C is CRLF); an & stays in the span only inside a redirect (2>&1, <&0, &>x)
 	{pattern: cmdPos + `(?:\S*/)?(?:nc|ncat|netcat)(?:\.\w+)?(?=[\s<>]|&>)(?:[^\n;&|#]|(?<!\s)#|(?<=[<>])&|(?<![<>])&(?=>))*\s["']?` +

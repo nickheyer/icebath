@@ -36,7 +36,7 @@ func PolicyPattern(valueFlags []string) string {
 		names[i] = regexp.QuoteMeta(name)
 	}
 	return `(?>(?:\w++=` + shellWord + `[ \t]+)*)` +
-		`(?:(?:[a-z]:)?[^\s:]*?/)?icebath(?:\.exe)?\b` +
+		`(?:(?:[a-z]:)?[^\s:]*?/)?icebath(?:\.exe|\.cmd|\.bat|\.ps1)?\b` +
 		`(?>(?:[ \t]+(?:(?:` + strings.Join(names, "|") + `)[ \t]+[^\s]++|--?[\w-]++(?:=[^\s]++)?))*)` +
 		`[ \t]+config(?>(?:[ \t]+` + profileOption + `)*)` +
 		`[ \t]+(?:set|unset)\b[ \t]*` +

@@ -76,6 +76,10 @@ func (m Made) Incomplete() bool {
 
 // Takes a full backup into one signed archive, for a user who asked
 func (b *Backup) Create(ctx context.Context, ask Ask, progress Progress) (Made, error) {
+	// Asked before the lock as well as in create, so a refused backup never waits behind another one or reads as ErrBusy
+	if err := b.config.FileTooling("Backup"); err != nil {
+		return Made{}, err
+	}
 	var made Made
 	err := b.exclusive(ctx, busyWait, func() error {
 		var err error
@@ -87,6 +91,9 @@ func (b *Backup) Create(ctx context.Context, ask Ask, progress Progress) (Made, 
 
 // Writes the archive of the ask for the reason, the lock of backups held, then removes the oldest of the reason past those kept
 func (b *Backup) create(ctx context.Context, ask Ask, reason string, why purpose, progress Progress) (Made, error) {
+	if err := b.config.FileTooling("Backup"); err != nil {
+		return Made{}, err
+	}
 	if progress == nil {
 		progress = quiet
 	}
@@ -324,6 +331,9 @@ type Content struct {
 
 // What a full backup of the ask would hold now, largest first, and the titles the settings leave out
 func (b *Backup) Contents(ask Ask) ([]Content, []string, error) {
+	if err := b.config.FileTooling("Backup"); err != nil {
+		return nil, nil, err
+	}
 	names, err := b.named(ask.Profiles)
 	if err != nil {
 		return nil, nil, err

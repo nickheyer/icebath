@@ -9,15 +9,19 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rs/zerolog/log"
+
 	auxiliaryconfig "github.com/nickheyer/icebath/v2/internal/auxiliary/config"
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/credentials"
 	"github.com/nickheyer/icebath/v2/internal/models"
+	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/provider/target"
 	"github.com/nickheyer/icebath/v2/internal/tools/schema"
 	"github.com/nickheyer/icebath/v2/internal/transport"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // quarantineTTL is how long the calls skip a fallback route after a failure that passes with time
@@ -116,19 +120,11 @@ func Prompt(system, prompt string, media ...*sessionsv1.Media) []*sessionsv1.Mes
 	return append(messages, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: prompt, Media: media})
 }
 
-// candidate is one route that a call can take
+// candidate is one route that a call can take. refused is why the provider that the task sets can't take the call now, nil for a route
+// that a call is sent on: a call on a refused route fails at once and moves on the way a refused request does
 type candidate struct {
-	route provider.Route
-}
-
-// key returns the provider id in the profile, which keys the lessons that the calls learn about the route
-func (c candidate) key() string {
-	return c.route.Provider
-}
-
-// same reports whether two candidates share the provider and the model
-func (c candidate) same(other candidate) bool {
-	return c.key() == other.key() && c.route.Model == other.route.Model
+	route   provider.Route
+	refused *Unavailable
 }
 
 // Complete returns the answer text from the task model. A failed call is retried where a retry can help, then falls back along the task
@@ -166,17 +162,15 @@ func (c *Client) Ask(ctx context.Context, request Request) (Answer, error) {
 	if err == nil || ctx.Err() != nil {
 		return answer, err
 	}
-	reason := fallbackReason(err)
-	explicit := s.explicit()
-	if reason == "" || explicit && reason == reasonAuth && len(s.chain) == 0 {
+	onward, ok := c.onward(ctx, task, s, routes[1:], err, request.Model)
+	if !ok {
 		return Answer{}, err
 	}
-	tried := []candidate{primary}
-	for _, next := range append(routes[1:], c.fallbacks(ctx, task, s, explicit, request.Model)...) {
-		if slices.ContainsFunc(tried, next.same) || c.down(next) {
+	failed := []outage{c.struck(primary.route, err)}
+	for _, next := range onward {
+		if c.skips(next, failed) {
 			continue
 		}
-		tried = append(tried, next)
 		answer, failure := c.attempt(ctx, task, s, next, request)
 		if failure == nil || ctx.Err() != nil {
 			answer.Failed, answer.Failure = primary.route, err.Error()
@@ -186,12 +180,40 @@ func (c *Client) Ask(ctx context.Context, request Request) (Answer, error) {
 		if why == "" {
 			return Answer{}, failure
 		}
-		// The account status keeps a refusal for lack of credit, and the next route on the provider skips that account
-		if why == reasonRateLimit || why == reasonConnection || why == reasonInvalid {
-			c.learned().mark(c.Config.Profile()+"/"+next.key(), why, quarantineTTL)
+		struck := c.struck(next.route, failure)
+		struck.reason = why
+		failed = append(failed, struck)
+		// The account status keeps a refusal for lack of credit and a refused sign-in, and the next route on the provider skips that
+		// account. A failure that passes with time skips the part of the backend it struck for a while
+		if why == reasonRateLimit || why == reasonConnection || why == reasonInvalid || why == reasonServer {
+			c.learned().mark(c.Config.Profile(), struck, quarantineTTL)
 		}
 	}
 	return Answer{}, err
+}
+
+// onward returns the routes that a call moves on to after its first route failed with the error, the rest of its routes first, in the
+// order that it tries them. It returns false when no other route would do better. A refused sign-in on a route that the task sets moves
+// on only along the task fallback chain, since the user named no other provider for the task
+func (c *Client) onward(ctx context.Context, task Task, s settings, rest []candidate, err error, model string) ([]candidate, bool) {
+	reason := fallbackReason(err)
+	explicit := s.explicit()
+	switch {
+	case reason == "", explicit && reason == reasonAuth && len(s.chain) == 0:
+		return nil, false
+	case explicit && reason == reasonAuth:
+		return slices.Concat(rest, c.chained(ctx, task, s)), true
+	}
+	return slices.Concat(rest, c.fallbacks(ctx, task, s, explicit, model)), true
+}
+
+// skips reports whether a call that met the failures moves past the candidate: the deployment of a route that the call tried, a backend
+// that a failure struck along the part of it the failure is evidence against, or a backend out for a while after a recent failure
+func (c *Client) skips(next candidate, failed []outage) bool {
+	identity, _ := c.identity(next.route)
+	return slices.ContainsFunc(failed, func(o outage) bool {
+		return provider.SameDeployment(identity, o.identity) || o.covers(identity)
+	}) || c.down(next)
 }
 
 // learned returns the lessons from every task call. The host keeps them
@@ -216,12 +238,12 @@ func (c *Client) read(ctx context.Context) target.Read {
 // pinned returns the route for a pinned request: the session main model, or the entry that the request sets
 func (c *Client) pinned(ctx context.Context, request Request) (provider.Route, error) {
 	if request.Entry != "" {
-		route, ok := c.entry(ctx, request.Entry, c.task(request.Task).Vision)
-		if !ok {
-			return route, fmt.Errorf("%s does not match a provider and model in the profile %s. Write it as <provider id>:<model>.",
-				request.Entry, c.Config.Profile())
+		task := c.task(request.Task)
+		route, err := c.entry(ctx, request.Entry, task.Vision)
+		if unavailable, ok := errors.AsType[*Unavailable](err); ok {
+			unavailable.Job = cmp.Or(task.Title, task.Name)
 		}
-		return route, nil
+		return route, err
 	}
 	main, ok := c.main(ctx, request.Model, false)
 	if !ok {
@@ -230,14 +252,28 @@ func (c *Client) pinned(ctx context.Context, request Request) (provider.Route, e
 	return main.route, nil
 }
 
-// Route returns the route that a task call tries first
+// Route returns the route that a task call is sent on first. When the provider that the task sets can't take the call now, it is the
+// route that the call moves on to, and the error says why the provider can't take it when the call moves on to none
 func (c *Client) Route(ctx context.Context, name string) (provider.Route, error) {
 	task := c.task(name)
-	routes, err := c.routes(ctx, task, c.settings(task), "")
+	s := c.settings(task)
+	routes, err := c.routes(ctx, task, s, "")
 	if err != nil {
 		return provider.Route{}, err
 	}
-	return routes[0].route, nil
+	first := routes[0]
+	if first.refused == nil {
+		return first.route, nil
+	}
+	if onward, ok := c.onward(ctx, task, s, routes[1:], first.refused, ""); ok {
+		failed := []outage{c.struck(first.route, first.refused)}
+		for _, next := range onward {
+			if !c.skips(next, failed) {
+				return next.route, nil
+			}
+		}
+	}
+	return provider.Route{}, first.refused
 }
 
 // Helper returns the side job model for the provider with the id, for a task without a model setting: the cheapest priced model in the
@@ -267,10 +303,9 @@ func (c *Client) Chain(name string) []string {
 	return c.settings(c.task(name)).chain
 }
 
-// Resolves reports whether the task has a model for its calls
+// Resolves reports whether the task has a model for its calls, as Route finds it
 func (c *Client) Resolves(ctx context.Context, name string) bool {
-	task := c.task(name)
-	_, err := c.routes(ctx, task, c.settings(task), "")
+	_, err := c.Route(ctx, name)
 	return err == nil
 }
 
@@ -295,9 +330,14 @@ func (c *Client) task(name string) Task {
 	return Task{Name: name}
 }
 
-// down reports whether the calls skip the candidate route while a recent failure lasts
+// down reports whether the calls skip the candidate route while a recent failure of its backend lasts
 func (c *Client) down(next candidate) bool {
-	_, _, out := c.learned().out(c.Config.Profile() + "/" + next.key())
+	identity, _ := c.identity(next.route)
+	reason, left, out := c.learned().out(c.Config.Profile(), identity)
+	if out {
+		log.Debug().Str("provider", next.route.Provider).Str("model", next.route.Model).Str("reason", reason).Dur("left", left).
+			Msg("A helper route is skipped while a recent failure lasts")
+	}
 	return out
 }
 
@@ -307,7 +347,7 @@ func (c *Client) routes(ctx context.Context, task Task, s settings, model string
 	name := cmp.Or(s.provider, auxiliaryconfig.Auto)
 	if name == auxiliaryconfig.Main {
 		if c.Main.Provider == "" {
-			return nil, &NoProvider{Job: cmp.Or(task.Title, task.Name)}
+			return nil, c.none(task)
 		}
 		name = c.Main.Provider
 	}
@@ -319,7 +359,7 @@ func (c *Client) routes(ctx context.Context, task Task, s settings, model string
 		if len(routes) > 0 {
 			return routes, nil
 		}
-		return nil, &NoProvider{Job: cmp.Or(task.Title, task.Name)}
+		return nil, c.none(task)
 	}
 	route, err := c.named(ctx, name, model, task.Vision, true)
 	if err == nil {
@@ -335,16 +375,26 @@ func (c *Client) routes(ctx context.Context, task Task, s settings, model string
 			return routes, nil
 		}
 	}
-	var routes []candidate
-	for _, entry := range s.chain {
-		if route, ok := c.entry(ctx, entry, task.Vision); ok {
-			routes = append(routes, candidate{route: route})
-		}
+	// A provider that is set and can't take the call now fails the call at once, and the call moves on the way a refused request does
+	if unavailable, ok := errors.AsType[*Unavailable](err); ok {
+		unavailable.Job = cmp.Or(task.Title, task.Name)
+		return []candidate{{route: route, refused: unavailable}}, nil
 	}
-	if len(routes) > 0 {
+	if routes := c.chained(ctx, task, s); len(routes) > 0 {
 		return routes, nil
 	}
 	return nil, err
+}
+
+// chained returns the routes for the entries of the task fallback chain that the profile can take, in the order of the chain
+func (c *Client) chained(ctx context.Context, task Task, s settings) []candidate {
+	var routes []candidate
+	for _, entry := range s.chain {
+		if route, err := c.entry(ctx, entry, task.Vision); err == nil {
+			routes = append(routes, candidate{route: route})
+		}
+	}
+	return routes
 }
 
 // auto returns the routes for a task when icebath picks: the session's main model, then for a vision task every other provider in the
@@ -457,12 +507,7 @@ func (c *Client) serves(ctx context.Context, route provider.Route, model string)
 // fallback models and, while the user chose no provider, any profile provider that can take the call. For a route that the task sets,
 // the session main model follows the chain
 func (c *Client) fallbacks(ctx context.Context, task Task, s settings, explicit bool, model string) []candidate {
-	var routes []candidate
-	for _, entry := range s.chain {
-		if route, ok := c.entry(ctx, entry, task.Vision); ok {
-			routes = append(routes, candidate{route: route})
-		}
-	}
+	routes := c.chained(ctx, task, s)
 	if explicit {
 		if main, ok := c.main(ctx, "", false); ok && (!task.Vision || c.mayAnswer(ctx, main.route)) {
 			routes = append(routes, main)
@@ -517,14 +562,14 @@ func (c *Client) discover(ctx context.Context, model string, vision bool) []cand
 	return routes
 }
 
-// entry returns the route for a fallback chain entry, "<provider id>:<model>"
-func (c *Client) entry(ctx context.Context, entry string, vision bool) (provider.Route, bool) {
+// entry returns the route for a fallback chain entry, "<provider id>:<model>". The error says why the entry can't take the call
+func (c *Client) entry(ctx context.Context, entry string, vision bool) (provider.Route, error) {
 	id, model := c.resolver().Split(c.Config, entry)
 	if id == "" || model == "" {
-		return provider.Route{}, false
+		return provider.Route{}, fmt.Errorf("%s does not match a provider and model in the profile %s. Write it as <provider id>:<model>.",
+			entry, c.Config.Profile())
 	}
-	route, err := c.named(ctx, id, model, vision, false)
-	return route, err == nil
+	return c.named(ctx, id, model, vision, false)
 }
 
 // named returns the route to the profile provider with the id. When the model is empty, named takes the provider helper model, then the
@@ -546,8 +591,11 @@ func (c *Client) named(ctx context.Context, id, model string, vision, mainModel 
 			instance.Label())
 	}
 	_, route, err := c.resolver().At(c.Config, target.Target{Provider: instance.ID, Model: model}, c.read(ctx))
+	if unready, ok := errors.AsType[*credentials.Unready](err); ok {
+		return route, &Unavailable{Provider: instance.ID, Cause: unready}
+	}
 	if err != nil {
-		return route, missing(instance.Label(), instance.Spec)
+		return route, err
 	}
 	if err := c.free(ctx, instance, route); err != nil {
 		return provider.Route{}, err
@@ -593,21 +641,79 @@ func (c *Client) free(ctx context.Context, instance provider.Instance, route pro
 		"/settings, or turn off Free models only there.", instance.Label(), route.Model)
 }
 
-// missing returns the error for a provider that the task sets and that can't take the call. The error uses the provider label that the
-// user knows
-func missing(name string, spec provider.Spec) error {
-	if spec.Auth == provider.AuthOAuth {
-		return fmt.Errorf("%s is set for this helper job, but it has no account that can be used. Sign in in /providers, or pick another "+
-			"model for the job under Helper models in /settings.", name)
+// A helper job whose provider is set but can't take the call now, with the provider's reason
+type Unavailable struct {
+	// Job is the job title, and Provider the id of the provider in the profile
+	Job, Provider string
+	// Why the provider can't take it, with what stops it
+	Cause *credentials.Unready
+}
+
+func (e *Unavailable) Error() string {
+	job := "the job"
+	if e.Job != "" {
+		job = "the helper job " + e.Job
 	}
-	return fmt.Errorf("%s is set for this helper job, but it has no account that can be used. Add an account in /providers, or pick another "+
-		"model for the job under Helper models in /settings.", name)
+	reason := e.Provider + " can't take the call now."
+	if e.Cause != nil {
+		reason = strs.Full(e.Cause.Text)
+	}
+	return reason + " Or pick another model for " + job + " under Helper models in /settings."
+}
+
+func (e *Unavailable) Unwrap() error {
+	if e.Cause == nil {
+		return nil
+	}
+	return e.Cause
+}
+
+// The provider's own reason in one line: the short words of what stops it, otherwise its first line, otherwise that it can't take the call
+func (e *Unavailable) Reason() string {
+	if e.Cause == nil {
+		return e.Provider + " can't take the call now"
+	}
+	return cmp.Or(e.Cause.Short, strs.Line(e.Cause.Text), e.Provider+" can't take the call now")
+}
+
+// What stops the provider: setup when no reason was given
+func (e *Unavailable) stop() credentials.Stop {
+	if e.Cause == nil {
+		return credentials.StopUnset
+	}
+	return e.Cause.Stop
 }
 
 // NoProvider is the refusal for a helper job that no provider can do
 type NoProvider struct {
 	// Job is the job title
 	Job string
+	// Profile names the profile when it is not the default one
+	Profile string
+	// Why the settings the profile reads are served from a fallback rather than from their file, nil while they read and parse
+	Settings error
+	// The profile has no provider of its own, turned off or not, as far as settings that read and parse tell
+	bare bool
+}
+
+// none returns the refusal for a helper job that no provider of the profile can do
+func (c *Client) none(task Task) *NoProvider {
+	refusal := &NoProvider{Job: cmp.Or(task.Title, task.Name), Settings: misread(c.Config)}
+	if name := c.Config.Profile(); name != "" && name != profile.Default {
+		refusal.Profile, refusal.bare = name, len(c.Providers.Every(c.Config)) == 0
+	}
+	return refusal
+}
+
+// Why the profile's own settings, then those every profile shares, are served from a fallback rather than from their file, nil while
+// both read and parse
+func misread(cfg *config.Config) error {
+	if cfg.Profile() != "" {
+		if failure := cfg.Failed(false); failure != nil {
+			return failure
+		}
+	}
+	return cfg.Failed(true)
 }
 
 func (e *NoProvider) Error() string {
@@ -615,5 +721,19 @@ func (e *NoProvider) Error() string {
 	if e.Job != "" {
 		job = "the helper job " + e.Job
 	}
-	return "No provider can do " + job + ". Connect a provider in /providers, or pick a model for the job under Helper models in /settings."
+	text := "No provider can do " + job + ". Connect a provider in /providers, or pick a model for the job under Helper models in /settings."
+	switch {
+	case e.Profile != "" && e.bare && e.Settings == nil:
+		text = "No provider can do " + job + ". The profile " + e.Profile + " has no provider of its own yet, and each profile picks its " +
+			"own: add one in /providers on this profile, or pick a model for the job under Helper models in /settings."
+	case e.Profile != "":
+		text = "No provider of the profile " + e.Profile + " can do " + job + ". Connect a provider in /providers on this profile, or pick " +
+			"a model for the job under Helper models in /settings."
+	}
+	if e.Settings != nil {
+		text += " " + strs.Full(e.Settings.Error())
+	}
+	return text
 }
+
+func (e *NoProvider) Unwrap() error { return e.Settings }

@@ -122,8 +122,9 @@ func (c *compressor) completed(usedFallback, skipped bool) {
 	} else {
 		c.fallbackStreak = 0
 	}
-	c.overloadAborts = 0
-	c.persist(context.Background())
+	ctx := context.Background()
+	c.persistFallback(ctx)
+	c.resetOverload(ctx)
 }
 
 // Whether the summarising model sits this compaction out after two fallback summaries in a row, one probe let through per recovery window

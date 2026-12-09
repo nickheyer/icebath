@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"time"
 
@@ -45,6 +46,9 @@ const (
 	// A program file nothing placed, such as one built and copied, or one go install put down
 	Loose Method = ""
 )
+
+// Every method a stamp can name
+var methods = []Method{Script, WinGet, Scoop, Homebrew, Chocolatey, Nix, Deb, RPM, Pacman, APK, Pip, Image, Checkout, Pinned}
 
 // What an installer recorded of an install in its stamp
 type Stamp struct {
@@ -100,7 +104,9 @@ func ReadStamp(tree string) (Stamp, bool) {
 		value = strings.TrimSpace(value)
 		switch strings.TrimSpace(name) {
 		case stampMethod:
-			stamp.Method = Method(value)
+			if method := Method(strings.ToLower(value)); slices.Contains(methods, method) {
+				stamp.Method = method
+			}
 		case stampVersion:
 			stamp.Version = value
 		case stampCommit:

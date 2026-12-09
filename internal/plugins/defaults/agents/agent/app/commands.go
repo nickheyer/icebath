@@ -2,6 +2,7 @@ package app
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"slices"
 	"strconv"
@@ -14,6 +15,7 @@ import (
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	agentslash "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/slash"
 	"github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
@@ -214,15 +216,18 @@ func (c *chat) clear(argument string) (tea.Cmd, bool) {
 		c.desk.restatus()
 		// The new session's first message carries the replaced session's ID, so on_session_reset learns about both
 		next.left = id
-		ctx, agents := c.kit.Env.Ctx, c.desk.agents
+		ctx, agents, service := c.kit.Env.Ctx, c.desk.agents, c.desk.sessions
 		ended := tui.AsyncTo(next, func() func() tea.Cmd {
-			response, err := agents.End(ctx, &agentv1.EndRequest{SessionId: id, Profile: on})
+			response, err := sessions.Resend(ctx, nil, sessions.Reread(service, id, on),
+				func(ctx context.Context, _ *sessionsv1.Session) (*agentv1.EndResponse, error) {
+					return agents.End(ctx, &agentv1.EndRequest{SessionId: id, Profile: on})
+				})
 			return func() tea.Cmd {
 				if err != nil {
 					delete(c.desk.ending, id)
 					delete(c.desk.ending, conv)
 					c.desk.restatus()
-					next.log.note("The previous session was not ended. " + lang.Reason(err))
+					next.log.note("The previous session was not ended. " + sessions.Told(lang.Window(), err, nil))
 					return nil
 				}
 				if c.desk.registry.of(id) == nil {
@@ -508,15 +513,20 @@ func (c *chat) quit(argument string) (tea.Cmd, bool) {
 	if argument != "--delete" || id == "" {
 		return c.kit.WM.Run(keys.QuitID), true
 	}
-	on := c.on()
+	on, service := c.on(), c.desk.sessions
 	return c.confirm("quit --delete", "Permanently delete this session and its messages, then quit icebath.", func() tea.Cmd {
 		deleting := c.await("Deleting the session...")
 		return tui.Async(func() func() tea.Cmd {
-			_, err := c.desk.sessions.Delete(c.kit.Env.Ctx, &sessionsv1.DeleteRequest{Id: id, Profile: on})
+			// The window holds no read of the session, so the first delete leaves the counts to the server
+			_, err := sessions.Resend(c.kit.Env.Ctx, nil, sessions.Reread(service, id, on),
+				func(ctx context.Context, read *sessionsv1.Session) (*sessionsv1.DeleteResponse, error) {
+					revision, generation := sessions.Fences(read)
+					return service.Delete(ctx, &sessionsv1.DeleteRequest{Id: id, Profile: on, ExpectedRevision: revision, ExpectedGeneration: generation})
+				})
 			return func() tea.Cmd {
 				deleting()
 				if err != nil {
-					c.say("/quit --delete", "The session was not deleted, so icebath stays open. "+lang.Reason(err))
+					c.say("/quit --delete", "The session was not deleted, so icebath stays open. "+sessions.Told(lang.Window(), err, windowClearing))
 					return nil
 				}
 				return c.kit.WM.Run(keys.QuitID)

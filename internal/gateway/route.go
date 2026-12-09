@@ -14,6 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/memlock"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -76,7 +77,7 @@ type route struct {
 	Suspended     bool      `json:"suspended,omitempty"`
 
 	// mu guards the route fields
-	mu sync.Mutex
+	mu *memlock.Lock
 	// One thing is posted in the chat at a time, in the order the session wrote it
 	posting sync.Mutex
 	// stamp is the session's last activity time when the chat last caught up with the session. After the store reports a possible
@@ -142,7 +143,7 @@ func (g *Gateway) route(ctx context.Context, link *Link, message Message) (*rout
 		return nil, err
 	}
 	r = &route{Key: key, Profile: link.Profile(), Platform: link.Platform.Name, Chat: message.Chat, User: message.From, Updated: time.Now(),
-		Personal: personal(link.Config, message.Chat) && message.From.ID != ""}
+		Personal: personal(link.Config, message.Chat) && message.From.ID != "", mu: memlock.New("route")}
 	recovered, err := store.Routing().LatestPeer(ctx, r.Profile, r.Platform, g.peer(r))
 	if err != nil {
 		return nil, err
@@ -159,8 +160,12 @@ func (g *Gateway) route(ctx context.Context, link *Link, message Message) (*rout
 				return nil, err
 			}
 		}
-	} else if err := g.open(ctx, link.Config, store, r); err != nil {
-		return nil, err
+	} else {
+		session, err := g.open(ctx, link.Config, store, r)
+		if err != nil {
+			return nil, err
+		}
+		r.restart(session, "")
 	}
 	g.mu.Lock()
 	raced := g.routes[key]
@@ -215,34 +220,59 @@ func (l *Link) transport() string {
 	return l.Profile()
 }
 
-// open creates a session for the chat in the profile's default session folder, titled after the app and the chat's other party. A chat
-// app session id has GatewayHex random digits, and the id and the session start come from one clock reading.
-func (g *Gateway) open(ctx context.Context, cfg *config.Config, store sessions.Store, r *route) error {
+// open creates a session for the chat in the profile's default session folder, titled after the app and the chat's other party, and
+// returns its id for restart. A chat app session id has GatewayHex random digits, and the id and the session start come from one clock
+// reading. The chat is read under its lock and the session is made with no lock held.
+func (g *Gateway) open(ctx context.Context, cfg *config.Config, store sessions.Store, r *route) (string, error) {
+	r.mu.Lock()
+	profile, app, chat, user, peer := r.Profile, r.Platform, r.Chat, r.User, g.peer(r)
+	r.mu.Unlock()
 	dir, err := g.sessions.Folder(cfg)
 	if err != nil {
-		return err
+		return "", err
 	}
 	title := ""
-	if platform, ok := g.Platform(cfg, r.Platform); ok {
-		with := strs.Line(cmp.Or(r.Chat.Title, r.User.Name, r.Chat.ID))
+	if platform, ok := g.Platform(cfg, app); ok {
+		with := strs.Line(cmp.Or(chat.Title, user.Name, chat.ID))
 		// A named topic adds its name to the title, which sets the session apart from the other topics in its chat
-		if topic := strs.Line(r.Chat.Topic); topic != "" {
+		if topic := strs.Line(chat.Topic); topic != "" {
 			with += " · " + topic
 		}
-		if title, err = store.NextTitle(ctx, r.Profile, platform.Title+": "+with); err != nil {
-			return err
+		if title, err = store.NextTitle(ctx, profile, platform.Title+": "+with); err != nil {
+			return "", err
 		}
 	}
 	at := time.Now()
 	session, err := store.Create(ctx, &sessionsv1.Session{Id: sessions.NewID(at, sessions.GatewayHex), Created: timestamppb.New(at),
-		Profile: r.Profile, Source: r.Platform, Directory: dir, Title: title, TitleSource: sessions.TitleDerived, Peer: g.peer(r)})
+		Profile: profile, Source: app, Directory: dir, Title: title, TitleSource: sessions.TitleDerived, Peer: peer})
 	if err != nil {
-		return err
+		return "", err
 	}
-	r.Session, r.Sent, r.Asked, r.stamp, r.asking, r.answered, r.prompted, r.Started = session.GetId(), 0, "", time.Time{}, nil, 0, nil, ""
+	return session.GetId(), nil
+}
+
+// restart has the chat talk to the session open made for it in place of the session from, or of whichever session the chat talks to when
+// from is empty, and returns the session the chat talked to. Moved reports that the host forgot the chat as that session moved to another
+// profile, which leaves that session to the profile it moved to. Ok is false, and the chat stays as it is, when the chat went on in a
+// session other than from while the new one was made
+func (r *route) restart(session, from string) (old string, moved, ok bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	old, moved = r.Session, r.moved != ""
+	if from != "" && old != from {
+		return old, moved, false
+	}
+	r.Session, r.Sent, r.Asked, r.stamp, r.asking, r.answered, r.prompted, r.Started = session, 0, "", time.Time{}, nil, 0, nil, ""
 	// The files that a reply sent count only for that reply, and the files that users gave stay with the chat
 	r.Files = given(r.Files)
-	return nil
+	return old, moved, true
+}
+
+// unmade deletes the session open made for the chat, which the chat never talked to because it went on in another session meanwhile
+func unmade(ctx context.Context, link *Link, store sessions.Store, session string) {
+	if _, err := store.Delete(context.WithoutCancel(ctx), session); err != nil {
+		link.Log().Warn().Str("session", session).Err(err).Msg("A session made for a chat that went on in another one could not be deleted")
+	}
 }
 
 // newest returns the id for the newest message in the session transcript
@@ -313,7 +343,7 @@ func (g *Gateway) load(ctx context.Context, link *Link) ([]*route, error) {
 			out = append(out, known)
 			continue
 		}
-		r := &route{}
+		r := &route{mu: memlock.New("route")}
 		if json.Unmarshal([]byte(entry), r) != nil || r.Session == "" || r.Chat.ID == "" {
 			continue
 		}
@@ -326,34 +356,41 @@ func (g *Gateway) load(ctx context.Context, link *Link) ([]*route, error) {
 
 // known returns the profile's chats on the app that the host knows now
 func (g *Gateway) known(link *Link) []*route {
+	profile, platform := link.Profile(), link.Platform.Name
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	var out []*route
 	for _, r := range g.routes {
-		if r.Profile == link.Profile() && r.Platform == link.Platform.Name {
+		if r.Profile == profile && r.Platform == platform {
 			out = append(out, r)
 		}
 	}
 	return out
 }
 
-// renew starts the chat over in a new session. The chat's previous session ends for the given reason, and the host stops that session's
-// reply and informs its hooks
-func (g *Gateway) renew(ctx context.Context, link *Link, r *route, reason string) error {
+// renew starts the chat over in a new session in place of the session from, or of whichever session the chat talks to when from is empty.
+// The chat's previous session ends for the given reason, and the host stops that session's reply and informs its hooks. It reports false
+// when the chat went on in a session other than from while the new one was made, which leaves the chat in that session
+func (g *Gateway) renew(ctx context.Context, link *Link, r *route, from, reason string) (bool, error) {
 	store, err := g.store(link.Config)
 	if err != nil {
-		return err
+		return false, err
 	}
-	r.mu.Lock()
-	old := r.Session
-	err = g.open(ctx, link.Config, store, r)
-	r.mu.Unlock()
+	session, err := g.open(ctx, link.Config, store, r)
 	if err != nil {
-		return err
+		return false, err
+	}
+	old, moved, ok := r.restart(session, from)
+	switch {
+	case !ok:
+		unmade(ctx, link, store, session)
+		return false, nil
+	case moved:
+		return true, nil
 	}
 	g.unfollowSession(old)
 	if agent, ok := g.agent(); ok {
-		err = agent.Leave(ctx, old, r.Session, reason)
+		err = agent.Leave(ctx, old, session, reason)
 	} else {
 		err = store.End(ctx, old, reason)
 	}
@@ -364,7 +401,7 @@ func (g *Gateway) renew(ctx context.Context, link *Link, r *route, reason string
 	next := r.Session
 	r.mu.Unlock()
 	used(ctx, link, store, next)
-	return g.save(ctx, link.Config, r)
+	return true, g.save(ctx, link.Config, r)
 }
 
 // used stamps the session the chat talks to as used now, once the session it talked to before ended. The agent takes the new session up

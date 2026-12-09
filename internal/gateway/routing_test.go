@@ -24,6 +24,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 	"github.com/nickheyer/icebath/v2/internal/slash"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/memlock"
 )
 
 // An agent that keeps what chats send it in their sessions and answers each message at once
@@ -203,7 +204,7 @@ func routed(t *testing.T) (*Gateway, *Link, *echo, *wire, *config.Config) {
 		t.Fatal(err)
 	}
 	g := &Gateway{config: cfg, sessions: &host.Registry, access: access.New(cfg), links: map[linkKey]*Link{}, routes: map[string]*route{},
-		follows: map[string]*follow{}}
+		follows: map[string]*follow{}, mu: memlock.New("gateway")}
 	g.Registry.host = g
 	g.ctx, g.cancel = context.WithCancel(context.Background())
 	agent, conn := &echo{store: store, host: g}, &wire{}
@@ -214,6 +215,8 @@ func routed(t *testing.T) (*Gateway, *Link, *echo, *wire, *config.Config) {
 	g.links[linkKey{"default", platform.Name}] = link
 	t.Cleanup(func() {
 		g.cancel()
+		// The chats' background work, such as the retry timer a sweep arms, ends before the store it reads closes, as Close has it
+		g.group.Wait()
 		host.Close()
 		cfg.Close()
 	})

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/dlclark/regexp2/v2"
 	"golang.org/x/text/unicode/norm"
 
 	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
@@ -23,7 +24,7 @@ const (
 var (
 	lineContinuation = regexp.MustCompile(`\\\r?\n`)
 	escaped          = regexp.MustCompile(`\\([^\n])`)
-	ifs              = regexp.MustCompile(`\$\{IFS\b[^}]*\}|\$IFS\b`)
+	ifs              = regexp2.MustCompile(dialect(`\$\{IFS\b[^}]*\}|\$IFS\b`), regexp2.None)
 	emptyLiterals    = strings.NewReplacer("''", "", `""`, "")
 )
 
@@ -38,7 +39,10 @@ func (r *Reader) normalize(l shell.Lexer, command string) string {
 	command = r.fold(command)
 	command = escaped.ReplaceAllString(command, "${1}")
 	command = emptyLiterals.Replace(command)
-	return ifs.ReplaceAllString(command, " ")
+	if spaced, err := ifs.Replace(command, " ", -1, -1); err == nil {
+		return spaced
+	}
+	return command
 }
 
 // Command lowered save for words starting with a dash, whose case can matter
@@ -58,7 +62,7 @@ func lowerKeepingFlags(text string) string {
 		if word := text[i:j]; blank || strings.HasPrefix(word, "-") {
 			b.WriteString(word)
 		} else {
-			b.WriteString(strings.ToLower(word))
+			b.WriteString(pythonLowerName(word))
 		}
 		i = j
 	}

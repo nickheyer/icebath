@@ -699,7 +699,7 @@ func (x *SetupRequest) GetProjectId() string {
 	return ""
 }
 
-// What the next fetch does with one secret: export, override, skip_set or skip_token
+// What the next fetch does with one secret: export, override, skip_set, skip_token, skip_protected or skip_invalid
 type Row struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`

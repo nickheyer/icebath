@@ -10,9 +10,9 @@ import (
 )
 
 // State of a provider in one to three words and as the sentence its page starts with, by the one function every page, command and message
-// uses: what it needs while it can't be used, Not signed in or Not connected while no credential works, the earliest an account frees up
-// while each reached its limit. Signed in, Connected or Ready once it is ready. While it is not ready the sentence is the one thing wrong
-// and the one thing to do, short enough for the line under the page's first
+// uses: Off while the user turned it off, what it needs while it can't be used, Not signed in or Not connected while no credential works,
+// the earliest an account frees up while each reached its limit. Signed in, Connected or Ready once it is ready. While it is not ready the
+// sentence is the one thing wrong and the one thing to do, short enough for the line under the page's first
 func providerState(instance provider.Instance, message *providerv1.Provider, credential credentials.Credential, unready error) (string, string) {
 	label := instance.Label()
 	standing := ""
@@ -23,6 +23,8 @@ func providerState(instance provider.Instance, message *providerv1.Provider, cre
 		}
 	}
 	switch {
+	case instance.Disabled:
+		return "Off", off(instance).Error()
 	case !instance.Known:
 		return "Needs its plugin", label + " has the provider kind " + instance.Spec.Name + ", which no icebath plugin supports."
 	case !message.GetUsable() && instance.Own && credential.BaseURL == "" && instance.Spec.BaseURL == "":
@@ -37,7 +39,7 @@ func providerState(instance provider.Instance, message *providerv1.Provider, cre
 			return "Not signed in", standing
 		}
 		return "Not connected", standing
-	case credential.APIKey == "" && credential.Sign == nil:
+	case !holds(credential):
 		return "Ready", "No account needed."
 	}
 	for _, account := range message.GetAccounts() {
@@ -79,6 +81,8 @@ func accountState(instance provider.Instance, account *providerv1.Account, crede
 		words, standing = "Signed in", "Signed in through "+credential.Source+"."
 	case credential.Origin == credentials.Environment:
 		standing = "Uses the API key in " + credential.Source + "."
+	case credential.Origin == credentials.Command:
+		standing = "Uses " + credentials.Words(credential) + "."
 	case signs && credential.Identity != "":
 		words, standing = "Signed in", "Signed in as "+credential.Identity+"."
 	case signs:
@@ -89,7 +93,7 @@ func accountState(instance provider.Instance, account *providerv1.Account, crede
 	if account.GetActive() {
 		words += ", in use"
 	}
-	if resets := account.GetResets(); account.GetStatus() == credentials.Limited && resets != nil {
+	if resets := account.GetResets(); account.GetStatus() == credentials.AtLimit && resets != nil {
 		words += ", limit reached until " + provider.Clock(resets.AsTime())
 	}
 	return words, standing
@@ -105,7 +109,7 @@ func freed(accounts []*providerv1.Account) time.Time {
 	var first time.Time
 	for _, account := range accounts {
 		resets := account.GetResets()
-		if account.GetStatus() != credentials.Limited || resets == nil {
+		if account.GetStatus() != credentials.AtLimit || resets == nil {
 			return time.Time{}
 		}
 		if at := resets.AsTime(); first.IsZero() || at.Before(first) {

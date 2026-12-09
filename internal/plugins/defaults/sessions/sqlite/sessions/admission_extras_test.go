@@ -10,8 +10,9 @@ import (
 )
 
 // The guards of a transcript rewrite inside an admission refuse a session a summary ended with *fault.CompressionClosed naming the tip
-// of its line of summaries, and a session the store does not have as not_found. A session whose end reason names a summary without an end
-// time is not ended, so the guards let the rewrite go on (upstream _ended_by_compression, read by _check_transcript_write_guards)
+// of its line of summaries, and a session the store does not have as sessions.ErrNotFound. A session whose end reason names a summary
+// without an end time is not ended, so the guards let the rewrite go on (upstream _ended_by_compression, read by
+// _check_transcript_write_guards)
 func TestLedgerGuardsReadTheSummaryEndWithItsTime(t *testing.T) {
 	st, _, _, session := admOpen(t)
 	ctx := t.Context()
@@ -30,7 +31,7 @@ func TestLedgerGuardsReadTheSummaryEndWithItsTime(t *testing.T) {
 	if err := guards(session); err != nil {
 		t.Fatalf("the guards of a session whose summary end has no time answered %v", err)
 	}
-	if refusal, ok := fault.Refused(guards("missing")); !ok || refusal.Reason != fault.ReasonNotFound {
-		t.Errorf("the guards of a missing session answered %v", refusal)
+	if err := guards("missing"); !errors.Is(err, sessions.ErrNotFound) {
+		t.Errorf("the guards of a missing session answered %v", err)
 	}
 }

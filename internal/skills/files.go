@@ -3,7 +3,6 @@ package skills
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -372,15 +371,18 @@ func (s *Scope) ApproveFiles(ctx context.Context, env *tools.Env, changes []File
 		if err == nil {
 			return FilesGated{}, nil
 		}
-		refusal, ok := errors.AsType[*tools.Refusal](err)
-		switch {
-		case ok && refusal.Outcome == "blocked":
-			reason, alone = "Nobody was there to approve it.", true
-		case ok && refusal.Outcome == "timeout":
-			reason, unable = "Nobody answered in time.", "nobody answered in time"
-		default:
+		held := false
+		if reason, held = unapproved(err); !held {
 			return FilesGated{Refused: true, Message: "The change to " + named(writes) + " was not approved. " + strs.Full(err.Error()) +
 				" Nothing was written."}, nil
+		}
+		switch reason {
+		case nobodyThere:
+			alone = true
+		case "Nobody answered in time.":
+			unable = "nobody answered in time"
+		default:
+			unable = "nobody approved this here"
 		}
 	}
 	if why != "" {

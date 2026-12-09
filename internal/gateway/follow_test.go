@@ -9,6 +9,7 @@ import (
 	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/pkg/memlock"
 )
 
 func TestAnAnswerIsOwedBeforeItsSendAndPaidOnceTaken(t *testing.T) {
@@ -144,7 +145,7 @@ func TestWithoutTheLedgerTheChatCatchesUpOnItsOwn(t *testing.T) {
 }
 
 func TestAChatTriesAMessageAFewTimesOnItsOwn(t *testing.T) {
-	r := &route{}
+	r := &route{mu: memlock.New("route")}
 	for _, want := range []time.Duration{firstBehind, 2 * firstBehind, 4 * firstBehind} {
 		if !r.late() || r.waited != want || r.behind.IsZero() {
 			t.Fatalf("a chat behind waits %v, want %v", r.waited, want)

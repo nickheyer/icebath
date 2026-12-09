@@ -24,6 +24,9 @@ const (
 	OneshotMaxChildren = Key + ".oneshot_max_children"
 	// Seconds a subagent may sit without any progress before it is stopped
 	ChildTimeout = Key + ".child_timeout_seconds"
+	// How long a stopped subagent can be continued with its worktree kept, and how many such subagents of a profile keep their worktree
+	ResumableTTL = Key + ".resumable_ttl_hours"
+	MaxResumable = Key + ".max_resumable"
 	// Tokens at which a subagent compresses its session, below the share of the window its main model would compress at
 	CompressionThreshold = Key + ".compression_threshold_tokens"
 	// Longest report of a subagent handed back whole, the rest saved to a file
@@ -58,8 +61,11 @@ const (
 // Concurrency is how many subagents one call runs at once by default.
 const Concurrency = 10
 
-// IdleLimit is the default idle limit for joined and background subagents.
-const IdleLimit = 450 * time.Second
+// ResumeWindow is how long a stopped subagent can be continued by default, and KeptResumable how many of them keep their worktree.
+const (
+	ResumeWindow  = 48 * time.Hour
+	KeptResumable = 32
+)
 
 // Kind of thing Method names, a way subagents are run, by the name the Subagents page registers its picker under: the methods that can run,
 // each opening its own settings

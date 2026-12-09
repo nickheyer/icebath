@@ -160,7 +160,8 @@ func (p *Profiles) create(canon string, r Request) (Made, error) {
 		return Made{}, &ValueError{why}
 	}
 	staging := filepath.Join(p.root(), fmt.Sprintf(".%s.staging-%d", canon, os.Getpid()))
-	if err := fsx.MakeUserDir(p.root(), 0o700); err != nil {
+	h := Settled(p.config)
+	if err := p.ensure(p.root(), h); err != nil {
 		return Made{}, err
 	}
 	os.RemoveAll(staging)
@@ -171,7 +172,7 @@ func (p *Profiles) create(canon string, r Request) (Made, error) {
 		}
 	}()
 	bare := cloning && r.NoCredentials
-	madeMode := Settled(p.config).Made
+	madeMode := h.Made
 	if r.All {
 		err = cloneAll(sourceDir, staging, bare, madeMode)
 	} else {
@@ -433,7 +434,7 @@ func finish(dir string, r Request) error {
 	if fsx.IsFile(filepath.Join(dir, "config.yaml")) {
 		os.Chmod(filepath.Join(dir, "config.yaml"), 0o600)
 	}
-	if err := seedFile(filepath.Join(dir, "SOUL.md"), provider.Identity+"\n", 0o644); err != nil {
+	if err := seedFile(filepath.Join(dir, "SOUL.md"), provider.Persona+"\n", 0o644); err != nil {
 		return err
 	}
 	if r.NoSkills {

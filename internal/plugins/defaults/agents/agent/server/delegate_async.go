@@ -1411,6 +1411,13 @@ func (g *delegations) recover(ctx context.Context) {
 		}
 		records = append(records, g.rows(c, profile)...)
 	}
+	// A profile whose ledger has no rows still holds the running subagent records of its calls that ran in the turn, which the same
+	// recovery finishes when their process is gone
+	for _, profile := range g.a.config.Profiles() {
+		if !slices.Contains(profiles, profile) {
+			g.abandon(c, profile, func(*record) bool { return true })
+		}
+	}
 	// owed lists the sessions to take up. waiting lists the sessions with only a late result, which are looked up so that a deleted
 	// session's records are settled
 	var owed, waiting []string
@@ -1496,6 +1503,9 @@ func (g *delegations) abandon(c authority.Coordination, profile string, of func(
 		log.Warn().Str("profile", profile).Err(err).Msg("The running background delegations could not be read")
 		return 0
 	}
+	// The running and claimed subagent records of processes that are gone are finished in the same write, read and built before it with
+	// their git reads first, and the subagents a parent can continue are named in the ending of their unit
+	subagents := g.a.recoveredSubagents(ctx, profile)
 	var recoveries []authority.DelegationRecovery
 	for _, row := range rows {
 		r := recordOf(row)
@@ -1503,14 +1513,24 @@ func (g *delegations) abandon(c authority.Coordination, profile string, of func(
 			continue
 		}
 		end := endingOf(r, true)
+		continuable := g.a.continuableOf(ctx, profile, r.ID, subagents)
+		if len(continuable) > 0 {
+			end.message += "\n" + continueNote
+		}
 		ended := *r
 		ended.State, ended.Completed, ended.Message, ended.Title = string(authority.DelegationUnknown), time.Now(), end.message, end.title
 		described := ended.event(end.results, 0)
 		described["last_known_status"], described["task_transcripts"] = r.State, r.Transcripts
+		if len(continuable) > 0 {
+			described["resumable_subagent_ids"] = continuable
+		}
 		event, err := jsonMap(described)
 		var result map[string]any
 		if err == nil {
 			result, err = jsonMap(ended.result(end.results))
+		}
+		if err == nil && len(continuable) > 0 {
+			result["resumable_subagent_ids"] = continuable
 		}
 		if err != nil {
 			log.Warn().Str("delegation", r.ID).Err(err).Msg("The ending of a background delegation whose process is gone could not be built")
@@ -1519,10 +1539,11 @@ func (g *delegations) abandon(c authority.Coordination, profile string, of func(
 		recoveries = append(recoveries, authority.DelegationRecovery{ID: r.ID, ExpectedState: row.State, ExpectedUpdated: row.Updated,
 			Completed: ended.Completed, Event: event, Result: result, Delivery: authority.DeliveryPending})
 	}
-	if len(recoveries) == 0 {
+	if len(recoveries) == 0 && len(subagents) == 0 {
 		return 0
 	}
-	settled, err := c.RecoverDelegations(ctx, profile, recoveries, nil, nil)
+	limits := g.a.subagentLimits(profile)
+	settled, err := c.RecoverDelegations(ctx, profile, recoveries, subagentRecoveries(subagents), &limits)
 	if err != nil {
 		log.Warn().Str("profile", profile).Err(err).Msg("The background delegations of a process that is gone could not be settled")
 		return 0

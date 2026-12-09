@@ -9,6 +9,7 @@ import (
 	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/memlock"
 )
 
 // topicApp is the chat app whose topic tables the session store declares
@@ -40,9 +41,10 @@ func TestTopicsFollowTheirSessions(t *testing.T) {
 	}
 	first, second, spare := made("First"), made("Second"), made("Spare")
 	chat := Chat{ID: "7", Kind: Direct, Thread: "5"}
-	r := &route{Key: g.key(link, chat, Person{ID: "7"}), Profile: "default", Platform: topicApp, Chat: chat, User: Person{ID: "7"}, Session: first}
+	r := &route{Key: g.key(link, chat, Person{ID: "7"}), Profile: "default", Platform: topicApp, Chat: chat, User: Person{ID: "7"}, Session: first,
+		mu: memlock.New("route")}
 	other := &route{Key: g.key(link, Chat{ID: "7", Kind: Direct, Thread: "6"}, Person{ID: "7"}), Profile: "default", Platform: topicApp,
-		Chat: Chat{ID: "7", Kind: Direct, Thread: "6"}, User: Person{ID: "7"}}
+		Chat: Chat{ID: "7", Kind: Direct, Thread: "6"}, User: Person{ID: "7"}, mu: memlock.New("route")}
 	g.mu.Lock()
 	g.routes[r.Key], g.routes[other.Key] = r, other
 	g.mu.Unlock()

@@ -151,7 +151,7 @@ func (a *Agent) pickModel(ctx context.Context, r *run, instance provider.Instanc
 	// offered in its last read list
 	ids, labels := instance.Models, instance.Listed
 	if len(ids) == 0 {
-		if route, err := a.viewing(r)(instance, ""); err == nil {
+		if route, err := a.viewing(r).Route(instance, ""); err == nil {
 			ids = a.models.Host().Catalog(ctx, settings, route, false).IDs
 			labels = ids
 		}

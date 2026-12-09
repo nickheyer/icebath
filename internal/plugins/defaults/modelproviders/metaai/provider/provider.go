@@ -27,6 +27,7 @@ func (specs) Specs() []provider.Spec {
 		KeyEnv:           []string{metaaiconfig.APIKeyEnv, metaaiconfig.MetaAPIKeyEnv, metaaiconfig.MetaModelAPIKeyEnv},
 		Aliases:          []string{"meta", "model-api", "msl"},
 		Vision:           true,
+		RefuseToolImages: true,
 		DefaultMaxTokens: 16384,
 		ModelsDevID:      "meta",
 	}}

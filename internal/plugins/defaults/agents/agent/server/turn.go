@@ -16,10 +16,12 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/cast"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/nickheyer/icebath/v2/internal/approvals"
 	"github.com/nickheyer/icebath/v2/internal/auxiliary"
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/contexts"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 	"github.com/nickheyer/icebath/v2/internal/packages"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
@@ -28,6 +30,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
+	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
+	"github.com/nickheyer/icebath/v2/internal/sessions/workers"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/internal/web"
@@ -183,7 +187,7 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 		return err
 	}
 	r.reread(session)
-	a.restore(r)
+	a.restore(ctx, r)
 	// A session fixed while no provider could be found has the provider fixed that this turn finds, never looked for again
 	a.fixLate(ctx, r)
 	// A model the user picked for their next reply alone holds for a reply they started, the session's own coming back as it ends
@@ -205,8 +209,23 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 	turnStarted, turnAsker, turnViewer := r.started, r.asker, r.viewer
 	r.mu.Unlock()
 	asking := approvals.Context{Session: r.sessionID(), Config: settings, Source: surfaceOf(session), Finite: finite, Started: turnStarted,
-		Asker: turnAsker, Viewer: turnViewer, Fork: forkContext(ctx), Activity: func(text string) {
-			if err := store.Update(a.ctx, r.sessionID(), sessions.Change{Activity: &text}); err != nil {
+		Asker: turnAsker, Viewer: turnViewer, Viewing: r.viewed, Fork: forkContext(ctx), Activity: func(text string) {
+			// While the run writes through a receipt stream, what the session waits on is a write of that stream, fenced with the turn's
+			// other writes
+			var err error
+			stream := r.writesThrough()
+			unknown := sessions.ProvenanceUnknown
+			switch {
+			case stream != nil && text == "":
+				err = workers.ClearActivity(a.ctx, stream)
+			case stream != nil:
+				err = workers.TouchActivity(a.ctx, stream, workers.Activity{Description: &text, Provenance: &unknown})
+			case text == "":
+				err = store.ClearActivity(a.ctx, r.sessionID())
+			default:
+				err = store.Touch(a.ctx, r.sessionID(), time.Time{}, text, unknown)
+			}
+			if err != nil {
 				log.Debug().Str("session", r.sessionID()).Err(err).Msg("Could not record what the session waits on")
 			}
 		}}
@@ -229,11 +248,18 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 		}
 	}()
 	c := r.subagent()
-	if c != nil {
+	if c == nil {
+		// The subagents the turn delegates to share what started it and who asked, so a person's message joining it counts for them too
+		origin := &turnOrigin{r: r}
+		defer origin.end()
+		ctx = context.WithValue(ctx, originKey{}, origin)
+	} else {
 		// A subagent's tools work for the session that delegated, whose surface and chat app they see. Nobody answers its questions or
 		// prompts, its background news go to the parent as the settings allow, and guidance it is sent has a long tool hand its work to the
 		// background
 		env.Platform, env.Peer, env.Delegated, env.Clarify, env.Notify = c.platform, c.peer, c.delegated(), nil, c.notice
+		asking.Source, asking.Finite = c.platform, c.root().finite.Load()
+		asking.Started, asking.Asker = c.origin.now()
 		if !c.approve && c.lease != nil {
 			asking.Session, asking.Lease = c.owner, c.lease
 		} else {
@@ -241,9 +267,13 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 		}
 	}
 	bind := func(route provider.Route) {
-		r.mu.Lock()
-		asking.Started = r.started
-		r.mu.Unlock()
+		if c == nil {
+			r.mu.Lock()
+			asking.Started, asking.Asker = r.started, r.asker
+			r.mu.Unlock()
+		} else {
+			asking.Started, asking.Asker = c.origin.now()
+		}
 		env.Aux = a.helpers(r, settings, route)
 		asking.Aux = env.Aux
 		a.approvals.Bind(env, asking)
@@ -255,6 +285,49 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 	stored := false
 	// The text the model is sent, with what the @ references the user wrote attached, and what each of them attached
 	told, attachments := q.text, []*sessionsv1.Attachment(nil)
+	// An append through a receipt stream leaves an end of the session and its last activity where they were, which the store's own append
+	// moves. So a turn that writes through one takes the session up again before its first message, and keeps the time of its last
+	// activity itself with the labels the session shows, on its own goroutine between its steps, where no other stamp of the run is
+	// under way. A subagent's heartbeat keeps the time of its session
+	resumed, pulsed := false, time.Time{}
+	resume := func() {
+		if resumed || r.writesThrough() == nil {
+			return
+		}
+		resumed = true
+		var err error
+		switch {
+		case session.GetEnded() == nil:
+		case session.GetEndReason() == sessions.EndCompression:
+			_, err = store.ReopenOrphan(a.ctx, r.sessionID())
+		default:
+			err = store.Reopen(a.ctx, r.sessionID())
+		}
+		if err != nil {
+			log.Warn().Str("session", r.sessionID()).Err(err).Msg("Could not take up the ended session again for its turn")
+		}
+	}
+	pulse := func(force bool) {
+		stream := r.writesThrough()
+		if r.subagent() != nil || stream == nil || !force && time.Since(pulsed) < sessions.ActivityHeartbeat {
+			return
+		}
+		pulsed = time.Now()
+		id := r.sessionID()
+		shown, err := store.Get(a.ctx, id)
+		if err == nil {
+			description, provenance := shown.GetActivity(), shown.GetLastActivityProvenance()
+			err = workers.TouchActivity(a.ctx, stream, workers.Activity{Description: &description, Provenance: &provenance})
+		}
+		if err != nil {
+			log.Debug().Str("session", id).Err(err).Msg("Could not record when the session was last active")
+		}
+	}
+	defer func() {
+		if stored {
+			pulse(true)
+		}
+	}()
 	keep := func(note string) error {
 		if q.text == "" || stored {
 			return nil
@@ -268,11 +341,19 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 		if sent := strings.TrimSpace(told + "\n\n" + note); sent != message.Text {
 			message.Sent = sent
 		}
+		// The message names the input the ledger admitted it as, so whoever sent the input can ask whether it was taken
+		r.mu.Lock()
+		if r.claimed != nil {
+			message.Admission = r.claimed.admission
+		}
+		r.mu.Unlock()
+		resume()
 		if err := a.append(store, r, message); err != nil {
 			return err
 		}
 		boundary = message.GetId()
 		landing()
+		pulse(true)
 		return nil
 	}
 	// While a stop of icebath holds the profile no turn starts: the message is kept, for /retry once the stop is lifted
@@ -285,6 +366,10 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 	}
 	defer a.unbindMixture(r)
 	instance, route, err := a.step(ctx, r)
+	// A main route that can't be had before any request goes out moves the session onto its fallback chain
+	if err != nil && a.unroutable(ctx, r, settings, err) {
+		instance, route, err = a.step(ctx, r)
+	}
 	if err == nil && route.Model == "" {
 		err = fmt.Errorf("No model is set for %s. Pick a model with /model.", route.Provider)
 	}
@@ -330,6 +415,7 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 		if block != "" {
 			// A message a hook refused is kept withheld, and the turn ends with the hook's reason
 			stored = true
+			resume()
 			if err := a.append(store, r, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: withheldPrompt}); err != nil {
 				return err
 			}
@@ -471,12 +557,17 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 			}
 		}
 		awaiting = false
+		pulse(false)
 		history, err := store.Messages(ctx, r.sessionID(), sessions.Model)
 		if err != nil {
 			return err
 		}
 		// Every part of the step takes the route resolved here once, under the turn's context
 		instance, route, err := a.step(ctx, r)
+		// A main route that can't be had before any request goes out moves the session onto its fallback chain
+		if err != nil && a.unroutable(ctx, r, settings, err) {
+			instance, route, err = a.step(ctx, r)
+		}
 		if err != nil {
 			return err
 		}
@@ -628,7 +719,7 @@ func (a *Agent) turn(ctx context.Context, r *run, q queued) (err error) {
 			return refusal
 		}
 		if len(reply.GetToolCalls()) > 0 {
-			reply.ToolCalls = capDelegations(deduplicate(reply.GetToolCalls()), maxChildren(settings))
+			reply.ToolCalls = capDelegations(deduplicate(reply.GetToolCalls()), a.limitOf(r).children)
 			vetting, results, reason := a.vet(r, env, reply, history, byName, response.FinishReason, route.Mode, &strike)
 			switch vetting {
 			case again:
@@ -799,10 +890,14 @@ func (a *Agent) ask(ctx context.Context, r *run, settings *config.Config, instan
 		}
 		started := time.Now()
 		request := build(instance, route)
+		a.unheard(r)
 		response, exhausted, err := a.complete(ctx, r, client, instance.Spec, request)
 		if err == nil {
 			a.countUsage(r, route, "", response.Usage, time.Since(started))
-			a.capture(r, route, response.Header)
+			// A wire that tells no answer as it opens still has its headers read once the call ends
+			if !a.heard(r) {
+				a.capture(r, route, response.Header)
+			}
 			r.mu.Lock()
 			r.asked, r.served = route.Model, response.Model
 			r.mu.Unlock()
@@ -838,7 +933,12 @@ func (a *Agent) ask(ctx context.Context, r *run, settings *config.Config, instan
 			return nil, route, err
 		}
 		r.restart()
-		if instance, route, err = a.step(ctx, r); err != nil {
+		instance, route, err = a.step(ctx, r)
+		// A main route that can't be had before any request goes out moves the session onto its fallback chain
+		if err != nil && a.unroutable(ctx, r, settings, err) {
+			instance, route, err = a.step(ctx, r)
+		}
+		if err != nil {
 			return nil, route, err
 		}
 		a.recordRoute(ctx, r, settings, instance, route)
@@ -979,6 +1079,8 @@ func (a *Agent) complete(ctx context.Context, r *run, client provider.Client, sp
 				first = &now
 			}
 			switch event.Kind {
+			case provider.EventOpened:
+				a.opened(r, route, event)
 			case provider.EventTextDelta:
 				partial.text.WriteString(event.Text)
 				if !th.held {
@@ -1010,7 +1112,11 @@ func (a *Agent) complete(ctx context.Context, r *run, client provider.Client, sp
 					partial.text.Reset()
 					partial.tools = nil
 				}
-				return a.stepped(r, event)
+				folder := ""
+				if request.Session != nil {
+					folder = request.Session.Folder
+				}
+				return a.stepped(r, event, folder)
 			}
 			return nil
 		})
@@ -1104,6 +1210,10 @@ func (a *Agent) summarize(ctx context.Context, r *run, store sessions.Store, set
 		return err
 	}
 	instance, route, err := a.step(ctx, r)
+	// A main route that can't be had before any request goes out moves the session onto its fallback chain
+	if err != nil && a.unroutable(ctx, r, settings, err) {
+		instance, route, err = a.step(ctx, r)
+	}
 	if err != nil {
 		return err
 	}
@@ -1160,10 +1270,10 @@ func sent(messages []*sessionsv1.Message) []*sessionsv1.Message {
 	out := make([]*sessionsv1.Message, len(messages))
 	for i, m := range messages {
 		out[i] = m
-		if m.GetSent() != "" && m.GetSent() != m.GetText() {
-			copied := *m
-			copied.Text = m.GetSent()
-			out[i] = &copied
+		if text := contexts.Text(m); text != m.GetText() {
+			copied := proto.CloneOf(m)
+			copied.Text = text
+			out[i] = copied
 		}
 	}
 	return out
@@ -1301,4 +1411,187 @@ func (a *Agent) skillChanges(ctx context.Context, r *run, store sessions.Store, 
 		}
 	}
 	return a.skills.Changes(ctx, env, system, said)
+}
+
+// Whether a window that can answer prompts watches the session now
+func (r *run) viewed() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.life.clients) > 0
+}
+
+// What started a turn of a session's own agent and the person who asked, which the subagents it delegates to share as upstream shares the
+// turn's event: a person's message joining the turn clears what started it for them too, and once the turn ended they keep it as it was
+type turnOrigin struct {
+	// Run of the session's own agent the turn is of, whose mu guards the rest
+	r       *run
+	started string
+	asker   approvals.Asker
+	ended   bool
+}
+
+type originKey struct{}
+
+// What started the turn and who asked, as the turn has them now or had them as it ended. Nothing for no origin
+func (o *turnOrigin) now() (string, approvals.Asker) {
+	if o == nil {
+		return "", approvals.Asker{}
+	}
+	o.r.mu.Lock()
+	defer o.r.mu.Unlock()
+	if !o.ended {
+		o.started, o.asker = o.r.started, o.r.asker
+	}
+	return o.started, o.asker
+}
+
+// Keeps what started the turn and who asked as the turn ends, before its run takes the next turn
+func (o *turnOrigin) end() {
+	o.r.mu.Lock()
+	defer o.r.mu.Unlock()
+	o.started, o.asker, o.ended = o.r.started, o.r.asker, true
+}
+
+// Origin a subagent the run delegates to shares: the one of the subagent the run is, else the one of the turn the delegation is made in,
+// else what started the run's turn and who asked as they stand now
+func originOf(ctx context.Context, parent *run) *turnOrigin {
+	if above := parent.subagent(); above != nil {
+		return above.origin
+	}
+	if o, ok := ctx.Value(originKey{}).(*turnOrigin); ok && o != nil && o.r == parent {
+		return o
+	}
+	parent.mu.Lock()
+	defer parent.mu.Unlock()
+	return &turnOrigin{r: parent, started: parent.started, asker: parent.asker, ended: true}
+}
+
+// writesThrough returns the receipt stream the run writes its session through now. It is nil while the run writes with the store's own
+// verbs: no turn of the run holds a stream, or the run moved onto a session the execution of its stream is not assigned to
+func (r *run) writesThrough() *workers.Stream {
+	stream := r.receipts()
+	if stream == nil || stream.At().Session != r.sessionID() {
+		return nil
+	}
+	return stream
+}
+
+// writesThroughOn returns the receipt stream the run writes its session through now while that session is the one given, nil otherwise:
+// a write through the stream lands in the session the stream writes, whatever session the caller names
+func (r *run) writesThroughOn(session string) *workers.Stream {
+	if session != r.sessionID() {
+		return nil
+	}
+	return r.writesThrough()
+}
+
+// receipted runs one write of a turn on its receipt stream. A write refused because a restore of the store began a new epoch for this
+// process moves the execution to that epoch, where the stream sends the pending write again. When the pending write was this one, it
+// landed without its answer, which blind reports, and the caller reads what it stored. When an earlier write was pending, this one goes
+// again after it
+func receipted[T any](ctx context.Context, store sessions.Store, stream *workers.Stream, write func() (T, error)) (out T, blind bool,
+	err error) {
+	out, err = write()
+	if err == nil || !errors.Is(err, fault.ErrStaleEpoch) {
+		return out, false, err
+	}
+	epoch, failure := ledgerEpoch(ctx, store)
+	if failure != nil {
+		return out, false, err
+	}
+	if _, moved := stream.Adopt(ctx, epoch); moved != nil {
+		return out, false, moved
+	}
+	if _, waited := errors.AsType[*workers.Stopped](err); waited {
+		out, err = write()
+		return out, false, err
+	}
+	return out, true, nil
+}
+
+// persist stores the message at the end of the session. While the run writes through a receipt stream, the message is the next write of
+// that stream, under the turn lease the turn holds, so a write of a turn that is over is refused. The message takes the row state the
+// store gave it, as the store's own append leaves it. Without a stream the store's own append stores it
+func (a *Agent) persist(store sessions.Store, r *run, message *sessionsv1.Message) error {
+	id := r.sessionID()
+	stream := r.writesThrough()
+	if stream == nil {
+		return store.Append(a.ctx, id, message)
+	}
+	// The row carries its uid from here, so a write that landed without its answer is found again by it
+	minted := message.GetUid() == ""
+	if minted {
+		message.Uid = strs.Random(16)
+	}
+	// Every message is stored as new, as the store's own append stores it, so the row sent names no stored row
+	row := proto.CloneOf(message)
+	row.Id, row.Version, row.Restored = 0, "", false
+	var holder *string
+	r.mu.Lock()
+	if r.lease != nil {
+		holder = &r.lease.holder
+	}
+	r.mu.Unlock()
+	result, blind, err := receipted(a.ctx, store, stream, func() (workers.AppendResult, error) {
+		return workers.AppendTranscript(a.ctx, stream, []*sessionsv1.Message{row}, holder)
+	})
+	if err != nil {
+		if minted {
+			message.Uid = ""
+		}
+		return err
+	}
+	// Each text of the row is stored as UTF-8, the reasoning of every role kept as the store's own append keeps it
+	for _, text := range []*string{&message.ToolCallId, &message.ToolName, &message.FinishReason, &message.Reasoning, &message.Sent,
+		&message.Display, &message.PlatformId, &message.Shown} {
+		*text = strings.ToValidUTF8(*text, "�")
+	}
+	if !blind && len(result.Annotations) == 1 && result.Annotations[0].Row != nil {
+		annotate(message, result.Annotations[0])
+		return nil
+	}
+	history, err := store.Messages(a.ctx, id, sessions.Model)
+	if err != nil {
+		log.Warn().Str("session", id).Err(err).Msg("Could not read the row of a message the session stored")
+		return nil
+	}
+	for _, kept := range slices.Backward(history) {
+		if kept.GetUid() != message.GetUid() {
+			continue
+		}
+		message.Id, message.Time, message.Version, message.ToolCallUid = kept.GetId(), kept.GetTime(), kept.GetVersion(), kept.GetToolCallUid()
+		for i, call := range message.GetToolCalls() {
+			if i < len(kept.GetToolCalls()) && call != nil {
+				call.Uid = kept.GetToolCalls()[i].GetUid()
+			}
+		}
+		break
+	}
+	return nil
+}
+
+// annotate gives the message the row state a transcript write answered for it: its id, the time and version of its row, its uid, the
+// uid of each of its tool calls in call order, and the uid of the call a tool result answers
+func annotate(message *sessionsv1.Message, note workers.Annotation) {
+	message.Id = *note.Row
+	if note.At != nil {
+		whole, fraction := math.Modf(*note.At)
+		message.Time = timestamppb.New(time.Unix(int64(whole), int64(math.Round(fraction*1e9))))
+	}
+	message.Version = note.Snapshot
+	if note.UID != "" {
+		message.Uid = note.UID
+	}
+	if note.CallUID != "" {
+		message.ToolCallUid = note.CallUID
+	}
+	taken := map[string]int{}
+	for _, call := range message.GetToolCalls() {
+		uids := note.CallUIDs[call.GetId()]
+		if call == nil || len(uids) == 0 {
+			continue
+		}
+		call.Uid = uids[min(taken[call.GetId()], len(uids)-1)]
+		taken[call.GetId()]++
+	}
 }

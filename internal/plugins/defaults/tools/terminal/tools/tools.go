@@ -57,7 +57,7 @@ func (r *registrant) Tools() []tools.Def {
 			Group:          group,
 			Icon:           tools.IconShell,
 			Subject:        "command",
-			Risks:          detect.Kinds(),
+			Risks:          append(detect.Kinds(), detect.RemoteKinds()...),
 			Schema:         r.terminalSchema(r.config),
 			Dynamic:        r.sessionSchema,
 			Handler:        r.terminal,

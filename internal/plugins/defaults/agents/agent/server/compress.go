@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -18,7 +19,9 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/contexts"
 	contextsconfig "github.com/nickheyer/icebath/v2/internal/contexts/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
+	"github.com/nickheyer/icebath/v2/internal/sessions/workers"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
@@ -94,10 +97,13 @@ func (a *Agent) compress(ctx context.Context, r *run, settings *config.Config, e
 		out.reason = "saturated"
 		return out, nil
 	}
+	// While the run writes the session through a receipt stream, the summary's reopen, its lock and its reads of the session's record and
+	// chain are writes of that stream, as upstream's worker sends them
+	summary := summaryOf(store, r)
 	// A session that a summary ended with no continuation after it, such as one imported without its lineage, takes messages again before
 	// it is summarized (upstream _reopen_orphaned_parent). That is done before the lock is taken, since a summary lock keeps the session
 	// closed, this summary's own too
-	closed, other, err := a.orphaned(ctx, store, env.Session)
+	closed, other, err := a.orphaned(ctx, summary, env.Session)
 	if err != nil {
 		return out, err
 	}
@@ -108,7 +114,7 @@ func (a *Agent) compress(ctx context.Context, r *run, settings *config.Config, e
 	}
 	// One summary of the session at a time, in this process or in any other that shares the store: the summary holds the session's
 	// compression lock in the store until it returns, and one that finds the lock held is deferred
-	lock, other, err := a.compressionOf(ctx, store, env.Session)
+	lock, other, err := a.compressionOf(ctx, summary, env.Session)
 	if err != nil {
 		return out, err
 	}
@@ -128,16 +134,36 @@ func (a *Agent) compress(ctx context.Context, r *run, settings *config.Config, e
 	}()
 	ctx = lock.ctx
 	// A summary that took the lock after another one continued the session moves onto the continuation, since holding the lock does not
-	// prove the session is still the one the conversation goes on in
-	if tip, err := store.Tip(ctx, env.Session); err == nil && tip != "" && tip != env.Session {
+	// prove the session is still the one the conversation goes on in. A session whose chain can't be read is not summarized this cycle
+	tip, err := summary.Tip(ctx, env.Session)
+	if err != nil {
+		if ctx.Err() != nil {
+			return out, ctx.Err()
+		}
+		log.Warn().Err(err).Msgf("Compression session ownership lookup failed for session=%s - skipping compression this cycle", env.Session)
+		out.reason = "aborted"
+		return out, nil
+	}
+	if tip != "" && tip != env.Session {
 		// What works beside the session leaves moving it on to its own work
 		if ask.beside {
 			out.reason = "rotated"
 			return out, nil
 		}
-		if err := a.adopt(ctx, r, tip); err != nil {
+		adopted, err := liveTip(ctx, summary, env.Session, tip)
+		if err != nil {
 			return out, err
 		}
+		if !adopted {
+			log.Warn().Msgf("Compression skipped: session=%s was already rotated by another compression path, but no live continuation "+
+				"could be adopted", env.Session)
+			out.reason = "rotated"
+			return out, nil
+		}
+		if err := a.moveOnto(ctx, r, tip); err != nil {
+			return out, err
+		}
+		log.Warn().Msgf("Compression recovery: stale session=%s adopted live continuation=%s", env.Session, tip)
 		out.stored, out.rotated, out.reason = true, true, "rotated"
 		return out, nil
 	}
@@ -189,7 +215,17 @@ func (a *Agent) compress(ctx context.Context, r *run, settings *config.Config, e
 	r.mu.Lock()
 	r.cx.running = true
 	r.mu.Unlock()
+	// The session shows that it is being summarized from here on, stamped again as the summary makes headway, until the summary ends
+	a.stamp(store, r, compactionStatus, sessions.ProvenanceCompression)
+	beating := *env
+	beating.Progress = func() {
+		if env.Progress != nil {
+			env.Progress()
+		}
+		a.stamp(store, r, compactionStatus, sessions.ProvenanceCompression)
+	}
 	defer func() {
+		a.unstamp(store, r)
 		r.mu.Lock()
 		r.cx.running = false
 		r.mu.Unlock()
@@ -203,9 +239,9 @@ func (a *Agent) compress(ctx context.Context, r *run, settings *config.Config, e
 		Memory: remembered}
 	var result *contexts.Result
 	if ask.beside {
-		result, out.overran, _, err = a.attempt(ctx, env, engine, request, ask.idle, ask.ceiling)
+		result, out.overran, _, err = a.attempt(ctx, &beating, engine, request, ask.idle, ask.ceiling)
 	} else {
-		result, err = a.watched(ctx, r, settings, env, engine, request, restore)
+		result, err = a.watched(ctx, r, settings, &beating, engine, request, restore)
 	}
 	if err != nil {
 		if restore != nil {
@@ -214,6 +250,10 @@ func (a *Agent) compress(ctx context.Context, r *run, settings *config.Config, e
 		return out, err
 	}
 	if result == nil {
+		if ask.beside {
+			// A summary made before a reply that was given up held the reply for as long as it ran
+			a.stamp(store, r, "Summarizing before the reply was given up.", sessions.ProvenanceCompressionTurnhold)
+		}
 		out.reason = "timeout"
 		return out, nil
 	}
@@ -255,15 +295,17 @@ func (a *Agent) compress(ctx context.Context, r *run, settings *config.Config, e
 	// goes the way of a store that failed below
 	rotated, err := "", lock.renew(ctx)
 	if err == nil {
-		rotated, err = a.commit(ctx, r, store, env, history, list, revision, ask.beside || settings.GetBool(contextsconfig.InPlace))
+		rotated, err = a.commit(ctx, r, store, env, history, list, revision, lock.holder, ask.beside || settings.GetBool(contextsconfig.InPlace))
 	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return out, ctx.Err()
 		}
 		// The transcript was changed in place while the summary was made, or the session ended, was continued or was deleted meanwhile, so
-		// the summary of what it held then is let go. The next compression summarizes what it holds now
-		if errors.Is(err, sessions.ErrStale) || errors.Is(err, fault.ErrCompressionPublishRefused) {
+		// the summary of what it held then is let go. The next compression summarizes what it holds now. A stream that took no write
+		// because an earlier one failed is a failure of the store
+		_, stopped := errors.AsType[*workers.Stopped](err)
+		if !stopped && (errors.Is(err, fault.ErrHeldRowRewritten) || errors.Is(err, fault.ErrCompressionPublishRefused)) {
 			log.Info().Err(err).Msgf("Compression discarded: the session changed while it was summarized (session=%s)", env.Session)
 			engine.Settled(contexts.Outcome{Refused: true})
 			a.telemetry(env, ask, result, "aborted", "stale", len(history), len(history))
@@ -305,6 +347,52 @@ func (a *Agent) compress(ctx context.Context, r *run, settings *config.Config, e
 	return out, nil
 }
 
+// stamp keeps the run's activity in the store: a compression stamp at most every sessions.ActivityHeartbeat, a terminal one at once
+func (a *Agent) stamp(store sessions.Store, r *run, text, provenance string) {
+	r.mu.Lock()
+	due := sessions.TerminalCompression(provenance) || time.Since(r.stamped) >= sessions.ActivityHeartbeat
+	if due {
+		r.stamped = time.Now()
+	}
+	r.mu.Unlock()
+	if !due {
+		return
+	}
+	ctx, id := context.WithoutCancel(a.ctx), r.sessionID()
+	var err error
+	// While the run writes the session through a receipt stream, the stamp is a write of that stream, fenced with the turn's other writes
+	if stream := r.writesThroughOn(id); stream != nil {
+		err = summaryWrite(ctx, store, stream, func() error {
+			return workers.TouchActivity(ctx, stream, workers.Activity{Description: &text, Provenance: &provenance})
+		})
+	} else {
+		err = store.Touch(ctx, id, time.Time{}, text, provenance)
+	}
+	if err != nil {
+		log.Debug().Err(err).Str("session", id).Msg("The session activity stamp was not stored")
+	}
+}
+
+// unstamp takes the heartbeat of a summary off the session once the summary ended, so the session stops showing that it is being
+// summarized. A stamp of a summary that timed out or was held stays, and so does any other activity. While the run writes the session
+// through a receipt stream, the clear is a write of that stream
+func (a *Agent) unstamp(store sessions.Store, r *run) {
+	ctx, id := context.WithoutCancel(a.ctx), r.sessionID()
+	session, err := store.Get(ctx, id)
+	if err == nil && session.GetLastActivityProvenance() == sessions.ProvenanceCompression {
+		if stream := r.writesThroughOn(id); stream != nil {
+			err = summaryWrite(ctx, store, stream, func() error {
+				return workers.ClearActivity(ctx, stream)
+			})
+		} else {
+			err = store.ClearActivity(ctx, id)
+		}
+	}
+	if err != nil {
+		log.Debug().Err(err).Str("session", id).Msg("The session activity stamp of a summary was not cleared")
+	}
+}
+
 // Reopens the session when a summary ended it and no continuation follows it, and reports whether it stays closed, with the holder of the
 // summary lock on it, empty when none can be read: a live summary lock keeps it closed, and so does another live process that runs it. A
 // session that did not end for compression, and one that a continuation follows, which the summary moves onto, report open
@@ -333,6 +421,292 @@ func (a *Agent) orphaned(ctx context.Context, store sessions.Store, session stri
 		log.Debug().Str("session", session).Err(err).Msg("Could not read who holds the compression lock of the session")
 	}
 	return true, other, nil
+}
+
+// Whether a run on the session may move onto the tip of its chain that another summary made: the tip has not ended, holds messages the
+// model reads, and is still the tip once they are read (upstream _adopt_live_compression_child). A tip the store does not have is never
+// taken
+func liveTip(ctx context.Context, store sessions.Store, session, tip string) (bool, error) {
+	record, err := store.Get(ctx, tip)
+	if errors.Is(err, sessions.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil || record.GetEnded() != nil {
+		return false, err
+	}
+	held, err := store.Messages(ctx, tip, sessions.Model)
+	if err != nil || len(held) == 0 {
+		return false, err
+	}
+	again, err := store.Tip(ctx, session)
+	return err == nil && again == tip, err
+}
+
+// summaryOf returns the store a summary of the run and the run's compressor work on (summaryStore), nil for no store
+func summaryOf(store sessions.Store, r *run) sessions.Store {
+	if store == nil || r == nil {
+		return store
+	}
+	return summaryStore{Store: store, r: r}
+}
+
+// summaryStore is the store a summary of the run and the run's compressor work on. While the run writes a session through a receipt
+// stream, the summary state of that session goes through the stream, fenced and exactly once with the turn's other writes, as upstream's
+// RuntimeSessionStore sends it: the compression lock (summaryCoordination), the reopen of a session a summary ended, the failure cooldown,
+// the fallback and ineffective counts, the recovery deadline and the keys of the model settings a session keeps beside its conversation
+// (workers.Sidecars), and the record and the tip of the chain the summary reads. Every other call, and every call for a session the
+// stream does not write, is the store's own
+type summaryStore struct {
+	sessions.Store
+	r *run
+}
+
+func (s summaryStore) Coordination() authority.Coordination {
+	return summaryCoordination{Coordination: s.Store.Coordination(), store: s.Store, r: s.r}
+}
+
+// summaryWrite runs one write of a summary that answers nothing on the stream as the turn's other writes run (receipted), so a write
+// refused for an epoch this process no longer holds lands once the execution moved to the live one
+func summaryWrite(ctx context.Context, store sessions.Store, stream *workers.Stream, write func() error) error {
+	_, _, err := receipted(ctx, store, stream, func() (struct{}, error) {
+		return struct{}{}, write()
+	})
+	return err
+}
+
+// summaryAnswer runs one operation of a summary that answers a value on the stream as summaryWrite does. An operation that landed without
+// its answer when the execution moved to the live epoch is answered by again, which reads what it left
+func summaryAnswer[T any](ctx context.Context, store sessions.Store, stream *workers.Stream, operation, again func() (T, error)) (T, error) {
+	for {
+		out, blind, err := receipted(ctx, store, stream, operation)
+		if err != nil || !blind {
+			return out, err
+		}
+		operation = again
+	}
+}
+
+func (s summaryStore) Get(ctx context.Context, id string) (*sessionsv1.Session, error) {
+	stream := s.r.writesThroughOn(id)
+	if stream == nil {
+		return s.Store.Get(ctx, id)
+	}
+	read := func() (workers.SessionContext, error) {
+		return workers.CompressionContext(ctx, stream, id)
+	}
+	got, err := summaryAnswer(ctx, s.Store, stream, read, read)
+	if err != nil {
+		return nil, err
+	}
+	return got.Session, nil
+}
+
+func (s summaryStore) Tip(ctx context.Context, id string) (string, error) {
+	stream := s.r.writesThroughOn(id)
+	if stream == nil {
+		return s.Store.Tip(ctx, id)
+	}
+	read := func() (workers.LineageView, error) {
+		return workers.CompressionLineage(ctx, stream, id)
+	}
+	view, err := summaryAnswer(ctx, s.Store, stream, read, read)
+	if err != nil {
+		return "", err
+	}
+	return view.Tip, nil
+}
+
+func (s summaryStore) ReopenOrphan(ctx context.Context, id string) (bool, error) {
+	stream := s.r.writesThroughOn(id)
+	if stream == nil {
+		return s.Store.ReopenOrphan(ctx, id)
+	}
+	// A reopen that landed without its answer reopened the session when the session is open now, since only an ended one is reopened
+	return summaryAnswer(ctx, s.Store, stream, func() (bool, error) {
+		return workers.ReopenOrphanedCompression(ctx, stream)
+	}, func() (bool, error) {
+		read, err := workers.CompressionContext(ctx, stream, id)
+		return err == nil && read.Session.GetEnded() == nil, err
+	})
+}
+
+func (s summaryStore) RecordCooldown(ctx context.Context, id string, until time.Time, failure string) {
+	stream := s.r.writesThroughOn(id)
+	// A record without a deadline replaces the failure text alone, which no operation of the stream does
+	if stream == nil || until.IsZero() {
+		s.Store.RecordCooldown(ctx, id, until, failure)
+		return
+	}
+	cooldown := workers.Cooldown{Until: unixSeconds(until)}
+	if failure != "" {
+		cooldown.Error = &failure
+	}
+	if err := summaryWrite(ctx, s.Store, stream, func() error {
+		return workers.RecordCooldown(ctx, stream, cooldown)
+	}); err != nil {
+		log.Warn().Str("session", id).Err(err).Msg("The compression wait of the session could not be stored")
+	}
+}
+
+func (s summaryStore) ClearCooldown(ctx context.Context, id string) {
+	stream := s.r.writesThroughOn(id)
+	if stream == nil {
+		s.Store.ClearCooldown(ctx, id)
+		return
+	}
+	if err := summaryWrite(ctx, s.Store, stream, func() error {
+		return workers.ClearCooldown(ctx, stream)
+	}); err != nil {
+		log.Warn().Str("session", id).Err(err).Msg("The compression wait of the session could not be cleared")
+	}
+}
+
+func (s summaryStore) RestoreCooldown(ctx context.Context, id string, snapshot sessions.CooldownSnapshot) error {
+	stream := s.r.writesThroughOn(id)
+	if stream == nil {
+		return s.Store.RestoreCooldown(ctx, id, snapshot)
+	}
+	if err := snapshot.Check(); err != nil {
+		return err
+	}
+	restore := workers.Snapshot{Exists: snapshot.Present}
+	if !snapshot.Until.IsZero() {
+		until := unixSeconds(snapshot.Until)
+		restore.Until = &until
+	}
+	if snapshot.Error != "" {
+		restore.Error = &snapshot.Error
+	}
+	return summaryWrite(ctx, s.Store, stream, func() error {
+		return workers.RestoreCooldown(ctx, stream, restore)
+	})
+}
+
+func (s summaryStore) SetCounter(ctx context.Context, id string, counter sessions.Counter, value int) error {
+	stream := s.r.writesThroughOn(id)
+	switch {
+	case stream != nil && counter == sessions.CounterFallback:
+		return summaryWrite(ctx, s.Store, stream, func() error {
+			return workers.SetFallbackStreak(ctx, stream, max(value, 0))
+		})
+	case stream != nil && counter == sessions.CounterIneffective:
+		return summaryWrite(ctx, s.Store, stream, func() error {
+			return workers.SetIneffectiveCount(ctx, stream, max(value, 0))
+		})
+	}
+	// The overload count has no operation of the stream, as upstream's worker sends none, so the store keeps it
+	return s.Store.SetCounter(ctx, id, counter, value)
+}
+
+func (s summaryStore) SetRecovery(ctx context.Context, id string, deadline time.Time) error {
+	stream := s.r.writesThroughOn(id)
+	if stream == nil {
+		return s.Store.SetRecovery(ctx, id, deadline)
+	}
+	// A deadline at or before the Unix epoch disarms the clock, as the store's own SetRecovery takes it
+	var armed *float64
+	if at := unixSeconds(deadline); at > 0 {
+		armed = &at
+	}
+	return summaryWrite(ctx, s.Store, stream, func() error {
+		return workers.SetRecoveryDeadline(ctx, stream, armed)
+	})
+}
+
+func (s summaryStore) PatchAtTip(ctx context.Context, id string, patch map[string]any) (string, error) {
+	stream := s.r.writesThroughOn(id)
+	if stream == nil || !sidecarsOnly(patch) {
+		return s.Store.PatchAtTip(ctx, id, patch)
+	}
+	if err := summaryWrite(ctx, s.Store, stream, func() error {
+		return workers.PatchSidecars(ctx, stream, patch)
+	}); err != nil {
+		return "", err
+	}
+	return stream.At().Session, nil
+}
+
+func (s summaryStore) Update(ctx context.Context, id string, change sessions.Change) error {
+	stream := s.r.writesThroughOn(id)
+	rest := change
+	rest.ModelConfig = nil
+	// A change of the model settings alone goes through the stream (upstream patch_session_model_config), any other through the store
+	if stream == nil || !sidecarsOnly(change.ModelConfig) || !reflect.DeepEqual(rest, sessions.Change{}) {
+		return s.Store.Update(ctx, id, change)
+	}
+	return summaryWrite(ctx, s.Store, stream, func() error {
+		return workers.PatchSidecars(ctx, stream, change.ModelConfig)
+	})
+}
+
+// sidecarsOnly reports whether the patch names at least one key and only keys the stream patches, those a session keeps beside its
+// conversation (workers.Sidecars)
+func sidecarsOnly(patch map[string]any) bool {
+	for key := range patch {
+		if !slices.Contains(workers.Sidecars, key) {
+			return false
+		}
+	}
+	return len(patch) > 0
+}
+
+// summaryCoordination is the coordination a summary of the run holds the compression lock of a session through. While the run writes
+// the session through a receipt stream, the take, the renewal and the read of the holder are writes of that stream, and while the run
+// writes through a stream at all the release is one too, the release of the lock of a session the run left for its continuation included
+// (upstream release_compression_lock). Every other verb is the store's own
+type summaryCoordination struct {
+	authority.Coordination
+	// Store the coordination belongs to, which gives the live epoch a refused write of the stream moves to
+	store sessions.Store
+	r     *run
+}
+
+func (c summaryCoordination) TryCompressionLock(ctx context.Context, session, holder string, ttl time.Duration) (bool, error) {
+	stream := c.r.writesThroughOn(session)
+	if stream == nil {
+		return c.Coordination.TryCompressionLock(ctx, session, holder, ttl)
+	}
+	return summaryAnswer(ctx, c.store, stream, func() (bool, error) {
+		return workers.AcquireCompressionLock(ctx, stream, workers.Lease{Holder: holder, TTL: ttl.Seconds()})
+	}, c.holds(ctx, stream, holder))
+}
+
+func (c summaryCoordination) RefreshCompressionLock(ctx context.Context, session, holder string, ttl time.Duration) (bool, error) {
+	stream := c.r.writesThroughOn(session)
+	if stream == nil {
+		return c.Coordination.RefreshCompressionLock(ctx, session, holder, ttl)
+	}
+	return summaryAnswer(ctx, c.store, stream, func() (bool, error) {
+		return workers.RenewCompressionLock(ctx, stream, workers.Lease{Holder: holder, TTL: ttl.Seconds()})
+	}, c.holds(ctx, stream, holder))
+}
+
+// holds answers a take or a renewal of the lock that landed without its answer: the lock is the holder's when the stream reads it so
+func (c summaryCoordination) holds(ctx context.Context, stream *workers.Stream, holder string) func() (bool, error) {
+	return func() (bool, error) {
+		held, err := workers.CompressionLockHolder(ctx, stream)
+		return err == nil && held == holder, err
+	}
+}
+
+func (c summaryCoordination) ReleaseCompressionLock(ctx context.Context, session, holder string) error {
+	if stream := c.r.writesThrough(); stream != nil {
+		return summaryWrite(ctx, c.store, stream, func() error {
+			return workers.CleanupCompressionLock(ctx, stream, session, holder)
+		})
+	}
+	return c.Coordination.ReleaseCompressionLock(ctx, session, holder)
+}
+
+func (c summaryCoordination) CompressionLockHolder(ctx context.Context, session string) (string, error) {
+	stream := c.r.writesThroughOn(session)
+	if stream == nil {
+		return c.Coordination.CompressionLockHolder(ctx, session)
+	}
+	read := func() (string, error) {
+		return workers.CompressionLockHolder(ctx, stream)
+	}
+	return summaryAnswer(ctx, c.store, stream, read, read)
 }
 
 // Defers a summary that another summary of the session holds off, the holder of that summary's lock given when it is known: the turn
@@ -447,7 +821,9 @@ func (a *Agent) watched(ctx context.Context, r *run, settings *config.Config, en
 	r.mu.Lock()
 	r.cx.timedOut = true
 	r.mu.Unlock()
-	a.waitsOn(r, "Summarizing older messages took too long.")
+	if store, err := a.store(); err == nil {
+		a.stamp(store, r, "Summarizing older messages took too long.", sessions.ProvenanceCompressionTimeout)
+	}
 	if total {
 		log.Warn().Msgf("Context compression reached its total ceiling after %.1fs (progress observed=%t), continuing without compression",
 			waited.Seconds(), observed)
@@ -481,6 +857,9 @@ func (a *Agent) attempt(ctx context.Context, env *contexts.Env, engine contexts.
 	watched.Progress = func() {
 		last.Store(time.Now().UnixNano())
 		observed.Store(true)
+		if env.Progress != nil {
+			env.Progress()
+		}
 	}
 	type outcome struct {
 		result *contexts.Result
@@ -824,17 +1203,30 @@ func withUserTurn(original, list []*sessionsv1.Message) []*sessionsv1.Message {
 }
 
 // Stores the compacted list: in place of the session's messages up to the one given, as inPlace says, or in a new session continuing it;
-// the id of the new session, empty for in place. Either is refused with sessions.ErrStale when the transcript was changed in place since
-// the revision it was read at. Messages stored after the ones the summary read, while it was made, follow the summary in either
+// the id of the new session, empty for in place. Either is refused with sessions.ErrStale when a message read was changed in place since
+// the revision it was read at. Messages stored after the ones the summary read, while it was made, follow the summary in either. While the
+// run writes through a receipt stream, the compaction or the publication is the next write of that stream under the summary lock of
+// holder, and a publication moves the stream's execution onto the new session, where the rest of the turn writes through it
 func (a *Agent) commit(ctx context.Context, r *run, store sessions.Store, env *contexts.Env, history, list []*sessionsv1.Message,
-	revision int64, inPlace bool) (string, error) {
+	revision int64, holder string, inPlace bool) (string, error) {
 	through := history[len(history)-1].GetId()
 	stored := storable(history, list, inPlace)
 	// No other change of the transcript is written or told while the compaction is stored
 	r.writing.Lock()
 	defer r.writing.Unlock()
-	if inPlace {
-		return "", store.Compact(ctx, env.Session, through, revision, stored)
+	stream := r.writesThroughOn(env.Session)
+	switch {
+	case inPlace && stream != nil:
+		return "", a.compactThrough(ctx, store, stream, env.Session, workers.Compaction{Messages: stored, Watermark: &through, Holder: &holder,
+			HeldForCAS: casRows(history)})
+	case inPlace:
+		return "", store.Compact(ctx, env.Session, through, revision, stored, history, nil)
+	case stream != nil:
+		child, err := a.publishThrough(ctx, store, stream, env, history, stored, through, holder)
+		if err != nil {
+			return "", err
+		}
+		return child, a.moveOnto(ctx, r, child)
 	}
 	// The session that ends keeps what it stored meanwhile, and the new session takes copies of it after the summary, as Compact puts
 	// those messages after the summary in place. With the transcript held, nothing more is stored before the new session is made
@@ -853,10 +1245,132 @@ func (a *Agent) commit(ctx context.Context, r *run, store sessions.Store, env *c
 	if err != nil {
 		return "", err
 	}
-	if err := a.adopt(ctx, r, child.GetId()); err != nil {
+	if err := a.moveOnto(ctx, r, child.GetId()); err != nil {
 		return child.GetId(), err
 	}
 	return child.GetId(), nil
+}
+
+// compactThrough stores an in-place compaction of the session as the next write of the stream. A message read for it that the model reads
+// no longer, or that was changed in place since, refuses it with sessions.ErrStale before it is sent, as the store's own Compact refuses
+// it, and so does a settings patch with a key no compaction keeps, so a compaction the store would refuse takes no place in the stream.
+// The compaction's messages take the row state the store gave them
+func (a *Agent) compactThrough(ctx context.Context, store sessions.Store, stream *workers.Stream, session string,
+	compaction workers.Compaction) error {
+	for key := range compaction.Patch {
+		if !slices.Contains(workers.Sidecars, key) {
+			return fault.Refuse(fault.ReasonInvalidParams, "model_config_patch", "the patch names a setting a compaction does not keep")
+		}
+	}
+	if err := heldStill(ctx, store, session, compaction.HeldForCAS); err != nil {
+		return err
+	}
+	result, blind, err := receipted(ctx, store, stream, func() (workers.ArchiveResult, error) {
+		return workers.CompactTranscript(ctx, stream, compaction)
+	})
+	if err != nil {
+		return err
+	}
+	if !blind {
+		stampRows(compaction.Messages, result.Annotations)
+	}
+	return nil
+}
+
+// publishThrough stores the publication of the continuation of the session as the next write of the stream, under the summary lock of
+// holder, which the write renews and checks, and returns the session the stream writes from then on. The continuation starts with the
+// messages given, and copies of the messages the session stored after through follow them. A message read for the summary that the model
+// reads no longer, or that was changed in place since, refuses it with sessions.ErrStale before it is sent, and a session that ended for
+// any reason but an import with fault.ErrCompressionPublishRefused, as the store's own Continue refuses them
+func (a *Agent) publishThrough(ctx context.Context, store sessions.Store, stream *workers.Stream, env *contexts.Env,
+	history, messages []*sessionsv1.Message, through int64, holder string) (string, error) {
+	if err := heldStill(ctx, store, env.Session, history); err != nil {
+		return "", err
+	}
+	parent, err := store.Get(ctx, env.Session)
+	if err != nil {
+		// A read that failed costs no summary: the record is read again for the surface the publication names (upstream
+		// _parent_deliberately_ended fails open)
+		log.Debug().Err(err).Str("session", env.Session).Msg("The session a summary continues could not be read, so it is read again")
+		if parent, err = store.Get(ctx, env.Session); err != nil {
+			return "", err
+		}
+	}
+	if parent.GetEnded() != nil && parent.GetEndReason() != sessions.EndImported {
+		return "", fault.CompressionPublishRefused(env.Session, "The session "+env.Session+" ended before its summary was saved, so nothing "+
+			"was written.")
+	}
+	publication := workers.NewPublication(sessions.NewID(time.Now(), sessions.DefaultHex), parent.GetSurface(), messages)
+	if model := env.Route.Model; model != "" {
+		publication.Model = &model
+	}
+	publication.Holder, publication.Refresh, publication.TTL = &holder, true, authority.CompressionLockTTL.Seconds()
+	publication.Watermark = &through
+	result, blind, err := receipted(ctx, store, stream, func() (workers.PublishResult, error) {
+		return workers.PublishCompressionChild(ctx, stream, publication)
+	})
+	if err != nil {
+		return "", err
+	}
+	if !blind {
+		stampRows(messages, result.Annotations)
+	}
+	// The stream follows the publication onto the continuation as it lands, also one that landed without its answer
+	return stream.At().Session, nil
+}
+
+// heldStill refuses with sessions.ErrStale when a stored message of held is no longer one the model reads, or when a user, assistant or
+// tool message of them that carries the version it was read at was changed in place since, the rule the store's own Compact applies to
+// the messages a summary read
+func heldStill(ctx context.Context, store sessions.Store, session string, held []*sessionsv1.Message) error {
+	current, err := store.Messages(ctx, session, sessions.Model)
+	if err != nil {
+		return err
+	}
+	versions := make(map[int64]string, len(current))
+	for _, m := range current {
+		versions[m.GetId()] = m.GetVersion()
+	}
+	for _, m := range held {
+		if m.GetId() <= 0 {
+			continue
+		}
+		version, active := versions[m.GetId()]
+		if !active {
+			return sessions.ErrStale
+		}
+		switch m.GetRole() {
+		case sessionsv1.Role_ROLE_USER, sessionsv1.Role_ROLE_ASSISTANT, sessionsv1.Role_ROLE_TOOL:
+			if m.GetVersion() != "" && m.GetVersion() != version {
+				return sessions.ErrStale
+			}
+		}
+	}
+	return nil
+}
+
+// casRows returns the messages a compaction compares with their rows before it writes, each cut to what the compare reads, so the payload
+// of a long transcript stays within workers.MaxPayload: the id, role, uid and the version it was read at, the whole message when it
+// carries no version
+func casRows(held []*sessionsv1.Message) []*sessionsv1.Message {
+	out := make([]*sessionsv1.Message, 0, len(held))
+	for _, m := range held {
+		if m.GetVersion() == "" {
+			out = append(out, m)
+			continue
+		}
+		out = append(out, &sessionsv1.Message{Id: m.GetId(), Role: m.GetRole(), Uid: m.GetUid(), Version: m.GetVersion()})
+	}
+	return out
+}
+
+// stampRows gives each message the row state a transcript write answered for it, the notes in the order of the messages
+func stampRows(messages []*sessionsv1.Message, notes []workers.Annotation) {
+	for i, note := range notes {
+		if i < len(messages) && messages[i] != nil && note.Row != nil {
+			annotate(messages[i], note)
+		}
+	}
 }
 
 // Messages to store in place of the session's: those at the start the same as stored kept by their ids, copies of the rest for the model
@@ -891,8 +1405,8 @@ func unmarked(m *sessionsv1.Message) *sessionsv1.Message {
 }
 
 // Moves the run onto the session its conversation goes on in after a compression continued it there: the session is this process's to run,
-// and the approvals and the windows watching it go with it
-func (a *Agent) adopt(ctx context.Context, r *run, next string) error {
+// and the approvals and the windows watching it go with it. A receipt stream whose publication made the continuation goes on writing it
+func (a *Agent) moveOnto(ctx context.Context, r *run, next string) error {
 	store, err := a.store()
 	if err != nil {
 		return err

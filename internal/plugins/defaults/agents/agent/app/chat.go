@@ -26,6 +26,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/app"
 	configapp "github.com/nickheyer/icebath/v2/internal/config/app"
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerapp "github.com/nickheyer/icebath/v2/internal/provider/app"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
@@ -256,6 +257,11 @@ type chat struct {
 	intro splash
 	// limit is the question about the session account that hit its limit, shown in the window while that state lasts (logins.go)
 	limit *limitSheet
+	// signIn is the offer to sign in again to the provider whose sign-in failed under the session's fallback, while it shows. signInFor is
+	// the conversation whose message went back for a new sign-in before the window knew its provider, which opens that provider's accounts
+	// once the session's state names it
+	signIn    *signInSheet
+	signInFor string
 	// panel is the sheet with every session fact while that sheet is open, and factsSaid has the facts from the last build. accounts is the
 	// account count for the session provider, and counted is the provider for that count (display.go)
 	panel     *factsSheet
@@ -1884,6 +1890,7 @@ func (c *chat) post(request *agentv1.SendRequest) tea.Cmd {
 	// A new session starts in the window working folder, read here on the UI loop because the UI loop moves the window
 	id, epoch, named, profile, left, on, dir := c.id, c.epoch, c.named, c.profile, c.left, c.on(), c.kit.Env.WorkDir()
 	c.starting = id == ""
+	creating := c.starting
 	// The transcript says the line goes until the server took it, and that the session is being made for the first one
 	words := "Sending..."
 	if id == "" {
@@ -1941,23 +1948,28 @@ func (c *chat) post(request *agentv1.SendRequest) tea.Cmd {
 			}
 			c.starting = false
 			switch {
-			case err != nil && needsModel(err):
+			case err != nil && refusedFor(err, agentconfig.NeedsModel):
 				// A session with no model opens the Model step automatically and shows nothing else. The message waits in the box until
 				// the user picks a model
 				if c.composer.Empty() {
 					cmds = append(cmds, c.composer.SetValue(text))
 				}
 				cmds = append(cmds, configapp.Alone(c.kit, c.desk.settings, on, agentconfig.Model))
+			case err != nil && refusedFor(err, agentconfig.ProviderNotConfigured):
+				// A session whose provider is not set up or connected opens the providers page, and the message waits in the box
+				cmds = append(cmds, c.sentBack(unsent(err), text), c.providersAt(""))
+			case err != nil && refusedFor(err, agentconfig.ProviderSignIn):
+				// A session whose provider needs a new sign-in opens that provider's accounts, and the message waits in the box
+				cmds = append(cmds, c.sentBack(unsent(err), text), c.signInAgain(creating))
+			case err != nil && (refusedFor(err, agentconfig.ProviderCredentialsExhausted) || refusedFor(err, agentconfig.ProviderRateLimited)):
+				// A provider out of credit, or waiting out a rate limit until the time the refusal names, leaves the message in the box
+				cmds = append(cmds, c.sentBack(unsent(err), text))
 			case err != nil:
-				said := "**Your message was not sent.** " + strs.Sentence(lang.Reason(err))
+				said := unsent(err)
 				if refused, ok := refusal(err); ok {
 					said = refused
 				}
-				if c.composer.Empty() {
-					said += " It is back in the message box."
-					cmds = append(cmds, c.composer.SetValue(text))
-				}
-				c.log.note(said)
+				cmds = append(cmds, c.sentBack(said, text))
 			}
 			waiting := c.waiting
 			c.waiting = nil
@@ -1978,13 +1990,98 @@ func refusal(err error) (string, bool) {
 	return lang.Reason(err), true
 }
 
-// needsModel reports whether the server sent a message back because its session has no model.
-func needsModel(err error) bool {
+// refusedFor reports whether the server sent a message back with the error detail that says why, such as NeedsModel for a session with no
+// model
+func refusedFor(err error, why string) bool {
 	var refused *connect.Error
 	if !errors.As(err, &refused) {
 		return false
 	}
-	return slices.ContainsFunc(refused.Details(), func(detail *connect.ErrorDetail) bool { return detail.Type == agentconfig.NeedsModel })
+	return slices.ContainsFunc(refused.Details(), func(detail *connect.ErrorDetail) bool { return detail.Type == why })
+}
+
+// unsent returns the note for a message the server sent back: that it was not sent, and the server's reason
+func unsent(err error) string {
+	return "**Your message was not sent.** " + strs.Sentence(lang.Reason(err))
+}
+
+// sentBack notes in the transcript why a message went back unsent, and puts the message back in the message box when the box is empty
+func (c *chat) sentBack(said, text string) tea.Cmd {
+	if !c.composer.Empty() {
+		c.log.note(said)
+		return nil
+	}
+	c.log.note(said + " It is back in the message box.")
+	return c.composer.SetValue(text)
+}
+
+// providersAt opens the providers page on the profile the window's menus use: at the accounts of the provider named, where the user signs
+// in to it, or at the list of providers for none
+func (c *chat) providersAt(name string) tea.Cmd {
+	at := ""
+	if name != "" {
+		at = providerapp.LoginsOf + name
+	}
+	return c.kit.Open(providerapp.Screen, profile.Join(c.menuProfile(), at))
+}
+
+// signInAgain opens the accounts of the session's provider after a message went back for a new sign-in. A window that has no state for
+// the session yet, as for the first message of a new session, opens them once the session's state names its provider
+func (c *chat) signInAgain(creating bool) tea.Cmd {
+	if creating || c.log.state == nil {
+		c.signInFor = c.conversation
+		return nil
+	}
+	return c.providersAt(c.log.state.GetProvider())
+}
+
+// signInSheet is the offer to sign in again to the provider whose sign-in failed, with the look and the keys of the question about an
+// exhausted account
+type signInSheet struct{ limitSheet }
+
+func (q *signInSheet) Title() string { return "Sign in again" }
+func (q *signInSheet) Key() string   { return q.chat.key + ":signin" }
+
+// Update puts the offer away on its close key, and takes every other key and click as the exhausted-account question does
+func (q *signInSheet) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
+	if action, ok := msg.(wm.ActionMsg); ok && action.ID == "palette.close" {
+		return q, q.chat.dropSignIn()
+	}
+	return q, q.update(msg)
+}
+
+// offerSignIn offers in the window to sign in again to the provider the event names: the session moved to its fallback because that
+// provider's sign-in failed, and the fallback failed the reply too. A newer offer replaces the one before
+func (c *chat) offerSignIn(event *agentv1.SignIn) tea.Cmd {
+	at := strings.TrimSpace(event.GetProvider())
+	if c.readOnly() || at == "" {
+		return nil
+	}
+	title := cmp.Or(strs.Line(event.GetProviderTitle()), at)
+	intro := title + " needs you to sign in again."
+	if why := strs.Line(event.GetWhy()); why != "" {
+		intro += " Its sign-in failed: " + strs.Sentence(why)
+	}
+	if fallback := strs.Line(event.GetFallback()); fallback != "" {
+		intro += " The session moved to " + fallback + ", which failed this reply too."
+	}
+	q := &signInSheet{limitSheet{chat: c, intro: intro}}
+	q.acts = []loginAction{{"Sign in to " + title, "Open the accounts of " + title + " and sign in again", "sign in", func() tea.Cmd {
+		return tea.Batch(c.dropSignIn(), c.providersAt(at))
+	}}}
+	before := c.dropSignIn()
+	c.signIn = q
+	return tea.Batch(before, c.kit.WM.Attach(c, q))
+}
+
+// dropSignIn removes the offer to sign in again from the window
+func (c *chat) dropSignIn() tea.Cmd {
+	if c.signIn == nil {
+		return nil
+	}
+	sheet := c.signIn
+	c.signIn = nil
+	return c.kit.WM.DismissCard(sheet)
 }
 
 // failed returns the text for a write that did not go through: only the refusal line, otherwise what failed and why
@@ -2193,6 +2290,13 @@ func (c *chat) received(epoch int, response *agentv1.WatchResponse, replay, open
 			c.conversation = conversation
 			c.rekeyed()
 		}
+		// A message that went back for a new sign-in before the window knew the session's provider opens that provider's accounts now
+		if due := c.signInFor; due != "" {
+			c.signInFor = ""
+			if due == c.conversation {
+				cmds = append(cmds, c.providersAt(state.GetProvider()))
+			}
+		}
 		// The stash goes to the session file only while this window can write the session
 		cmds = append(cmds, c.stashIn(), c.fastClosing(), c.countAccounts(state.GetProvider()))
 		if c.desk.front == c && c.desk.display.at == display.StatusTop {
@@ -2242,6 +2346,9 @@ func (c *chat) received(epoch int, response *agentv1.WatchResponse, replay, open
 	}
 	if event := response.GetExhausted(); event != nil && !replay {
 		cmds = append(cmds, c.exhausted(event))
+	}
+	if event := response.GetSignIn(); event != nil && !replay {
+		cmds = append(cmds, c.offerSignIn(event))
 	}
 	// The message taken back is stored text, so the box shows it the way safe draws it, and what goes back to the model is what the user sees
 	if taken != "" && c.composer.Empty() {

@@ -142,6 +142,16 @@ func (a *Agent) SetModel(ctx context.Context, id, name, model string, clear bool
 func (a *Agent) modelValues(ctx context.Context, r *run, name, model string) (map[string]any, string, error) {
 	settings := a.ownSettings(r)
 	model = strings.TrimSpace(model)
+	// A model typed as <provider>:<model>, the part before the colon the id of a provider of the profile, names that provider as
+	// --provider does. A shortcut's name, and any other colon, stays the model's own
+	if _, shortcut := lookupAlias(settings, model); !shortcut && strings.TrimSpace(name) == "" {
+		if named, rest := providerconfig.Split(model, func(id string) bool {
+			_, ok := a.providers.Instance(settings, id)
+			return ok
+		}); named != "" && rest != "" {
+			name, model = named, rest
+		}
+	}
 	if name = strings.TrimSpace(name); name != "" {
 		// The provider as a user typed it: its id, otherwise the first provider of the kind it names
 		instance, ok := a.providers.Named(settings, name)
@@ -166,13 +176,20 @@ func (a *Agent) modelValues(ctx context.Context, r *run, name, model string) (ma
 				found.provider = current.ID
 			}
 		}
+		// A shortcut with an address or key of its own is kept by its name, the one place a session keeps them
 		values[agentconfig.Model] = cmp.Or(found.writtenModel, found.model)
+		if found.direct {
+			values[agentconfig.Model] = found.name
+		}
 		values[agentconfig.Provider] = found.provider
 		if found.provider == "" {
 			values[agentconfig.Provider] = nil
 		}
 	case shortcut:
 		values[agentconfig.Model], values[agentconfig.Provider] = cmp.Or(found.writtenModel, found.model), name
+		if found.direct && (found.provider == "" || found.provider == name) {
+			values[agentconfig.Model] = found.name
+		}
 	default:
 		// The model is of the provider in effect, held with it so a change of the provider of new sessions leaves the session as it is
 		if current, _, _ := a.routeIn(r, settings); name == "" && current.ID != "" {
@@ -450,6 +467,7 @@ func (a *Agent) newChat(ctx context.Context, profile string) (*agentv1.ChatRespo
 	}
 	r := &run{profile: settings.Profile(), watchers: map[chan *agentv1.WatchResponse]*backlog{},
 		overrides: &sessions.Overrides{Base: values, Fixed: true}, seat: credentials.NewSeat("", nil, nil), reading: true}
+	r.mu.Named("run")
 	settings = a.settings(r)
 	out := &agentv1.ChatResponse{Profile: r.profile, Effort: a.ownEffort(r), Busy: settings.GetString(agentconfig.BusyInputMode),
 		Mixture: mixtureSet(settings), SpeedFrom: a.speedFrom(r), ModelEffort: a.modelEffort(r)}

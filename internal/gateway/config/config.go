@@ -11,6 +11,26 @@ const (
 	DisconnectTimeout = Key + ".disconnect_timeout"
 	// Largest file taken from a message a user sent, and the most the files of one message may be together
 	MaxInbound = Key + ".max_inbound_media_bytes"
+	// Connections to the chat apps use the proxy and certificate variables of the profile's environment
+	TrustEnv = Key + ".trust_env"
+)
+
+// Settings of the pause before each file of a reply: the mode, and the shortest and longest pause of the custom mode
+const (
+	HumanDelayKey  = Key + ".human_delay"
+	HumanDelayMode = HumanDelayKey + ".mode"
+	HumanDelayMin  = HumanDelayKey + ".min"
+	HumanDelayMax  = HumanDelayKey + ".max"
+)
+
+// Modes of the pause before each file of a reply
+const (
+	// No pause
+	DelayOff = "off"
+	// A random pause of the natural range, from 800 ms to 2.5 s
+	DelayNatural = "natural"
+	// A random pause between the shortest and the longest the settings give
+	DelayCustom = "custom"
 )
 
 // Key of the section of a chat app's own settings, by the name sessions started on the app record as their source, such as telegram

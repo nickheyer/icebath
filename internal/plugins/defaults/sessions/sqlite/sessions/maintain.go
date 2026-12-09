@@ -2,13 +2,10 @@ package sessions
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
-	"slices"
 	"strings"
 	"time"
 
@@ -20,9 +17,6 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
-
-// staleMarker matches assistant reply text that is only a bracketed tool name. Tool-call templates in older local models leave such replies
-var staleMarker = regexp.MustCompile(`^\[[A-Za-z_][A-Za-z0-9_.-]*\]$`)
 
 // vacuumTick is how often a vacuum in the foreground tells how long it has run. A VACUUM is one statement, so the time it has run is all
 // it can show while it runs
@@ -389,110 +383,6 @@ func (s *store) vacuumTicks(ctx context.Context, progress sessions.Progress) fun
 	}
 }
 
-func (s *store) cleanMarkers(ctx context.Context, r *sessionsv1.MaintainRequest, progress sessions.Progress) error {
-	// A dry run tells only what it would clear
-	if !r.GetDryRun() {
-		progress("Looking for replies saved as a bare tool marker...", sessions.ToneSaid)
-	}
-	// The request's profile limits the replies to that profile's sessions. An empty profile covers every profile
-	of, args := "", []any{}
-	if profile := r.GetProfile(); profile != "" {
-		of, args = " AND session_id IN (SELECT id FROM sessions WHERE profile = ?)", []any{profile}
-	}
-	// find returns the id and session id for every reply that is a bare marker, and the distinct sessions with such replies
-	find := func(q querier) ([]int64, []string, []string, error) {
-		rows, err := q.QueryContext(ctx, `SELECT id, session_id, COALESCE(content, '') FROM messages WHERE role = 'assistant' AND tool_calls IS NOT `+
-			`NULL AND tool_calls <> ''`+of, args...)
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		defer rows.Close()
-		var ids []int64
-		var in, held []string
-		for rows.Next() {
-			var id int64
-			var session, content string
-			if err := rows.Scan(&id, &session, &content); err != nil {
-				return nil, nil, nil, err
-			}
-			if staleMarker.MatchString(strings.TrimSpace(content)) {
-				ids = append(ids, id)
-				in = append(in, session)
-				if !slices.Contains(held, session) {
-					held = append(held, session)
-				}
-			}
-		}
-		return ids, in, held, rows.Err()
-	}
-	// The backup copy is written through the writer, since the readers of a database with a rollback journal refuse every change
-	db, done, err := s.writing(ctx)
-	if err != nil {
-		return err
-	}
-	ids, _, held, err := find(db)
-	if err == nil && len(ids) > 0 && !r.GetDryRun() && r.GetBackup() {
-		backup := fmt.Sprintf("%s.pre-clean-markers-backup-%s", s.path, time.Now().Format("20060102_150405"))
-		if _, err = db.ExecContext(ctx, `VACUUM INTO ?`, backup); err == nil {
-			progress("  Backed up the database to "+backup+".", sessions.ToneSaid)
-		}
-	}
-	done()
-	if err != nil {
-		return translate(s.path, err)
-	}
-	if len(ids) == 0 {
-		return &sessions.Unneeded{Text: "No reply is saved as a bare tool marker, so there is nothing to clear."}
-	}
-	if r.GetDryRun() {
-		progress("Would clear the text of "+strs.Count(len(ids), "reply")+" in "+strs.Count(len(held), "session")+".", sessions.ToneSaid)
-		return nil
-	}
-	err = s.write(ctx, func(tx *sql.Tx) error {
-		found, in, _, err := find(tx)
-		if err != nil {
-			return err
-		}
-		// Only the live process that runs a session writes the session transcript, so the replies in that session stay for that process.
-		// The check for each session runs here, in the transaction that clears its replies
-		ids, held = nil, nil
-		left := map[string]bool{}
-		for i, id := range found {
-			session := in[i]
-			spared, checked := left[session]
-			if !checked {
-				err := s.check(ctx, tx, session, false)
-				if _, elsewhere := errors.AsType[*sessions.Elsewhere](err); elsewhere {
-					spared = true
-				} else if err != nil {
-					return err
-				}
-				left[session] = spared
-			}
-			if spared {
-				continue
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE messages SET content = '' WHERE id = ?`, id); err != nil {
-				return err
-			}
-			ids = append(ids, id)
-			if !slices.Contains(held, session) {
-				held = append(held, session)
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	if len(held) == 0 {
-		return &sessions.Unneeded{Text: "No reply was cleared. The sessions with these replies are running in another terminal."}
-	}
-	s.changed(held...)
-	progress("Cleared the text of "+strs.Count(len(ids), "reply")+" in "+strs.Count(len(held), "session")+".", sessions.ToneGood)
-	return nil
-}
-
 // orphans gives each chat app session of the profile that lost its chat identity the identity of the keyed session it continued, as
 // upstream's routing repair does. A dry run only lists the sessions and what the repair would do
 func (s *store) orphans(ctx context.Context, r *sessionsv1.MaintainRequest, progress sessions.Progress) error {
@@ -571,12 +461,13 @@ func tasks() []task {
 	return []task{
 		{sessionsv1.Task_TASK_OPTIMIZE, (*store).optimize},
 		{sessionsv1.Task_TASK_OPTIMIZE_STORAGE, (*store).optimizeStorage},
-		{sessionsv1.Task_TASK_CLEAN_MARKERS, (*store).cleanMarkers},
 		{sessionsv1.Task_TASK_REPAIR, (*store).repair},
 		{sessionsv1.Task_TASK_RECOVER, (*store).recover},
 		{sessionsv1.Task_TASK_JOURNAL_MODE, (*store).journalMode},
 		{sessionsv1.Task_TASK_ORPHANS, (*store).orphans},
 		{sessionsv1.Task_TASK_RETITLE_SKILLS, (*store).retitleSkills},
 		{sessionsv1.Task_TASK_DELETE_EMPTY, (*store).deleteEmpty},
+		{sessionsv1.Task_TASK_SWEEP_EMPTY, (*store).SweepEmpty},
+		{sessionsv1.Task_TASK_BARE_MARKERS, (*store).bareMarkers},
 	}
 }

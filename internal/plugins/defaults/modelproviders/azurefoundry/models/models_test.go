@@ -103,8 +103,8 @@ func TestTheProjectEndpointComesFromTheBaseURL(t *testing.T) {
 }
 
 func TestTheCredentialGoesInTheHeaderItsKindTakes(t *testing.T) {
-	keyed, _ := credential(provider.Route{APIKey: "key-a", Auth: provider.AuthAPIKey})
-	if keyed["api-key"] != "key-a" || keyed["Authorization"] != "" {
+	keyed, _ := credential(provider.Route{APIKey: "key-a", Auth: provider.AuthAPIKey, KeyHeader: provider.KeyAPIKey})
+	if keyed["Api-Key"] != "key-a" || keyed["Authorization"] != "" {
 		t.Errorf("an API key is sent as %v", keyed)
 	}
 	token, _ := credential(provider.Route{APIKey: "token-a", Auth: provider.AuthOAuth})

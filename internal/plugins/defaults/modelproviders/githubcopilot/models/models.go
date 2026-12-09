@@ -60,22 +60,21 @@ func Register(registry *models.Registry) {
 	registry.Register(listing{})
 }
 
+func (listing) Kinds() []string {
+	return []string{githubcopilotconfig.CopilotName}
+}
+
 // List returns every model Copilot lists for the route's account, read from its models path, with every fact each row states. The
 // Copilot CLI lists its own models, so a CLI route is not listed here.
 func (listing) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
 	route := env.Route
-	if route.Spec != githubcopilotconfig.CopilotName {
-		return nil, false
-	}
 	base := strings.TrimRight(strings.TrimSpace(route.BaseURL), "/")
 	if base == "" {
 		base = githubcopilotconfig.CopilotBaseURL
 	}
 	headers := copilotcredentials.Headers()
 	headers["Accept"] = "application/json"
-	if key := strings.TrimSpace(route.APIKey); key != "" {
-		headers["Authorization"] = "Bearer " + key
-	}
+	maps.Copy(headers, route.ModelsKeyForm().Headers(route.APIKey))
 	maps.Copy(headers, route.Headers)
 	data, err := models.GetJSON(models.Routed(ctx, env.Config, route), env.Config, base+"/models", timeout, headers)
 	if err != nil {

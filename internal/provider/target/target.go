@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net"
 	"slices"
 	"strings"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/models"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // Where a piece of work runs. An empty field takes what the place the target is read for gives
@@ -30,14 +32,20 @@ type Target struct {
 	Speed  string
 	// Models tried in turn when the model fails, each "<provider id>:<model>"
 	Fallbacks []string
+	// Server address the target runs on in place of its provider's, its API key and the variable holding the key, each as written with
+	// every ${NAME} kept, as a model shortcut gives them
+	BaseURL, APIKey, KeyEnv string
 }
 
-// The target with each field it leaves empty taken from the other
+// The target with each field it leaves empty taken from the other. The address and key go with the provider they are taken with
 func (t Target) Over(other Target) Target {
 	if t.Provider == "" {
 		t.Provider = other.Provider
 		if t.Model == "" {
 			t.Model = other.Model
+		}
+		if t.BaseURL == "" && t.APIKey == "" && t.KeyEnv == "" {
+			t.BaseURL, t.APIKey, t.KeyEnv = other.BaseURL, other.APIKey, other.KeyEnv
 		}
 	}
 	if t.Effort == "" {
@@ -59,37 +67,85 @@ type Resolver struct {
 	Models      *models.Models
 }
 
-// How the account of a route is read: for a request about to go out, or for a view that changes nothing
-type Read func(instance provider.Instance, model string) (provider.Route, error)
+// How the account of a route is read: for a request about to go out under its context, or for a view that changes nothing. The zero
+// Read reads for a view on the account the provider's choice gives
+type Read struct {
+	credentials *credentials.Registry
+	ctx         context.Context
+	// A request renews what is due and may ask the provider, a view reads everything as it is kept
+	request bool
+	// Seat whose account the reading keeps to on each provider, otherwise the account of the name held while the provider's choice
+	// allows it
+	seat *credentials.Seat
+	held string
+}
 
 // Reading for a request of no session under the context given: its account renewed when due, chosen as the provider's choice gives
 func (r Resolver) Request(ctx context.Context) Read {
-	return func(instance provider.Instance, model string) (provider.Route, error) {
-		return r.Credentials.Route(ctx, instance, model, nil)
-	}
+	return Read{credentials: r.Credentials, ctx: ctx, request: true}
 }
 
 // Reading for a request of a session under the context given: the session kept on the account its seat holds
 func (r Resolver) Seated(ctx context.Context, seat *credentials.Seat) Read {
-	return func(instance provider.Instance, model string) (provider.Route, error) {
-		return r.Credentials.Route(ctx, instance, model, seat)
-	}
+	return Read{credentials: r.Credentials, ctx: ctx, request: true, seat: seat}
 }
 
 // Reading for a view, everything read as it is kept, on the account of the name given while the provider's choice allows it
 func (r Resolver) View(held string) Read {
-	return func(instance provider.Instance, model string) (provider.Route, error) {
-		viewed, err := r.Credentials.View(instance, model, held, nil)
-		return viewed.Route, err
-	}
+	return Read{credentials: r.Credentials, ctx: context.Background(), held: held}
 }
 
 // Reading for a view of a session, everything read as it is kept, on the account its seat holds on each provider
 func (r Resolver) Viewed(seat *credentials.Seat) Read {
-	return func(instance provider.Instance, model string) (provider.Route, error) {
-		viewed, err := r.Credentials.View(instance, model, seat.AccountOn(instance.ID), nil)
-		return viewed.Route, err
+	return Read{credentials: r.Credentials, ctx: context.Background(), seat: seat}
+}
+
+// The reading with what it leaves out taken from the resolver: its credentials, and a context that never ends for a view
+func (g Read) filled(r Resolver) Read {
+	if g.credentials == nil {
+		g.credentials = r.Credentials
 	}
+	if g.ctx == nil {
+		g.ctx = context.Background()
+	}
+	return g
+}
+
+// Route of the model on the provider with the account the reading takes
+func (g Read) Route(instance provider.Instance, model string) (provider.Route, error) {
+	if g.request {
+		return g.credentials.Route(g.ctx, instance, model, g.seat)
+	}
+	held := g.held
+	if g.seat != nil {
+		held = g.seat.AccountOn(instance.ID)
+	}
+	viewed, err := g.credentials.View(instance, model, held, nil)
+	return viewed.Route, err
+}
+
+// Route of the model on the provider as the reading reads it, on no session's account, so no seat is taken or moved
+func (g Read) loose(instance provider.Instance, model string) (provider.Route, error) {
+	g.seat, g.held = nil, ""
+	return g.Route(instance, model)
+}
+
+// Route of the model on the provider sent to the address as written, with the key given, or for no key with the provider's own credential
+// only where the address shares the origin it is kept for
+func (g Read) direct(instance provider.Instance, model, address, key string) (provider.Route, error) {
+	return g.credentials.Direct(g.ctx, instance, model, address, key, g.request)
+}
+
+// Key the route goes out with: for a request the one its credential mints now, for a view the one it keeps. Empty when it has none
+func (g Read) key(route provider.Route) string {
+	if !g.request {
+		return strings.TrimSpace(route.APIKey)
+	}
+	key, err := route.Key(g.ctx)
+	if err != nil {
+		return ""
+	}
+	return key
 }
 
 // Instance and route of the target on the profile of cfg, the account read as read gives: a model naming one of the profile's shortcuts
@@ -99,47 +155,227 @@ func (r Resolver) Resolve(cfg *config.Config, t Target, read Read) (provider.Ins
 	return r.At(cfg, r.Expand(cfg, t), read)
 }
 
-// The target with a model naming one of the profile's shortcuts replaced by the shortcut's model, and its provider by the shortcut's when
-// the shortcut names one
+// The target with a model naming one of the profile's shortcuts replaced by the shortcut's model, its provider by the shortcut's when the
+// shortcut names one, and its address and key by the shortcut's
 func (r Resolver) Expand(cfg *config.Config, t Target) Target {
 	if shortcut, ok := r.Shortcut(cfg, t.Model); ok {
 		t.Model = shortcut.Model
 		if shortcut.Provider != "" {
 			t.Provider = shortcut.Provider
 		}
+		t.BaseURL, t.APIKey, t.KeyEnv = shortcut.BaseURL, shortcut.APIKey, shortcut.KeyEnv
 	}
 	return t
 }
 
-// Instance and route of the target as it names them, its model taken as a model of the provider even where it is a shortcut's name
+// Instance and route of the target as it names them, its model taken as a model of the provider even where it is a shortcut's name. A
+// target with an address of its own runs on its provider moved to that address, on the first provider of the profile whose address is the
+// user's to give when it names none. It goes there with its own key, otherwise with the provider's credential when the provider's own
+// address shares the origin, otherwise with a key another provider of the profile keeps for that origin or whose kind owns the host,
+// otherwise with none. A target with its own key and no address runs at its provider's address with that key. A provider turned off is
+// refused with *provider.Disabled
 func (r Resolver) At(cfg *config.Config, t Target, read Read) (provider.Instance, provider.Route, error) {
-	if strings.TrimSpace(t.Provider) == "" {
+	read = read.filled(r)
+	written := strings.TrimSpace(t.BaseURL)
+	address := strings.TrimRight(strings.TrimSpace(cast.ToString(cfg.Expanded(written))), "/")
+	id := strings.TrimSpace(t.Provider)
+	if id == "" && address != "" {
+		if server, ok := r.server(cfg); ok {
+			id = server.ID
+		}
+	}
+	if id == "" {
 		return provider.Instance{}, provider.Route{}, errors.New("No provider is set. Pick a model with /model.")
 	}
-	instance, ok := r.Providers.Instance(cfg, t.Provider)
+	instance, ok := r.Providers.Instance(cfg, id)
 	if !ok {
 		return instance, provider.Route{}, fmt.Errorf("The profile %s has no provider %s. Add it in /providers, or pick another with /model.",
-			cfg.Profile(), t.Provider)
+			cfg.Profile(), id)
+	}
+	if instance.Disabled {
+		return instance, provider.Route{}, &provider.Disabled{ID: instance.ID, Label: instance.Label()}
 	}
 	model := strings.TrimSpace(t.Model)
 	if model == "" && r.Models != nil {
 		model = r.Models.DefaultModel(cfg, instance)
 	}
-	route, err := read(instance, model)
-	return instance, route, err
+	key := ownKey(cfg, t)
+	if address == "" {
+		if key == "" {
+			route, err := read.Route(instance, model)
+			return instance, route, err
+		}
+		route, err := read.direct(instance, model, ownAddress(cfg, instance), key)
+		return instance, route, err
+	}
+	if err := checkAddress(written, address); err != nil {
+		return instance, provider.Route{}, err
+	}
+	at := r.moved(instance, written, address)
+	if key == "" && reuses(instance.Spec.BaseURL, address) {
+		// On the provider's own origin its accounts and the credential outside them go with the request as they do to its own address
+		route, err := read.Route(at, model)
+		return at, route, err
+	}
+	if key == "" {
+		key = r.lent(cfg, instance, model, written, address, read)
+	}
+	// The provider goes to Direct at its own address with its kind made for the new one, so a credential of its own is judged by the
+	// origin it is kept for
+	kept := at
+	kept.Spec.BaseURL, kept.Address = instance.Spec.BaseURL, instance.Address
+	route, err := read.direct(kept, model, written, key)
+	return at, route, err
 }
 
-// Shortcuts of the profile by name, each a target of a provider and a model. The provider empty for one that runs on the provider in effect
+// Address of the provider as its settings write it, every ${NAME} kept, when that is what it reads as, otherwise as it reads
+func ownAddress(cfg *config.Config, instance provider.Instance) string {
+	read := strings.TrimRight(strings.TrimSpace(instance.Spec.BaseURL), "/")
+	written := strings.TrimSpace(instance.Address.As)
+	if written != "" && strings.TrimRight(strings.TrimSpace(cast.ToString(cfg.Expanded(written))), "/") == read {
+		return written
+	}
+	return read
+}
+
+// Key a target gives for its place: its API key with each ${NAME} read, otherwise the value of the variable its key variable names. Empty
+// for none, also for an API key whose reference names a variable set nowhere, which then never falls back to the key variable
+func ownKey(cfg *config.Config, t Target) string {
+	if written := strings.TrimSpace(t.APIKey); written != "" {
+		key := strings.TrimSpace(cast.ToString(cfg.Expanded(written)))
+		if config.Referencing(key) {
+			return ""
+		}
+		return key
+	}
+	if name := strings.TrimSpace(cast.ToString(cfg.Expanded(strings.TrimSpace(t.KeyEnv)))); name != "" && !config.Referencing(name) {
+		return strings.TrimSpace(cfg.Getenv(name))
+	}
+	return ""
+}
+
+// Why a target's address can't take a request, nil when it can: an address whose reference names a variable set nowhere, or one that is
+// not a web address
+func checkAddress(written, address string) error {
+	if config.Referencing(address) {
+		return fmt.Errorf("The model shortcut's address %s reads a variable that is not set. Set the variable, or change the address "+
+			"of the shortcut.", written)
+	}
+	if origin := httpx.BaseOrigin(address); origin.Host == "" || origin.Scheme != "http" && origin.Scheme != "https" {
+		return fmt.Errorf("The model shortcut's address %s is not a web address. Give an address that starts with http:// or "+
+			"https://.", written)
+	}
+	return nil
+}
+
+// First provider of the profile whose address is the user's to give, as a server of their own's is: where a target with an address of its
+// own and no provider runs
+func (r Resolver) server(cfg *config.Config) (provider.Instance, bool) {
+	for _, instance := range r.Providers.Instances(cfg) {
+		if instance.Own && instance.Known {
+			return instance, true
+		}
+	}
+	return provider.Instance{}, false
+}
+
+// The provider moved to the address: its kind made again for the address the way its own settings make it, and the address kept as it is
+// written beside what it reads as
+func (r Resolver) moved(instance provider.Instance, written, address string) provider.Instance {
+	spec, known := r.Providers.Spec(instance.Spec.Name)
+	if !known {
+		spec = instance.Spec
+	}
+	spec.DisplayName, spec.BaseURL = instance.Spec.DisplayName, address
+	if mode := instance.Settings.GetString(providerconfig.APIMode); provider.KnownMode(mode) {
+		spec.Mode = provider.APIMode(mode)
+	}
+	if known && spec.Resolve != nil {
+		spec = spec.Resolve(spec, instance.Settings)
+	}
+	spec.Owned = instance.Own
+	instance.Spec = spec
+	instance.Address = provider.Written{As: written, Read: address, Set: true}
+	return instance
+}
+
+// Key another provider of the profile keeps for the address, read as the reading reads routes: first the credential of a provider whose
+// own address it may go to, then the credential outside the accounts of a provider, the target's own first, whose kind owns the host of
+// the address, read at the address. Empty for none
+func (r Resolver) lent(cfg *config.Config, instance provider.Instance, model, written, address string, read Read) string {
+	others := r.Providers.Instances(cfg)
+	for _, other := range others {
+		if other.ID == instance.ID || !reuses(other.Spec.BaseURL, address) {
+			continue
+		}
+		if route, err := read.loose(other, model); err == nil {
+			if key := read.key(route); key != "" {
+				return key
+			}
+		}
+	}
+	for place, other := range slices.Concat([]provider.Instance{instance}, others) {
+		if place > 0 && other.ID == instance.ID || !r.owns(other, address) {
+			continue
+		}
+		if route, err := read.loose(outside(r.moved(other, written, address)), model); err == nil {
+			if key := read.key(route); key != "" {
+				return key
+			}
+		}
+	}
+	return ""
+}
+
+// Whether the kind of the provider owns the host of the address, so the credential the provider finds outside its accounts, which the kind
+// declares, may go there. Never for a kind whose address is the user's to give
+func (r Resolver) owns(instance provider.Instance, address string) bool {
+	kind, ok := r.Providers.Spec(instance.Spec.Name)
+	return ok && !instance.Own && !kind.Own() && kind.Owns(address)
+}
+
+// The provider with its accounts left out, so a reading of it takes the credential outside them alone
+func outside(instance provider.Instance) provider.Instance {
+	instance.Accounts, instance.Account, instance.Pinned, instance.Rotate = nil, "", false, false
+	return instance
+}
+
+// Whether a credential kept for the base address may go to the address: the base address itself, or another on its origin reached over
+// https or on this computer, so no key goes out in the clear to a place it was not given for
+func reuses(base, address string) bool {
+	base = strings.TrimRight(strings.TrimSpace(base), "/")
+	switch {
+	case base == "":
+		return false
+	case base == address:
+		return true
+	case !httpx.SameBaseOrigin(base, address):
+		return false
+	}
+	origin := httpx.BaseOrigin(address)
+	return origin.Scheme == "https" || httpx.Loopback(origin.Host) || net.ParseIP(strings.Trim(origin.Host, "[]")).IsUnspecified()
+}
+
+// Shortcuts of the profile by name, each a target of a provider and a model with the address and key it runs on when it gives them. The
+// provider empty for one that runs on the provider in effect
 func (r Resolver) Shortcuts(cfg *config.Config) map[string]Target {
 	return ReadShortcuts(cfg, r.Providers.ShortcutsKey())
 }
 
-// Shortcuts the settings keep under the key, by lowercased name, each a target of a provider and a model. One with no model left out
+// Shortcuts the settings keep under the key, by lowercased name, each a target of a provider and a model, with its address, API key and
+// key variable as they are written. One with no model left out
 func ReadShortcuts(cfg *config.Config, key string) map[string]Target {
 	if key == "" {
 		return nil
 	}
 	table, _ := cfg.Get(key).(map[string]any)
+	writtenTable, _ := cfg.Written(key).(map[string]any)
+	written := map[string]map[string]any{}
+	for name, value := range writtenTable {
+		if entry, ok := value.(map[string]any); ok {
+			written[strings.ToLower(strings.TrimSpace(name))] = entry
+		}
+	}
 	out := map[string]Target{}
 	for _, name := range slices.Sorted(maps.Keys(table)) {
 		entry, ok := table[name].(map[string]any)
@@ -147,15 +383,29 @@ func ReadShortcuts(cfg *config.Config, key string) map[string]Target {
 		if !ok || model == "" {
 			continue
 		}
-		out[strings.ToLower(strings.TrimSpace(name))] = Target{Provider: strings.TrimSpace(cast.ToString(entry[ShortcutProvider])), Model: model}
+		name = strings.ToLower(strings.TrimSpace(name))
+		as, kept := written[name]
+		if !kept {
+			as = entry
+		}
+		out[name] = Target{Provider: strings.TrimSpace(cast.ToString(entry[ShortcutProvider])), Model: model,
+			BaseURL: field(as, ShortcutBase), APIKey: field(as, ShortcutKey), KeyEnv: field(as, ShortcutKeyEnv)}
 	}
 	return out
+}
+
+// Text of a field of a shortcut, trimmed, empty for one unset
+func field(entry map[string]any, key string) string {
+	return strings.TrimSpace(cast.ToString(entry[key]))
 }
 
 // Fields of a model shortcut, below its name
 const (
 	ShortcutModel    = "model"
 	ShortcutProvider = "provider"
+	ShortcutBase     = "base_url"
+	ShortcutKey      = "api_key"
+	ShortcutKeyEnv   = "key_env"
 )
 
 // The target a model naming one of the profile's shortcuts stands for. false for a model that names none
@@ -317,9 +567,13 @@ func (r Resolver) ListGuard() config.Guard {
 	}
 }
 
-// Key of a target as two targets that reach the same model of the same provider share
+// Key of a target as two targets that reach the same model of the same provider at the same address share
 func (t Target) Key() string {
-	return strings.ToLower(t.Provider) + "\x00" + t.Model
+	key := strings.ToLower(t.Provider) + "\x00" + t.Model
+	if address := strings.TrimRight(strings.TrimSpace(t.BaseURL), "/"); address != "" {
+		key += "\x00" + address
+	}
+	return key
 }
 
 // The target as one item of a list of models

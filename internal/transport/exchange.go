@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/provider"
@@ -66,26 +67,73 @@ type exchanging struct {
 
 type exchangingKey struct{}
 
-// Client handing the context of each request it streams what Send needs of it, while a registrant of its host stands on the wire
+// Client handing the context of each request it streams what Send needs of it, while a registrant of its host stands on the wire, and
+// asking the key of a route whose key is minted as requests go out before each request, made again by its factory when the key changed
 type exchanged struct {
-	client provider.Client
-	root   *Registry
+	// Registry of the host whose registrants stand on the wire, nil for a client of no host
+	root    *Registry
+	factory provider.Factory
+	mu      sync.Mutex
+	client  provider.Client
 }
 
 func (e *exchanged) Route() provider.Route {
-	return e.client.Route()
+	return e.current().Route()
+}
+
+func (e *exchanged) current() provider.Client {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.client
+}
+
+// Client the next request goes out with. A route whose key is minted as requests go out is asked its key first, and the client is made
+// again with it when it is not the key the client holds, so the wire builds its credential header from the key of this request. A failed
+// mint ends the request with its own error, which no provider refused, so no account is benched for it
+func (e *exchanged) keyed(ctx context.Context) (provider.Client, error) {
+	client := e.current()
+	route := client.Route()
+	if route.Token == nil {
+		return client, nil
+	}
+	token, err := route.Token(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if token == route.APIKey {
+		return client, nil
+	}
+	route.APIKey = token
+	made, err := e.factory(route)
+	if err != nil {
+		return nil, err
+	}
+	e.mu.Lock()
+	e.client = made
+	e.mu.Unlock()
+	return made, nil
 }
 
 func (e *exchanged) Stream(ctx context.Context, request *provider.Request, fn provider.StreamFunc) (*provider.Response, error) {
-	if found := e.root.exchangers(nil); len(found) > 0 {
-		ctx = context.WithValue(ctx, exchangingKey{}, &exchanging{route: e.client.Route(), request: request, exchangers: found})
+	client, err := e.keyed(ctx)
+	if err != nil {
+		return nil, err
 	}
-	return e.client.Stream(ctx, request, fn)
+	if e.root != nil {
+		if found := e.root.exchangers(nil); len(found) > 0 {
+			ctx = context.WithValue(ctx, exchangingKey{}, &exchanging{route: client.Route(), request: request, exchangers: found})
+		}
+	}
+	return client.Stream(ctx, request, fn)
 }
 
-// A count goes to the provider as the wire sends it: no registrant stands on the wire for it
+// A count goes to the provider as the wire sends it, with the key of this request: no registrant stands on the wire for it
 func (e *exchanged) Count(ctx context.Context, request *provider.Request) (int, error) {
-	return counted(ctx, e.client, request)
+	client, err := e.keyed(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return counted(ctx, client, request)
 }
 
 // Sends what a client hands its provider through the registrants of the host that made the client which stand on the wire, the first

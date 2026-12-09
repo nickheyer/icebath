@@ -96,6 +96,9 @@ func Register(
 		left:         map[string][]queued{},
 		rechecks:     make(chan struct{}, 1),
 	}
+	agent.mu.Named("agent")
+	agent.ongoing.mu.Named("ongoing")
+	agent.listings.mu.Named("listings")
 	agent.async = newDelegations(agent)
 	agent.guard(cfg)
 	agent.approvals.OnYolo(agent.skipped)
@@ -193,6 +196,7 @@ func (a *Agent) detached(session *sessionsv1.Session) *run {
 	r := &run{profile: session.GetProfile(), watchers: map[chan *agentv1.WatchResponse]*backlog{}, client: storedClient(session),
 		overrides: sessions.OverridesOf(session), skills: storedSkills(session), surface: surfaceOf(session), seat: a.seatOf(nil, session, nil),
 		known: session, reading: true}
+	r.mu.Named("run")
 	r.session.Store(&id)
 	return r
 }
@@ -243,6 +247,13 @@ func (s *service) Send(ctx context.Context, request *agentv1.SendRequest) (*agen
 	r, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId())
 	if err != nil {
 		return nil, err
+	}
+	// A run of the command line has no one to repair its settings, so a config.yaml that does not read refuses it rather than run it on
+	// another copy, unless the run leaves the settings files out
+	if launch := request.GetLaunch(); launch != nil && !launch.GetIgnoreUserConfig() && !launch.GetSafeMode() {
+		if err := s.agent.config.In(r.profileName()).Parseable(); err != nil {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
+		}
 	}
 	// The session that the window leaves for this one ends only when it runs on the same profile. A session on another profile stays open
 	left := request.GetLeft()

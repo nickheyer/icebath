@@ -46,6 +46,8 @@ message StatusResponse {
   repeated Live live = 8;
   // Oldest release of Codex the Codex app takes
   string least = 9;
+  // What a Codex thread of the profile is handed of its MCP servers and Codex's plugins, set when the program is looked at
+  Handover handover = 10;
 }
 
 // A provider of the profile
@@ -87,6 +89,50 @@ message UseRequest {
 message UseResponse {
   // What the change means, in a sentence
   string note = 1;
+  // The provider ran that way already: a switch on checked its setup again, and a switch off changed nothing
+  bool already = 2;
+  // Path of the program and its release, for a switch on
+  string program = 3;
+  string version = 4;
+  // Sandbox and approvals the thread gets, by their option titles, for a switch on
+  string sandbox = 5;
+  string asks = 6;
+  // What the thread is handed, unset for a switch off
+  Handover handover = 7;
+  // The report in sentences, as every client prints it
+  repeated string lines = 8;
+}
+
+// What the Codex thread of a session is handed of the profile's MCP servers and Codex's plugins
+message Handover {
+  // Servers of the profile that Codex runs itself
+  repeated HandedServer handed = 1;
+  // Servers icebath keeps running, offered to Codex with its tools
+  repeated KeptServer kept = 2;
+  // Names Codex's own config.toml declares, whose servers Codex runs in place of the profile's
+  repeated string owned = 3;
+  // Plugins Codex says can be used and that are on
+  repeated string ready = 4;
+  // Plugins installed that are left off, as Codex says they can't be used
+  repeated Plugin off = 5;
+  // Why the plugins or Codex's config.toml could not be read, empty when they were
+  string problem = 6;
+}
+
+// An MCP server of the profile that Codex runs itself
+message HandedServer {
+  // Name in the profile, and the name Codex runs it under
+  string name = 1;
+  string codex_name = 2;
+  // Settings of it Codex has no counterpart for, left out, each in the user's words
+  repeated string dropped = 3;
+}
+
+// An MCP server of the profile that icebath keeps running
+message KeptServer {
+  string name = 1;
+  // Why icebath runs it rather than Codex, in the user's words
+  string reason = 2;
 }
 
 message InstallRequest {
@@ -156,6 +202,8 @@ message Plugin {
   string name = 1;
   string marketplace = 2;
   bool enabled = 3;
+  // Whether Codex says it can be used, as Codex wrote it: AVAILABLE in any case for one that can
+  string availability = 4;
 }
 
 // An MCP server of Codex's own

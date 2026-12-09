@@ -34,12 +34,13 @@ func Register(registry *models.Registry) {
 	}
 }
 
+func (l listing) Kinds() []string {
+	return []string{l.name}
+}
+
 // List returns every model the route's MiniMax address lists, following every page, with every fact each row states.
-func (l listing) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
+func (listing) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
 	route := env.Route
-	if route.Spec != l.name {
-		return nil, false
-	}
 	base := strings.TrimRight(strings.TrimSpace(route.BaseURL), "/")
 	if base == "" {
 		return nil, false
@@ -49,10 +50,7 @@ func (l listing) List(ctx context.Context, env *models.Env) ([]provider.Facts, b
 		target = base + "/v1/models"
 	}
 	headers := map[string]string{"Accept": "application/json", "User-Agent": provider.UserAgent("icebath-cli"), "anthropic-version": anthropicVersion}
-	if key := strings.TrimSpace(route.APIKey); key != "" {
-		// The OpenAI compatible surface and a sign-in's token take the key as a bearer token, the Anthropic compatible one in x-api-key.
-		headers["Authorization"], headers["x-api-key"] = "Bearer "+key, key
-	}
+	maps.Copy(headers, route.ModelsKeyForm().Headers(route.APIKey))
 	maps.Copy(headers, route.Headers)
 	ctx = models.Routed(ctx, env.Config, route)
 	var rows []provider.Facts

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -128,6 +129,20 @@ type thread struct {
 	loaded bool
 	shape  string
 	model  string
+	// Names of icebath's tools by the names the thread loaded was offered them under, and the MCP servers handed to it by their names in
+	// icebath, keyed by their names in Codex
+	names  map[string]string
+	handed map[string]string
+	// Plugins of Codex installed and on, by id, each with whether Codex says it can be used, as the app server of generation pluginsGen
+	// listed them
+	plugins    map[string]bool
+	pluginsGen int
+	// Generation of the app server whose list of MCP servers the servers handed to its thread were looked up in, and the mark of the
+	// settings each was looked up with, by its name in icebath
+	serversGen    int
+	serversLooked map[string]string
+	// MCP servers handed to Codex that icebath runs for the session after all, as Codex refused or did not start them, by name
+	reclaimed map[string]reclaim
 	// When the program last served a request, and whether one is being served now
 	used      time.Time
 	streaming bool
@@ -146,8 +161,10 @@ type thread struct {
 	lastInput int64
 	window    int64
 	spent     appserver.Tokens
-	// Limits of the account as the program last told them
-	limits *appserver.RateLimitSnapshot
+	// Limits of the account as the program last told them, when it told them, and whether the agent was told them since
+	limits     *appserver.RateLimitSnapshot
+	limitsAt   time.Time
+	limitsTold bool
 	// Speed tier the thread was last asked to run at, and whether one was ever asked
 	tier  string
 	tiers bool
@@ -566,8 +583,8 @@ func (c *Codex) title(ctx context.Context, cfg *config.Config, session string) s
 }
 
 // What a thread is started with besides its instructions and tools: the model, how Codex reaches it, the session's folder, the sandbox,
-// when Codex asks, and the settings of Codex the profile sets
-func params(cfg *config.Config, how reach, model, folder string) appserver.ThreadParams {
+// when Codex asks, the settings of Codex the profile sets, and the settings of the MCP servers handed to Codex
+func params(cfg *config.Config, how reach, model, folder string, servers map[string]any) appserver.ThreadParams {
 	settings := map[string]any{
 		"sandbox_workspace_write.network_access": cfg.GetBool(codexappconfig.Network),
 		"web_search":                             cfg.GetString(codexappconfig.Search),
@@ -575,11 +592,172 @@ func params(cfg *config.Config, how reach, model, folder string) appserver.Threa
 	if cfg.GetString(codexappconfig.Compaction) == codexappconfig.Off {
 		settings["model_auto_compact_token_limit"] = int64(math.MaxInt64)
 	}
-	for key, value := range how.config {
-		settings[key] = value
-	}
+	maps.Copy(settings, how.config)
+	maps.Copy(settings, servers)
 	return appserver.ThreadParams{Model: model, ModelProvider: how.provider, Cwd: folder, ApprovalPolicy: cfg.GetString(codexappconfig.Asks),
 		Sandbox: cfg.GetString(codexappconfig.Sandbox), Config: settings}
+}
+
+// An MCP server handed to the thread: its name in Codex, and the mark of the thread's settings that are its own
+type handing struct {
+	codex, mark string
+}
+
+// An MCP server handed to Codex that icebath runs for the session after all: why, as the report of what the thread is handed says it, and
+// the mark of the settings it was handed with, so it is handed again once they change
+type reclaim struct {
+	reason, mark string
+}
+
+// What a thread of the session is opened with: its settings with the MCP servers handed to Codex, the tools it is offered under the names
+// Codex takes, and the marks of its tools and of all of it. What it is made of is kept, so it is made again without the servers Codex
+// refuses or does not start
+type opening struct {
+	params      appserver.ThreadParams
+	handed      map[string]handing
+	offered     []appserver.DynamicTool
+	names       map[string]string
+	mark, shape string
+	how         reach
+	model       string
+	folder      string
+	said        string
+	tools       []map[string]any
+	servers     handover
+}
+
+// What the thread is opened with as the profile's settings and the request say, with the profile's MCP servers as MCP servers in Codex app
+// settings hands them to Codex
+func (t *thread) opening(ctx context.Context, cfg *config.Config, how reach, model, folder, said string, definitions []map[string]any) opening {
+	o := opening{how: how, model: model, folder: folder, said: said, tools: definitions, servers: t.c.handover(ctx, cfg, folder)}
+	return t.made(cfg, o)
+}
+
+// The opening made of what it keeps: every server handed to Codex but those the session runs with icebath after all while their settings
+// stay the same, which go back to icebath in the hand-over and its report, the tools of each handed server withheld from the thread and
+// the tools of the others offered
+func (t *thread) made(cfg *config.Config, o opening) opening {
+	t.mu.Lock()
+	reclaimed := maps.Clone(t.reclaimed)
+	t.mu.Unlock()
+	parts, settings := byServer(o.servers.config)
+	withheld := map[string]bool{}
+	for name, on := range o.servers.withheld {
+		if on {
+			withheld[name] = true
+		}
+	}
+	o.handed = map[string]handing{}
+	var handed []HandedServer
+	var changed []string
+	for _, server := range o.servers.report.Handed {
+		part := parts[server.Codex]
+		delete(parts, server.Codex)
+		mark := partMark(part)
+		if back, ok := reclaimed[server.Name]; ok {
+			if back.mark == mark {
+				for path := range part {
+					delete(o.servers.config, path)
+				}
+				delete(o.servers.withheld, server.Name)
+				delete(withheld, server.Name)
+				o.servers.report.Kept = append(o.servers.report.Kept, KeptServer{Name: server.Name, Reason: back.reason})
+				continue
+			}
+			changed = append(changed, server.Name)
+		}
+		handed = append(handed, server)
+		o.handed[server.Name] = handing{codex: server.Codex, mark: mark}
+		withheld[server.Name] = true
+		maps.Copy(settings, part)
+	}
+	o.servers.report.Handed = handed
+	// A server whose settings changed since Codex refused or did not start it is handed again as they are now
+	if len(changed) > 0 {
+		t.mu.Lock()
+		for _, name := range changed {
+			delete(t.reclaimed, name)
+		}
+		t.mu.Unlock()
+	}
+	// Settings of a server the report names none for go as they are
+	for _, part := range parts {
+		maps.Copy(settings, part)
+	}
+	o.offered, o.names = t.c.offer(cfg, o.tools, withheld)
+	o.mark = toolsMark(o.offered)
+	o.params = params(cfg, o.how, o.model, o.folder, settings)
+	// A session offered no tool that runs commands has the commands Codex runs of itself kept to reading and each asked of the user, as
+	// the tools that run code are held back beside it
+	if !t.c.commandsOffered(o.tools) {
+		o.params.Sandbox, o.params.ApprovalPolicy = codexappconfig.ReadOnly, codexappconfig.Untrusted
+	}
+	o.shape = shapeOf(o.params, o.said, o.mark, o.how)
+	return o
+}
+
+// The servers named run with icebath for the rest of the session, each for the reason given with it, and the opening made again without
+// them. A server handed again once its settings changed is looked up in Codex's list again
+func (t *thread) takeBack(cfg *config.Config, o opening, reasons map[string]string) opening {
+	t.mu.Lock()
+	if t.reclaimed == nil {
+		t.reclaimed = map[string]reclaim{}
+	}
+	for name, reason := range reasons {
+		t.reclaimed[name] = reclaim{reason: reason, mark: o.handed[name].mark}
+		delete(t.serversLooked, name)
+	}
+	t.mu.Unlock()
+	return t.made(cfg, o)
+}
+
+// The thread settings of the MCP servers handed to Codex by each server's name in Codex, and the other settings. A server's settings are its
+// table under mcp_servers.<name>, or settings of it under mcp_servers.<name>.<key>; a table of every server under mcp_servers is taken apart
+// into a table for each, so none replaces the servers of Codex's own settings
+func byServer(config map[string]any) (map[string]map[string]any, map[string]any) {
+	const key = "mcp_servers"
+	parts, rest := map[string]map[string]any{}, map[string]any{}
+	add := func(name, path string, value any) {
+		if parts[name] == nil {
+			parts[name] = map[string]any{}
+		}
+		parts[name][path] = value
+	}
+	for path, value := range config {
+		if table, ok := value.(map[string]any); ok && path == key {
+			for name, entry := range table {
+				add(name, key+"."+name, entry)
+			}
+			continue
+		}
+		if name, ok := strings.CutPrefix(path, key+"."); ok {
+			name, _, _ = strings.Cut(name, ".")
+			add(name, path, value)
+			continue
+		}
+		rest[path] = value
+	}
+	return parts, rest
+}
+
+// Mark of the thread settings of one server, which changes with any of them
+func partMark(part map[string]any) string {
+	data, _ := json.Marshal(part)
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:12])
+}
+
+// The thread settings with the plugin settings added, the settings left as they are when there are none
+func withPlugins(settings, plugins map[string]any) map[string]any {
+	if len(plugins) == 0 {
+		return settings
+	}
+	out := maps.Clone(settings)
+	if out == nil {
+		out = map[string]any{}
+	}
+	maps.Copy(out, plugins)
+	return out
 }
 
 // What a thread was started with, which a change of has the next request take it up again: everything but its tools, which have a mark of

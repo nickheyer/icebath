@@ -11,9 +11,12 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/nickheyer/icebath/v2/internal/cli"
+	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/lang"
 	"github.com/nickheyer/icebath/v2/pkg/rpcerr"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/term"
@@ -71,19 +74,38 @@ func (s *said) Error() string { return s.text }
 
 func (s *said) Unwrap() error { return s.cause }
 
-// refused returns the error for a failed delete in the user's words. When other processes keep the store busy, it also says how to delete
-// anyway
+// refused returns the error for a failed delete in the user's words. A refusal says what sessions.Told says. When other processes keep
+// the store busy without refusing the delete, it also says how to delete anyway
 func refused(ctx context.Context, err error) error {
-	if connect.CodeOf(err) == connect.CodeAborted {
+	if _, ok := fault.Refused(err); !ok && connect.CodeOf(err) == connect.CodeAborted {
 		return &said{text: term.SanitizeDisplay(rpcerr.Reason(ctx, err)) + "\nTo delete them anyway at that risk, pass --force.", cause: err}
 	}
 	return reason(ctx, err)
 }
 
-// reason returns a failure from the session service in the user's words as a sentence. The service can quote a stored id, title or path
-// in its words, so term.SanitizeDisplay removes every escape sequence and control character from them first.
+// reason returns a failure from the session service in the user's words as a sentence, as told words it for a change that is no delete.
 func reason(ctx context.Context, err error) error {
-	return &said{text: strs.Sentence(term.SanitizeDisplay(rpcerr.Reason(ctx, err))), cause: err}
+	return told(ctx, err, nil)
+}
+
+// told returns the failure of a change of a session in the user's words as a sentence, as sessions.Told words it, with clearing for a
+// delete. The service can quote a stored id, title or path in its words, so term.SanitizeDisplay removes every escape sequence and control
+// character from them first.
+func told(ctx context.Context, err error, clearing *sessions.Clearing) error {
+	return &said{text: strs.Sentence(term.SanitizeDisplay(sessions.Told(lang.Of(ctx), err, clearing))), cause: err}
+}
+
+// clearing returns what the command line adds when work in the session holds up its delete: how to open the session to stop its reply
+// or clear the messages waiting in it, and how to discard its lost turn. A session on a profile other than the default names it with -p
+func clearing(session *sessionsv1.Session) *sessions.Clearing {
+	id, on := plain(session.GetId()), ""
+	if name := plain(session.GetProfile()); name != "" && name != profile.Default {
+		on = "-p " + name + " "
+	}
+	return &sessions.Clearing{
+		Busy: "Open it with icebath " + on + "-r " + id + " to stop its reply or clear the messages waiting in it, then delete it again.",
+		Lost: "Run icebath " + on + "sessions discard " + id + " to mark its lost turn as handled, then delete it again.",
+	}
 }
 
 // previewRow returns the table row for a session in a prune or archive preview. Each stored field is one line that is safe to print.
@@ -122,6 +144,12 @@ func addPrune(parent *cobra.Command, at func(*cobra.Command) *run) {
 					return refused(r.ctx(), err)
 				}
 				r.printf("✓ Deleted %s.", strs.Count(int(done.GetDeleted()), "session"))
+				if skipped := len(done.GetSkipped()); skipped > 0 {
+					r.printf("Skipped %s that a turn or queued work holds.", strs.Count(skipped, "conversation"))
+				}
+				if done.GetStoppedEarly() {
+					r.print("Another writer kept the session store busy, so the prune stopped early. Run it again to delete the rest.")
+				}
 				return nil
 			})
 		}}
@@ -257,7 +285,7 @@ func addCleanMarkers(parent *cobra.Command, at func(*cobra.Command) *run) {
 		Long: "Some local models save a bare marker such as [memory] as the reply text instead of real text. clean-markers clears that " +
 			"text once, in place, after backing up the database. Nothing else in those replies changes, including the tool calls.",
 		Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
-			return at(cmd).maintain(&sessionsv1.MaintainRequest{Task: sessionsv1.Task_TASK_CLEAN_MARKERS, DryRun: dryRun, Backup: !noBackup})
+			return at(cmd).maintain(&sessionsv1.MaintainRequest{Task: sessionsv1.Task_TASK_BARE_MARKERS, DryRun: dryRun, Backup: !noBackup})
 		}}
 	command.Flags().BoolVar(&dryRun, "dry-run", false, "Only count the replies that would change")
 	command.Flags().BoolVar(&noBackup, "no-backup", false, "Skip the backup of the database taken before the change")

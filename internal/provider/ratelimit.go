@@ -2,12 +2,17 @@ package provider
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
+	"maps"
+	"math"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/nickheyer/icebath/v2/pkg/clock"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -21,6 +26,8 @@ type Bucket struct {
 	// Seconds until the window resets, as the provider said when it answered; 0 when it said nothing of it
 	Reset    float64
 	Captured time.Time
+	// The window is told only as a share used, as a percent of 100, with no count of requests or tokens
+	Share bool
 }
 
 // What the window has used, never below zero
@@ -98,20 +105,21 @@ func ResetIn(value string, now time.Time) (time.Duration, bool) {
 	if value == "" {
 		return 0, false
 	}
-	if at, err := time.Parse(time.RFC3339, value); err == nil {
-		return max(at.Sub(now), 0), true
-	}
-	if n, err := strconv.ParseFloat(value, 64); err == nil {
+	if n, err := strconv.ParseFloat(value, 64); err == nil && !math.IsNaN(n) && !math.IsInf(n, 0) {
 		// A count past a billion seconds, some thirty years, is a moment rather than a wait: milliseconds since the epoch past a trillion
-		switch {
-		case n >= 1e12:
-			return max(time.UnixMilli(int64(n)).Sub(now), 0), true
-		case n >= 1e9:
-			return max(time.Unix(int64(n), 0).Sub(now), 0), true
+		if n >= 1e9 {
+			at, ok := epoch(n, n >= 1e12)
+			if !ok {
+				return 0, false
+			}
+			return max(at.Sub(now), 0), true
 		}
 		return time.Duration(max(n, 0) * float64(time.Second)), true
 	}
-	if wait, err := time.ParseDuration(value); err == nil {
+	if at, ok := clock.ISO(value, time.Local); ok {
+		return max(at.Sub(now), 0), true
+	}
+	if wait, err := time.ParseDuration(strings.ToLower(value)); err == nil {
 		return max(wait, 0), true
 	}
 	if at, err := http.ParseTime(value); err == nil {
@@ -124,7 +132,7 @@ func ResetIn(value string, now time.Time) (time.Duration, bool) {
 // OpenRouter puts on the error of a limit hit. false when it asks for none. The windows an answer states every time are not read here, as
 // they say nothing of whether waiting helps: Anthropic's refusal at the spend cap states them and lifts only next month
 func Wait(header http.Header, now time.Time) (time.Duration, bool) {
-	if ms, err := strconv.ParseFloat(strings.TrimSpace(header.Get(retryAfterMS)), 64); err == nil && ms >= 0 {
+	if ms, err := strconv.ParseFloat(strings.TrimSpace(header.Get(retryAfterMS)), 64); err == nil && ms >= 0 && ms*float64(time.Millisecond) < math.MaxInt64 {
 		return time.Duration(ms * float64(time.Millisecond)), true
 	}
 	if wait, ok := httpx.RetryAfter(header.Get(retryAfter)); ok {
@@ -134,13 +142,14 @@ func Wait(header http.Header, now time.Time) (time.Duration, bool) {
 }
 
 // Refill returns the wait until the answer's rate limit windows let a request through again: the latest reset among the spent windows,
-// otherwise the earliest reset among all the stated windows. It returns false when the answer does not state a reset for any window.
+// otherwise the earliest reset among all the stated windows. A window whose reset is not ahead counts for neither, so the next window
+// stated decides. It returns false when the answer does not state a reset ahead for any window.
 func Refill(header http.Header, now time.Time) (time.Duration, bool) {
 	var spent, earliest time.Duration
 	anySpent, anyReset := false, false
 	for _, window := range windows {
 		wait, ok := ResetIn(header.Get(window.reset), now)
-		if !ok {
+		if !ok || wait <= 0 {
 			continue
 		}
 		if remaining := strings.TrimSpace(header.Get(window.remaining)); remaining != "" {
@@ -166,6 +175,130 @@ func RetryWait(header http.Header, now time.Time) time.Duration {
 	}
 	wait, _ := Refill(header, now)
 	return wait
+}
+
+// Anthropic's account-wide window state: the status header and the resets of the 5-hour and 7-day windows, each an instant
+const (
+	unifiedStatus = "anthropic-ratelimit-unified-status"
+	unified5h     = "anthropic-ratelimit-unified-5h-reset"
+	unified7d     = "anthropic-ratelimit-unified-7d-reset"
+)
+
+// Unified is Anthropic's account-wide window state an answer states in its anthropic-ratelimit-unified headers
+type Unified struct {
+	// Open reports the status allowed: the account's windows let requests through, so a refusal is a passing throttle
+	Open bool
+	// Blocked reports the status blocked or rejected. Reset is the wait until the earliest 5h or 7d reset still ahead, 0 when none is
+	Blocked bool
+	Reset   time.Duration
+}
+
+// UnifiedOf reads the account-wide window state of an answer's headers. The resets are read only for a blocked account, as the resets of
+// open windows bind nothing, and only as instants, never as waits
+func UnifiedOf(header http.Header, now time.Time) Unified {
+	var state Unified
+	switch strings.ToLower(strings.TrimSpace(header.Get(unifiedStatus))) {
+	case "allowed":
+		state.Open = true
+	case "blocked", "rejected":
+		state.Blocked = true
+		for _, name := range []string{unified5h, unified7d} {
+			at, ok := Instant(header.Get(name))
+			if wait := at.Sub(now); ok && wait > 0 && (state.Reset == 0 || wait < state.Reset) {
+				state.Reset = wait
+			}
+		}
+	}
+	return state
+}
+
+// Instant reads a moment a vendor writes: epoch seconds, epoch milliseconds past 1e12 or an ISO 8601 time, never a wait. A number comes
+// first, so digits alone are never read as a date, and a number at or below zero is no moment. An ISO time that names no zone is local
+// time
+func Instant(value string) (time.Time, bool) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return time.Time{}, false
+	}
+	if n, err := strconv.ParseFloat(value, 64); err == nil {
+		return epochOf(n)
+	}
+	return clock.ISO(value, time.Local)
+}
+
+// Moment of a number a vendor writes as an instant: epoch milliseconds past 1e12, otherwise epoch seconds. false for a number at or below
+// zero
+func epochOf(n float64) (time.Time, bool) {
+	if !(n > 0) {
+		return time.Time{}, false
+	}
+	return epoch(n, n > 1e12)
+}
+
+// Bounds of the epoch seconds of a moment, the first and the last second of the years 1 to 9999
+const (
+	firstSecond = -62135596800
+	lastSecond  = 253402300799
+)
+
+// Moment a count since the Unix epoch names, in milliseconds when ms and otherwise in seconds, in UTC. false for a count that is no number
+// or names a moment outside the years 1 to 9999
+func epoch(n float64, ms bool) (time.Time, bool) {
+	seconds := n
+	if ms {
+		seconds = n / 1000
+	}
+	if math.IsNaN(n) || math.IsInf(n, 0) || seconds < firstSecond || seconds >= lastSecond+1 {
+		return time.Time{}, false
+	}
+	whole, part := math.Modf(n)
+	if ms {
+		return time.UnixMilli(int64(whole)).Add(time.Duration(math.Round(part * float64(time.Millisecond)))).UTC(), true
+	}
+	return time.Unix(int64(whole), int64(math.Round(part*float64(time.Second)))).UTC(), true
+}
+
+// MetadataReset reads the x-ratelimit-reset an aggregator copied into error.metadata.headers of a body, any case: the wait until that
+// instant, 0 when it passed. A body that is the error object itself is read the same way. false when the body holds no such header or
+// its value is no instant
+func MetadataReset(body map[string]any, now time.Time) (time.Duration, bool) {
+	payload := body
+	if inner, ok := body["error"].(map[string]any); ok {
+		payload = inner
+	}
+	metadata, _ := payload["metadata"].(map[string]any)
+	headers, _ := metadata["headers"].(map[string]any)
+	// The first name that matches decides, in a fixed order where two differ only in case
+	for _, name := range slices.Sorted(maps.Keys(headers)) {
+		if strings.ToLower(name) != "x-ratelimit-reset" {
+			continue
+		}
+		at, ok := instantValue(headers[name])
+		if !ok {
+			return 0, false
+		}
+		return max(at.Sub(now), 0), true
+	}
+	return 0, false
+}
+
+// Moment a JSON value names as an instant: a number as epoch seconds or milliseconds, a text as Instant reads it
+func instantValue(value any) (time.Time, bool) {
+	switch v := value.(type) {
+	case string:
+		return Instant(v)
+	case json.Number:
+		return Instant(v.String())
+	case float64:
+		return epochOf(v)
+	case float32:
+		return epochOf(float64(v))
+	case int:
+		return epochOf(float64(v))
+	case int64:
+		return epochOf(float64(v))
+	}
+	return time.Time{}, false
 }
 
 // Whether a header of a provider's answer is one vendors state their rate limits or a wait in, which a client of the answer may read
@@ -220,16 +353,31 @@ func (l *RateLimits) Lines(now time.Time) []string {
 		if b.Limit <= 0 {
 			continue
 		}
-		// A window whose reset passed since the answer was read is spent no more
+		// A window whose reset passed since the answer was read is spent no more. A window whose reset the provider did not state says
+		// nothing of it
 		left := b.Left(now)
-		resets := "has reset since"
-		if left > 0 {
+		resets := ""
+		switch {
+		case left > 0:
 			resets = "resets in " + strs.About(time.Duration(left*float64(time.Second)))
+		case b.Reset > 0:
+			resets = "has reset since"
 		}
-		rows = append(rows, fmt.Sprintf("%s: %.0f%% used, %s of %s, %s left, %s", b.Name, b.Percent(), strs.Thousands(b.Used()),
-			strs.Thousands(b.Limit), strs.Thousands(b.Remaining), resets))
-		if b.Percent() >= 80 && left > 0 {
+		row := fmt.Sprintf("%s: %.0f%% used, %s of %s, %s left", b.Name, b.Percent(), strs.Thousands(b.Used()), strs.Thousands(b.Limit),
+			strs.Thousands(b.Remaining))
+		if b.Share {
+			row = fmt.Sprintf("%s: %.0f%% used", b.Name, b.Percent())
+		}
+		if resets != "" {
+			row += ", " + resets
+		}
+		rows = append(rows, row)
+		switch {
+		case b.Percent() < 80:
+		case left > 0:
 			warnings = append(warnings, fmt.Sprintf("⚠ %s is %.0f%% used and %s.", b.Name, b.Percent(), resets))
+		case b.Reset <= 0:
+			warnings = append(warnings, fmt.Sprintf("⚠ %s is %.0f%% used.", b.Name, b.Percent()))
 		}
 	}
 	if len(rows) == 0 {

@@ -82,10 +82,18 @@ var nonSpaceClass = func() string {
 	return b.String()
 }()
 
+// Python's word characters, letters, numbers and the underscore, as the inside of a class, and its \b and \B over them: regexp2's own \w
+// and \b count combining marks, connector punctuation and the zero width joiners as word characters and leave letter and other numbers out
+const (
+	wordClass       = `\p{L}\p{N}_`
+	wordBoundary    = `(?:(?<=[` + wordClass + `])(?![` + wordClass + `])|(?<![` + wordClass + `])(?=[` + wordClass + `]))`
+	nonWordBoundary = `(?:(?<=[` + wordClass + `])(?=[` + wordClass + `])|(?<![` + wordClass + `])(?![` + wordClass + `]))`
+)
+
 // Pattern written for Python's re module, in the syntax regexp2 compiles and matching what Python matches there. Every possessive
 // quantifier (*+, ++, ?+, {m,n}+) becomes an atomic group around its atom, which keeps upstream's linear-time runs linear; (?P<name>
 // and (?P=name) take .NET's spellings; \Z is \z; {,n} is {0,n}; a \u or \U escape is a \x{...} escape; \s and \S read Python's blanks,
-// the U+001C to U+001F separators among them; an escaped word character Python reads as itself is written bare; and a [ inside a class
+// the U+001C to U+001F separators among them; \w, \W, \b and \B read Python's word characters; an escaped word character Python reads as itself is written bare; and a [ inside a class
 // or a { that opens no quantifier is escaped, so regexp2 never reads either as syntax Python does not have
 func dialect(src string) string {
 	d := &dialectReader{src: src}
@@ -290,8 +298,16 @@ func (d *dialectReader) escape() int {
 		return start
 	}
 	switch c := d.src[d.i+1]; c {
-	case 'b', 'B', 'A', 'z':
+	case 'A', 'z':
 		d.out = append(d.out, '\\', c)
+		d.i += 2
+		return -1
+	case 'b':
+		d.out = append(d.out, wordBoundary...)
+		d.i += 2
+		return -1
+	case 'B':
+		d.out = append(d.out, nonWordBoundary...)
 		d.i += 2
 		return -1
 	case 'Z':
@@ -304,29 +320,39 @@ func (d *dialectReader) escape() int {
 	case 'S':
 		d.out = append(d.out, "[^"+strs.SpaceClass+"]"...)
 		d.i += 2
+	case 'w':
+		d.out = append(d.out, "["+wordClass+"]"...)
+		d.i += 2
+	case 'W':
+		d.out = append(d.out, "[^"+wordClass+"]"...)
+		d.i += 2
 	default:
 		d.out = append(d.out, d.charEscape()...)
 	}
 	return start
 }
 
-// Reads a [...] class at i, with Python's reading of its first ], of a [ inside it, and of \s and \S
+// Reads a [...] class at i, with Python's reading of its first ], of a [ inside it, and of \s, \S, \w and \W
 func (d *dialectReader) class() {
+	open := len(d.out)
 	d.out = append(d.out, '[')
 	d.i++
-	if d.i < len(d.src) && d.src[d.i] == '^' {
+	negated := d.i < len(d.src) && d.src[d.i] == '^'
+	if negated {
 		d.out = append(d.out, '^')
 		d.i++
 	}
+	body := len(d.out)
 	if d.i < len(d.src) && d.src[d.i] == ']' {
 		d.out = append(d.out, `\]`...)
 		d.i++
 	}
+	nonWord := false
 	for d.i < len(d.src) {
 		switch c := d.src[d.i]; {
 		case c == ']':
-			d.out = append(d.out, ']')
 			d.i++
+			d.closeClass(open, body, negated, nonWord)
 			return
 		case c == '[':
 			d.out = append(d.out, `\[`...)
@@ -336,6 +362,12 @@ func (d *dialectReader) class() {
 			d.i += 2
 		case c == '\\' && d.i+1 < len(d.src) && d.src[d.i+1] == 'S':
 			d.out = append(d.out, nonSpaceClass...)
+			d.i += 2
+		case c == '\\' && d.i+1 < len(d.src) && d.src[d.i+1] == 'w':
+			d.out = append(d.out, wordClass...)
+			d.i += 2
+		case c == '\\' && d.i+1 < len(d.src) && d.src[d.i+1] == 'W':
+			nonWord = true
 			d.i += 2
 		case c == '\\' && d.i+1 < len(d.src):
 			d.out = append(d.out, d.charEscape()...)
@@ -349,7 +381,32 @@ func (d *dialectReader) class() {
 		}
 	}
 	// A class Python refuses as unterminated, closed so the rest of the pattern still compiles
-	d.out = append(d.out, ']')
+	d.closeClass(open, body, negated, nonWord)
+}
+
+// Closes the class whose [ is at open in out and whose items start at body. A class that held \W, the characters Python reads as no word
+// character, is written over wordClass: negated, the word characters less its other items; otherwise a character that is no word
+// character or one of its other items
+func (d *dialectReader) closeClass(open, body int, negated, nonWord bool) {
+	if !nonWord {
+		d.out = append(d.out, ']')
+		return
+	}
+	items := string(d.out[body:])
+	if strings.HasPrefix(items, "^") {
+		items = `\` + items
+	}
+	d.out = d.out[:open]
+	switch {
+	case negated && items == "":
+		d.out = append(d.out, "["+wordClass+"]"...)
+	case negated:
+		d.out = append(d.out, "["+wordClass+"-["+items+"]]"...)
+	case items == "":
+		d.out = append(d.out, "[^"+wordClass+"]"...)
+	default:
+		d.out = append(d.out, "(?:[^"+wordClass+"]|["+items+"])"...)
+	}
 }
 
 // The escape at i that names one character, a back reference or a class regexp2 reads as Python does, as regexp2 spells it, with i

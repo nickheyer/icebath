@@ -341,7 +341,7 @@ func (l landers) undoVariable(_ context.Context, cfg *config.Config, landed migr
 		}
 		before = held[landed.Name]
 	}
-	if err := cfg.SaveEnv(landed.Name, before); err != nil {
+	if err := cfg.RestoreEnv(landed.Name, before, true); err != nil {
 		return "", err
 	}
 	if config.Credential(landed.Name) {

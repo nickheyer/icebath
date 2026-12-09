@@ -9,16 +9,21 @@ import (
 
 	"github.com/rs/zerolog/log"
 
+	"github.com/nickheyer/icebath/v2/internal/launch"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
+
+// botChatKept is the condition over alias s that keeps the Bot Session out of an archive by filter, by its title alone, since a summary
+// moves the title onto the newest session: an archive on purpose releases the title, which only the archive of that one session may do
+const botChatKept = `COALESCE(s.title, '') <> '` + sessions.BotChat + `'`
 
 func (s *store) Archive(ctx context.Context, f *sessionsv1.Filter, dryRun bool) (*sessionsv1.ArchiveResponse, error) {
 	f = cloneFilter(f)
 	f.IncludeArchived, f.IncludePinned = false, false
 	out := &sessionsv1.ArchiveResponse{}
 	var err error
-	if out.Sessions, out.Owned, out.Pinned, err = s.selected(ctx, f, s.living()); err != nil {
+	if out.Sessions, out.Owned, out.Pinned, err = s.selected(ctx, f, s.living(), botChatKept); err != nil {
 		return nil, err
 	}
 	if dryRun {
@@ -123,9 +128,10 @@ func (s *store) autoArchive(ctx context.Context, idle, interval time.Duration) e
 	if idle < 0 {
 		return nil
 	}
+	launch.StartupOf(ctx).Lease(upkeepLease, "sessions_auto_archive")
 	keys := s.living()
 	where := []string{`s.archived = 0 AND NOT ` + continuedSQL("s") + ` AND ` + unpinnedSQL("s") + ` AND NOT (s.hidden <> 0 AND
-		COALESCE(s.title, '') = ?) AND COALESCE(s.last_activity_at, s.started_at) < ?`}
+		COALESCE(s.title, '') = ?) AND ` + lastActive("s") + ` < ?`}
 	args := []any{sessions.BotChat, at - idle.Seconds()}
 	if len(keys) > 0 {
 		where = append(where, "s.owner NOT IN ("+marks(len(keys))+")")
@@ -141,21 +147,16 @@ func (s *store) autoArchive(ctx context.Context, idle, interval time.Duration) e
 		return err
 	}
 	archived := 0
-	// hidden has every session that the sweep hid, by the profile that each one was on as it was hidden
-	hidden := map[string][]string{}
+	// The idle sweep tells no session hook, since a conversation it archived comes back when it is taken up again
 	for _, session := range stale {
-		chain, err := s.archive(ctx, session.GetId(), true)
-		if err != nil {
+		if _, err := s.archive(ctx, session.GetId(), true); err != nil {
 			if _, elsewhere := errors.AsType[*sessions.Elsewhere](err); elsewhere || errors.Is(err, errArchivePinned) {
 				continue
 			}
-			s.deleted(ctx, hidden, "archive", "")
 			return err
 		}
-		gather(hidden, chain)
 		archived++
 	}
-	s.deleted(ctx, hidden, "archive", "")
 	if err := s.write(ctx, func(tx *sql.Tx) error {
 		return setMeta(ctx, tx, "last_auto_archive", strconv.FormatFloat(at, 'f', -1, 64))
 	}); err != nil {

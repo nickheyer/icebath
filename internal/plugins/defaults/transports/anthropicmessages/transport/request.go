@@ -49,9 +49,6 @@ type prepared struct {
 	body    map[string]any
 	header  http.Header
 	betas   []string
-	// How the credential is sent: api_key, bearer, oauth for an Anthropic subscription, kimi for the api.kimi.com coding endpoint, or empty
-	// off the direct API
-	style string
 	// The request signs in with an Anthropic subscription and sends its tools under their wire names
 	subscription bool
 	// Tool names that the request offers. Tool calls in a subscription reply map back onto these names
@@ -85,6 +82,12 @@ func (c *client) kind(cfg *config.Config) provider.Spec {
 // prepare builds the body and headers for one request from the model knowledge: known when the request is built again after a refusal
 // taught icebath something, otherwise the current knowledge from the models host
 func (c *client) prepare(ctx context.Context, request *provider.Request, known *transport.Model) (*prepared, error) {
+	return c.build(ctx, request, known, false)
+}
+
+// build builds the request as prepare does. A request sent again at standard speed passes usual, and then the fields that the provider's
+// settings add ask for no tier either
+func (c *client) build(ctx context.Context, request *provider.Request, known *transport.Model, usual bool) (*prepared, error) {
 	cfg := cmp.Or(request.Config, c.r.config)
 	spec := c.kind(cfg)
 	settings := cfg.View(providerconfig.Key).View(c.route.Provider)
@@ -93,13 +96,17 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 	if known == nil {
 		known = transport.Know(ctx, c.r.models, cfg, c.route, model)
 	}
+	provided := transport.ExtraBody(settings, model)
+	if usual {
+		provided = known.Facts.WithoutTier(provided)
+	}
+	fields, headers := requestFields(provided, request.Extra)
 	p := &prepared{request: request, route: c.route, spec: spec, where: where, settings: settings, known: map[string]bool{},
 		bedrockBase: cfg.GetString(anthropicconfig.BedrockBaseURL), knowledge: known}
 	p.call = &provider.Call{Context: ctx, Route: c.route, Model: model, Settings: settings, Config: cfg, SessionID: request.SessionID, Source: request.Source,
 		Scope: transport.Scope(request), Affinity: transport.Affinity(ctx, request), Ask: request.Reasoning.Ask(), UserTurn: request.UserTurn,
 		Kind: c.r.providers.Spec, Facts: known.Facts}
-	p.style = authStyle(c.route, where)
-	p.subscription = p.style == "oauth"
+	p.subscription = subscription(c.route, where)
 
 	for _, tool := range request.Tools {
 		if function, ok := tool["function"].(map[string]any); ok {
@@ -108,7 +115,7 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 			}
 		}
 	}
-	chosen := choiceOf(askedChoice(request.Extra))
+	chosen := choiceOf(fields["tool_choice"])
 	// The tools go unless the model takes none, or the request chooses none where the endpoint refused the API's none choice, which then
 	// keeps the model from tools the way upstream does: no tools at all. A request without tools carries its tool history as text
 	offered, dicts := request.Tools, c.dicts(request)
@@ -174,8 +181,8 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 	if format := request.Format; format != nil {
 		outputConfig(body)["format"] = map[string]any{"type": "json_schema", "schema": format.Schema}
 	}
-	headers := c.extra(p, body, request.Extra)
-	p.deployed = deployment(known.Facts, request.Extra)
+	overlay(body, fields)
+	p.deployed = deployment(known.Facts, fields)
 	if speed, _ := body["speed"].(string); speed == "fast" {
 		// Fast mode goes until the provider refused it for the model, which its refusal or its limit of 0 teaches
 		p.fast = provider.TierFields(known.Facts, provider.ModeAnthropicMessages, "priority") != nil
@@ -244,40 +251,64 @@ func outputConfig(body map[string]any) map[string]any {
 	return settings
 }
 
-// extra puts the request extra fields over the body: the fields nested in extra_body, a response_format converted to the output format, and
-// every other field unchanged but tool_choice, which prepare reads with the tools. It returns the headers from extra_headers.
-func (c *client) extra(p *prepared, body map[string]any, extra map[string]any) map[string]string {
-	headers := map[string]string{}
-	var merge func(fields map[string]any)
-	merge = func(fields map[string]any) {
-		for key, value := range fields {
+// requestFields returns the fields of the request as one table, with the headers it adds: the fields that the provider's settings add, the
+// fields that the request nests in extra_body over them, at each level the deeper ones first, and its own fields over those. Only the
+// request's own extra_headers add headers, so a field of the provider's settings is a body field whatever its name
+func requestFields(provided, extra map[string]any) (map[string]any, map[string]string) {
+	fields, headers := maps.Clone(provided), map[string]string{}
+	if fields == nil {
+		fields = map[string]any{}
+	}
+	var put func(layer map[string]any)
+	put = func(layer map[string]any) {
+		if nested, ok := layer["extra_body"].(map[string]any); ok {
+			put(nested)
+		}
+		for key, value := range layer {
 			switch key {
 			case "extra_body":
-				if nested, ok := value.(map[string]any); ok {
-					merge(nested)
-				}
 			case "extra_headers":
-				if table, ok := value.(map[string]any); ok {
-					for name, v := range table {
-						headers[name] = fmt.Sprint(v)
-					}
-				}
-				if table, ok := value.(map[string]string); ok {
-					maps.Copy(headers, table)
-				}
-			case "response_format":
-				if format, ok := value.(map[string]any); ok {
-					responseFormat(body, format)
-				}
-			case "tool_choice":
-				// prepare reads the tool choice before the messages, since a request without tools carries its tool history as text
+				maps.Copy(headers, headerTable(value))
 			default:
-				body[key] = value
+				fields[key] = value
 			}
 		}
 	}
-	merge(extra)
-	return headers
+	put(extra)
+	return fields, headers
+}
+
+// headerTable returns the headers that an extra_headers field holds, by name, leaving out a header without a value
+func headerTable(value any) map[string]string {
+	out := map[string]string{}
+	switch table := value.(type) {
+	case map[string]string:
+		maps.Copy(out, table)
+	case map[string]any:
+		for name, v := range table {
+			if v != nil {
+				out[name] = fmt.Sprint(v)
+			}
+		}
+	}
+	return out
+}
+
+// overlay puts the request fields over the body: a response_format converted to the output format, and every other field unchanged but
+// tool_choice, which build reads with the tools
+func overlay(body map[string]any, fields map[string]any) {
+	for key, value := range fields {
+		switch key {
+		case "response_format":
+			if format, ok := value.(map[string]any); ok {
+				responseFormat(body, format)
+			}
+		case "tool_choice":
+			// build reads the tool choice before the messages, since a request without tools carries its tool history as text
+		default:
+			body[key] = value
+		}
+	}
 }
 
 // responseFormat sets the output format in the body from an OpenAI response format
@@ -305,18 +336,6 @@ func responseFormat(body map[string]any, format map[string]any) {
 type choice struct {
 	kind, name string
 	serial     bool
-}
-
-// askedChoice returns the tool choice the request fields give: the top-level one, otherwise the one among the fields nested in extra_body.
-// nil when they give none
-func askedChoice(extra map[string]any) any {
-	if value, ok := extra["tool_choice"]; ok {
-		return value
-	}
-	if nested, ok := extra["extra_body"].(map[string]any); ok {
-		return askedChoice(nested)
-	}
-	return nil
 }
 
 // choiceOf reads a tool choice in the OpenAI shape or the API's own: auto, required or any, none, a forced function or tool by its name, or
@@ -490,8 +509,9 @@ func (c *client) betas(p *prepared) []string {
 }
 
 // headers builds the request headers: the icebath user agent, the route headers, the request headers from the provider kind, the extra
-// headers that the request and the provider set, the betas, and the credential in the form the endpoint accepts. It returns an error that
-// explains the problem when the provider adds a header that cannot be sent.
+// headers that the request and the provider set, the betas, and the credential in the form the provider's Key header setting names, a
+// subscription's token as a bearer token. It returns an error that explains the problem when the provider adds a header that cannot be
+// sent.
 func (c *client) headers(p *prepared, cfg *config.Config, settings config.View, extra map[string]string) (http.Header, error) {
 	h := http.Header{}
 	h.Set("User-Agent", provider.UserAgent("IcebathAgent"))
@@ -500,8 +520,7 @@ func (c *client) headers(p *prepared, cfg *config.Config, settings config.View, 
 	if p.where == direct {
 		h.Set("anthropic-version", apiVersion)
 	}
-	key, style := strings.TrimSpace(c.route.APIKey), p.style
-	if style == "kimi" || httpx.BaseHostMatches(c.route.BaseURL, "opencode.ai") {
+	if kimiCoding(c.route.BaseURL) || httpx.BaseHostMatches(c.route.BaseURL, "opencode.ai") {
 		for name, value := range provider.Attribution() {
 			h.Set(name, value)
 		}
@@ -536,45 +555,30 @@ func (c *client) headers(p *prepared, cfg *config.Config, settings config.View, 
 		}
 		h.Set(provider.Betas, strings.Join(list, ","))
 	}
-	if style == "oauth" {
+	form := c.route.KeyForm()
+	if p.subscription {
 		h.Set("User-Agent", c.r.claude.userAgent())
 		h.Set("x-app", "cli")
+		// A subscription's token is a sign-in's token, never an API key, whatever form the provider's keys take
+		form = provider.KeyBearer
 	}
-	switch {
-	case key == "" || c.route.Sign != nil:
-	case p.where != direct, style == "oauth", style == "bearer":
-		h.Del("X-Api-Key")
-		h.Set("Authorization", "Bearer "+key)
-	default:
-		h.Del("Authorization")
-		h.Set("X-Api-Key", key)
+	if c.route.Sign == nil {
+		form.Set(h, c.route.APIKey)
 	}
 	return h, nil
 }
 
-// authStyle returns how the route credential is sent. When the route is off the direct API, the platform sends the credential. An OAuth
-// token goes as a bearer token, or as an Anthropic subscription token on the Anthropic API host. A key for the api.kimi.com coding
-// endpoint goes as x-api-key with attribution headers. Any other key goes as x-api-key, as a bearer token to endpoints that require bearer
-// tokens, or as a subscription token when the key is an Anthropic subscription sign-in token.
-func authStyle(route provider.Route, where string) string {
+// subscription reports whether the route signs in with an Anthropic subscription on the direct API: a sign-in's subscription token at the
+// Anthropic API host, or a subscription token given as the key at an anthropic.com address. Bedrock and Vertex sign in their own way
+func subscription(route provider.Route, where string) bool {
 	key := strings.TrimSpace(route.APIKey)
 	switch {
 	case where != direct:
-		return ""
-	case route.Auth == provider.AuthOAuth && nativeHost(route.BaseURL) && oauthToken(key):
-		return "oauth"
+		return false
 	case route.Auth == provider.AuthOAuth:
-		return "bearer"
-	case kimiCoding(route.BaseURL):
-		return "kimi"
-	case bearer(normalized(route.BaseURL)):
-		return "bearer"
-	case thirdParty(route.BaseURL):
-		return "api_key"
-	case oauthToken(key):
-		return "oauth"
+		return nativeHost(route.BaseURL) && oauthToken(key)
 	}
-	return "api_key"
+	return !thirdParty(route.BaseURL) && oauthToken(key)
 }
 
 // dicts converts the request messages to OpenAI shaped messages, and gives assistant turns the extra content that their replies carried

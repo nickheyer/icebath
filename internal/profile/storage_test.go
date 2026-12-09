@@ -2,6 +2,7 @@ package profile
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -90,7 +91,7 @@ func TestDanglingLinkIsRefusedAndNamedWithTarget(t *testing.T) {
 		p := New(cfg)
 
 		var warn bytes.Buffer
-		err := p.Load("", "", &warn)
+		err := p.Load(context.Background(), "", "", &warn)
 		if err == nil {
 			t.Fatal("Load succeeded on dangling root link; want refusal")
 		}
@@ -213,7 +214,7 @@ func TestLinkedProfileFolderIsNeverChmodded(t *testing.T) {
 		if unsettled := Unsettled(cfg, 10); len(unsettled) != 0 {
 			t.Fatalf("Unsettled = %v; want empty for linked root", unsettled)
 		}
-		changed, problems := Settle(cfg)
+		changed, problems := Settle(cfg, nil)
 		if changed != 0 || len(problems) != 0 {
 			t.Fatalf("Settle = (%d, %v); want (0, nil)", changed, problems)
 		}
@@ -283,7 +284,7 @@ func TestLinkedProfileFolderIsNeverChmodded(t *testing.T) {
 		cfg := config.New(root)
 		t.Cleanup(func() { cfg.Close() })
 		p := New(cfg)
-		changed, problems := Settle(cfg)
+		changed, problems := Settle(cfg, nil)
 		if len(problems) != 0 {
 			t.Fatalf("Settle problems = %v", problems)
 		}
@@ -343,7 +344,7 @@ func TestLinkedProfileFolderIsNeverChmodded(t *testing.T) {
 		isolateStorageEnv(t, base, root)
 		cfg := config.New(root)
 		t.Cleanup(func() { cfg.Close() })
-		if _, problems := Settle(cfg); len(problems) != 0 {
+		if _, problems := Settle(cfg, nil); len(problems) != 0 {
 			t.Fatalf("Settle problems = %v", problems)
 		}
 		if runtime.GOOS != "windows" {
@@ -371,7 +372,7 @@ func TestPackageManagerHomeIsNotMadeByUser(t *testing.T) {
 		p := New(cfg)
 
 		var warn bytes.Buffer
-		err := p.Load("", "", &warn)
+		err := p.Load(context.Background(), "", "", &warn)
 		if err == nil {
 			t.Fatal("Load succeeded on missing managed root; want refusal")
 		}
@@ -481,7 +482,7 @@ func TestPackageManagerHomeIsNotMadeByUser(t *testing.T) {
 		t.Cleanup(func() { _ = p.Close() })
 
 		var warn bytes.Buffer
-		if err := p.Load("", "", &warn); err != nil {
+		if err := p.Load(context.Background(), "", "", &warn); err != nil {
 			t.Fatalf("Load failed: %v", err)
 		}
 		if runtime.GOOS != "windows" {

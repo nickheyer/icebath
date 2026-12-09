@@ -36,6 +36,8 @@ type Context struct {
 	Asker Asker
 	// The turn is one a window's user submitted while a window that can answer prompts is attached
 	Viewer bool
+	// Whether a window that can answer prompts is attached now, nil where the caller cannot tell, which leaves Viewer as it was set
+	Viewing func() bool
 	// Helper models of the session, which the smart reviewer runs on. nil where there are none
 	Aux *auxiliary.Client
 	// Says what the session is doing while a prompt waits, nil for nothing
@@ -155,6 +157,11 @@ func (c Context) unattendedPlatform() bool {
 	return tools.Unattended(c.platform())
 }
 
+// Whether the turn is one a window's user submitted and a window that can answer prompts is still attached
+func (c Context) viewing() bool {
+	return c.Viewer && (c.Viewing == nil || c.Viewing())
+}
+
 // Whether icebath started the turn itself, so nobody is known to wait on its prompts
 func (c Context) unattendedTurn() bool {
 	return c.Started != ""
@@ -166,20 +173,18 @@ func (c Context) unanswerable() bool {
 }
 
 // Whether someone can be asked: a window shows the session's prompts and it is no one-shot run, scheduled job or turn icebath started.
-// On a surface nobody answers only when ICEBATH_EXEC_ASK says to ask anyway and the surface can show prompts. A background child's prompt
-// is asked where its session's prompts are shown, and refused at once when nothing shows them
+// On a surface nobody answers only when ICEBATH_EXEC_ASK says to ask anyway and the surface can show prompts. What answers in place of a
+// user answers only where no such context decides first, as the modes of those contexts govern a subagent's commands there too. A
+// background child's prompt is asked where its session's prompts are shown, and refused at once when nothing shows them
 func (a *Approvals) present(c Context) bool {
-	if c.Answer != nil {
-		return true
-	}
 	if c.singleQuery() || c.cron() || c.unattendedTurn() {
 		return false
 	}
-	watched := a.watched(c.Session)
+	watched := a.watched(a.home(c))
 	if c.unattendedPlatform() {
 		return c.execAsk() && watched && !blindPlatforms[c.platform()]
 	}
-	return watched || c.Lease != nil
+	return c.Answer != nil || watched || c.Lease != nil
 }
 
 // Surface a prompt of the session is asked on as the approval hooks name it: cli where the user works on this machine, gateway elsewhere

@@ -263,8 +263,8 @@ func (a *Agent) dropPending(r *run, id string) {
 	if at := r.queuedAt(id); at >= 0 {
 		a.settleAdmission(r, r.queue[at].admission)
 		r.queue[at].ticket.end(turnEnd{stopped: true})
-		if owed := r.queue[at].owed; owed != "" && !a.aside(func() { a.async.told(owed) }) {
-			a.async.told(owed)
+		if owed := r.queue[at].owed; owed != "" {
+			a.outside(func() { a.async.told(owed) })
 		}
 		r.queue = slices.Delete(r.queue, at, at+1)
 	}
@@ -344,6 +344,7 @@ func (a *Agent) steerQueued(ctx context.Context, id string, p pick) (string, []*
 		q.ticket.end(turnEnd{})
 		moved = &steer{seq: q.seq, text: q.text, display: q.display, from: fromPerson, voice: q.voice, admission: q.admission, platform: q.platform}
 		r.steering = append(r.steering, moved)
+		r.joined(q.asker.ID)
 		r.yield.Store(true)
 		r.unhold()
 		r.publishQueue()
@@ -431,7 +432,7 @@ func (a *Agent) leave(r *run) {
 	for _, s := range r.steering {
 		if s.from == fromPerson && s.of == nil {
 			s.dropped = s.to != nil
-			r.place(s.queued())
+			r.place(s.queued(r.asker))
 		}
 	}
 	r.steering = nil

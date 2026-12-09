@@ -250,7 +250,7 @@ func (a *Agent) exhaustedAccount(r *run) {
 			acc := credentials.Of(instance, name)
 			st := a.credentials.Status(acc)
 			s, _ := a.credentials.State(acc)
-			if s == credentials.Limited && !authFailure(s, st) {
+			if s == credentials.AtLimit && !authFailure(s, st) {
 				rateLimited = true
 				break
 			}

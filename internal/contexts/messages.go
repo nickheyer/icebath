@@ -87,9 +87,28 @@ var syntheticTexts = map[string]bool{
 var syntheticPrefixes = []string{"[IMPORTANT: Background process ", "[System: Your previous tool call ", "[System: Your previous response was truncated",
 	"[System: The previous response was cut off"}
 
-// Text the model is sent of a message: the exact text sent when it differed from what the user sees
+// Text the model is sent of a message: the exact text sent when it differed from what the user sees, and none for a reply whose text is a
+// bare tool marker (Marked)
 func Text(m *sessionsv1.Message) string {
+	if Marked(m) {
+		return ""
+	}
 	return cmp.Or(m.GetSent(), m.GetText())
+}
+
+// A reply text that is only a bracketed tool name, which the tool call templates of some local models leave as the text of a reply that
+// calls tools
+var bareMarker = regexp.MustCompile(`^\[[A-Za-z_][A-Za-z0-9_.-]*\]$`)
+
+// BareMarker reports whether the text, spaces trimmed from both ends, is only a bracketed tool name
+func BareMarker(text string) bool {
+	return bareMarker.MatchString(strings.TrimSpace(text))
+}
+
+// Marked reports whether the message is a reply that calls tools with a bare tool marker as its text. The model reads such a reply as one
+// without text, since a marker it is shown again teaches it to answer with the marker, and the calls with their results stay paired
+func Marked(m *sessionsv1.Message) bool {
+	return m.GetRole() == sessionsv1.Role_ROLE_ASSISTANT && len(m.GetToolCalls()) > 0 && BareMarker(cmp.Or(m.GetSent(), m.GetText()))
 }
 
 // Message with the text the model is to read in place of its own: the user still sees what they saw, and the provider's own record of

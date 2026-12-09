@@ -702,7 +702,7 @@ type slots struct {
 	keys     []string
 	slots    map[string]*slot
 	thoughts bool
-	// Declared parameters of the tools whose schemas were given placeholders, by name, taken back out of their calls
+	// Declared parameters of the tools whose schemas were given required stand-ins, by name, taken back out of their calls
 	placed map[string]map[string]any
 }
 
@@ -914,8 +914,8 @@ func split(event map[string]any, hops *[]map[string]any) (map[string]any, string
 	return event, transport.Text(cand["continuationToken"])
 }
 
-// Declared parameters of the tools of a request whose schemas carry placeholders, by name
-func placeholders(request map[string]any) map[string]map[string]any {
+// Declared parameters of the tools of a request whose schemas carry required stand-ins, by name
+func standIns(request map[string]any) map[string]map[string]any {
 	tools, _ := request["tools"].([]any)
 	placed := map[string]map[string]any{}
 	for _, raw := range tools {

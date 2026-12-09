@@ -6,6 +6,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/memlock"
 )
 
 // A chat the host does not hold takes up the latest open session of its key: the one it talked to, then the one it started over in,
@@ -87,7 +88,8 @@ func TestASavedChatKeepsItsTopicBound(t *testing.T) {
 	}
 	first, second := made("First"), made("Second")
 	chat := Chat{ID: "7", Kind: Direct, Thread: "5"}
-	r := &route{Key: g.key(link, chat, Person{ID: "7"}), Profile: "default", Platform: topicApp, Chat: chat, User: Person{ID: "7"}, Session: first}
+	r := &route{Key: g.key(link, chat, Person{ID: "7"}), Profile: "default", Platform: topicApp, Chat: chat, User: Person{ID: "7"}, Session: first,
+		mu: memlock.New("route")}
 	topics, ok := link.Topics()
 	if !ok {
 		t.Fatal("the store keeps no topic tables for the app")

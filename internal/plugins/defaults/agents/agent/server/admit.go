@@ -100,13 +100,13 @@ func (l *ledger) forget(key string) {
 
 // writeAdmission writes the run's admission change after those asked before it, in the background where Close waits for it.
 func (a *Agent) writeAdmission(r *run, write func(ctx context.Context, store sessions.Store)) {
-	a.writeIn(&r.ledger, write, true)
+	a.writeIn(&r.ledger, write)
 }
 
-// writeIn makes the write after every earlier write in the ledger, in the background where Close waits for it. While icebath closes, inline
-// makes the writes immediately in the caller, which then has none of the run's locks, and otherwise drops them, because the caller has a
-// lock that a write to the store must never be made under.
-func (a *Agent) writeIn(l *ledger, write func(ctx context.Context, store sessions.Store), inline bool) {
+// writeIn makes the write after every earlier write in the ledger, where no in-memory lock is held (outside), so the caller may hold the
+// run's locks: in the background where Close waits for it, and while icebath closes at once in a caller that holds none. The writes left
+// once Close waits for none are dropped.
+func (a *Agent) writeIn(l *ledger, write func(ctx context.Context, store sessions.Store)) {
 	l.mu.Lock()
 	l.pending = append(l.pending, write)
 	start := !l.running
@@ -143,11 +143,7 @@ func (a *Agent) writeIn(l *ledger, write func(ctx context.Context, store session
 			}
 		}
 	}
-	switch {
-	case a.aside(drain):
-	case inline:
-		drain()
-	default:
+	if !a.outside(drain) {
 		settle(true)
 	}
 }

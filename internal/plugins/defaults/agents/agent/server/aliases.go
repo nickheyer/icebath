@@ -21,6 +21,8 @@ type alias struct {
 	provider string
 	// The model as the user wrote it
 	writtenModel string
+	// The shortcut gives an address or a key of its own, which a session keeps only by the shortcut's name
+	direct bool
 }
 
 // Text of a field of a shortcut, empty for one unset or empty
@@ -45,7 +47,8 @@ func aliases(settings *config.Config) []alias {
 	out := make([]alias, 0, len(shortcuts))
 	for _, name := range slices.Sorted(maps.Keys(shortcuts)) {
 		t := shortcuts[name]
-		out = append(out, alias{name: name, model: t.Model, provider: t.Provider, writtenModel: writtenBy[name]})
+		out = append(out, alias{name: name, model: t.Model, provider: t.Provider, writtenModel: writtenBy[name],
+			direct: t.BaseURL != "" || t.APIKey != "" || t.KeyEnv != ""})
 	}
 	return out
 }
@@ -94,13 +97,25 @@ func (a *Agent) routeModel(settings *config.Config, explicit, current, model str
 }
 
 // Instance and route of the model through the one resolver, the account read as the routing reads it: a model naming one of the profile's
-// shortcuts runs where the shortcut says, its model on the provider named explicitly when one is. Any other model on the provider named,
-// otherwise the current one, otherwise the provider new sessions take
+// shortcuts runs where the shortcut says, with the address and key it gives, its model on the provider named explicitly when one is. Any
+// other model on the provider named, otherwise the current one, otherwise the provider new sessions take
 func (a *Agent) routeModelBy(settings *config.Config, explicit, current, model string, read routing) (provider.Instance, provider.Route, error) {
 	resolver := a.resolver()
 	t := resolver.Expand(settings, providertarget.Target{Provider: cmp.Or(explicit, current), Model: strings.TrimSpace(model)})
 	if explicit != "" {
+		// The address and key of a shortcut go with the provider it names, never to another named in its place
+		if !strings.EqualFold(t.Provider, explicit) {
+			t.BaseURL, t.APIKey, t.KeyEnv = "", "", ""
+		}
 		t.Provider = explicit
 	}
-	return a.routeForBy(settings, t.Provider, t.Model, read)
+	// A target with an address of its own and no provider runs on the profile's own server, which the resolver picks
+	if t.Provider == "" && t.BaseURL == "" {
+		first, _, _, err := a.firstProvider(settings)
+		if err != nil {
+			return provider.Instance{}, provider.Route{}, err
+		}
+		t.Provider = first
+	}
+	return resolver.At(settings, t, providertarget.Read(read))
 }

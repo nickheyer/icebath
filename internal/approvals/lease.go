@@ -91,6 +91,54 @@ func (a *Approvals) revoke(session string) {
 	delete(a.leases, session)
 }
 
+// Hands every lease on the session to the one its conversation goes on in, with the prompts of their children still waiting, so a
+// background child keeps asking where the conversation is shown after a compression continued it in a new session. The prompts it moved;
+// a.mu held
+func (a *Approvals) carry(previous, next string) []*prompt {
+	held := a.leases[previous]
+	if len(held) == 0 {
+		return nil
+	}
+	delete(a.leases, previous)
+	if a.leases[next] == nil {
+		a.leases[next] = map[*Lease]struct{}{}
+	}
+	for l := range held {
+		l.session = next
+		a.leases[next][l] = struct{}{}
+	}
+	s := a.sessions[previous]
+	if s == nil {
+		return nil
+	}
+	var kept, moved []*prompt
+	for _, p := range s.queue {
+		if _, ok := held[p.owner]; ok && p.owner.active {
+			p.at = next
+			moved = append(moved, p)
+		} else {
+			kept = append(kept, p)
+		}
+	}
+	s.queue = kept
+	if len(moved) > 0 {
+		to := a.session(next)
+		to.queue = append(to.queue, moved...)
+	}
+	return moved
+}
+
+// Session a decision of the context reads its prompts, answers and switches in: for a background child the session its lease holds now,
+// which goes on with the conversation when a compression continues it in a new session, else the context's own
+func (a *Approvals) home(c Context) string {
+	if l := c.Lease; l != nil {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return l.session
+	}
+	return c.Session
+}
+
 // Refusal of a background child's prompt that nothing can show: the turn that showed the session's prompts ended
 func strandedMessage(noun string) string {
 	return "BLOCKED: no approval channel is available to ask the user. The turn that delivers approval prompts has ended, so this " + noun +

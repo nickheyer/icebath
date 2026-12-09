@@ -68,6 +68,42 @@ func (m *Models) overrideInt(cfg *config.Config, override map[string]any, key st
 	if ok && n > 0 {
 		return n, true
 	}
+	m.ignored(cfg, key, raw, "a positive integer")
+	return 0, false
+}
+
+// overrideSwitch returns the true or false an override sets, and warns once when it sets something else.
+func (m *Models) overrideSwitch(cfg *config.Config, override map[string]any, key string) (bool, bool) {
+	raw, ok := override[key]
+	if !ok || raw == nil {
+		return false, false
+	}
+	if on, ok := raw.(bool); ok {
+		return on, true
+	}
+	m.ignored(cfg, key, raw, "true or false")
+	return false, false
+}
+
+// switches sets the facts an override switches for its model: cache markers in its requests, an answer it gives in its reasoning, and the
+// instructions sent to it as a developer message.
+func (m *Models) switches(cfg *config.Config, override map[string]any, facts *provider.Facts) {
+	if on, ok := m.overrideSwitch(cfg, override, modelsconfig.OverrideCaching); ok {
+		facts.Caching = provider.TriOf(on)
+	}
+	if on, ok := m.overrideSwitch(cfg, override, modelsconfig.OverrideAnswer); ok {
+		if facts.Extra == nil {
+			facts.Extra = map[string]any{}
+		}
+		facts.Extra[modelsconfig.OverrideAnswer] = on
+	}
+	if on, ok := m.overrideSwitch(cfg, override, modelsconfig.OverrideDeveloper); ok {
+		facts.DeveloperInstructions = provider.TriOf(on)
+	}
+}
+
+// ignored warns once for each value an override sets under a key that the key does not take.
+func (m *Models) ignored(cfg *config.Config, key string, raw any, expected string) {
 	s := m.of(cfg)
 	shown := fmt.Sprintf("%#v", writtenOverride(cfg, key, raw))
 	s.mu.Lock()
@@ -75,9 +111,8 @@ func (m *Models) overrideInt(cfg *config.Config, override map[string]any, key st
 	s.warned[key+"\x00"+shown] = true
 	s.mu.Unlock()
 	if first {
-		log.Warn().Msgf("model_overrides: ignoring invalid %s value %s (expected a positive integer)", key, shown)
+		log.Warn().Msgf("model_overrides: ignoring invalid %s value %s (expected %s)", key, shown, expected)
 	}
-	return 0, false
 }
 
 // Value of a field of the overrides as the user wrote it, every ${NAME} kept: the first field under the key, in the order of the names on

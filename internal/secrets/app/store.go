@@ -418,8 +418,8 @@ func (p *page) partPage(name, section string) tea.Cmd {
 
 // outcomes maps each fetch action to the words for what a fetch would do with a variable, or did once it ran
 var outcomes = map[string]string{"export": "Sets it", "override": "Replaces your value", "skip_set": "Keeps your value",
-	"skip_token": "Preserved: secret-store token", "unresolved": "Not found in the store", "exported": "Set",
-	"overrode": "Replaced your value"}
+	"skip_token": "Preserved: secret-store token", "skip_protected": "Preserved: set by icebath itself",
+	"skip_invalid": "Skipped: not a variable name", "unresolved": "Not found in the store", "exported": "Set", "overrode": "Replaced your value"}
 
 // outcome returns the words for what a fetch does with a variable, or Unchanged when outcomes has no words for the action
 func outcome(action string) string {

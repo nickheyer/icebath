@@ -252,8 +252,8 @@ func seated(members []Member) ([]Member, string, error) {
 			if err := member.Peer.check(); err != nil {
 				return nil, "", err
 			}
-		} else if member.Profile, err = ident(member.Profile, "member profile"); err != nil {
-			return nil, "", err
+		} else if member.Profile = jsonx.PyStrip(member.Profile); profiled(member.Profile) != nil {
+			return nil, "", profiled(member.Profile)
 		}
 		if member.Handle, err = ident(member.Handle, "member handle"); err != nil {
 			return nil, "", err

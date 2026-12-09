@@ -1,6 +1,8 @@
 package app
 
 import (
+	"cmp"
+	"strconv"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -16,12 +18,11 @@ import (
 
 // works has what the terminal windows do while the agent works, following the Notifications settings: the terminal bell when a reply
 // ends or fails and when the agent waits on the user, the bell threshold, the progress messages between tool calls, and the subagent hint.
-// noInterim is true when Progress messages is off, so the zero value for each field matches the setting default
+// noInterim and noAgentsHint are true when Progress messages and Subagent hint are off, so the zero value for each field matches the
+// setting default
 type works struct {
-	bellDone, bellQuestion bool
-	noInterim              bool
-	// agentsHint starts off, the same as its setting's default.
-	agentsHint bool
+	bellDone, bellQuestion  bool
+	noInterim, noAgentsHint bool
 	// bellFailed reports whether the bell rings when a reply fails. bellAfter is the minimum reply duration for a reply bell or an error
 	// bell, and zero rings for every reply
 	bellFailed bool
@@ -54,7 +55,7 @@ func (d *desk) worksFollows() map[string]func(*tui.Kit, string) tea.Cmd {
 			}
 			return nil
 		},
-		agentconfig.AgentsHint: func(_ *tui.Kit, value string) tea.Cmd { d.works.agentsHint = app.On(value); return nil },
+		agentconfig.AgentsHint: func(_ *tui.Kit, value string) tea.Cmd { d.works.noAgentsHint = !app.On(value); return nil },
 	}
 }
 
@@ -80,13 +81,27 @@ func (c *chat) worked(response *agentv1.WatchResponse, replay, busy, waited bool
 	case waits && !waited && c.freshWait():
 		cmds = append(cmds, c.kit.Attend(c.attention(tui.WaitsOnYou, w.bellQuestion)))
 	}
-	if response.GetSubagent() != nil && w.agentsHint && !c.agentsTold && c.tree == nil {
+	// The hint comes as a subagent starts or waits to start, and an open agents view keeps it for a later start of the same reply
+	if kind := response.GetSubagent().GetKind(); (kind == "spawn_requested" || kind == "start") && !w.noAgentsHint && !c.agentsTold &&
+		c.tree == nil {
 		c.agentsTold = true
-		if key := c.kit.Env.Keys.Reach(agentsAction); key != "" {
-			cmds = append(cmds, c.kit.WM.Toast("Subagents are running. "+key+" shows them.", wm.Info, hintFor))
-		}
+		reach := cmp.Or(c.kit.Env.Keys.Reach(agentsAction), "/agents")
+		cmds = append(cmds, c.kit.WM.Toast("Subagents are running. "+reach+" shows them.", wm.Info, hintFor))
 	}
 	return tea.Batch(cmds...)
+}
+
+// tokenFlow returns the tokens a running reply wrote as ↓ 123 tok, ↓ 1.2k tok or ↓ 1.2M tok, and empty for none
+func tokenFlow(n int64) string {
+	switch {
+	case n <= 0:
+		return ""
+	case n < 1000:
+		return "↓ " + strconv.FormatInt(n, 10) + " tok"
+	case n < 1_000_000:
+		return "↓ " + strconv.FormatFloat(float64(n)/1000, 'f', 1, 64) + "k tok"
+	}
+	return "↓ " + strconv.FormatFloat(float64(n)/1_000_000, 'f', 1, 64) + "M tok"
 }
 
 // freshWait reports whether the session waits on an approval or a question set that the window has not announced to the user, and

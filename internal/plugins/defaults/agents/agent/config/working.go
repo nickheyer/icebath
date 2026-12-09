@@ -39,7 +39,7 @@ func working() config.Section {
 			{Key: Interim, Title: "Progress messages", About: "Show progress messages between tool calls.",
 				Help: "When disabled, show only tool calls and the final answer.", Default: true, Advanced: true},
 			{Key: AgentsHint, Title: "Subagent hint", About: "Show the agents view shortcut when subagents start.",
-				Default: false, Advanced: true},
+				Default: true, Advanced: true},
 		},
 	}
 }

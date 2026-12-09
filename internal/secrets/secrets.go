@@ -16,12 +16,20 @@ import (
 	"github.com/spf13/cast"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/launch"
 	secretsconfig "github.com/nickheyer/icebath/v2/internal/secrets/config"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Longest one fetch of a store may take unless its timeout_seconds says otherwise
 const FetchTimeout = 120 * time.Second
+
+const (
+	// Phase of the startup watchdog's progress lease that a store fetch takes
+	storesPhase = "secret_stores"
+	// Time between two renewals of the lease of a fetch whose timeout runs past one lease, which the watchdog caps at 15 minutes
+	leaseRenew = 10 * time.Minute
+)
 
 // Kind of failure of a fetch, which picks the fix a user is told
 type Failure string
@@ -176,10 +184,15 @@ type Secrets struct {
 	once    sync.Once
 	sources []Source
 
+	// Held through each Export, before the lock of any scope
+	exporting sync.Mutex
+
 	mu sync.Mutex
 	// The stores are asked, from Serve on, and where the user on a profile is told what they did
 	serving bool
 	teller  Teller
+	// Context the fetches a read starts run under, which carries the startup watchdog, nil before Within
+	base context.Context
 	// What the stores supplied each profile, by profile
 	scopes map[string]*scope
 	// Profiles told what the first fetch of their stores did
@@ -447,32 +460,59 @@ func (h *Secrets) fetch(ctx context.Context, source Source, fetch Fetch) Result 
 	timeout := h.timeout(fetch.Config, spec.Name)
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	// The startup watchdog waits as long as the fetch may take, the lease renewed while a timeout past one lease runs
+	deadline, _ := ctx.Deadline()
+	startup := launch.StartupOf(ctx)
+	startup.Lease(time.Until(deadline), storesPhase)
+	var renew <-chan time.Time
+	if time.Until(deadline) > leaseRenew {
+		ticker := time.NewTicker(leaseRenew)
+		defer ticker.Stop()
+		renew = ticker.C
+	}
 	done := make(chan Result, 1)
 	go func() { done <- source.Fetch(ctx, fetch) }()
-	select {
-	case result := <-done:
-		if result.Secrets == nil {
-			result.Secrets = map[string]string{}
+	for {
+		select {
+		case result := <-done:
+			if result.Secrets == nil {
+				result.Secrets = map[string]string{}
+			}
+			return result
+		case <-ctx.Done():
+			return Failed(fmt.Sprintf("%s did not answer within %s, so icebath went on without it.", spec.Label, strs.Span(timeout)), Timeout)
+		case <-renew:
+			startup.Lease(time.Until(deadline), storesPhase)
 		}
-		return result
-	case <-ctx.Done():
-		return Failed(fmt.Sprintf("%s did not answer within %s, so icebath went on without it.", spec.Label, strs.Span(timeout)), Timeout)
 	}
 }
 
-// What the next fetch would do with a variable a store hands over: skip_token for the store's own credential, skip_set for one set
-// already that the store does not replace, override for one it does, export for the rest
-func Action(name, tokenEnv string, existing map[string]string, override bool) string {
-	set := existing[name] != ""
-	switch {
-	case name == tokenEnv:
-		return "skip_token"
-	case set && !override:
-		return "skip_set"
-	case set:
-		return "override"
+// Judge of what the next fetch would do with each variable the store hands the profile, as a fetch judges it, given the variables the
+// profile has without its stores: skip_invalid for a name no variable can have; skip_token for the store's own credential;
+// skip_protected for one no store sets (another store's credential, one of the launch alone, and while the settings come from Remote
+// Config where they come from and which bearer goes to its plane); skip_set for one set already that the store does not replace or that
+// secrets.preserve_existing keeps; override for one it replaces; export for the rest. A reference a store resolves, such as an op:// one
+// left in the .env, is no value the store's would replace
+func (h *Secrets) Judge(cfg *config.Config, spec Spec, existing map[string]string) func(name string) string {
+	tokenEnv, override, preserve := h.TokenEnv(cfg, spec), h.Overrides(cfg, spec.Name), h.preserved(cfg)
+	protected := h.protectedEnv(cfg, h.enabled(cfg))
+	return func(name string) string {
+		_, guarded := protected[name]
+		set := existing[name] != "" && !h.Referenced(cfg, existing[name])
+		switch {
+		case !config.EnvName(name):
+			return "skip_invalid"
+		case name == tokenEnv:
+			return "skip_token"
+		case guarded || config.LaunchOnly(name):
+			return "skip_protected"
+		case set && (!override || preserve[name]):
+			return "skip_set"
+		case set:
+			return "override"
+		}
+		return "export"
 	}
-	return "export"
 }
 
 // Variables the profile has without its stores, to judge what a store would replace

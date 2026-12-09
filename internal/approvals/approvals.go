@@ -294,18 +294,23 @@ func (a *Approvals) Restore(id string, persisted bool) bool {
 	return true
 }
 
-// Mode the profile's approvals run in: manual, smart or off. A YAML false reads as off, anything unknown as manual, which the log says
-// naming the mode as it is written
+// Mode the profile's approvals run in: manual, smart or off. A YAML false reads as off and a YAML true as manual. Text that names no mode,
+// the words false and true among it, reads as manual, which the log says naming the mode as it is written
 func Mode(cfg *config.Config) string {
-	switch mode := strings.ToLower(strings.TrimSpace(cfg.GetString(approvalsconfig.Mode))); mode {
-	case approvalsconfig.Manual, approvalsconfig.Smart, approvalsconfig.Off:
-		return mode
-	case "false":
-		return approvalsconfig.Off
-	case "", "true":
-	default:
-		log.Warn().Msgf("Unknown approvals.mode %q, so 'manual' is used. Valid values: manual, smart, off",
-			cast.ToString(cfg.Written(approvalsconfig.Mode)))
+	switch value := cfg.Get(approvalsconfig.Mode).(type) {
+	case bool:
+		if !value {
+			return approvalsconfig.Off
+		}
+	case string:
+		switch mode := strings.ToLower(strings.TrimSpace(value)); mode {
+		case approvalsconfig.Manual, approvalsconfig.Smart, approvalsconfig.Off:
+			return mode
+		case "":
+		default:
+			log.Warn().Msgf("Unknown approvals.mode %q, so 'manual' is used. Valid values: manual, smart, off",
+				cast.ToString(cfg.Written(approvalsconfig.Mode)))
+		}
 	}
 	return approvalsconfig.Manual
 }
@@ -415,9 +420,21 @@ func (a *Approvals) breaker(cfg *config.Config, id string) string {
 		"operation. Report the blocked operation to the user and either ask them to run it manually or use /approve."
 }
 
-// How long a prompt waits, within what every platform can wait as the setting's bounds keep it
+// How long a prompt waits: the Timeout setting, its default where it spells no length, and never longer than every platform can wait,
+// which the log says when a hand-written value asks for more
 func timeout(cfg *config.Config) time.Duration {
-	return cfg.GetDuration(approvalsconfig.Timeout)
+	if _, ok := config.Length(cfg.Get(approvalsconfig.Timeout), time.Second); !ok {
+		_, setting, _ := cfg.Setting(approvalsconfig.Timeout)
+		fallback, _ := setting.Default.(time.Duration)
+		return fallback
+	}
+	limit := cfg.GetDuration(approvalsconfig.Timeout)
+	if limit > approvalsconfig.MaxWait {
+		log.Warn().Msgf("approvals.timeout=%v exceeds the platform-safe maximum; clamping to %s", cfg.Written(approvalsconfig.Timeout),
+			window(approvalsconfig.MaxWait))
+		return approvalsconfig.MaxWait
+	}
+	return limit
 }
 
 // Wait spelled in the largest unit it is a whole number of

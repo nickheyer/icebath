@@ -172,7 +172,7 @@ func (a *Agent) Counting(ctx context.Context, settings *config.Config, name, mod
 	if !ok || a.tokenizers == nil {
 		return "Estimated from the length of the text."
 	}
-	route, err := a.looking()(instance, model)
+	route, err := a.looking().Route(instance, model)
 	if err != nil {
 		return "Estimated from the length of the text."
 	}
@@ -241,7 +241,7 @@ func (a *Agent) contextEnv(ctx context.Context, r *run, settings *config.Config,
 		Tokens:     counter,
 		Config:     settings,
 		Session:    id,
-		Store:      store,
+		Store:      summaryOf(store, r),
 		Aux:        aux,
 		Route:      route,
 		Window:     window,
@@ -311,7 +311,9 @@ func (a *Agent) warnBlocked(r *run, reason string, tokens, threshold int) {
 	r.cx.warned = "blocked:" + kind
 	r.mu.Unlock()
 	if kind == "cooldown" || kind == "ineffective" {
-		a.waitsOn(r, "Summarizing is held off "+heldOff(reason)+".")
+		if store, err := a.store(); err == nil {
+			a.stamp(store, r, "Summarizing is held off "+heldOff(reason)+".", sessions.ProvenanceCompressionCooldown)
+		}
 	}
 	a.tell(r, blockedWarning(tokens, threshold, reason))
 }
@@ -335,17 +337,6 @@ func (r *run) rearm() {
 	r.mu.Lock()
 	r.cx.warned = ""
 	r.mu.Unlock()
-}
-
-// Records what the session waits on, which the session list shows
-func (a *Agent) waitsOn(r *run, text string) {
-	store, err := a.store()
-	if err != nil {
-		return
-	}
-	if err := store.Update(a.ctx, r.sessionID(), sessions.Change{Activity: &text}); err != nil {
-		log.Debug().Str("session", r.sessionID()).Err(err).Msg("Could not record what the session waits on")
-	}
 }
 
 // Size of a request in tokens, as requestCount gives it

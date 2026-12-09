@@ -11,13 +11,15 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/nickheyer/icebath/v2/internal/launch"
 )
 
 // give transfers the folder and everything below it that the owner does not own to the ids, and -1 leaves an id unchanged. A link is never
 // followed or changed, another file system is never entered, and a file with several names that the owner does not own is skipped,
-// because it may be another name for a file outside the folder. It returns how many entries changed owner and, for the user, every entry
-// that did not.
-func give(dir string, uid, gid int) (int, string, error) {
+// because it may be another name for a file outside the folder. The walk holds a progress lease on the startup watchdog given, nil for
+// none, renewed every handRenew entries it visits. It returns how many entries changed owner and, for the user, every entry that did not.
+func give(dir string, uid, gid int, lease *launch.Startup) (int, string, error) {
 	top, err := os.Lstat(dir)
 	if err != nil {
 		return 0, "", err
@@ -26,9 +28,13 @@ func give(dir string, uid, gid int) (int, string, error) {
 		return 0, "", fmt.Errorf("%s is not a separate folder, so its contents keep their owner.", dir)
 	}
 	device := deviceOf(top)
-	changed := 0
+	changed, visited := 0, 0
 	var left []string
+	lease.Lease(handLease, ownerPhase)
 	walk := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if visited++; visited%handRenew == 0 {
+			lease.Lease(handLease, ownerPhase)
+		}
 		if err != nil {
 			if !errors.Is(err, fs.ErrNotExist) {
 				left = append(left, path+": "+err.Error())

@@ -438,7 +438,7 @@ func copiedAuthor(room string, pushed Pushed, event Event, payload Payload) erro
 				"for the room %s is not valid.", MaxName, event.Seq, room)
 		}
 		if actor.Profile != "" {
-			if err := exact(actor.Profile, "event author profile"); err != nil {
+			if err := profiled(actor.Profile); err != nil {
 				return err
 			}
 		}

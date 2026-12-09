@@ -23,9 +23,11 @@ func (specs) Specs() []provider.Spec {
 		Mode:              provider.ModeChatCompletions,
 		Auth:              provider.AuthAPIKey,
 		KeyEnv:            []string{xiaomiconfig.APIKeyEnv},
+		Aliases:           []string{"mimo", "xiaomi-mimo"},
 		Vision:            true,
 		RefuseToolImages:  true,
 		ModelsDevID:       xiaomiconfig.Name,
+		ListingRefusesKey: true,
 		MetadataHostnames: []string{"xiaomimimo.com"},
 		ListPrices:        "xiaomimimo.com",
 	}}

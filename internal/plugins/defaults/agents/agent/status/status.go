@@ -90,9 +90,12 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	if name, model := r.agent.Answers().Main(cfg); name != "" {
 		settings = append(settings, status.Row{Label: "Tokens", Value: strings.TrimSuffix(r.agent.Counting(ctx, cfg, name, model), ".")})
 	}
+	_, setting, _ := cfg.Setting(agentconfig.MaxTurns)
+	steps := status.Row{Label: "Max steps", Value: setting.Say(0)}
 	if turns := cfg.GetInt(agentconfig.MaxTurns); turns > 0 {
-		settings = append(settings, status.Row{Label: "Max steps", Value: strs.Count(turns, "model call") + " for one reply"})
+		steps.Value = strs.Count(turns, "model call") + " for one reply"
 	}
+	settings = append(settings, steps)
 	settings = append(settings, r.intent(cfg), reachRow(cfg, r.agent.Onces(cfg.Profile())), silentRow(cfg))
 	fallbacks := status.Row{Label: "Fallback models", Mark: status.Off}
 	if chain := cfg.GetStringSlice(agentconfig.Fallbacks); len(chain) > 0 {

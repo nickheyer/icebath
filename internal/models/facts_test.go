@@ -33,6 +33,10 @@ type lister struct {
 	rows []provider.Facts
 }
 
+func (l lister) Kinds() []string {
+	return []string{l.kind}
+}
+
 func (l lister) List(_ context.Context, env *Env) ([]provider.Facts, bool) {
 	if env.Route.Spec != l.kind {
 		return nil, false
@@ -256,27 +260,27 @@ func TestSelection(t *testing.T) {
 	rows := []provider.Facts{{ID: "model-a", Kind: "chat", Tools: provider.Yes, Released: day(1)},
 		{ID: "model-b", Kind: "chat", Tools: provider.Yes, Released: day(9)}, {ID: "model-c", Kind: "chat", Rank: 2},
 		{ID: "model-d", Kind: "chat", Rank: 1, Deprecated: true}, {ID: "vendor/model-e", Kind: "embedding", Default: true}}
-	if got := pickDefault(rows, nil); got != "model-c" {
+	if got := pickDefault(rows, nil, nil); got != "model-c" {
 		t.Fatalf("the best ranked row: %s", got)
 	}
 	rows[2].Rank = 0
-	if got := pickDefault(rows, nil); got != "model-b" {
+	if got := pickDefault(rows, nil, nil); got != "model-b" {
 		t.Fatalf("the newest tool row: %s", got)
 	}
 	rows[0].Default = true
-	if got := pickDefault(rows, nil); got != "model-a" {
+	if got := pickDefault(rows, nil, nil); got != "model-a" {
 		t.Fatalf("the listing's default: %s", got)
 	}
-	if got := pickDefault(rows, []string{"model-c"}); got != "model-c" {
+	if got := pickDefault(rows, []string{"model-c"}, nil); got != "model-c" {
 		t.Fatalf("the user's picked models: %s", got)
 	}
-	if got := pickDefault(rows, []string{"model-z"}); got != "model-z" {
+	if got := pickDefault(rows, []string{"model-z"}, nil); got != "model-z" {
 		t.Fatalf("a picked model the listing lacks: %s", got)
 	}
-	if got := pickDefault([]provider.Facts{{ID: "model-x", Kind: "chat"}, {ID: "model-y", Kind: "chat"}}, nil); got != "model-x" {
+	if got := pickDefault([]provider.Facts{{ID: "model-x", Kind: "chat"}, {ID: "model-y", Kind: "chat"}}, nil, nil); got != "model-x" {
 		t.Fatalf("the first row: %s", got)
 	}
-	if got := pickDefault(nil, nil); got != "" {
+	if got := pickDefault(nil, nil, nil); got != "" {
 		t.Fatalf("no rows: %s", got)
 	}
 

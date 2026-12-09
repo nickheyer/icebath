@@ -849,7 +849,7 @@ func author(kind string, given Actor, authority string, payload Payload) (Actor,
 		return Actor{}, refuse(causeInvalid, "An event author's name has %d characters at most.", MaxName)
 	}
 	if actor.Profile != "" {
-		if err := exact(actor.Profile, "event author profile"); err != nil {
+		if err := profiled(actor.Profile); err != nil {
 			return Actor{}, err
 		}
 	}

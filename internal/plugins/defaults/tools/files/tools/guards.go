@@ -72,11 +72,20 @@ func (o *ops) canonical(p string) string {
 	return p
 }
 
-// icebath returns the icebath folders that the guards cover: the profile's folder and the folder for all profiles.
+// icebath returns the icebath folders that the guards cover: the profile's folder, the folder for all profiles and every profile's folder.
 func (o *ops) icebath() []string {
 	dirs := []string{fsx.Resolved(o.cfg.ProfileDir(o.cfg.Profile()))}
 	if root := fsx.Resolved(o.cfg.Dir()); root != dirs[0] {
 		dirs = append(dirs, root)
+	}
+	// Every other profile's folder too: its credential stores are no more this profile's to read or rewrite
+	folder := filepath.Dir(o.cfg.ProfileDir(o.cfg.Profile()))
+	entries, _ := os.ReadDir(folder)
+	for _, entry := range entries {
+		dir := filepath.Join(folder, entry.Name())
+		if resolved := fsx.Resolved(dir); fsx.IsDir(dir) && !slices.Contains(dirs, resolved) {
+			dirs = append(dirs, resolved)
+		}
 	}
 	return dirs
 }
@@ -419,7 +428,8 @@ func (o *ops) denial(homes []string, p string) string {
 		}
 	}
 	for _, dir := range o.icebath() {
-		for _, name := range append([]string{".env", ".anthropic_oauth.json", "auth/google_oauth.json"}, terminal.SecretCaches...) {
+		for _, name := range append([]string{".env", ".op.env", ".anthropic_oauth.json", "auth/google_oauth.json", "google_token.json",
+			"google_client_secret.json", "google_oauth_pending.json"}, terminal.SecretCaches...) {
 			if p == fsx.Resolved(filepath.Join(dir, filepath.FromSlash(name))) {
 				return "credential"
 			}

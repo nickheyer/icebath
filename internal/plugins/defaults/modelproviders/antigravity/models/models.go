@@ -17,7 +17,7 @@ import (
 
 // Facts.Extra keys a listed Antigravity model carries for the kind's hooks
 const (
-	// Ids the backend serves the model's variants under, by the effort each is: such as gemini-4-hydrogen-xhigh for xhigh
+	// Ids the backend serves the model's variants under, by the effort each is
 	ExtraVariants = "variants"
 	// Enum names of the backend's models, by the id it serves them under, which a request's labels name
 	ExtraEnums = "model_enums"
@@ -29,87 +29,15 @@ const (
 // Efforts of thinking, weakest first, as the backend names its variants and levels
 var ladder = []string{"minimal", "low", "medium", "high", "xhigh", "max"}
 
-// Family of a model by its id: claude, gpt or gemini
-func Family(id string) string {
-	lower := strings.ToLower(id)
-	switch {
-	case strings.HasPrefix(lower, "claude"):
-		return "claude"
-	case strings.HasPrefix(lower, "gpt"):
-		return "gpt"
-	}
-	return "gemini"
-}
+// Levels of thinking a model that thinks takes when no variant of its own names them
+var thinkingLevels = []string{"minimal", "low", "medium", "high"}
 
-// Maker of a model by its family, as models.dev names it
-func vendor(id string) string {
-	switch Family(id) {
-	case "claude":
-		return "anthropic"
-	case "gpt":
-		return "openai"
-	}
-	return "google"
-}
+// Fields of a listed model that state its maker, the first that states one winning: the maker itself, then the API the backend serves the
+// model over, each an enum name whose first word after its prefix is the maker
+var makers = []struct{ key, prefix string }{{"modelProvider", "MODEL_PROVIDER_"}, {"apiProvider", "API_PROVIDER_"}}
 
-// What one model Antigravity serves is, as the listing gives it or this list holds it
-type known struct {
-	id, title      string
-	window, output int
-	levels         []string
-	level          string
-	budget         bool
-	variants       map[string]string
-}
-
-// Models Antigravity serves a Google AI plan, for when its own listing can't be read
-var served = []known{
-	{id: "gemini-4-hydrogen", title: "Gemini 4 Hydrogen", window: 1_048_576, output: 65_536, levels: []string{"low", "medium", "high", "xhigh"},
-		level: "xhigh", variants: map[string]string{"xhigh": "gemini-4-hydrogen-xhigh"}},
-	{id: "gemini-4-neon", title: "Gemini 4 Neon", window: 1_048_576, output: 65_536, levels: []string{"low", "medium", "high", "xhigh"},
-		level: "xhigh", variants: map[string]string{"xhigh": "gemini-4-neon-xhigh"}},
-	{id: "gemini-4-argon", title: "Gemini 4 Argon", window: 1_048_576, output: 65_536, levels: []string{"low", "medium", "high"}, level: "high",
-		variants: map[string]string{"high": "gemini-4-argon-high"}},
-	{id: "gemini-4-carbon", title: "Gemini 4 Carbon", window: 1_048_576, output: 65_536, levels: []string{"low", "medium", "high"},
-		level: "high", variants: map[string]string{"high": "gemini-4-carbon-high"}},
-	{id: "claude-opus-5-5", title: "Claude Opus 5.5", window: 1_000_000, output: 128_000, levels: []string{"low", "medium", "high"},
-		level: "high", variants: map[string]string{"high": "claude-opus-5-5-high"}},
-	{id: "claude-sonnet-5-5", title: "Claude Sonnet 5.5", window: 1_000_000, output: 128_000, levels: []string{"low", "medium", "high"},
-		level: "high", variants: map[string]string{"high": "claude-sonnet-5-5-high"}},
-	{id: "claude-opus-4-6-thinking", title: "Claude Opus 4.6 Thinking", window: 200_000, output: 64_000, budget: true},
-	{id: "claude-sonnet-4-6", title: "Claude Sonnet 4.6", window: 200_000, output: 64_000, budget: true},
-	{id: "gemini-3.8-flash", title: "Gemini 3.8 Flash", window: 1_048_576, output: 65_536, levels: []string{"low", "medium", "high"},
-		level: "high", variants: map[string]string{"high": "gemini-3.8-flash-high"}},
-	{id: "gemini-3-flash", title: "Gemini 3 Flash", window: 1_048_576, output: 65_536, levels: []string{"minimal", "low", "medium", "high"},
-		level: "high"},
-	{id: "gemini-3.5-flash-lite", title: "Gemini 3.5 Flash-Lite", window: 1_048_576, output: 65_535,
-		levels: []string{"minimal", "low", "medium", "high"}, level: "low"},
-	{id: "gemini-3.1-flash-lite", title: "Gemini 3.1 Flash-Lite", window: 1_048_576, output: 65_535,
-		levels: []string{"minimal", "low", "medium", "high"}, level: "low"},
-	{id: "gpt-oss-120b", title: "GPT-OSS 120B", window: 114_000, output: 32_768, variants: map[string]string{"medium": "gpt-oss-120b-medium"}},
-}
-
-// Facts of a model as Antigravity serves it
-func (k known) facts(rank int) provider.Facts {
-	facts := provider.Facts{ID: k.id, Title: cmp.Or(k.title, k.id), Kind: "chat", Vendor: vendor(k.id), Window: k.window, MaxInput: k.window,
-		MaxOutput: k.output, Rank: rank, Inputs: []string{"text", "image"}, Outputs: []string{"text"}, Tools: provider.Yes}
-	switch {
-	case len(k.levels) > 0:
-		facts.Reasoning = provider.Reasoning{Known: true, Takes: true, Efforts: k.levels, Default: k.level}
-	case k.budget:
-		facts.Reasoning = provider.Reasoning{Known: true, Takes: true, Budget: true}
-	default:
-		facts.Reasoning = provider.Reasoning{Known: true}
-	}
-	if len(k.variants) > 0 {
-		variants := map[string]any{}
-		for effort, id := range k.variants {
-			variants[effort] = id
-		}
-		facts.Extra = map[string]any{ExtraVariants: variants}
-	}
-	return facts
-}
+// Fields of a listed model that state what it answers with
+var outputKeys = []string{"outputModalities", "output_modalities"}
 
 type lister struct{}
 
@@ -117,35 +45,45 @@ func Register(registry *models.Registry) {
 	registry.Register(lister{})
 }
 
-// List gives the models the account may use as Antigravity lists them, or those it serves when its listing can't be read
+func (lister) Kinds() []string { return []string{antigravityconfig.Name} }
+
+// List gives the models the account may use as Antigravity lists them. ok is false for a route with no sign-in, and when the listing can't
+// be read or holds no model the account may use, so the host serves the listing it kept
 func (lister) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
 	route := env.Route
-	if route.Spec != antigravityconfig.Name {
+	if strings.TrimSpace(route.APIKey) == "" {
 		return nil, false
 	}
-	if route.APIKey != "" {
-		payload, err := antigravitycredentials.API(route.BaseURL, antigravitycredentials.Agent(route.Headers)).AvailableModels(models.Routed(ctx, env.Config, route), env.Config.Getenv,
-			route.APIKey, route.Project)
-		if err == nil {
-			if rows := Catalog(payload); len(rows) > 0 {
-				return rows, true
-			}
-		}
-		log.Debug().Err(err).Msg("Antigravity's model list could not be read, so the models it serves are listed")
+	api := antigravitycredentials.API(route.BaseURL, antigravitycredentials.Agent(route.Headers))
+	payload, err := api.AvailableModels(models.Routed(ctx, env.Config, route), env.Config.Getenv, route.APIKey, route.Project)
+	if err != nil {
+		log.Debug().Err(err).Msg("Antigravity's model list could not be read")
+		return nil, false
 	}
-	rows := make([]provider.Facts, 0, len(served))
-	for i, model := range served {
-		facts := model.facts(i + 1)
-		facts.Default = i == 0
-		rows = append(rows, facts)
-	}
-	return rows, true
+	rows := Catalog(payload, kinds(env.Host))
+	return rows, len(rows) > 0
 }
 
-// A model of fetchAvailableModels' answer
-type listed struct {
-	id      string
-	payload map[string]any
+// kinds returns how the host finds a kind by its name or alias, nil without a host
+func kinds(host *models.Models) func(name string) (provider.Spec, bool) {
+	if host == nil {
+		return nil
+	}
+	return func(name string) (provider.Spec, bool) {
+		spec := host.Spec(provider.Route{Spec: name})
+		return spec, spec.Name != ""
+	}
+}
+
+// Signs reports whether a model of the maker takes its thinking back as the maker's own thought parts, each with its signature: a maker
+// whose own kind, as kind finds it by the maker's name, speaks the Anthropic Messages API. A model of a maker no source states, or of one
+// with no such kind, takes the thinking of the API it is sent over
+func Signs(vendor string, kind func(name string) (provider.Spec, bool)) bool {
+	if vendor = strings.TrimSpace(vendor); vendor == "" || kind == nil {
+		return false
+	}
+	spec, ok := kind(vendor)
+	return ok && spec.Mode == provider.ModeAnthropicMessages
 }
 
 // Whether the backend lets the account use a model of its listing
@@ -177,8 +115,9 @@ func text(v any) string {
 }
 
 // Catalog reads fetchAvailableModels' answer: each group of variants as one model whose efforts pick them, each other model as it is, in
-// the order the backend sorts them for an agent, with its sizes, its quota and what it takes
-func Catalog(payload map[string]any) []provider.Facts {
+// the order the backend sorts them for an agent, with its sizes, its quota, its maker and what it takes. kind finds a kind by its name, so
+// a model whose maker signs its thinking thinks with a budget; nil leaves every model that thinks with the levels of thinking
+func Catalog(payload map[string]any, kind func(name string) (provider.Spec, bool)) []provider.Facts {
 	modelsOf, _ := payload["models"].(map[string]any)
 	if len(modelsOf) == 0 {
 		return nil
@@ -231,7 +170,7 @@ func Catalog(payload map[string]any) []provider.Facts {
 			continue
 		}
 		slices.SortStableFunc(efforts, func(a, b string) int { return slices.Index(ladder, a) - slices.Index(ladder, b) })
-		facts := row(name, first)
+		facts := row(name, first, kind)
 		facts.Title = strings.TrimSpace(strings.Split(cmp.Or(text(first["displayName"]), name), "(")[0])
 		facts.Reasoning = provider.Reasoning{Known: true, Takes: true, Efforts: efforts, Default: efforts[len(efforts)-1]}
 		if slices.Contains(efforts, "high") {
@@ -257,7 +196,7 @@ func Catalog(payload map[string]any) []provider.Facts {
 		if _, grouped := member[id]; grouped || !ok {
 			continue
 		}
-		facts := row(id, entry)
+		facts := row(id, entry, kind)
 		if enum := text(entry["model"]); enum != "" {
 			facts.Extra[ExtraEnums] = map[string]any{id: enum}
 		}
@@ -268,28 +207,60 @@ func Catalog(payload map[string]any) []provider.Facts {
 	return rows
 }
 
-// Facts of a model of the listing under the id given
-func row(id string, entry map[string]any) provider.Facts {
-	facts := provider.Facts{ID: id, Title: cmp.Or(text(entry["displayName"]), id), Kind: "chat", Vendor: vendor(id), Window: number(entry["maxTokens"]),
-		MaxOutput: number(entry["maxOutputTokens"]), Inputs: []string{"text"}, Outputs: []string{"text"}, Tools: provider.Yes, Extra: map[string]any{}}
+// Facts of a model of the listing under the id given: its sizes, the inputs and outputs it states, the maker it states and how it thinks,
+// with a budget when its maker signs its thinking and with the levels of thinking otherwise
+func row(id string, entry map[string]any, kind func(name string) (provider.Spec, bool)) provider.Facts {
+	facts := provider.Facts{ID: id, Title: cmp.Or(text(entry["displayName"]), id), Kind: "chat", Vendor: maker(entry),
+		Window: number(entry["maxTokens"]), MaxOutput: number(entry["maxOutputTokens"]), Inputs: []string{"text"}, Outputs: []string{"text"},
+		Tools: provider.Yes, Extra: map[string]any{}}
 	facts.MaxInput = facts.Window
 	if images, _ := entry["supportsImages"].(bool); images {
 		facts.Inputs = append(facts.Inputs, "image")
 	}
-	if strings.Contains(strings.ToLower(id), "image") {
-		facts.Kind, facts.Outputs = "image", []string{"image"}
+	if stated := outputs(entry); len(stated) > 0 {
+		facts.Outputs = stated
+		if slices.Contains(stated, "image") {
+			facts.Kind = "image"
+		}
 	}
 	thinks, _ := entry["supportsThinking"].(bool)
 	switch {
 	case !thinks:
 		facts.Reasoning = provider.Reasoning{Known: true}
-	case Family(id) == "claude":
+	case Signs(facts.Vendor, kind):
 		facts.Reasoning = provider.Reasoning{Known: true, Takes: true, Budget: true}
 	default:
-		levels := []string{"minimal", "low", "medium", "high"}
-		facts.Reasoning = provider.Reasoning{Known: true, Takes: true, Efforts: levels, Default: "high"}
+		facts.Reasoning = provider.Reasoning{Known: true, Takes: true, Efforts: slices.Clone(thinkingLevels), Default: "high"}
 	}
 	return facts
+}
+
+// maker returns the maker a listed model states, in lower case, such as anthropic of MODEL_PROVIDER_ANTHROPIC; empty when it states none
+func maker(entry map[string]any) string {
+	for _, field := range makers {
+		name := strings.TrimPrefix(strings.ToUpper(text(entry[field.key])), field.prefix)
+		if first, _, _ := strings.Cut(name, "_"); first != "" && first != "UNSPECIFIED" {
+			return strings.ToLower(first)
+		}
+	}
+	return ""
+}
+
+// outputs returns what a listed model states it answers with, in lower case, nil when it states nothing
+func outputs(entry map[string]any) []string {
+	for _, key := range outputKeys {
+		list, _ := entry[key].([]any)
+		var out []string
+		for _, raw := range list {
+			if name := strings.ToLower(text(raw)); name != "" && !slices.Contains(out, name) {
+				out = append(out, name)
+			}
+		}
+		if len(out) > 0 {
+			return out
+		}
+	}
+	return nil
 }
 
 // quota keeps the share left of the model's quota, the least of its variants', and when it resets
@@ -310,7 +281,7 @@ func quota(facts *provider.Facts, entries func(yield func(map[string]any) bool))
 	}
 }
 
-// order ranks the rows as the backend sorts its models for an agent, each group where its first variant is, the rest after by name, the
+// order ranks the rows as the backend sorts its models for an agent, each group where its first variant is, the rest after by id, the
 // first the default
 func order(rows []provider.Facts, byID map[string]int, member map[string]string, payload map[string]any) {
 	var sorted []string
@@ -340,19 +311,11 @@ func order(rows []provider.Facts, byID map[string]int, member map[string]string,
 		return len(sorted)
 	}
 	slices.SortStableFunc(rows, func(a, b provider.Facts) int {
-		return cmp.Or(rank(a.ID)-rank(b.ID), outside(a.ID)-outside(b.ID), strings.Compare(a.ID, b.ID))
+		return cmp.Or(rank(a.ID)-rank(b.ID), strings.Compare(a.ID, b.ID))
 	})
 	for i := range rows {
 		rows[i].Rank, rows[i].Default = i+1, i == 0
 	}
-}
-
-// 1 for a model of a family other than Gemini, which is listed after Gemini's, 0 for Gemini's
-func outside(id string) int {
-	if Family(id) == "gemini" {
-		return 0
-	}
-	return 1
 }
 
 // Variant returns the id the backend serves the model under at the effort: the variant of that effort, else of the model's default effort,

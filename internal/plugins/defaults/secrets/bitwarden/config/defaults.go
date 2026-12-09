@@ -41,7 +41,8 @@ func Register(cfg *config.Config) {
 			Settings: []config.Setting{
 				{Key: EncryptedOn, Title: "Offline", About: "Cache secrets in encrypted storage for offline access.",
 					Default: false},
-				{Key: EncryptedStale, Title: "Maximum age", About: "Maximum age of the offline copy.", Default: 7 * 24 * time.Hour,
+				{Key: EncryptedStale, Title: "Maximum age", About: "Maximum age of the offline copy.", Default: time.Duration(0),
+					Help: "Leave empty to keep the offline copy encrypted without ever reading it when Bitwarden is down.", Empty: true,
 					Min: config.Bound(0)},
 			},
 		},

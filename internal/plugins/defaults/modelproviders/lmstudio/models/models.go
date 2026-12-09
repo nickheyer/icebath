@@ -38,6 +38,10 @@ func Register(registry *models.Registry) {
 	registry.Register(listing{})
 }
 
+func (listing) Kinds() []string {
+	return []string{lmstudioconfig.Name}
+}
+
 // Root strips trailing /api/v1, /api, or /v1 from an LM Studio server URL.
 func Root(base string) string {
 	root := strings.TrimRight(strings.TrimSpace(base), "/")
@@ -50,8 +54,8 @@ func Root(base string) string {
 }
 
 // ProbeServer detects whether an unclaimed local endpoint speaks LM Studio's API.
-func (listing) ProbeServer(ctx context.Context, cfg *config.Config, base, key string) (string, bool, bool) {
-	status, _, _, err := models.ProbeGet(ctx, cfg, Root(base)+"/api/v1/models", models.Bearer(key), 2*time.Second, false)
+func (listing) ProbeServer(ctx context.Context, cfg *config.Config, base string, headers map[string]string) (string, bool, bool) {
+	status, _, _, err := models.ProbeGet(ctx, cfg, Root(base)+"/api/v1/models", headers, 2*time.Second, false)
 	if err != nil {
 		return "", false, models.ConnectTimeout(err)
 	}
@@ -86,17 +90,12 @@ func (listing) ListEndpoint(ctx context.Context, cfg *config.Config, normalized 
 // window, its abilities and its reasoning options.
 func (listing) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
 	route := env.Route
-	if route.Spec != lmstudioconfig.Name {
-		return nil, false
-	}
 	root := Root(route.BaseURL)
 	if root == "" {
 		return nil, false
 	}
 	headers := map[string]string{"Accept": "application/json", "User-Agent": provider.UserAgent("icebath-cli")}
-	if token := strings.TrimSpace(route.APIKey); token != "" {
-		headers["Authorization"] = "Bearer " + token
-	}
+	maps.Copy(headers, route.ModelsKeyForm().Headers(route.APIKey))
 	maps.Copy(headers, route.Headers)
 	data, err := models.GetJSON(models.Routed(ctx, env.Config, route), env.Config, root+"/api/v1/models", 5*time.Second, headers)
 	if err != nil {

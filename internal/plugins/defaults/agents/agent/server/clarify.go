@@ -182,7 +182,7 @@ func (a *Agent) Answer(ctx context.Context, id, set, question string, values []s
 		return nil, nil
 	}
 	// The user is at the keyboard, so the window of automatic speed runs its length again
-	a.heard(r)
+	a.present(r)
 	r.settled <- tools.Submitted
 	r.questions, r.settled = nil, nil
 	return nil, nil

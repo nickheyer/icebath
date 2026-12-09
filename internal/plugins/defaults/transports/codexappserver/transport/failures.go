@@ -3,6 +3,7 @@ package transport
 import (
 	"cmp"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -93,6 +94,46 @@ func (t *thread) lifts() time.Duration {
 	return max(wait, 0)
 }
 
+// The windows of Codex's account as the program told them at the time given, each told only as a share used of 100, as the limits of the
+// provider named. nil when the program told no window
+func limitsOf(snapshot *appserver.RateLimitSnapshot, name string, at time.Time) *provider.RateLimits {
+	if snapshot == nil {
+		return nil
+	}
+	limits := &provider.RateLimits{Captured: at, Provider: name}
+	for i, window := range []*appserver.RateLimitWindow{snapshot.Primary, snapshot.Secondary} {
+		if window == nil {
+			continue
+		}
+		bucket := provider.Bucket{Name: windowName(window.Minutes, i == 0), Limit: 100, Remaining: min(max(100-window.UsedPercent, 0), 100),
+			Captured: at, Share: true}
+		if window.ResetsAt != nil {
+			bucket.Reset = max(time.Unix(*window.ResetsAt, 0).Sub(at).Seconds(), 0)
+		}
+		limits.Buckets = append(limits.Buckets, bucket)
+	}
+	if len(limits.Buckets) == 0 {
+		return nil
+	}
+	return limits
+}
+
+// Name of a window of Codex's account by how long it lasts: the five hours and the week by name, any other length in minutes. A window of
+// no stated length is the five hours when it is the first and the week when it is the second, as Codex itself shows them
+func windowName(minutes *int64, first bool) string {
+	switch {
+	case minutes == nil && first:
+		return "5-hour window"
+	case minutes == nil:
+		return "Weekly window"
+	case *minutes == 300:
+		return "5-hour window"
+	case *minutes == 10080:
+		return "Weekly window"
+	}
+	return fmt.Sprintf("%d-minute window", *minutes)
+}
+
 // Whether the words of a failure, or what the program last wrote to its standard error, say its sign-in was refused or ran out
 func (p *pass) signInFailed(message string) bool {
 	text := strings.ToLower(message + "\n" + p.prog.Tail(40))
@@ -129,6 +170,17 @@ func (p *pass) refused(doing string, err error) error {
 		return own(p.route, provider.ErrInvalidRequest, message)
 	}
 	return own(p.route, provider.ErrServer, "Codex did not "+doing+": "+strs.Full(err.Error()))
+}
+
+// The program's refusal of a thread for the settings it was handed: parameters or a request it does not take, or a failure to read its
+// settings. false for any other failure
+func settingsRefused(err error) (*acp.Error, bool) {
+	refusal, ok := errors.AsType[*acp.Error](err)
+	if !ok {
+		return nil, false
+	}
+	return refusal, refusal.Code == appserver.CodeInvalidParams || refusal.Code == appserver.CodeInvalidRequest ||
+		strings.Contains(strings.ToLower(refusal.Message), "config")
 }
 
 // The program ended under the turn, in its own last words

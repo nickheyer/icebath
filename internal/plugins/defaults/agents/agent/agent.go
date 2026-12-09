@@ -80,5 +80,5 @@ func Register(registries *plugins.Registries) {
 	asked := launch.Register(registries.Launch)
 	// Keeps the launch's flags for the screens a terminal app registers later
 	registries.Made.Keep(asked)
-	cli.Register(registries.CLI, registries.Launch, registries.SignIns, asked)
+	cli.Register(registries.CLI, registries.Launch, asked)
 }

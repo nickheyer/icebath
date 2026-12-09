@@ -288,7 +288,7 @@ func TestAncestorPrefixIsWhatTheSessionsBeforeShow(t *testing.T) {
 	// A message folded by a compaction shows once, beside the summary that took its place
 	st, root, _, _ = compressionStore(t, "")
 	appended(st, root, user("archived by compaction"))
-	if err := st.Compact(ctx, root, math.MaxInt64, compressionRevision(t, st, root), []*sessionsv1.Message{compressionSummary("summary")}); err != nil {
+	if err := st.Compact(ctx, root, math.MaxInt64, compressionRevision(t, st, root), []*sessionsv1.Message{compressionSummary("summary")}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	prefix(st, continuedFrom(t, st, root), "archived by compaction", "summary")
@@ -305,7 +305,7 @@ func TestAncestorPrefixIsWhatTheSessionsBeforeShow(t *testing.T) {
 	carried := user("carried")
 	appended(st, root, carried)
 	kid := continuedFrom(t, st, root, compressionSummary("summary"), &sessionsv1.Message{Role: carried.GetRole(), Text: "carried", Uid: carried.GetUid()})
-	if err := st.Compact(ctx, kid, math.MaxInt64, compressionRevision(t, st, kid), []*sessionsv1.Message{compressionSummary("later summary")}); err != nil {
+	if err := st.Compact(ctx, kid, math.MaxInt64, compressionRevision(t, st, kid), []*sessionsv1.Message{compressionSummary("later summary")}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	prefix(st, kid, "carried")

@@ -196,9 +196,10 @@ func failure(path string, response *web.Response) *Failure {
 		f.Message = "Spotify found nothing there. Check the id, URI or address." + saying
 	case response.Status == http.StatusTooManyRequests:
 		f.Outcome = Limited
-		if wait, ok := httpx.RetryAfter(response.Header.Get("Retry-After")); ok {
-			f.Wait = wait
-			f.Message = "Spotify is limiting how often icebath may ask. Try again in " + strs.Span(wait.Round(time.Second)) + "."
+		wait, _ := httpx.RetryAfter(response.Header.Get("Retry-After"))
+		f.Wait = wait
+		if shown := wait.Round(time.Second); shown > 0 {
+			f.Message = "Spotify is limiting how often icebath may ask. Try again in " + strs.Span(shown) + "."
 		} else {
 			f.Message = "Spotify is limiting how often icebath may ask. Try again in a little while."
 		}

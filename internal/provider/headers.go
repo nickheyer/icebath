@@ -82,6 +82,65 @@ var credentialHeaders = map[string]bool{"authorization": true, "x-api-key": true
 // negotiates
 const Betas = "anthropic-beta"
 
+// KeyHeader is the header that carries a provider's API key, as the provider's Key header setting chooses it. Every form other than the
+// ones below sends a bearer token
+type KeyHeader string
+
+const (
+	// KeyBearer sends Authorization: Bearer and the key, the form of every kind that names no other
+	KeyBearer KeyHeader = providerconfig.BearerHeader
+	// KeyXAPIKey sends the key in x-api-key, with the anthropic-version header that form needs
+	KeyXAPIKey KeyHeader = providerconfig.XAPIKeyHeader
+	// KeyAPIKey sends the key in api-key
+	KeyAPIKey KeyHeader = providerconfig.APIKeyHeader
+	// KeyGoogAPIKey sends the key in x-goog-api-key
+	KeyGoogAPIKey KeyHeader = providerconfig.GoogAPIKeyHeader
+)
+
+// AnthropicVersion is the Messages API version that the x-api-key form sends
+const AnthropicVersion = "2023-06-01"
+
+// keyCarriers maps each form to the header its key goes in
+var keyCarriers = map[KeyHeader]string{KeyBearer: "Authorization", KeyXAPIKey: "X-Api-Key", KeyAPIKey: "Api-Key", KeyGoogAPIKey: "X-Goog-Api-Key"}
+
+// Known reports whether the form is one of the forms a key can go in
+func (h KeyHeader) Known() bool {
+	_, ok := keyCarriers[h]
+	return ok
+}
+
+// Headers returns the headers that carry the key in the form: the header with the key, and the anthropic-version header for the x-api-key
+// form, which goes even without a key
+func (h KeyHeader) Headers(key string) map[string]string {
+	out := map[string]string{}
+	if h == KeyXAPIKey {
+		out["anthropic-version"] = AnthropicVersion
+	}
+	key = strings.TrimSpace(key)
+	switch {
+	case key == "":
+	case h == KeyXAPIKey, h == KeyAPIKey, h == KeyGoogAPIKey:
+		out[keyCarriers[h]] = key
+	default:
+		out[keyCarriers[KeyBearer]] = "Bearer " + key
+	}
+	return out
+}
+
+// Set puts the key on the request headers in the form, after taking out every header that carries a key in another form, so the request
+// goes with one credential. A request without a key keeps its headers
+func (h KeyHeader) Set(header http.Header, key string) {
+	if strings.TrimSpace(key) == "" {
+		return
+	}
+	for _, name := range keyCarriers {
+		header.Del(name)
+	}
+	for name, value := range h.Headers(key) {
+		header.Set(name, value)
+	}
+}
+
 // Controlled reports whether icebath leaves out an added header with the name: either icebath sets that header on every request, or the
 // header carries a credential and keyed reports that the request has its own key
 func Controlled(name string, keyed bool) bool {
@@ -103,8 +162,9 @@ func refusal(name, from string, keyed bool) string {
 	case controlled[lower]:
 		return name + " from " + from + " is left out because icebath sets it from each request's body and connection."
 	case keyed && credentialHeaders[lower]:
-		return name + " from " + from + " is left out because it carries the provider account's key, which icebath sends itself. " +
-			"Remove the account's key if the provider should sign in with only this header."
+		return name + " from " + from + " is left out because it carries the provider account's key, which icebath sends itself in the " +
+			"header the provider's Key header setting names. Change that setting to send the key in another header, or remove the account's " +
+			"key if the provider should sign in with only this header."
 	}
 	return ""
 }

@@ -32,13 +32,17 @@ func Register(registry *models.Registry) {
 	registry.Register(deployments{})
 }
 
+func (deployments) Kinds() []string {
+	return []string{azurefoundryconfig.Name}
+}
+
 // List returns the deployments in the route's Foundry resource, because a request gives a deployment rather than a model. Each row has the
 // deployment's name as its id, the model the deployment serves as its canonical id, the facts the resource's model list states for that
 // model, and the model's prices from the Azure Retail Prices API. It reads the Foundry project's deployment list, then the Azure OpenAI
 // deployment list. ok is false when neither list can be read with the route's credential. The user then types the deployment's name.
 func (deployments) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
 	route := env.Route
-	if route.Spec != azurefoundryconfig.Name || strings.TrimSpace(route.BaseURL) == "" {
+	if strings.TrimSpace(route.BaseURL) == "" {
 		return nil, false
 	}
 	headers, ok := credential(route)
@@ -95,10 +99,10 @@ const deployedKey = "deployed_at"
 func credential(route provider.Route) (map[string]string, bool) {
 	headers := map[string]string{"Accept": "application/json", "User-Agent": provider.UserAgent("icebath-cli")}
 	switch {
-	case route.APIKey != "" && route.Auth == provider.AuthOAuth:
-		headers["Authorization"] = "Bearer " + route.APIKey
 	case route.APIKey != "":
-		headers["api-key"] = route.APIKey
+		for name, value := range route.ModelsKeyForm().Headers(route.APIKey) {
+			headers[name] = value
+		}
 	case route.Sign != nil:
 		probe, err := http.NewRequest(http.MethodGet, route.BaseURL, nil)
 		if err != nil {

@@ -150,7 +150,7 @@ func (l *Loader) Prepare(ctx context.Context, cfg *config.Config, route provider
 	if l.fresh(key) {
 		return route, nil
 	}
-	s := &server{root: root, shown: lmstudiomodels.Root(route.Shown()), key: route.APIKey, env: cfg.Getenv}
+	s := &server{root: root, shown: lmstudiomodels.Root(route.Shown()), key: route.APIKey, form: route.ModelsKeyForm(), env: cfg.Getenv}
 	said := false
 	wait := func(text string) {
 		said = said || text != ""
@@ -416,7 +416,9 @@ func (l *Loader) Close() error {
 // LM Studio's server as one request reaches it: its root, the root as the settings write it, its key and the environment of the profile
 type server struct {
 	root, shown, key string
-	env              httpx.Env
+	// Header the key goes in, as the provider's Key header setting names it
+	form provider.KeyHeader
+	env  httpx.Env
 }
 
 // Every model LM Studio lists, with the status it answered. An error when it gave no list
@@ -520,9 +522,7 @@ func (s *server) call(ctx context.Context, method, path string, body any, limit 
 	if body != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}
-	if key := strings.TrimSpace(s.key); key != "" {
-		request.Header.Set("Authorization", "Bearer "+key)
-	}
+	s.form.Set(request.Header, s.key)
 	response, err := httpx.Client(s.env, limit).Do(request)
 	if err != nil {
 		return nil, 0, err
@@ -595,7 +595,8 @@ func othersLoaded(listed []any, model string) []other {
 
 // What LM Studio holds now: each model loaded with the window it runs with, by server and model. For the doctor and the report
 func Holding(ctx context.Context, cfg *config.Config, route provider.Route) (map[string]int, error) {
-	s := &server{root: lmstudiomodels.Root(route.BaseURL), shown: lmstudiomodels.Root(route.Shown()), key: route.APIKey, env: cfg.Getenv}
+	s := &server{root: lmstudiomodels.Root(route.BaseURL), shown: lmstudiomodels.Root(route.Shown()), key: route.APIKey, form: route.ModelsKeyForm(),
+		env: cfg.Getenv}
 	listed, _, err := s.list(ctx)
 	if err != nil {
 		return nil, err
@@ -612,7 +613,8 @@ func Holding(ctx context.Context, cfg *config.Config, route provider.Route) (map
 
 // The most tokens LM Studio takes for the model, 0 when it does not say or does not list it
 func Most(ctx context.Context, cfg *config.Config, route provider.Route, model string) (int, bool, error) {
-	s := &server{root: lmstudiomodels.Root(route.BaseURL), shown: lmstudiomodels.Root(route.Shown()), key: route.APIKey, env: cfg.Getenv}
+	s := &server{root: lmstudiomodels.Root(route.BaseURL), shown: lmstudiomodels.Root(route.Shown()), key: route.APIKey, form: route.ModelsKeyForm(),
+		env: cfg.Getenv}
 	listed, _, err := s.list(ctx)
 	if err != nil {
 		return 0, false, err

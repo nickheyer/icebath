@@ -48,5 +48,8 @@ const (
 	OverrideTools     = "supports_tools"
 	OverrideVision    = "supports_vision"
 	OverrideReasoning = "supports_reasoning"
+	OverrideCaching   = "prompt_caching"
+	OverrideAnswer    = "answer_in_reasoning"
+	OverrideDeveloper = "developer_instructions"
 	EveryModel        = "_default"
 )

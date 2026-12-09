@@ -57,14 +57,36 @@ const (
 	// Program a provider of a kind that runs one starts, and the arguments it starts it with, over what the kind says
 	Command = "command"
 	Args    = "args"
+	// Whether the provider serves requests and model lists, on by default
+	Enabled = "enabled"
+	// Fields every request body to the provider carries, and those of one model by its id, which go over them
+	ExtraBody   = "extra_body"
+	ModelBodies = "model_extra_body"
+	// Whether the model list asks the provider's server for its models, on by default; off offers the models picked in Models alone
+	Discover = "discover_models"
+	// Longest the provider may keep a prompt cached, empty for no limit beyond the duration the transports pick
+	PromptCacheMaxTTL = "prompt_cache_max_ttl"
+	// Header the provider's API keys go in, one of the values below: a bearer token unless the kind or the user names another
+	KeyHeader = "key_header"
+)
+
+// Values of KeyHeader. BearerHeader sends Authorization: Bearer and the key, XAPIKeyHeader sends x-api-key with the anthropic-version
+// header that form needs, APIKeyHeader sends api-key and GoogAPIKeyHeader sends x-goog-api-key
+const (
+	BearerHeader     = "bearer"
+	XAPIKeyHeader    = "x-api-key"
+	APIKeyHeader     = "api-key"
+	GoogAPIKeyHeader = "x-goog-api-key"
 )
 
 // Values of Account that name no one account. Sequential, the default, tries the accounts in order and goes on to the next when one
 // reaches its limit. Rotation has the accounts marked to take turns take turns, each new session taking the one with the fewest sessions
-// on it
+// on it. RoundRobin takes every account in order, the one picked going to the back each time. Random picks any account each time
 const (
 	Sequential = "@sequential"
 	Rotation   = "@rotate"
+	RoundRobin = "@round_robin"
+	Random     = "@random"
 )
 
 // What a provider held to one account does at its limit
@@ -81,6 +103,10 @@ const (
 	Priority = "priority"
 	// Environment variable the account reads its key from, for a key kept outside icebath
 	KeyEnv = "key_env"
+	// Command that prints the account's key for each request, in place of the saved key and the variable
+	KeyCmd = "key_cmd"
+	// The principal the sign-in stated, such as an email, kept by Connect through every renewal. Never a secret
+	Identity = "identity"
 	// Program whose sign-in on this computer the account uses, for a sign-in another program keeps and renews
 	Program = "program"
 	// Sign-in of an extension the account was signed in with, as extension/name, what the extension keeps of it to renew it, and when its
@@ -102,8 +128,9 @@ func Rotations() []config.Setting {
 	}
 }
 
-// Kept returns the fields every account has besides its type's fields: rotation, order, and the sign-in program when the account uses a
-// program. Each is changed on the account's page.
+// Kept returns the fields every account has besides its type's fields: rotation, order, the sign-in program when the account uses a
+// program, and who its sign-in signed in as. An account of a kind that keeps an API key also has the variable and the command its key
+// can come from. Each is changed on the account's page.
 func Kept(keyed bool) []config.Setting {
 	settings := []config.Setting{
 		{Key: InRotation, Title: "Rotation", About: "Include this account in automatic account selection.", Default: false, Custom: true},
@@ -117,10 +144,16 @@ func Kept(keyed bool) []config.Setting {
 			Secret: true, Internal: true, Custom: true},
 		{Key: SignInExpires, Title: "Key expiry", About: "When the extension's key expires.",
 			Help: "Unix timestamp in milliseconds.", Default: 0, Empty: true, Least: config.Num(1), Counts: config.Plain, Internal: true, Custom: true},
+		{Key: Identity, Title: "Signed in as", About: "Who the sign-in belongs to, as the service named them.", Default: "", Empty: true,
+			Internal: true, Custom: true},
 	}
 	if keyed {
-		settings = append(settings, config.Setting{Key: KeyEnv, Title: "Variable", About: "Environment variable containing the API key.",
-			Help: "Overrides the saved key.", Default: "", Custom: true})
+		settings = append(settings,
+			config.Setting{Key: KeyEnv, Title: "Variable", About: "Environment variable containing the API key.",
+				Help: "Overrides the saved key.", Default: "", Custom: true},
+			config.Setting{Key: KeyCmd, Title: "Key command", About: "Command that prints this account's API key.",
+				Help:    "Runs again when the last key it printed is about to expire. Takes the place of the saved key and the variable.",
+				Default: "", Empty: true, Custom: true, Advanced: true})
 	}
 	return settings
 }
@@ -151,16 +184,22 @@ func Under(prefix string, settings []config.Setting) []config.Setting {
 }
 
 // Settings every provider keeps, with the defaults of its kind. Own says its address is the user's to give, as a server of their own's
-// is, which its page then shows among its options. accounts gives the provider's accounts by name with their titles. The default model
-// starts empty, and the models host takes a model from the provider's list until the user sets it
-func Instance(kind, title, base, baseEnv string, own bool, accounts func() []config.Option) []config.Setting {
+// is, which its page then shows among its options. keyHeader is the header the kind's API keys go in, a bearer token when empty.
+// accounts gives the provider's accounts by name with their titles. The default model starts empty, and the models host takes a model
+// from the provider's list until the user sets it
+func Instance(kind, title, base, baseEnv, keyHeader string, own bool, accounts func() []config.Option) []config.Setting {
 	var env []string
 	if baseEnv != "" {
 		env = []string{baseEnv}
 	}
+	if keyHeader == "" {
+		keyHeader = BearerHeader
+	}
 	return []config.Setting{
 		{Key: Type, Title: "Kind", About: "Provider type.", Default: kind, Internal: true, Custom: true},
 		{Key: Title, Title: "Name", About: "Provider display name.", Default: title, Custom: true},
+		{Key: Enabled, Title: "Enabled", About: "Use this provider for requests and model lists.",
+			Help: "Turn it off to keep the provider and its accounts without using them.", Default: true, Custom: true},
 		{Key: DefaultModel, Title: "Default model", About: "Model new sessions on this provider use.",
 			Help: "Leave empty to use a model from the provider's list.", Default: "", Empty: true, Picks: PickModel, Custom: true},
 		{Key: Models, Title: "Models", About: "Models available in the picker.",
@@ -169,12 +208,18 @@ func Instance(kind, title, base, baseEnv string, own bool, accounts func() []con
 			Custom: true, Options: func() []config.Option {
 				return append([]config.Option{
 					{Value: Sequential, Title: "Sequential", About: "Use each account in order until it reaches its limit"},
-					{Value: Rotation, Title: "Rotation", About: "Spread sessions across the accounts in rotation"}}, accounts()...)
+					{Value: Rotation, Title: "Rotation", About: "Spread sessions across the accounts in rotation"},
+					{Value: RoundRobin, Title: "Round robin", About: "Move to the next account each time one is picked"},
+					{Value: Random, Title: "Random", About: "Pick any account at random each time one is needed"}}, accounts()...)
 			}},
 		{Key: BaseURL, Title: "Address", About: "Provider API endpoint.",
 			Help: "Also called the Base URL in provider documentation.", Default: base, Env: env, Custom: own, Advanced: !own},
 		{Key: APIMode, Title: "Request format", About: "API format for this provider.",
 			Help: "Leave empty to choose based on the provider and model.", Default: "", Empty: true, Options: Modes, Advanced: true},
+		{Key: KeyHeader, Title: "Key header", About: "Header that carries this provider's API key.",
+			Help: "Change it when the provider's API docs name another header. Until it is set, a provider may send the key in " +
+				"another header over one API. Sign-in tokens always go as a bearer token.",
+			Default: keyHeader, Options: KeyHeaders, Advanced: true},
 		{Key: RequestTimeout, Title: "Timeout", About: "Maximum request duration.", Default: time.Duration(0),
 			Empty: true, Follows: transportconfig.APITimeout, Min: config.Bound(time.Second), Advanced: true},
 		{Key: StaleTimeout, Title: "Idle timeout", About: "Maximum pause in a reply before retrying.",
@@ -203,6 +248,18 @@ func Instance(kind, title, base, baseEnv string, own bool, accounts func() []con
 				{Title: "Value", About: "Parameter value.", Default: ""}}}},
 		{Key: AffinityHeader, Title: "Session affinity", About: "Header carrying the session ID for routing requests to the same backend.",
 			Default: "", Empty: true, Advanced: true},
+		{Key: ExtraBody, Title: "Request fields", About: "Fields added to the body of every request to this provider.",
+			Help: "Request fields of the same name win. Use ${NAME} to reference a vault secret.", Default: map[string]any{}, Advanced: true,
+			Entry: &config.Entry{Noun: "field", Name: "Field name"}},
+		{Key: ModelBodies, Title: "Model request fields", About: "Fields added to the body of requests for one model.",
+			Help: "They go over the provider's request fields for that model.", Default: map[string]any{}, Advanced: true,
+			Entry: &config.Entry{Noun: "model", Name: "Model"}},
+		{Key: Discover, Title: "List models", About: "Ask the provider's server for the models it offers.",
+			Help: "Turn it off to offer only the models picked in Models.", Default: true, Advanced: true},
+		{Key: PromptCacheMaxTTL, Title: "Prompt cache limit", About: "Longest time this provider may keep a prompt cached.",
+			Help: "A shorter duration in Connections still applies. Leave empty for no limit.", Default: "", Empty: true, Advanced: true,
+			Options: config.Options(config.Option{Value: transportconfig.CacheShort, Title: "5 minutes"},
+				config.Option{Value: transportconfig.CacheLong, Title: "1 hour"})},
 	}
 }
 
@@ -215,6 +272,16 @@ func Modes() []config.Option {
 		{Value: "gemini_native", Title: "Gemini generateContent"},
 		{Value: "bedrock_converse", Title: "Bedrock Converse"},
 		{Value: "codex_app_server", Title: "Codex app", About: "Run the agent through Codex using the OpenAI Responses API"},
+	}
+}
+
+// Headers a provider's API key can go in
+func KeyHeaders() []config.Option {
+	return []config.Option{
+		{Value: BearerHeader, Title: "Bearer token", About: "Sends Authorization: Bearer with the key"},
+		{Value: XAPIKeyHeader, Title: "x-api-key", About: "Sends the key in x-api-key with the anthropic-version header"},
+		{Value: APIKeyHeader, Title: "api-key", About: "Sends the key in the api-key header"},
+		{Value: GoogAPIKeyHeader, Title: "x-goog-api-key", About: "Sends the key in the x-goog-api-key header"},
 	}
 }
 

@@ -34,6 +34,7 @@ func (specs) Specs() []provider.Spec {
 			{Key: customconfig.OllamaNumCtx, Title: "Ollama context size", About: "Context size requested from an Ollama server on every request.",
 				Help: "Leave empty for the server's default.", Default: 0, Empty: true, Least: config.Num(1), Counts: "tokens", Advanced: true},
 		},
+		Bound: []string{customconfig.KeyEnv},
 		Billing: []provider.Billing{
 			{Label: "Groq", URL: "https://console.groq.com/settings/billing", Hosts: []string{"api.groq.com"}},
 			{Label: "Mistral", URL: "https://console.mistral.ai/billing", Hosts: []string{"api.mistral.ai"}},

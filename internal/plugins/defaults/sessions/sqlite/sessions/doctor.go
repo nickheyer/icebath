@@ -35,8 +35,11 @@ const (
 	// which the watchdog would otherwise read as a process that hangs
 	integrityLease = 15 * time.Minute
 	integrityRenew = time.Minute
+	// integrityPace is the slowest read of the file and its write-ahead log, in bytes a second, that the renewals of the check's lease allow
+	// for. A check that runs past that read is stuck, and the lease runs out so the watchdog sees it
+	integrityPace = 1 << 20
 	// integrityPhase names the integrity check to the startup watchdog
-	integrityPhase = "sessions_integrity_check"
+	integrityPhase = "sessions_unclean_integrity_check"
 	// journalWait is how long the read of the journal mode waits for a connection that holds the database
 	journalWait = time.Second
 	// probeCopyWait is how long the copy that the write probe runs on waits for the process that writes to the database
@@ -319,8 +322,6 @@ func integrityCheck(ctx context.Context, path string, deadline time.Duration) st
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 		return sessions.IntegrityAbsent
 	}
-	stop := leaseWhile(ctx, integrityPhase)
-	defer stop()
 	bounded, cancel := ctx, context.CancelFunc(func() {})
 	if deadline > 0 {
 		bounded, cancel = context.WithTimeout(ctx, deadline)
@@ -331,6 +332,9 @@ func integrityCheck(ctx context.Context, path string, deadline time.Duration) st
 		return checkStopped(ctx, bounded, deadline, err)
 	}
 	defer done()
+	// The lease covers the check on the open connection, as upstream installs it on the connection it opened
+	stop := leaseWhile(ctx, integrityPhase, integrityBudget(path))
+	defer stop()
 	var first sql.NullString
 	err = conn.QueryRowContext(bounded, "PRAGMA quick_check(1)").Scan(&first)
 	switch {
@@ -351,15 +355,28 @@ func checkStopped(ctx, bounded context.Context, deadline time.Duration, err erro
 	return sessions.IntegrityFailed + ": " + cited(err)
 }
 
+// integrityBudget returns how long the check of the database at path may take: integrityLease, or the read of the file and its write-ahead
+// log at integrityPace when that takes longer
+func integrityBudget(path string) time.Duration {
+	var size int64
+	for _, file := range []string{path, path + "-wal"} {
+		if info, err := os.Stat(file); err == nil {
+			size += info.Size()
+		}
+	}
+	return max(integrityLease, time.Duration(size/integrityPace)*time.Second)
+}
+
 // leaseWhile takes a progress lease for the phase from the startup watchdog that ctx carries, and takes it again every integrityRenew until
-// the returned stop runs or ctx ends, so long work with little use of the processor is never read as a process that hangs. Stop waits for
-// the renewals to end. Without a watchdog in ctx it does nothing
-func leaseWhile(ctx context.Context, phase string) (stop func()) {
+// most passed, the returned stop runs or ctx ends. Each lease ends at most when most passes, so work that hangs past the time it may take
+// lets its lease run out and the watchdog sees the stall. Stop waits for the renewals to end. Without a watchdog in ctx it does nothing
+func leaseWhile(ctx context.Context, phase string, most time.Duration) (stop func()) {
 	watchdog := launch.StartupOf(ctx)
 	if watchdog == nil {
 		return func() {}
 	}
-	watchdog.Lease(integrityLease, phase)
+	until := time.Now().Add(most)
+	watchdog.Lease(most, phase)
 	quit, ended := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(ended)
@@ -372,7 +389,11 @@ func leaseWhile(ctx context.Context, phase string) (stop func()) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				watchdog.Lease(integrityLease, phase)
+				left := time.Until(until)
+				if left <= 0 {
+					return
+				}
+				watchdog.Lease(left, phase)
 			}
 		}
 	}()
@@ -1039,13 +1060,13 @@ func raiseSequences(ctx context.Context, path string, raise map[string]int64) er
 // floorRefused returns the refusal for the database at path when its epoch numbers can't be read: a restore in place over it could hand a
 // number out again, so the rescue into a separate new database is the way to take its sessions out. Its kind is the kind of the failure
 func floorRefused(path string, err error) error {
-	kind := fault.ErrPermanent
+	kind, reason := fault.ErrPermanent, ""
 	if translated, ok := errors.AsType[*fault.StoreError](translate(path, err)); ok && translated.Kind != nil {
-		kind = translated.Kind
+		kind, reason = translated.Kind, translated.Reason
 	}
 	return &fault.StoreError{Kind: kind, Text: fmt.Sprintf("The epoch numbers of the session database at %s can't be read, so a restore in "+
 		"place over it is refused, because it could hand an epoch number out again. Use Rescue in /storage to copy its sessions into a "+
-		"separate new database instead.", path), Err: err}
+		"separate new database instead.", path), Reason: reason, Err: err}
 }
 
 // EpochFloor returns the highest runtime epoch number the store file handed out, read from its sequence table on a connection that can't

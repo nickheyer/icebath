@@ -13,6 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/memlock"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -32,7 +33,9 @@ func whole(link *Link, r *route) bool {
 // for every one, the sessions of the whole profile, whatever they were started on
 func (g *Gateway) earlier(ctx context.Context, link *Link, store sessions.Store, r *route, every bool) ([]*sessionsv1.Session, error) {
 	filter := &sessionsv1.Filter{Profile: r.Profile, Limit: earlierShown}
+	r.mu.Lock()
 	peer := g.peer(r)
+	r.mu.Unlock()
 	if !every {
 		filter.Source, filter.ChatId, filter.UserId, filter.Limit = r.Platform, peer.GetChatId(), peer.GetUserId(), 0
 	}
@@ -200,7 +203,9 @@ func (g *Gateway) pick(ctx context.Context, link *Link, store sessions.Store, r 
 	}
 	// A session of another chat or of the terminal is only an approver's to take over. One of another thread of a chat whose sessions are
 	// those of every thread of it is the chat's own
+	r.mu.Lock()
 	peer := g.peer(r)
+	r.mu.Unlock()
 	own := sessions.Surface(found) == strings.ToLower(r.Platform) && found.GetPeer().GetChatId() == peer.GetChatId() &&
 		(whole(link, r) || found.GetPeer().GetThreadId() == peer.GetThreadId()) && (peer.GetUserId() == "" || found.GetPeer().GetUserId() == peer.GetUserId())
 	if !own && !g.approver(link, r, from) {
@@ -212,8 +217,12 @@ func (g *Gateway) pick(ctx context.Context, link *Link, store sessions.Store, r 
 // Whether another chat this icebath knows talks to the session
 func (g *Gateway) held(session string, but *route) bool {
 	g.mu.Lock()
-	defer g.mu.Unlock()
+	routes := make([]*route, 0, len(g.routes))
 	for _, other := range g.routes {
+		routes = append(routes, other)
+	}
+	g.mu.Unlock()
+	for _, other := range routes {
 		if other == but {
 			continue
 		}
@@ -305,7 +314,7 @@ func (l *Link) Resumable(ctx context.Context, chat Chat, person Person) ([]Resum
 	g.mu.Unlock()
 	if r == nil {
 		r = &route{Key: key, Profile: l.Profile(), Platform: l.Platform.Name, Chat: chat, User: person,
-			Personal: personal(l.Config, chat) && person.ID != ""}
+			Personal: personal(l.Config, chat) && person.ID != "", mu: memlock.New("route")}
 	}
 	listed, err := g.earlier(ctx, l, store, r, false)
 	if err != nil {
@@ -368,9 +377,14 @@ func (l *Link) BindTopics(ctx context.Context, chat Chat) error {
 	if g == nil {
 		return nil
 	}
-	var found []*route
 	g.mu.Lock()
+	routes := make([]*route, 0, len(g.routes))
 	for _, r := range g.routes {
+		routes = append(routes, r)
+	}
+	g.mu.Unlock()
+	var found []*route
+	for _, r := range routes {
 		r.mu.Lock()
 		same := r.Profile == l.Profile() && r.Platform == l.Platform.Name && r.Chat.ID == chat.ID && r.Chat.Thread != "" &&
 			(chat.Thread == "" || r.Chat.Thread == chat.Thread)
@@ -379,7 +393,6 @@ func (l *Link) BindTopics(ctx context.Context, chat Chat) error {
 			found = append(found, r)
 		}
 	}
-	g.mu.Unlock()
 	var failed []error
 	for _, r := range found {
 		if err := g.topicBound(ctx, l.Config, r, ""); err != nil && !errors.Is(err, sessions.ErrNotFound) {

@@ -221,7 +221,10 @@ message SetRequest {
   string profile = 3;
 }
 
-message SetResponse {}
+message SetResponse {
+  // What to know about the change, such as a key kept in the profile's .env that the setting reads. Empty when nothing
+  string note = 1;
+}
 
 message ValueRequest {
   string key = 1;
@@ -259,6 +262,8 @@ message PutResponse {
   bool env = 4;
   // What was taken out of the value before it was saved, such as characters outside ASCII, empty when nothing was
   string warning = 5;
+  // What to know about where the value went, such as a key kept in the profile's .env that the setting reads. Empty when nothing
+  string note = 6;
 }
 
 message UnsetRequest {
@@ -270,6 +275,8 @@ message UnsetResponse {
   // Whether the key held a value
   bool found = 1;
   string destination = 2;
+  // What to know about the removal, such as the keys that still read a variable removed. Empty when nothing
+  string note = 3;
 }
 
 message FilesRequest {
@@ -315,6 +322,14 @@ message Variable {
   bool secret = 4;
   // What it is, such as the API key of a provider
   string about = 5;
+  // Question a setup step asks for it
+  string prompt = 6;
+  // Where a key for it is made, empty when not known
+  string signup_url = 7;
+  // Changed by few people, and listed behind Advanced
+  bool advanced = 8;
+  // Kind of provider that declares it, by the name of its spec. Empty for a variable only settings read
+  string kind = 9;
 }
 
 message ShowRequest {

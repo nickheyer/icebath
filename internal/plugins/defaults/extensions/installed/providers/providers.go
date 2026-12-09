@@ -234,6 +234,9 @@ func (p *providers) spec(o offer) provider.Spec {
 	case signed:
 		out.Auth, out.SignIn = provider.AuthOAuth, true
 	}
+	if header := provider.KeyHeader(strings.ToLower(strings.TrimSpace(spec.GetKeyHeader()))); header.Known() {
+		out.KeyHeader = header
+	}
 	if spec.GetPrepares() {
 		out.Prepare = func(ctx context.Context, cfg *config.Config, route provider.Route, request *provider.Request,
 			emit provider.StreamFunc) (provider.Route, error) {
@@ -507,6 +510,20 @@ func (c *client) Count(ctx context.Context, request *provider.Request) (int, err
 		return 0, err
 	}
 	return int(counted.GetTokens()), nil
+}
+
+// Kinds the extensions of every profile the host made guests for registered, which the models host asks this registrant about; nil when
+// they registered none
+func (p *providers) Kinds() []string {
+	var out []string
+	for _, profile := range p.host.Profiles() {
+		for _, o := range p.offered(profile) {
+			if !slices.Contains(out, o.name) {
+				out = append(out, o.name)
+			}
+		}
+	}
+	return out
 }
 
 // The kind of a route of the profile from an extension, false for a route of another kind

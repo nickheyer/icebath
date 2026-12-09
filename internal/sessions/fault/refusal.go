@@ -295,7 +295,7 @@ func (e *Stale) Error() string { return e.refusal().Error() }
 func (e *Stale) Unwrap() error { return e.refusal() }
 
 func (e *Stale) refusal() *Refusal {
-	return &Refusal{Reason: string(e.Kind), Field: e.Field, Detail: e.Detail}
+	return Refuse(string(e.Kind), e.Field, e.Detail)
 }
 
 // UnknownExecution is started work with an unknown fate that blocks the operation, with reason unknown_execution. Only an explicit
@@ -309,7 +309,7 @@ func (e *UnknownExecution) Error() string { return e.refusal().Error() }
 func (e *UnknownExecution) Unwrap() error { return e.refusal() }
 
 func (e *UnknownExecution) refusal() *Refusal {
-	return &Refusal{Reason: ReasonUnknownExecution, Field: e.Field, Detail: e.Detail}
+	return Refuse(ReasonUnknownExecution, e.Field, e.Detail)
 }
 
 // ProofRejected is a possession proof, such as an adoption secret digest or a terminal receipt proof, that did not match the stored
@@ -323,7 +323,7 @@ func (e *ProofRejected) Error() string { return e.refusal().Error() }
 func (e *ProofRejected) Unwrap() error { return e.refusal() }
 
 func (e *ProofRejected) refusal() *Refusal {
-	return &Refusal{Reason: ReasonPermissionDenied, Field: e.Field, Detail: e.Detail}
+	return Refuse(ReasonPermissionDenied, e.Field, e.Detail)
 }
 
 // HandoffUnsettled is a settled handoff refused while durable work still owns the session lineage. Nothing was written. Reason is

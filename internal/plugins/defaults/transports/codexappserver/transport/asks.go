@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/appserver"
 	"github.com/nickheyer/icebath/v2/internal/provider"
@@ -60,7 +61,7 @@ func (t *thread) told(gen int, method string, params json.RawMessage) {
 	case appserver.NoticeRateLimits:
 		var limits appserver.RateLimits
 		if json.Unmarshal(params, &limits) == nil {
-			t.limits = &limits.RateLimits
+			t.limits, t.limitsAt, t.limitsTold = &limits.RateLimits, time.Now(), false
 		}
 	case appserver.NoticeRequestResolved:
 		var resolved struct {
@@ -420,13 +421,16 @@ func (t *thread) userInput(ctx context.Context, host *provider.Session, params j
 }
 
 // What a server of the thread's MCP servers asks the user: a form asked as questions, an address to open asked as a choice, and a check
-// of who they are, which icebath can't make, declined
+// of who they are, which icebath can't make, declined. A server handed to Codex is named as the profile names it
 func (t *thread) elicitation(ctx context.Context, host *provider.Session, params json.RawMessage) (any, error) {
 	var ask appserver.ElicitationAsk
 	if err := json.Unmarshal(params, &ask); err != nil {
 		return nil, acp.InvalidParams(err.Error())
 	}
-	server := cmp.Or(ask.ServerName, "An MCP server")
+	t.mu.Lock()
+	named := t.handed[ask.ServerName]
+	t.mu.Unlock()
+	server := cmp.Or(named, ask.ServerName, "An MCP server")
 	switch ask.Mode {
 	case appserver.ElicitURL:
 		answers, err := host.Ask(ctx, []provider.Question{{ID: "open", Header: server, Text: cmp.Or(ask.Message, server+" asks you to open a page") +

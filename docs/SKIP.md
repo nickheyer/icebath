@@ -1,6 +1,6 @@
 # Icebath Excluded / Skipped Surfaces `SKIP.md`
 
-> **In-Scope Modules Intentionally Skipped:** **889** (out of `3,759` audited modules)  
+> **In-Scope Modules Intentionally Skipped:** **890** (out of `3,759` audited modules)  
 > **Top-Level Repo Files Also Excluded Pre-Audit:** **23,645** (`tests/`, `apps/`, `contributors/`, `website/`, `web/`, `evals/`, `scripts/`, static assets).
 
 ### Summary by Skip Category
@@ -10,7 +10,7 @@
 | Category A — Upstream Node/TypeScript React-Ink TUI (`ui-tui/**`) | **381** | Upstream Node/React-Ink TUI frontend (superseded by headless Go harness + custom Go TUI) |
 | Category B — Python Runtime / Venv / Pip / Ctypes Shims (`PYTHON_RUNTIME_ONLY`) | **260** | Python runtime / venv / pip / ctypes plumbing obviated by single static Go binary |
 | Category C — Nous Research Proprietary Cloud, Portal, Billing, Free-Tier & Telemetry | **120** | Nous Research proprietary Portal / Cloud / Billing / Free-Tier / Shared-Metrics telemetry |
-| Category D — Electron Desktop App, Python Webapp & Legacy Python Migration Shims | **79** | Electron Desktop / Python Webapp Dashboard / legacy Python daemon migration surface |
+| Category D — Electron Desktop App, Python Webapp & Legacy Python Migration Shims | **80** | Electron Desktop / Python Webapp Dashboard / legacy Python daemon migration surface |
 | Category E — CLI Flag & Subcommand Wrappers (Excluded per `.claude/CLAUDE.md`) | **49** | CLI flags & subcommands excluded per .claude/CLAUDE.md (headless RPC & core harness take priority) |
 
 ## Category A — Upstream Node/TypeScript React-Ink TUI (`ui-tui/**`) (381 modules)
@@ -789,7 +789,7 @@
 | `tui_gateway/methods_free_tier.py` | `MISSING` (NEW_UPSTREAM_MAIN) | Icebath has no free-tier trial provisioning, nudge, notice-acknowledgement, or anti-bot challenge verification RPCs; only HTTP 429/413 `free_tier` provider error pattern strings exist in `internal/transport/patterns.go` and provider transports. |
 | `agent/chat_completion_headers.py` | `PARTIAL` | `_chat_completion_capturing_headers` swaps a non-streaming `chat.completions.create` for `with_raw_response` only when the session's provider is `nous` and its credits state is a Nous usage-window plan, so the `x-nous-credits-*` headers reach `_capture_credits`; every other provider keeps the plain call. Icebath has no Nous provider; `internal/plugins/defaults/transports/chatcompletions/transport/transport.go` already hands the response headers of streaming and non-streaming calls alike to `normalize` on success and to `refused.HTTP` on failure. |
 
-## Category D — Electron Desktop App, Python Webapp & Legacy Python Migration Shims (79 modules)
+## Category D — Electron Desktop App, Python Webapp & Legacy Python Migration Shims (80 modules)
 
 | Hermes Module | Audit Status | Skip Reason & Details |
 | :--- | :---: | :--- |
@@ -872,6 +872,7 @@
 | `hermes_cli/config_model_section.py` | `MISSING` (UNPORTED_FEATURE) | `_normalize_root_model_keys` rewrites Hermes's `model:` section on every load and save: root-level `provider`/`base_url`/`context_length` of older layouts, the `api_base` alias, `model.model`/`model.name` aliases and dict-valued model ids. Icebath has no `model:` section; `agent.provider`/`agent.model` and `providers.<id>.base_url` are typed registered settings, an unknown alias is refused by `config set` (`internal/config/server/commands.go` `Put`) and flagged by `config.keys` in doctor instead of being silently ignored, and a numeric scalar reads as text through `cast.ToString` (`internal/config/config.go` `GetString`). |
 | `hermes_cli/config_version_stamp.py` | `MISSING` (UNPORTED_FEATURE) | Raw reads of Hermes's `_config_version` stamp that gate the schema ladder (`read_config_version_stamp`, `check_config_version`, `newer_stamp_message`) and first-stamp adoption of pre-split homes (`note_first_stamp` records left-core use and moves `AGENT_BROWSER_*`, `stamp_missing_config`). With no schema ladder in Icebath (`config_migrations.py` skipped) the stamp has nothing to gate; `config_version_conflict` in `internal/config/remote/backend.go` is the remote backend's write token, unrelated. |
 | `hermes_cli/memory_oauth.py` | `MISSING` (UNPORTED_FEATURE) | FastAPI router (`/api/memory/providers/{provider}/oauth/start` and `/status`) that the Python web dashboard mounts (`hermes_cli/web_server.py:226-228`), dispatching to a memory provider's `oauth_flow` Python module. No memory provider in Hermes ships an `oauth_flow` (the audited `plugins/memory/` holds only `__init__.py`, `config_schema.py`, `query_rewrite.py`), so every route answers 404 unless a user drops a Python provider into the user plugin dir. Icebath's memory providers (`internal/plugins/defaults/memory/{byterover,notes,retaindb}`) sign in with their own settings over ConnectRPC. |
+| `persistence/sqlite/conversation/_store/legacy_refusal.py` | `MISSING` (NEW_UPSTREAM_MAIN) | One-time repair at store open that finds chats where an older Hermes build left a safety-refused turn in the model context (an assistant failed_turn boundary carrying error_surface.code content_policy_blocked, a shape the module's own docstring says current builds never write) and rewrites them; void under RULES 1.2 because Icebath never wrote that shape and keeps no installed stores. The behavior it retrofits, taking a refused turn out of the model context while keeping it on screen as a notice, is ported live from _store/rewind.py as Refusals.RetainRefused (internal/sessions/refused.go, internal/plugins/defaults/sessions/sqlite/sessions/refused.go, called from agent/server/turn.go on provider.ErrContentFilter). |
 
 ## Category E — CLI Flag & Subcommand Wrappers (Excluded per `.claude/CLAUDE.md`) (49 modules)
 

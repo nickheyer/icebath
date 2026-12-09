@@ -477,7 +477,7 @@ func (f *fileLayer) reread() {
 		f.tree, f.names, f.good = next, orderOf(doc), true
 		f.parsed, f.parsedTree, f.parsedNames = data, f.tree, f.names
 		f.failed, f.fallback = nil, Fresh
-		Backup(f.path, Good, BackupKeep)
+		backup(f.path, Good, BackupKeep, f.core.othersKept())
 		return
 	}
 	if osError(err) {
@@ -523,7 +523,7 @@ func (f *fileLayer) warn(err error, meanwhile string) {
 	}
 	message := parseFailure(f.path, err, meanwhile)
 	if !osError(err) {
-		if copied := Backup(f.path, Corrupt, BackupKeep); copied != "" {
+		if copied := backup(f.path, Corrupt, BackupKeep, f.core.othersKept()); copied != "" {
 			message += " A copy of the broken file was saved to " + copied + "."
 		}
 	}
@@ -636,6 +636,48 @@ func (f *fileLayer) amend(within, key keyPath, value any, declares *declared) er
 	}
 	f.reread()
 	return nil
+}
+
+// Rewrite writes the text as the whole of a config.yaml of the profile, the one every profile shares (global) or its own, as an edit of
+// the file by hand: under the locks every other write of the file takes, refused while this run leaves the settings files out and for a
+// named profile whose folder is gone, which the write would make again. The file keeps its mode, a new one is 0600, and it is read again.
+// With fresh, a file that is there already is left as it is. Whether the text was written
+func (c *Config) Rewrite(global bool, text []byte, fresh bool) (bool, error) {
+	c.readAgain()
+	defer c.readAgain()
+	if c.Ignored() {
+		return false, &IgnoredError{}
+	}
+	store := layer(c.shared)
+	if !global {
+		own, err := c.own()
+		if err != nil {
+			return false, err
+		}
+		store = own
+	}
+	f := fileOf(store)
+	if f == nil {
+		return false, errors.New("Remote Config keeps the settings of this profile, so there is no config.yaml to write.")
+	}
+	release, err := c.holding(store)
+	if err != nil {
+		return false, err
+	}
+	defer release()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.gone(); err != nil {
+		return false, err
+	}
+	if fresh && fsx.Lexists(f.path) {
+		return false, nil
+	}
+	if err := fsx.Keep(f.path, text, 0o600, f.core.othersKept()); err != nil {
+		return false, err
+	}
+	f.reread()
+	return true, nil
 }
 
 // Gives the entry under the key another name in the file as it is on disk now, in place: its place among the names beside it, its comments,

@@ -78,8 +78,8 @@ func (f *files) ask(cfg *config.Config, route provider.Route, key string) {
 	defer cancel()
 	root := strings.TrimSuffix(strings.TrimRight(route.BaseURL, "/"), "/v1")
 	headers := map[string]string{"User-Agent": provider.UserAgent("icebath-cli")}
-	if apiKey := strings.TrimSpace(route.APIKey); apiKey != "" {
-		headers["Authorization"] = "Bearer " + apiKey
+	for name, value := range route.ModelsKeyForm().Headers(route.APIKey) {
+		headers[name] = value
 	}
 	path := ""
 	if data, err := models.GetJSON(ctx, cfg, root+"/props?model="+url.QueryEscape(route.Model), 3*time.Second, headers); err == nil {

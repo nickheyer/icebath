@@ -16,9 +16,9 @@ type settingsStore struct {
 	written []map[string]any
 }
 
-func (s *settingsStore) Update(_ context.Context, _ string, change sessions.Change) error {
-	s.written = append(s.written, change.ModelConfig)
-	return nil
+func (s *settingsStore) PatchAtTip(_ context.Context, id string, patch map[string]any) (string, error) {
+	s.written = append(s.written, patch)
+	return id, nil
 }
 
 // pruning returns a compressor of the session s1 that trims old tool output once the session passes 50,000 tokens, the last two messages

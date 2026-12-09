@@ -21,6 +21,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/credentials"
 	zaiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/zai/config"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
@@ -122,7 +123,10 @@ func (s *source) Renew(ctx context.Context, account credentials.Account) (bool, 
 		return false, nil
 	}
 	credential, id, _ := s.key(account)
-	found := detect(ctx, account.Fields.Getenv, credential.APIKey)
+	// The probes send the key in the header the provider's Key header setting names, as its requests and listing do
+	spec := account.Provider.Spec
+	keyed := provider.Route{Mode: provider.ModeChatCompletions, Auth: spec.Auth, KeyHeader: spec.KeyHeader, Resolved: &spec}
+	found := detect(ctx, account.Fields.Getenv, credential.APIKey, keyed)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if found == nil {
@@ -157,7 +161,7 @@ func (s *source) keep(profile, hash, base string) {
 }
 
 // Endpoint of the highest priority that answers the key, every endpoint probed at once through the proxy of the environment
-func detect(ctx context.Context, env httpx.Env, key string) *zaiconfig.Endpoint {
+func detect(ctx context.Context, env httpx.Env, key string, keyed provider.Route) *zaiconfig.Endpoint {
 	ctx, cancel := context.WithTimeout(ctx, probeWait)
 	defer cancel()
 	client := credentials.Client(env, probeWait)
@@ -167,7 +171,7 @@ func detect(ctx context.Context, env httpx.Env, key string) *zaiconfig.Endpoint 
 	}
 	results := make(chan outcome, len(zaiconfig.Endpoints))
 	for i, ep := range zaiconfig.Endpoints {
-		go func() { results <- outcome{i, probe(ctx, client, key, ep)} }()
+		go func() { results <- outcome{i, probe(ctx, client, key, keyed, ep)} }()
 	}
 	done, ok := make([]bool, len(zaiconfig.Endpoints)), make([]bool, len(zaiconfig.Endpoints))
 	for range zaiconfig.Endpoints {
@@ -193,15 +197,15 @@ func detect(ctx context.Context, env httpx.Env, key string) *zaiconfig.Endpoint 
 // probe reports whether the endpoint takes the key: its model listing answers the key, and a one-token request with a model it lists is
 // answered. The models are tried in the listing's order until one answers, and an endpoint that refuses the key itself is not asked
 // further.
-func probe(ctx context.Context, client *http.Client, key string, ep zaiconfig.Endpoint) bool {
-	for _, model := range listed(ctx, client, key, ep) {
+func probe(ctx context.Context, client *http.Client, key string, keyed provider.Route, ep zaiconfig.Endpoint) bool {
+	for _, model := range listed(ctx, client, key, keyed, ep) {
 		body, _ := json.Marshal(map[string]any{"model": model, "stream": false, "max_tokens": 1, "messages": []any{map[string]any{"role": "user",
 			"content": "ping"}}})
 		request, err := http.NewRequestWithContext(ctx, http.MethodPost, ep.Base+"/chat/completions", bytes.NewReader(body))
 		if err != nil {
 			return false
 		}
-		request.Header.Set("Authorization", "Bearer "+key)
+		keyed.KeyForm().Set(request.Header, key)
 		request.Header.Set("Content-Type", "application/json")
 		response, err := client.Do(request)
 		if err != nil {
@@ -223,12 +227,12 @@ func probe(ctx context.Context, client *http.Client, key string, ep zaiconfig.En
 
 // listed returns the endpoint's model ids for the key, in its order. It is empty when the endpoint refuses the key or its
 // reply has no data array of models.
-func listed(ctx context.Context, client *http.Client, key string, ep zaiconfig.Endpoint) []string {
+func listed(ctx context.Context, client *http.Client, key string, keyed provider.Route, ep zaiconfig.Endpoint) []string {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, ep.Base+"/models", nil)
 	if err != nil {
 		return nil
 	}
-	request.Header.Set("Authorization", "Bearer "+key)
+	keyed.ModelsKeyForm().Set(request.Header, key)
 	request.Header.Set("Accept", "application/json")
 	response, err := client.Do(request)
 	if err != nil {

@@ -43,8 +43,6 @@ type auth struct {
 	service  providerv1connect.ProviderServiceClient
 	settings configv1connect.ConfigServiceClient
 	signins  []credentials.SignIn
-	// Settings that keep the profile's choice of provider
-	choices []string
 	// Profile -p picked for the command, which every request names. The server's profile in use when it picked none
 	profile string
 	// Looks up a variable in the environment this computer keeps for a profile, for a sign-in run in this terminal
@@ -57,15 +55,6 @@ func (a *auth) fail(format string, args ...any) error {
 	return cli.Exit(1)
 }
 
-// Reads the provider a setting keeps as the profile's choice, or an empty name when the setting is not set
-func (a *auth) chosen(key string) (string, error) {
-	selected, err := a.settings.Get(a.ctx, &configv1.GetRequest{Profile: a.profile, Key: key})
-	if err != nil {
-		return "", err
-	}
-	return strings.Trim(strings.TrimSpace(selected.GetSetting().GetValue()), `"'`), nil
-}
-
 // Lines to the output
 func (a *auth) say(format string, args ...any) {
 	fmt.Fprintf(a.out, format+"\n", args...)
@@ -75,7 +64,7 @@ func authCommands(conn *connect.Client, signins *SignIns) []*cobra.Command {
 	with := func(cmd *cobra.Command) *auth {
 		return &auth{ctx: cmd.Context(), console: cli.NewConsole(cmd), out: cmd.OutOrStdout(), errw: cmd.ErrOrStderr(),
 			service: providerv1connect.NewProviderServiceClient(conn), settings: configv1connect.NewConfigServiceClient(conn), signins: signins.SignIns(),
-			choices: signins.Choices(), profile: client.WindowOf(cmd.Context()).Profile(), getenv: signins.Getenv}
+			profile: client.WindowOf(cmd.Context()).Profile(), getenv: signins.Getenv}
 	}
 	run := func(do func(a *auth, args []string) error) func(*cobra.Command, []string) error {
 		return func(cmd *cobra.Command, args []string) error { return do(with(cmd), args) }
@@ -492,6 +481,7 @@ func (a *auth) add(name string, opts adding) error {
 			return a.fail("%s", rpcerr.Reason(a.ctx, err))
 		}
 		a.say("✓ Signed in again to the %s account %s.", found.GetDisplayName(), again.GetTitle())
+		a.off(found)
 		return a.place(found, again.GetName(), opts, previous)
 	}
 	account, err := a.store(found, "", title, signed)
@@ -500,7 +490,16 @@ func (a *auth) add(name string, opts adding) error {
 	}
 	a.warnSame(found, spec, account.GetName(), signed, chosen)
 	a.say("✓ Added the %s account %s.", found.GetDisplayName(), account.GetTitle())
+	a.off(found)
 	return a.place(found, account.GetName(), opts, previous)
+}
+
+// Says that the provider is turned off, so nothing is sent to it, with the command that turns it on. Nothing for a provider that is on
+func (a *auth) off(p *providerv1.Provider) {
+	if p.GetDisabled() {
+		a.say("%s is turned off, so nothing is sent to it. Turn it on with `icebath config set %s.%s true`.", p.GetDisplayName(), p.GetSection(),
+			providerconfig.Enabled)
+	}
 }
 
 // Applies --rotate, --default and --priority to an account just signed in, and says how to use it
@@ -759,6 +758,9 @@ func header(p *providerv1.Provider, n int) string {
 	if p.GetOnExhausted() == providerconfig.Rotate {
 		head += " · moves on when one runs out"
 	}
+	if p.GetDisabled() {
+		head += " · turned off"
+	}
 	return head
 }
 
@@ -831,6 +833,10 @@ func line(p *providerv1.Provider, index int, row login, shared map[string]string
 	case row.account != nil:
 		account := row.account
 		auth, signedAs, priority, state = account.GetAuth(), account.GetIdentity(), strconv.Itoa(int(account.GetPriority())), account.GetState()
+		// An account the default profile lends a provider that has none of its own is that profile's, which a change of it changes
+		if from := account.GetFromProfile(); from != "" {
+			state += ", of the profile " + from
+		}
 	case p.GetOutsideUsed():
 		state = "In use"
 	default:
@@ -953,6 +959,9 @@ func (a *auth) use(name, raw string) error {
 		switch {
 		case index == 0:
 			return a.fail("%s", refused)
+		case row.account == nil && len(p.GetAccounts()) > 0 && p.GetAccounts()[0].GetFromProfile() != "":
+			return a.fail("%s comes from %s outside the accounts, so it can't be the one always used. %s tries it before the accounts of the "+
+				"profile %s.", row.name(), row.outside, p.GetDisplayName(), p.GetAccounts()[0].GetFromProfile())
 		case row.account == nil:
 			return a.fail("%s comes from %s outside the accounts, so it can't be the one always used. %s takes it after its accounts while it "+
 				"tries every account in order.", row.name(), row.outside, p.GetDisplayName())
@@ -962,11 +971,16 @@ func (a *auth) use(name, raw string) error {
 	if _, err := a.service.UseAccount(a.ctx, &providerv1.UseAccountRequest{Profile: a.profile, Provider: p.GetName(), Account: account}); err != nil {
 		return a.fail("%s", rpcerr.Reason(a.ctx, err))
 	}
+	// A provider with no accounts of its own takes the choice of the profile that lends it accounts, which the server changed there
+	of := ""
+	if accounts := p.GetAccounts(); len(accounts) > 0 && accounts[0].GetFromProfile() != "" {
+		of = " of the profile " + accounts[0].GetFromProfile()
+	}
 	if account == providerconfig.Rotation {
-		a.say("✓ %s now takes turns between the accounts that take turns.", p.GetDisplayName())
+		a.say("✓ %s now takes turns between the accounts%s that take turns.", p.GetDisplayName(), of)
 		return nil
 	}
-	a.say("✓ %s now uses the account %s. Sessions held to another account keep theirs.", p.GetDisplayName(), provider.AccountTitle(p, account))
+	a.say("✓ %s now uses the account %s%s. Sessions held to another account keep theirs.", p.GetDisplayName(), provider.AccountTitle(p, account), of)
 	return nil
 }
 
@@ -1156,8 +1170,10 @@ func (a *auth) status(name string) error {
 	if err != nil {
 		return err
 	}
-	// A status asked for by name is a check: it asks the provider who the sign-in is, which a plain look never does
-	status, err := a.service.Status(a.ctx, &providerv1.StatusRequest{Profile: a.profile, Provider: p.GetName(), Check: true})
+	// A status asked for by name is a check: it asks the provider who the sign-in is, which a plain look never does. A provider turned off is
+	// only looked at
+	a.off(p)
+	status, err := a.service.Status(a.ctx, &providerv1.StatusRequest{Profile: a.profile, Provider: p.GetName(), Check: !p.GetDisabled()})
 	if err != nil {
 		return a.fail("%s", rpcerr.Reason(a.ctx, err))
 	}
@@ -1175,120 +1191,30 @@ func (a *auth) status(name string) error {
 	return nil
 }
 
-// The most sign-ins from other programs that logout --all asks a provider to leave out one after another, beside its variables
-const outsidePrograms = 8
-
-// Removes the provider's default account, or every account with all, and its saved keys. A setting that picks the provider for new sessions
-// goes back to none when it named this provider and the provider has nothing left
+// Signs the profile out of a provider by the one sign-out every surface uses: its account in use, or with all every account and each key or
+// sign-in it finds outside them, and every setting that picks it for new sessions. Without a name, the provider new sessions use
 func (a *auth) logout(name string, all bool) error {
-	if strings.TrimSpace(name) == "" {
-		for _, key := range a.choices {
-			chosen, err := a.chosen(key)
-			if err != nil {
-				return err
-			}
-			if name = chosen; name != "" {
-				break
-			}
-		}
-		if name == "" {
-			a.say("No provider is signed in, so there is nothing to sign out of.")
-			return nil
-		}
-	}
-	p, _, specs, err := a.find(name)
+	name = strings.TrimSpace(name)
+	answer, err := a.service.SignOut(a.ctx, &providerv1.SignOutRequest{Profile: a.profile, Provider: name, All: all})
 	if err != nil {
-		return err
+		reason := strings.TrimSpace(rpcerr.Reason(a.ctx, err))
+		if name == "" {
+			return a.fail("%s", reason)
+		}
+		// A name of neither a provider nor a kind gets the commands that list both, and a provider that takes turns between its accounts,
+		// which is signed out of only whole, the commands that remove one account or all of them
+		switch p, spec, specs, failed := a.find(name); {
+		case failed != nil:
+		case p == nil && spec == nil:
+			return a.unknown(name, specs)
+		case p != nil && !all && p.GetRotate():
+			return a.fail("%s Remove one account with `icebath auth remove %s <target>`, or every account with `icebath logout %s --all`.",
+				reason, p.GetName(), p.GetName())
+		}
+		return a.fail("%s", reason)
 	}
-	if p == nil {
-		if kind(specs, name) != nil {
-			a.say("%s has no account to remove.", name)
-			return nil
-		}
-		return a.unknown(name, specs)
-	}
-	label := p.GetDisplayName()
-	removed := false
-	if !all {
-		switch {
-		case p.GetRotate():
-			a.say("%s takes turns between several accounts. Remove an account with `icebath auth remove %s <target>`, or all accounts with `icebath logout %s --all`.",
-				label, p.GetName(), p.GetName())
-			return nil
-		case p.GetAccount() != "":
-			gone, err := a.service.RemoveAccount(a.ctx, &providerv1.RemoveAccountRequest{Profile: a.profile, Provider: p.GetName(), Account: p.GetAccount()})
-			if err != nil {
-				return a.fail("%s", rpcerr.Reason(a.ctx, err))
-			}
-			a.say("✓ %s", gone.GetSaid())
-			after, err := a.provider(p.GetName())
-			if err != nil {
-				return err
-			}
-			if left := len(after.GetAccounts()); left > 0 {
-				if after.GetPinned() {
-					a.say("%s now uses the account %s.", label, provider.AccountTitle(after, after.GetAccount()))
-				}
-				a.say("%s still has %s. The provider that new sessions use is unchanged.", label, strs.Count(left, "account"))
-				return nil
-			}
-			removed = true
-		}
-	} else {
-		for _, account := range p.GetAccounts() {
-			if _, err := a.service.RemoveAccount(a.ctx, &providerv1.RemoveAccountRequest{Profile: a.profile, Provider: p.GetName(), Account: account.GetName()}); err != nil {
-				return a.fail("%s", rpcerr.Reason(a.ctx, err))
-			}
-			removed = true
-		}
-		after, err := a.provider(p.GetName())
-		if err != nil {
-			return err
-		}
-		// Each credential the provider still finds outside its accounts is left out in turn, until the provider finds no more: a variable in
-		// the profile's environment, its .env or a secret store, or another program's sign-in, ready to use or not. A credential the provider
-		// already leaves out ends the loop and does not count as a sign-out
-		for range len(after.GetKeyEnv()) + outsidePrograms {
-			now, err := a.provider(p.GetName())
-			if err != nil {
-				return err
-			}
-			source := credentials.SourceName(now.GetOutsideSource())
-			if source == "" || slices.Contains(now.GetIgnored(), source) {
-				break
-			}
-			if _, err := a.service.SetOutside(a.ctx, &providerv1.SetOutsideRequest{Profile: a.profile, Provider: p.GetName(), Source: source}); err != nil {
-				return a.fail("%s", rpcerr.Reason(a.ctx, err))
-			}
-			removed = true
-		}
-		if _, err := a.service.UseAccount(a.ctx, &providerv1.UseAccountRequest{Profile: a.profile, Provider: p.GetName()}); err != nil {
-			return a.fail("%s", rpcerr.Reason(a.ctx, err))
-		}
-	}
-	reset := false
-	for _, key := range a.choices {
-		chosen, err := a.chosen(key)
-		if err != nil {
-			return err
-		}
-		if chosen != p.GetName() {
-			continue
-		}
-		if err := a.set(key, nil); err != nil {
-			return err
-		}
-		reset = true
-	}
-	if !removed && !reset {
-		a.say("%s has no account to remove.", label)
-		return nil
-	}
-	a.say("✓ Signed out of %s.", label)
-	switch {
-	case !reset:
-		a.say("The provider that new sessions use is unchanged.")
-	default:
+	a.say("%s", answer.GetSaid())
+	if len(answer.GetReset_()) > 0 {
 		a.say("Connect another provider with `icebath auth add <provider>`.")
 	}
 	return nil

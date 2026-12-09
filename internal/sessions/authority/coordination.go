@@ -478,7 +478,7 @@ type Delegation struct {
 }
 
 // Check returns nil when d is a ledger row the contract accepts, and an invalid_params refusal otherwise: an empty id for field
-// delegation_id, and attempts below zero for field delivery_attempts.
+// delegation_id, attempts below zero for field delivery_attempts, and a delivery outside DeliveryStates for field delivery_state.
 func (d *Delegation) Check() error {
 	switch {
 	case d.ID == "":
@@ -486,7 +486,7 @@ func (d *Delegation) Check() error {
 	case d.Attempts < 0:
 		return fault.Refuse(fault.ReasonInvalidParams, "delivery_attempts", "a count of delivery attempts is never below zero")
 	}
-	return nil
+	return d.Delivery.Check("delivery_state")
 }
 
 // DelegationDispatch is the start of a background unit as DispatchDelegation records it. A zero Dispatched is the clock of the store,

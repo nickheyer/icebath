@@ -138,9 +138,17 @@ func reasoned(item map[string]any, reasoning *provider.Reasoning) {
 // guard warns when the listing says that a picked model's provider may train on prompts.
 type guard struct{}
 
+func (guard) Kinds() []string {
+	return []string{kilocodeconfig.Name}
+}
+
 // Guard returns the training warning for a pick on the Kilo gateway when the listed facts say the model's provider may train on prompts.
 func (guard) Guard(ctx context.Context, env *models.Env, pick models.Pick) []models.Warning {
-	if pick.Route.Spec != kilocodeconfig.Name || strings.TrimSpace(pick.Route.Model) == "" {
+	if strings.TrimSpace(pick.Route.Model) == "" {
+		return nil
+	}
+	// A route of another kind at the gateway's address is listed by the gateway's listing too.
+	if pick.Route.Spec != kilocodeconfig.Name && env.Host.Kind(pick.Route.BaseURL) != kilocodeconfig.Name {
 		return nil
 	}
 	facts := env.Host.Facts(ctx, env.Config, pick.Route)

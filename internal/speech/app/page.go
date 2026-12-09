@@ -33,7 +33,7 @@ var partAbout = map[string]string{
 // partTitle gives the title for each Voice part.
 var partTitle = map[string]string{speechconfig.STT: "Speech to text", speechconfig.TTS: "Text to speech", speechconfig.Wake: "Wake word"}
 
-// open shows the first Voice view: the two switches, the part rows, then the options with the record key among them and the advanced
+// open shows the first Voice view: the switches, the part rows, then the options with the record key among them and the advanced
 // options row. When target is set, open goes to the target after the settings load.
 func (p *page) open(target string) tea.Cmd {
 	t := p.kit.Env.Theme
@@ -130,8 +130,9 @@ func (p *page) recording() []string {
 	return lines
 }
 
-// switches lists the Voice switches that come first on the page: voice input and spoken replies.
-var switches = []string{speechconfig.Input, speechconfig.SpeakReplies}
+// switches lists the Voice switches that come first on the page: voice input, spoken replies and, while replies are spoken, which chat
+// replies are read aloud.
+var switches = []string{speechconfig.Input, speechconfig.SpeakReplies, speechconfig.SpeakScope}
 
 // voiceOptions returns the Voice options from the Voice section, without the switches. shown includes the advanced options while they are
 // few, and behind contains them when they are many.

@@ -32,6 +32,8 @@ func Register(cfg *config.Config) {
 				Env: []string{EventTimeoutEnv}, Advanced: true},
 			{Key: HardTimeout, Title: "Idle timeout cap", About: "Maximum adjusted idle timeout for large requests.",
 				Default: 1500 * time.Second, Empty: true, Min: config.Bound(time.Second), Env: []string{HardTimeoutEnv}, Advanced: true},
+			{Key: Compress, Title: "Compressed Codex requests", About: "Compress request bodies sent to ChatGPT's Codex service.",
+				Help: "Turn off if a network filter refuses compressed uploads.", Default: true, Advanced: true},
 		},
 	}})
 }

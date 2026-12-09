@@ -19,9 +19,9 @@ import (
 //  2. A setting that no source decides reads its default. That is the same value whatever the reason: nothing written, a reference to a
 //     variable that is not set, or a written value that the setting can't take.
 //  3. A number, a length or a toggle that the setting can't take reads the default: text that spells none, and a value outside its
-//     bounds. Nothing is brought inside a bound. A toggle takes on, yes, true, 1 and the other toggle words in any case, spaces around
-//     them ignored. A number or a length whose zero means no limit (Unlimited) takes none, null, unlimited, infinite, infinity, inf and
-//     ∞ in any case, and any number under 0, as that zero.
+//     bounds. Nothing is brought inside a bound but the whole number of a Clamp setting, which reads as the bound it passes. A toggle
+//     takes on, yes, true, 1 and the other toggle words in any case, spaces around them ignored. A number or a length whose zero means no
+//     limit (Unlimited) takes none, null, unlimited, infinite, infinity, inf and ∞ in any case, and any number under 0, as that zero.
 //  4. A blank text reads the default where blank is not a value. An Empty setting takes its empty value as a value.
 //  5. A text or a choice that is not blank is read as written, even when it is not an option or does not start as it must, and the row
 //     shows invalid. Its default would name another place or thing, and the reader that looks a name up refuses one that it does not know.
@@ -316,9 +316,34 @@ func (s Setting) judge(value any, written bool) (out any, set, whole bool) {
 	}
 	checked, err := s.checked(value, written)
 	if err != nil {
+		if bound, ok := s.clamped(value); ok {
+			return bound, true, false
+		}
 		return nil, false, false
 	}
 	return checked, true, true
+}
+
+// clamped returns a number of a Clamp setting written outside its bounds as the bound it passes, and whether it is one. A fraction where
+// the setting takes whole numbers is no such number, and reads the default
+func (s Setting) clamped(value any) (any, bool) {
+	n, ok := numeric(value)
+	if !s.Clamp || s.Kind() != Number || !ok {
+		return nil, false
+	}
+	if _, fraction := s.Default.(float64); !fraction && n != math.Trunc(n) {
+		return nil, false
+	}
+	switch {
+	case s.Least != nil && n < *s.Least:
+		n = *s.Least
+	case s.Most != nil && n > *s.Most:
+		n = *s.Most
+	default:
+		return nil, false
+	}
+	bound, err := s.checked(n, false)
+	return bound, err == nil
 }
 
 // judgeList judges a list item by item and leaves out each item that the setting can't take.

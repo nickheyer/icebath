@@ -175,7 +175,11 @@ func Rounded(length time.Duration) string {
 func About(length time.Duration) string {
 	for _, unit := range []time.Duration{24 * time.Hour, time.Hour, time.Minute} {
 		if length >= 2*unit {
-			return Span(length.Round(unit))
+			// Round gives the longest duration, no whole count of the unit, for a length within half a unit of it
+			if rounded := length.Round(unit); rounded%unit == 0 {
+				return Span(rounded)
+			}
+			return Span(length.Truncate(unit))
 		}
 	}
 	return Span(max(length.Round(time.Second), time.Second))

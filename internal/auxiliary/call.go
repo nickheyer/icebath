@@ -18,14 +18,18 @@ import (
 	"github.com/rs/zerolog/log"
 
 	auxiliaryconfig "github.com/nickheyer/icebath/v2/internal/auxiliary/config"
+	"github.com/nickheyer/icebath/v2/internal/credentials"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // The fallback reasons explain why a failed call moves to the next route
 const (
-	reasonAuth       = "auth error"
-	reasonPayment    = "payment error"
+	reasonAuth    = "auth error"
+	reasonPayment = "payment error"
+	// reasonBilling is a provider whose every account is out of credit before the call goes out. The call moves on like a rate limit, and
+	// the route is never skipped for the quarantine, as the accounts' status keeps the refusal until credit returns
+	reasonBilling    = "out of credit"
 	reasonRateLimit  = "rate limit"
 	reasonModel      = "model incompatible with route"
 	reasonInvalid    = "invalid provider response"
@@ -94,6 +98,9 @@ func (c *Client) refusesTools(route provider.Route) bool {
 // limit, and once without each request part that the route refuses. A call that offers tools never goes to a model without tool support,
 // and the transport never sends that call without its tools
 func (c *Client) attempt(ctx context.Context, task Task, s settings, next candidate, request Request) (Answer, error) {
+	if next.refused != nil {
+		return Answer{}, next.refused
+	}
 	client, err := c.Transports.Client(next.route)
 	if err != nil {
 		return Answer{}, err
@@ -397,6 +404,17 @@ func paymentError(err error) bool {
 
 // fallbackReason returns why a failed call should try the next route. It returns an empty string when no other route would do better
 func fallbackReason(err error) string {
+	// A provider that is set and can't take the call now is read as the request it would refuse: a limit, a want of credit, or a sign-in
+	// or setup problem
+	if unavailable, ok := errors.AsType[*Unavailable](err); ok {
+		switch unavailable.stop() {
+		case credentials.StopWaiting:
+			return reasonRateLimit
+		case credentials.StopBilling:
+			return reasonBilling
+		}
+		return reasonAuth
+	}
 	var late *timeout
 	if errors.As(err, &late) {
 		return reasonTimeout

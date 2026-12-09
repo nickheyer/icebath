@@ -374,7 +374,8 @@ func (a *ACP) replay(cfg *config.Config, messages []*sessionsv1.Message, cwd str
 			if text := message.GetText(); strings.TrimSpace(text) != "" && message.GetDisplay() != withheld {
 				out = append(out, acp.SessionUpdate{AgentMessage: chunk(message, text)})
 			}
-			for _, call := range message.GetToolCalls() {
+			// A transcript read from the store holds each call as the model wrote it, so what a tool hides is hidden here
+			for _, call := range a.tools.Show(cfg, message).GetToolCalls() {
 				out = append(out, acp.SessionUpdate{ToolCall: a.started(cfg, call, cwd, limit)})
 				open = append(open, call.GetId())
 			}

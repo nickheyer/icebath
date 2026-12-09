@@ -63,7 +63,7 @@ func TestDialectRewritesPythonSyntax(t *testing.T) {
 		{`\_\é`, `_é`},
 		{`(?u)x`, `x`},
 		{`(?i)x(?-i:Y)`, `(?i)x(?-i:Y)`},
-		{`(?<!\bgit)(?<=a)(?=b)(?!c)(?>d)`, `(?<!\bgit)(?<=a)(?=b)(?!c)(?>d)`},
+		{`(?<!\bgit)(?<=a)(?=b)(?!c)(?>d)`, `(?<!` + wordBoundary + `git)(?<=a)(?=b)(?!c)(?>d)`},
 		{`\0\012\1`, `\0\012\1`},
 		{`\s`, `[` + strs.SpaceClass + `]`},
 		{`\S++`, `(?>[^` + strs.SpaceClass + `]+)`},

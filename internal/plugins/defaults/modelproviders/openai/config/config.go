@@ -53,6 +53,21 @@ const RefreshTimeoutEnv = "ICEBATH_CODEX_REFRESH_TIMEOUT_SECONDS"
 // Host of OpenAI's own API, the one host the variables' organization and project go to.
 const Host = "api.openai.com"
 
+// FastRegions are the data-residency regions where OpenAI publishes a fast service tier, priority or ultrafast. Every other region serves
+// the standard tier only
+var FastRegions = []string{"us", "eu"}
+
+// Region returns the data-residency region of an address at OpenAI's API: what its host has before .api.openai.com, compared without
+// regard to case or a trailing dot, so every host below the API's own is one and only those of FastRegions serve a fast tier. ok is false
+// for the global host api.openai.com and for every other host
+func Region(base string) (string, bool) {
+	region, ok := strings.CutSuffix(httpx.BaseHost(base), "."+Host)
+	if !ok {
+		return "", false
+	}
+	return region, true
+}
+
 // Headers OpenAI's API takes from environment variables and provider settings.
 // These apply only to API-key requests, never to ChatGPT OAuth / Codex backend requests.
 var Headers = []provider.HeaderSource{

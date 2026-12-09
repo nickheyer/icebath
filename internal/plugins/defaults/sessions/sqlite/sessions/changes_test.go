@@ -673,10 +673,9 @@ func TestClearActivityKeepsTheStamp(t *testing.T) {
 	}
 }
 
-// TestUpdateActivityFollowsTheRules checks that an activity in a change follows Touch and ClearActivity: a text is stamped bounded at the
-// current time with the unknown provenance in place of the one an earlier stamp left, and an empty text clears the activity and keeps
-// its time
-func TestUpdateActivityFollowsTheRules(t *testing.T) {
+// TestUnknownStampFollowsTheRules checks that a stamp with the unknown provenance at the current time lands bounded in place of the
+// provenance an earlier stamp left, and that a clear after it keeps its time
+func TestUnknownStampFollowsTheRules(t *testing.T) {
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	id := madeSession(t, st)
@@ -685,15 +684,14 @@ func TestUpdateActivityFollowsTheRules(t *testing.T) {
 	}
 	text := " " + strings.Repeat("w", 130)
 	before := time.Now()
-	if err := st.Update(ctx, id, sessions.Change{Activity: &text}); err != nil {
+	if err := st.Touch(ctx, id, time.Time{}, text, sessions.ProvenanceUnknown); err != nil {
 		t.Fatal(err)
 	}
 	description, provenance, at := activityOf(t, st, id)
 	if description != strings.Repeat("w", 117)+"..." || provenance != sessions.ProvenanceUnknown || at.Before(before.Add(-time.Millisecond)) {
 		t.Fatalf("a change of the activity reads %q from %q at %v, after %v", description, provenance, at, before)
 	}
-	empty := ""
-	if err := st.Update(ctx, id, sessions.Change{Activity: &empty}); err != nil {
+	if err := st.ClearActivity(ctx, id); err != nil {
 		t.Fatal(err)
 	}
 	cleared, clearedProvenance, clearedAt := activityOf(t, st, id)

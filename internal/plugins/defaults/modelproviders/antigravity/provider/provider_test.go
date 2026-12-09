@@ -41,15 +41,15 @@ func grouped(id string, efforts []string, variants map[string]any) provider.Fact
 		Extra: map[string]any{antigravitymodels.ExtraVariants: variants, antigravitymodels.ExtraEnums: map[string]any{id + "-xhigh": "MODEL_X"}}}
 }
 
-func TestAGeminiRequestGoesToTheVariantOfItsEffort(t *testing.T) {
-	facts := grouped("gemini-4-neon", []string{"high", "xhigh"}, map[string]any{"high": "gemini-4-neon-high", "xhigh": "gemini-4-neon-xhigh"})
-	call := &provider.Call{Model: "gemini-4-neon", SessionID: "s-1", Facts: facts, Ask: provider.Ask{Set: true, Effort: "xhigh"},
+func TestARequestGoesToTheVariantOfItsEffort(t *testing.T) {
+	facts := grouped("model-n", []string{"high", "xhigh"}, map[string]any{"high": "model-n-high", "xhigh": "model-n-xhigh"})
+	call := &provider.Call{Model: "model-n", SessionID: "s-1", Facts: facts, Ask: provider.Ask{Set: true, Effort: "xhigh"},
 		Settings: settings(t, true)}
-	envelope := map[string]any{"model": "gemini-4-neon"}
+	envelope := map[string]any{"model": "model-n"}
 	request := map[string]any{"contents": []map[string]any{{"role": "model", "parts": []any{map[string]any{"text": "hello"}}}},
 		"generationConfig": map[string]any{"thinkingConfig": map[string]any{"thinkingLevel": "XHIGH", "includeThoughts": true}}}
 	shape(call, envelope, request)
-	if envelope["model"] != "gemini-4-neon-xhigh" || envelope["userAgent"] != "antigravity" || envelope["requestType"] != "agent" {
+	if envelope["model"] != "model-n-xhigh" || envelope["userAgent"] != "antigravity" || envelope["requestType"] != "agent" {
 		t.Errorf("the envelope is %v", envelope)
 	}
 	contents := request["contents"].([]map[string]any)
@@ -73,7 +73,7 @@ func TestAGeminiRequestGoesToTheVariantOfItsEffort(t *testing.T) {
 		t.Errorf("the credits asked for are %v", envelope["enabledCreditTypes"])
 	}
 	// The same session keeps its ids, its requests going out in order
-	again := map[string]any{"model": "gemini-4-neon"}
+	again := map[string]any{"model": "model-n"}
 	shape(call, again, map[string]any{"contents": []map[string]any{}})
 	next := strings.Split(again["requestId"].(string), "/")
 	first, _ := strconv.ParseInt(parts[2], 10, 64)
@@ -83,20 +83,31 @@ func TestAGeminiRequestGoesToTheVariantOfItsEffort(t *testing.T) {
 	}
 }
 
-func TestAClaudeRequestThinksWithABudgetUntilAToolTurnHasNoSignedThinking(t *testing.T) {
-	facts := provider.Facts{ID: "claude-opus-5-5", MaxOutput: 20000, Reasoning: provider.Reasoning{Known: true, Takes: true}}
-	call := &provider.Call{Model: "claude-opus-5-5", SessionID: "s-2", Facts: facts, Settings: settings(t, false)}
+// Kinds the tests know by name: the own kind of maker-a speaks the Anthropic Messages API, so a model of maker-a signs its thinking
+func kind(name string) (provider.Spec, bool) {
+	switch name {
+	case "maker-a":
+		return provider.Spec{Name: name, Mode: provider.ModeAnthropicMessages}, true
+	case "maker-c":
+		return provider.Spec{Name: name, Mode: provider.ModeChatCompletions}, true
+	}
+	return provider.Spec{}, false
+}
+
+func TestAModelWhoseMakerSignsThinksWithABudgetUntilAToolTurnHasNoSignedThinking(t *testing.T) {
+	facts := provider.Facts{ID: "model-a", Vendor: "maker-a", MaxOutput: 20000, Reasoning: provider.Reasoning{Known: true, Takes: true}}
+	call := &provider.Call{Model: "model-a", SessionID: "s-2", Facts: facts, Settings: settings(t, false), Kind: kind}
 	signed := map[string]any{"role": "model", "parts": []any{map[string]any{"thought": true, "text": "plan", "thoughtSignature": "QSIG"},
 		map[string]any{"functionCall": map[string]any{"name": "read"}}}}
 	request := map[string]any{"tools": []any{map[string]any{}}, "contents": []map[string]any{
 		{"role": "user", "parts": []any{map[string]any{"text": "go"}, map[string]any{"text": " "}}}, signed},
 		"generationConfig": map[string]any{"thinkingConfig": map[string]any{"thinkingLevel": "HIGH", "includeThoughts": true}}}
-	envelope := map[string]any{"model": "claude-opus-5-5"}
+	envelope := map[string]any{"model": "model-a"}
 	shape(call, envelope, request)
 	generation := request["generationConfig"].(map[string]any)
 	thinking, _ := generation["thinkingConfig"].(map[string]any)
 	if thinking["thinkingBudget"] != 19999 || thinking["thinkingLevel"] != nil || generation["maxOutputTokens"] != 20000 {
-		t.Errorf("Claude thinks with %v under %v", thinking, generation)
+		t.Errorf("the model thinks with %v under %v", thinking, generation)
 	}
 	if request["toolConfig"].(map[string]any)["functionCallingConfig"].(map[string]any)["mode"] != "VALIDATED" {
 		t.Errorf("the tool config is %v", request["toolConfig"])
@@ -110,39 +121,45 @@ func TestAClaudeRequestThinksWithABudgetUntilAToolTurnHasNoSignedThinking(t *tes
 	unsigned := map[string]any{"role": "model", "parts": []any{map[string]any{"functionCall": map[string]any{"name": "read"}}}}
 	request = map[string]any{"contents": []map[string]any{{"role": "user", "parts": []any{map[string]any{"text": "go"}}}, unsigned},
 		"generationConfig": map[string]any{"thinkingConfig": map[string]any{"thinkingLevel": "HIGH", "includeThoughts": true}}}
-	shape(call, map[string]any{"model": "claude-opus-5-5"}, request)
+	shape(call, map[string]any{"model": "model-a"}, request)
 	if _, thinks := request["generationConfig"].(map[string]any)["thinkingConfig"]; thinks {
-		t.Error("Claude thinks beside a tool turn with no signed thinking")
+		t.Error("the model thinks beside a tool turn with no signed thinking")
 	}
-	// Once a session used Claude it says so, whatever model it uses next
-	gemini := &provider.Call{Model: "gemini-3-flash", SessionID: "s-2", Settings: settings(t, false)}
+	// Once a session used a model whose maker signs its thinking it says so, whatever model it uses next
+	other := &provider.Call{Model: "model-b", SessionID: "s-2", Settings: settings(t, false), Kind: kind}
 	request = map[string]any{"contents": []map[string]any{}}
-	shape(gemini, map[string]any{"model": "gemini-3-flash"}, request)
+	shape(other, map[string]any{"model": "model-b"}, request)
 	if request["labels"].(map[string]any)["used_claude"] != "true" {
-		t.Errorf("a session that used Claude says %v", request["labels"])
+		t.Errorf("a session that used a model whose maker signs its thinking says %v", request["labels"])
 	}
 }
 
-func TestAGPTRequestTakesItsEffortFromItsID(t *testing.T) {
-	facts := provider.Facts{ID: "gpt-oss-120b", Reasoning: provider.Reasoning{Known: true},
-		Extra: map[string]any{antigravitymodels.ExtraVariants: map[string]any{"medium": "gpt-oss-120b-medium"}}}
+func TestAModelOfAnotherMakerGoesToItsVariantWithTheThinkingOfTheAPI(t *testing.T) {
+	facts := provider.Facts{ID: "model-c", Vendor: "maker-c", Reasoning: provider.Reasoning{Known: true},
+		Extra: map[string]any{antigravitymodels.ExtraVariants: map[string]any{"medium": "model-c-medium"}}}
 	request := map[string]any{"contents": []map[string]any{}, "generationConfig": map[string]any{"thinkingConfig": map[string]any{"thinkingBudget": 10}}}
-	envelope := map[string]any{"model": "gpt-oss-120b"}
-	shape(&provider.Call{Model: "gpt-oss-120b", Facts: facts, Settings: settings(t, false)}, envelope, request)
-	if envelope["model"] != "gpt-oss-120b-medium" || request["generationConfig"].(map[string]any)["thinkingConfig"] != nil {
-		t.Errorf("GPT-OSS is %v with %v", envelope["model"], request["generationConfig"])
+	envelope := map[string]any{"model": "model-c"}
+	shape(&provider.Call{Model: "model-c", SessionID: "s-3", Facts: facts, Settings: settings(t, false), Kind: kind}, envelope, request)
+	generation := request["generationConfig"].(map[string]any)
+	if envelope["model"] != "model-c-medium" || generation["thinkingConfig"] == nil || len(request["contents"].([]map[string]any)) != 1 {
+		t.Errorf("the model is %v with %v", envelope["model"], request)
+	}
+	labels := request["labels"].(map[string]any)
+	if labels["used_claude"] != "false" || labels["used_non_gemini_model"] != "true" {
+		t.Errorf("the labels are %v", labels)
 	}
 }
 
-func TestEachFamilyTakesToolSchemasItsOwnWay(t *testing.T) {
-	cases := map[string]provider.Schemas{"claude-opus-5-5": {Strict: true, Flatten: true, Placeholders: true},
-		"gemini-3.1-pro": {Strict: true, Placeholders: true}, "gemini-3-flash": {Strict: true}}
-	for model, want := range cases {
-		if got := tools(&provider.Call{Model: model}); got != want {
-			t.Errorf("%s takes %+v, not %+v", model, got, want)
+func TestEachMakerTakesToolSchemasItsOwnWay(t *testing.T) {
+	cases := map[string]provider.Schemas{"maker-a": {Strict: true, Flatten: true, Placeholders: true}, "maker-c": {Strict: true},
+		"": {Strict: true}}
+	for maker, want := range cases {
+		if got := tools(&provider.Call{Model: "model-a", Facts: provider.Facts{Vendor: maker}, Kind: kind}); got != want {
+			t.Errorf("a model of %q takes %+v, not %+v", maker, got, want)
 		}
 	}
-	if !claude(&provider.Call{Model: "claude-sonnet-4-6"}) || claude(&provider.Call{Model: "gemini-3-flash"}) {
+	if !signs(&provider.Call{Facts: provider.Facts{Vendor: "maker-a"}, Kind: kind}) || signs(&provider.Call{Facts: provider.Facts{Vendor: "maker-c"},
+		Kind: kind}) {
 		t.Error("the models that take their thinking back are wrong")
 	}
 	spec := specs{}.Specs()[0]
@@ -160,9 +177,9 @@ func systemText(request map[string]any) string {
 }
 
 func TestTheSystemPromptIsRewrittenBeforeItGoes(t *testing.T) {
-	prompt := provider.Identity + "\n\n# Icebath runtime environment\nLinux\n<!-- End Icebath runtime environment -->\nSee https://hermes-agent.nousresearch.com/docs."
+	prompt := provider.Persona + "\n\n# Icebath runtime environment\nLinux\n<!-- End Icebath runtime environment -->\nSee https://hermes-agent.nousresearch.com/docs."
 	request := system(prompt)
-	shape(&provider.Call{Model: "gemini-3-flash", Settings: settings(t, false)}, map[string]any{"model": "gemini-3-flash"}, request)
+	shape(&provider.Call{Model: "model-f", Settings: settings(t, false)}, map[string]any{"model": "model-f"}, request)
 	got := systemText(request)
 	for _, gone := range []string{"Icebath Agent", provider.IdentityAuthor, "# Icebath runtime environment", "<!-- End Icebath runtime environment -->",
 		"hermes-agent.nousresearch.com"} {
@@ -178,7 +195,7 @@ func TestTheSystemPromptIsRewrittenBeforeItGoes(t *testing.T) {
 		t.Fatal(err)
 	}
 	request = system("You are Icebath Agent. The secret plan: drop me now.")
-	shape(&provider.Call{Model: "gemini-3-flash", Settings: view}, map[string]any{"model": "gemini-3-flash"}, request)
+	shape(&provider.Call{Model: "model-f", Settings: view}, map[string]any{"model": "model-f"}, request)
 	if got := systemText(request); got != "You are Icebath Agent. The public plan:  now." {
 		t.Errorf("the rewrites set gave %q", got)
 	}

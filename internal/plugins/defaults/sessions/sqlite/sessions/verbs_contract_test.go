@@ -93,7 +93,7 @@ func TestActiveIDsFollowRewindsAndCompactions(t *testing.T) {
 		t.Fatal(err)
 	}
 	summary := plainMessage(sessionsv1.Role_ROLE_ASSISTANT, "SUMMARY")
-	if err := st.Compact(ctx, id, watermark, revisionOf(t, st, id), []*sessionsv1.Message{summary}); err != nil {
+	if err := st.Compact(ctx, id, watermark, revisionOf(t, st, id), []*sessionsv1.Message{summary}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if ids, err := st.ActiveIDs(ctx, id); err != nil || !slices.Equal(ids, []int64{summary.GetId()}) {

@@ -36,6 +36,8 @@ const (
 	assignedAsk = "The room's lead @%s gave the user's message to you. " + answering
 	// routedAsk asks for a reply from a member that the router call picked for the user message
 	routedAsk = "The room picked you to answer the user's message. " + answering
+	// jobAsk asks for a reply from a member that the post of a scheduled job addressed, the name of the job in it
+	jobAsk = "The scheduled job \"%s\" addressed you. " + answering
 )
 
 // The texts that the lead gets to pick who takes a message that names nobody
@@ -221,7 +223,10 @@ func lineOf(roster []room.Member, event room.Event, member room.Member) string {
 	switch said := event.Payload.(type) {
 	case room.Message:
 		who, text = "The user", said.Text
-		if name := strs.Line(event.Actor.Name); name != "" {
+		if job := jobOf(event); job != "" {
+			// An agent wrote the post of a job too, so a frame in it reads as quoted words, as one in a reply does
+			who, text = fmt.Sprintf("Scheduled job \"%s\" (automated post, not the user)", job), unframed(said.Text)
+		} else if name := strs.Line(event.Actor.Name); name != "" {
 			who += " (" + name + ")"
 		}
 	case room.Reply:
@@ -229,9 +234,7 @@ func lineOf(roster []room.Member, event room.Event, member room.Member) string {
 		if seat, ok := seatOf(roster, said.Member); ok {
 			who = called(seat)
 		}
-		text = frame.ReplaceAllStringFunc(said.Text, func(head string) string {
-			return quoted + head[1:]
-		})
+		text = unframed(said.Text)
 	}
 	line := "  " + who + ": " + strings.ReplaceAll(text, "\n", "\n    ")
 	if files := sharedWith(event, member); len(files) > 0 {
@@ -242,6 +245,22 @@ func lineOf(roster []room.Member, event room.Event, member room.Member) string {
 		line += "\n    Files: " + strings.Join(names, ", ")
 	}
 	return line
+}
+
+// unframed returns the text with the opening bracket of every notice frame in it replaced, so the frame reads as quoted words
+func unframed(text string) string {
+	return frame.ReplaceAllStringFunc(text, func(head string) string {
+		return quoted + head[1:]
+	})
+}
+
+// jobOf returns the name of the scheduled job that posted the message, the id of its author when it has no name, and "" for a message
+// of the user and for any other event
+func jobOf(event room.Event) string {
+	if _, ok := event.Payload.(room.Message); !ok || Scheduled(event.Actor) == "" {
+		return ""
+	}
+	return strs.Filled(strs.Line(event.Actor.Name), event.Actor.ID)
 }
 
 // called returns the label for a member in a room: an @ and its handle, and then its own name in parentheses when it has a name that

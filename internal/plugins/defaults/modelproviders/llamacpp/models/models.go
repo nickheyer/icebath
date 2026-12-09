@@ -31,10 +31,13 @@ func Register(registry *models.Registry, e *engine.Engine) {
 	registry.Register(lister{engine: e})
 }
 
+func (lister) Kinds() []string {
+	return []string{llamacppconfig.Name}
+}
+
 // ProbeServer detects whether an unclaimed local endpoint is a llama.cpp server.
-func (lister) ProbeServer(ctx context.Context, cfg *config.Config, base, key string) (string, bool, bool) {
+func (lister) ProbeServer(ctx context.Context, cfg *config.Config, base string, headers map[string]string) (string, bool, bool) {
 	root := models.ServerRoot(base)
-	headers := models.Bearer(key)
 	for _, target := range []string{root + "/v1/props", root + "/props"} {
 		status, body, _, err := models.ProbeGet(ctx, cfg, target, headers, 2*time.Second, false)
 		if err != nil {
@@ -163,9 +166,6 @@ func (l lister) own(route provider.Route) bool {
 // chat template it reports for each.
 func (l lister) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
 	route := env.Route
-	if route.Spec != llamacppconfig.Name {
-		return nil, false
-	}
 	if l.own(route) {
 		return l.folder(), true
 	}
@@ -174,8 +174,8 @@ func (l lister) List(ctx context.Context, env *models.Env) ([]provider.Facts, bo
 		return nil, false
 	}
 	headers := map[string]string{"User-Agent": provider.UserAgent("icebath-cli")}
-	if key := strings.TrimSpace(route.APIKey); key != "" {
-		headers["Authorization"] = "Bearer " + key
+	for name, value := range route.ModelsKeyForm().Headers(route.APIKey) {
+		headers[name] = value
 	}
 	root := strings.TrimSuffix(strings.TrimRight(route.BaseURL, "/"), "/v1")
 	for i := range rows {

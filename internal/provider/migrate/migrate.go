@@ -7,7 +7,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/rs/zerolog/log"
+
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/config/credential"
 	"github.com/nickheyer/icebath/v2/internal/credentials"
 	"github.com/nickheyer/icebath/v2/internal/migrate"
 	"github.com/nickheyer/icebath/v2/internal/provider"
@@ -75,10 +78,10 @@ func (l landers) kind(v migrate.Provider) (provider.Spec, string) {
 	return provider.Spec{}, "This build has no provider kind with a custom address."
 }
 
-// held returns the profile provider that matches the setup provider: a provider with the same kind at the same address, or the first
-// provider with the kind when the kind has a fixed address or the setup provider has no address
+// held returns the profile provider that matches the setup provider, one turned off among them: a provider with the same kind at the same
+// address, or the first provider with the kind when the kind has a fixed address or the setup provider has no address
 func (l landers) held(cfg *config.Config, spec provider.Spec, v migrate.Provider) (provider.Instance, bool) {
-	for _, instance := range l.providers.Instances(cfg) {
+	for _, instance := range l.providers.Every(cfg) {
 		if instance.Spec.Name != spec.Name {
 			continue
 		}
@@ -118,17 +121,22 @@ func (l landers) uses(cfg *config.Config, instance provider.Instance, v migrate.
 			return instance.AccountFields(name).GetString(providerconfig.KeyEnv) == v.Variable
 		})
 	}
+	// A key kept as a credential has lost the characters a key can't have, and is still the same key
+	same := func(name, held string) bool {
+		key, _ := credential.EnvValue(name, v.Key, true)
+		return held != "" && (held == v.Key || held == key)
+	}
 	for _, name := range instance.Spec.KeyEnvNames() {
-		if cfg.Getenv(name) == v.Key {
+		if same(name, cfg.Getenv(name)) {
 			return true
 		}
 	}
 	return slices.ContainsFunc(instance.Accounts, func(name string) bool {
 		fields := instance.AccountFields(name)
-		if variable := fields.GetString(providerconfig.KeyEnv); variable != "" && cfg.Getenv(variable) == v.Key {
+		if variable := fields.GetString(providerconfig.KeyEnv); variable != "" && same(variable, cfg.Getenv(variable)) {
 			return true
 		}
-		return fields.GetString(providerconfig.APIKeyField) == v.Key
+		return same(providerconfig.APIKeyField, fields.GetString(providerconfig.APIKeyField))
 	})
 }
 
@@ -160,7 +168,7 @@ func (l landers) plan(_ context.Context, cfg *config.Config, thing migrate.Thing
 		}
 		return migrate.Fit{State: migrate.Fresh, Does: does, To: "Providers › " + label}
 	}
-	fit := migrate.Fit{To: "Providers › " + instance.Label(), Digest: migrate.Digest(instance.Accounts)}
+	fit := migrate.Fit{To: "Providers › " + instance.Label(), Digest: migrate.Digest(instance.Accounts), Note: turnedOff(instance)}
 	if l.uses(cfg, instance, v) {
 		fit.State, fit.Does = migrate.Same, instance.Label()+" already signs in this way"
 		return fit
@@ -223,6 +231,12 @@ func (l landers) land(ctx context.Context, cfg *config.Config, thing migrate.Thi
 				return migrate.Landed{}, err
 			}
 		}
+		// The key goes in the header the program sent it in, which worked there
+		if header := provider.KeyHeader(v.KeyHeader); header.Known() && header != instance.Spec.KeyHeader {
+			if err := cfg.Change(base+providerconfig.KeyHeader, v.KeyHeader); err != nil {
+				return migrate.Landed{}, err
+			}
+		}
 		if len(v.Models) > 0 {
 			if err := cfg.Change(base+providerconfig.Models, v.Models); err != nil {
 				return migrate.Landed{}, err
@@ -236,14 +250,23 @@ func (l landers) land(ctx context.Context, cfg *config.Config, thing migrate.Thi
 		fields[providerconfig.Program] = v.SignIn
 	case v.Key != "":
 		variable := keyVariable(spec, v, instance.ID)
-		if held := cfg.Dotenv()[variable]; held != "" && held != v.Key {
+		// The key is a credential whatever its variable is named, so the .env keeps it as one
+		key, warning := credential.EnvValue(variable, v.Key, true)
+		if held := cfg.Dotenv()[variable]; held != "" && held != key {
 			// Another key is in the variable that the kind reads, so this key goes to a separate variable beside that variable
 			variable = keyVariable(provider.Spec{}, migrate.Provider{}, instance.ID+"-"+migrate.Slug(v.Name, "imported"))
+			key, warning = credential.EnvValue(variable, v.Key, true)
 		}
-		if err := cfg.SaveEnv(variable, v.Key); err != nil {
+		if err := credential.EnvRefusal(variable, v.Key, true, cfg.Dotenv()[variable], cfg.Getenv(variable)); err != nil {
 			return landed, err
 		}
-		if err := (credentials.Lifecycle{Providers: l.providers, Credentials: l.credentials}).Saved(cfg, variable, "", v.Key); err != nil {
+		if warning != "" {
+			log.Warn().Msg(strings.TrimSpace(warning))
+		}
+		if err := cfg.SaveEnv(variable, key); err != nil {
+			return landed, err
+		}
+		if err := (credentials.Lifecycle{Providers: l.providers, Credentials: l.credentials}).Saved(cfg, variable, "", key); err != nil {
 			return landed, err
 		}
 		landed.Parts = append(landed.Parts, "env:"+variable)
@@ -282,7 +305,19 @@ func (l landers) land(ctx context.Context, cfg *config.Config, thing migrate.Thi
 	default:
 		landed.Said = fmt.Sprintf("Added another %s account that signs in with %s.", instance.Label(), signs(v))
 	}
+	if off := turnedOff(instance); off != "" {
+		landed.Said += " " + off
+	}
 	return landed, nil
+}
+
+// turnedOff says that the profile provider is turned off, so nothing the import brings to it is used until it is turned on. Empty for a
+// provider that is on
+func turnedOff(instance provider.Instance) string {
+	if !instance.Disabled {
+		return ""
+	}
+	return instance.Label() + " is turned off, so it is used only once it is turned on in /providers."
 }
 
 // undo removes a provider that the import added, or the account and the key that the import added to an existing provider, unless the

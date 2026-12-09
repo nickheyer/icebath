@@ -161,6 +161,13 @@ func (a *Agent) enter(ctx context.Context, r *run, admission string) (func(outco
 			return nil, err
 		}
 	}
+	// A claimed turn's execution runs on the session the conversation of its input routes to now, which a summary another turn made may
+	// have moved past the run's session, so the run moves onto it before the turn writes, and the turn writes through its stream there
+	if stream != nil && stream.At().Session != r.sessionID() {
+		if err := a.moveOnto(ctx, r, stream.At().Session); err != nil {
+			log.Warn().Str("session", r.sessionID()).Err(err).Msg("Could not move the turn onto the session its conversation goes on in")
+		}
+	}
 	lease.keep(r)
 	r.mu.Lock()
 	r.claimed, r.stream, r.lease = c, stream, lease
@@ -203,6 +210,8 @@ func (a *Agent) enter(ctx context.Context, r *run, admission string) (func(outco
 		if c != nil || stream != nil {
 			_ = r.ledger.settled(context.WithoutCancel(a.ctx))
 		}
+		// The conversation goes on in the continuation a publication of the turn made, also one that landed with the end of its execution
+		a.followStream(r, stream)
 		// The conversation's lease goes once the turn's writes are made, so a turn of another process starts after them
 		lease.release()
 		open()
@@ -454,7 +463,7 @@ func (a *Agent) leaseTurn(ctx context.Context, r *run) (*turnLease, error) {
 	// the conversation goes on before the turn writes, the way a resume finds it
 	target, err := store.ResumeTarget(ctx, l.session)
 	if err == nil && target != "" && target != l.session {
-		err = a.adopt(ctx, r, target)
+		err = a.moveOnto(ctx, r, target)
 	}
 	if err != nil {
 		l.release()
@@ -646,24 +655,43 @@ func (a *Agent) startTurn(ctx context.Context, r *run, kind workers.Kind) (*work
 
 // endExecution ends the execution of a root turn: every write of its stream lands, then execution.finish makes it terminal. A write
 // refused under an epoch this process no longer holds, as after a restore of the store, moves the execution to the live epoch of this
-// process and goes again there. It returns whether the write left pending is the finish itself, and why the end did not land.
+// process and goes again there. A write the store refused for good ends the execution all the same (endRefused). It returns whether the
+// write left pending is the finish itself, and why the end did not land.
 func endExecution(ctx context.Context, store sessions.Store, stream *workers.Stream) (bool, error) {
 	finishing := false
 	err := stream.Flush(ctx)
 	if err == nil {
 		finishing, err = true, workers.Finish(ctx, stream)
 	}
-	if err == nil || !errors.Is(err, fault.ErrStaleEpoch) {
-		return finishing, err
+	if err != nil && errors.Is(err, fault.ErrStaleEpoch) {
+		if epoch, failure := ledgerEpoch(ctx, store); failure == nil {
+			if _, err = stream.Adopt(ctx, epoch); err == nil && !finishing {
+				finishing, err = true, workers.Finish(ctx, stream)
+			}
+		}
 	}
-	epoch, failure := ledgerEpoch(ctx, store)
-	if failure != nil {
-		return finishing, err
+	if endRefused(ctx, store, stream, finishing, err) {
+		return true, nil
 	}
-	if _, err := stream.Adopt(ctx, epoch); err != nil || finishing {
-		return finishing, err
+	return finishing, err
+}
+
+// endRefused ends the execution of a stream whose pending write the store refused for good, a refusal or a conflict that left nothing
+// written, with execution.finish at the place that write left free. The refusal stands on the stream, so sending the write again only
+// meets it again, and the execution would hold the session from the next turn, as upstream's owner revokes the worker whose write it
+// refused. It reports whether the finish landed. A refused finish, a stale epoch and a failure whose outcome is unknown end nothing
+func endRefused(ctx context.Context, store sessions.Store, stream *workers.Stream, finishing bool, err error) bool {
+	if finishing || err == nil || errors.Is(err, fault.ErrStaleEpoch) || errors.Is(err, workers.ErrPendingReceipt) {
+		return false
 	}
-	return true, workers.Finish(ctx, stream)
+	if _, refused := fault.Refused(err); !refused && !errors.Is(err, fault.ErrConflict) {
+		return false
+	}
+	if _, ended := store.Workers().Persist(ctx, stream.At(), workers.OpFinish, json.RawMessage(`{}`)); ended != nil {
+		log.Debug().Str("execution", stream.At().Execution).Err(ended).Msg("Could not end an execution whose write the store refused")
+		return false
+	}
+	return true
 }
 
 // finishTurn ends the execution of a root turn that held no claim once the turn is over, after the run's earlier admission writes. An end
@@ -682,10 +710,32 @@ func (a *Agent) finishTurn(r *run, stream *workers.Stream) {
 			if err == nil && !finishing {
 				err = workers.Finish(ctx, stream)
 			}
+			a.followStream(r, stream)
 			return err
 		}
 		r.mu.Unlock()
 	})
+}
+
+// followStream moves the run onto the session its conversation goes on in once a publication of the stream made a continuation the run
+// is not on: one that landed as the end of the execution sent it again after the turn, or one whose move failed in the turn. A stream
+// that published nothing, and a run already on the session the stream writes, move nothing
+func (a *Agent) followStream(r *run, stream *workers.Stream) {
+	if stream == nil || stream.At().Session == stream.Origin() || stream.At().Session == r.sessionID() {
+		return
+	}
+	store, err := a.store()
+	if err != nil {
+		return
+	}
+	ctx, id := context.WithoutCancel(a.ctx), r.sessionID()
+	target, err := store.ResumeTarget(ctx, id)
+	if err == nil && target != "" && target != id {
+		err = a.moveOnto(ctx, r, target)
+	}
+	if err != nil {
+		log.Warn().Str("session", id).Err(err).Msg("Could not move the session onto the continuation its summary made")
+	}
 }
 
 // endLeft makes the end of the execution of the session's last root turn that did not land when that turn ended, once, before the next

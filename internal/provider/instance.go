@@ -33,6 +33,9 @@ type Instance struct {
 	Models []string
 	// The model list offers none of its models, as its Models setting says with NoModels
 	Hidden bool
+	// Turned off by its Enabled setting: Instances leaves it out, so nothing sends it a request or lists its models, and Every keeps it for
+	// the pages that manage providers
+	Disabled bool
 	// Its address and default model as the user wrote them, every ${NAME} kept, each beside what it reads as for use: the address Spec
 	// holds, and in Model.Read the default_model setting, empty when it names none. And the models picked for it as written, item by item
 	// with Models, or for a hidden provider NoModels and the models kept for when it is listed again: what is shown of it and what a change
@@ -104,9 +107,15 @@ func providers(cfg *config.Config) config.View {
 	return cfg.View(providerconfig.Key)
 }
 
-// Every provider of the profile in use, by title. Their settings are read in one reading of the profile, the sections of its settings made
-// once for all of them, and each keeps the settings it was given to read and write through afterwards
+// Every provider of the profile in use, by title, those turned off left out. Their settings are read in one reading of the profile, the
+// sections of its settings made once for all of them, and each keeps the settings it was given to read and write through afterwards
 func (r *Registry) Instances(cfg *config.Config) []Instance {
+	return slices.DeleteFunc(r.Every(cfg), func(instance Instance) bool { return instance.Disabled })
+}
+
+// Every provider of the profile, by title, those turned off among them: what the pages that manage providers list, read as Instances reads
+// them
+func (r *Registry) Every(cfg *config.Config) []Instance {
 	reading := cfg.Reading()
 	var instances []Instance
 	for _, id := range providers(reading).Names() {
@@ -124,7 +133,7 @@ func sortInstances(instances []Instance) {
 }
 
 // First provider of the profile whose kind is the one a plugin gives by the name, in the order Instances gives them, the providers of other
-// kinds left unread. false when the profile has none
+// kinds left unread and those turned off left out. false when the profile has none
 func (r *Registry) First(cfg *config.Config, kind string) (Instance, bool) {
 	reading := cfg.Reading()
 	var found []Instance
@@ -135,7 +144,7 @@ func (r *Registry) First(cfg *config.Config, kind string) (Instance, bool) {
 				continue
 			}
 		}
-		if instance := r.instance(cfg, reading, id); instance.Known && instance.Spec.Name == kind {
+		if instance := r.instance(cfg, reading, id); instance.Known && instance.Spec.Name == kind && !instance.Disabled {
 			found = append(found, instance)
 		}
 	}
@@ -192,10 +201,21 @@ func (r *Registry) instance(cfg, reading *config.Config, id string) Instance {
 	if spec.Resolve != nil {
 		spec = spec.Resolve(spec, read)
 	}
+	if header := KeyHeader(read.GetString(providerconfig.KeyHeader)); header.Known() {
+		spec.KeyHeader = header
+		if read.Configured(providerconfig.KeyHeader) {
+			// The user's header goes over every API the provider speaks
+			spec.KeyHeaders = nil
+		}
+	}
+	spec.Owned = own
 	instance := Instance{ID: id, Spec: spec, Known: known, Models: read.GetStringSlice(providerconfig.Models), Address: address, Model: model,
 		Listed: cast.ToStringSlice(read.Written(providerconfig.Models)), Own: own, Settings: settings}
 	if slices.Contains(instance.Models, providerconfig.NoModels) {
 		instance.Models, instance.Hidden = nil, true
+	}
+	if enabled := read.Get(providerconfig.Enabled); enabled != nil {
+		instance.Disabled = !cast.ToBool(enabled)
 	}
 	accounts := read.View(providerconfig.Accounts)
 	instance.Accounts = ordered(accounts)
@@ -223,12 +243,17 @@ func ordered(accounts config.View) []string {
 	return names
 }
 
-// Values a setting naming a provider of the profile of cfg may take, read each time they are shown
+// Values a setting naming a provider of the profile of cfg may take, read each time they are shown: every provider, one turned off said to
+// be off, so a setting that names it stays valid while nothing uses it
 func (r *Registry) Options(cfg *config.Config) func() []config.Option {
 	return func() []config.Option {
 		var options []config.Option
-		for _, instance := range r.Instances(cfg) {
-			options = append(options, config.Option{Value: instance.ID, Title: instance.Label(), About: instance.Spec.Description})
+		for _, instance := range r.Every(cfg) {
+			about := instance.Spec.Description
+			if instance.Disabled {
+				about = "Off"
+			}
+			options = append(options, config.Option{Value: instance.ID, Title: instance.Label(), About: about})
 		}
 		return options
 	}
@@ -277,7 +302,10 @@ var standing = []string{providerconfig.Title, providerconfig.Priority, providerc
 // place and rotation kept, and the title given when one is. With no account named, an account is made with it after the others, named as
 // the user named it, otherwise after who signed in, otherwise for the way it signs in: API key for a key, the program whose sign-in it
 // uses; its key made from that name by the one rule. It is the one in use when the provider had none. A variable or program the credential
-// comes from is one the provider takes from again. The account's name
+// comes from is one the provider takes from again. Each secret field's text goes to the profile's keys file with Hold, the account keeping
+// a reference to it, so no key is written into the settings file. The identity a sign-in hands over, who it signed in as, is kept in the
+// account and never cleared by a connection that hands none, so the principal of a sign-in stays with its account through every renewal.
+// The account's name
 func (r *Registry) Connect(cfg *config.Config, id, name, title, identity string, fields map[string]any) (string, error) {
 	instance, ok := r.Instance(cfg, id)
 	if !ok {
@@ -292,13 +320,24 @@ func (r *Registry) Connect(cfg *config.Config, id, name, title, identity string,
 	if err != nil {
 		return "", err
 	}
-	title = strings.TrimSpace(title)
+	title, identity = strings.TrimSpace(title), strings.TrimSpace(identity)
 	if !exists {
-		title = cmp.Or(title, strings.TrimSpace(identity), wayTitle(instance, given))
+		title = cmp.Or(title, identity, wayTitle(instance, given))
 		title = freeTitle(instance, title)
 		name = providerconfig.KeyOf(title, "account", func(key string) bool { return slices.Contains(instance.Accounts, key) })
 	}
-	return name, r.rewrite(instance, func(kept map[string]any) error {
+	// The variables the credential it replaces kept its keys in, cleared once nothing reads them
+	var replaced []string
+	if exists {
+		old, _ := instance.AccountFields(name).Stored("").(map[string]any)
+		replaced = instance.keyVariables(old)
+	}
+	before := maps.Clone(cfg.Dotenv())
+	holds, err := holdKeys(cfg, instance.Settings.View(providerconfig.Accounts).View(name), declaredFields(instance), given)
+	if err != nil {
+		return "", err
+	}
+	err = r.rewrite(instance, func(kept map[string]any) error {
 		accounts := table(kept, providerconfig.Accounts)
 		entry := map[string]any{providerconfig.Title: cmp.Or(title, name)}
 		if old, _ := accounts[name].(map[string]any); exists {
@@ -307,12 +346,18 @@ func (r *Registry) Connect(cfg *config.Config, id, name, title, identity string,
 					entry[field] = value
 				}
 			}
+			if principal, ok := old[providerconfig.Identity]; ok && principal != nil {
+				entry[providerconfig.Identity] = principal
+			}
 			if title != "" {
 				entry[providerconfig.Title] = title
 			}
 		} else if n := len(instance.Accounts); n > 0 {
 			last := instance.AccountFields(instance.Accounts[n-1]).GetInt(providerconfig.Priority)
 			entry[providerconfig.Priority] = max(last+1, n)
+		}
+		if identity != "" {
+			entry[providerconfig.Identity] = identity
 		}
 		maps.Copy(entry, given)
 		accounts[name] = entry
@@ -326,16 +371,24 @@ func (r *Registry) Connect(cfg *config.Config, id, name, title, identity string,
 		}
 		return nil
 	})
+	if err != nil {
+		return name, errors.Join(err, restoreHeld(cfg, before, holds))
+	}
+	var cleared Removed
+	return name, r.unlink(cfg, &cleared, replaced...)
 }
 
-// Name a new account takes for the way its credential signs in, when the user gave none and nobody signed in: API key for a key, the
-// program whose sign-in it uses, otherwise the provider's name
+// Name a new account takes for the way its credential signs in, when the user gave none and nobody signed in: API key for a key, Key
+// command for a key a command prints, the program whose sign-in it uses, otherwise the provider's name
 func wayTitle(instance Instance, fields map[string]any) string {
 	if program, _ := fields[providerconfig.Program].(string); program != "" {
 		return program
 	}
-	if fields[providerconfig.APIKeyField] != nil || fields[providerconfig.KeyEnv] != nil {
+	switch {
+	case fields[providerconfig.APIKeyField] != nil || fields[providerconfig.KeyEnv] != nil:
 		return "API key"
+	case fields[providerconfig.KeyCmd] != nil:
+		return "Key command"
 	}
 	return instance.Label()
 }
@@ -353,19 +406,10 @@ func freeTitle(instance Instance, title string) string {
 }
 
 // Fields of the credential an account of the provider keeps, each checked against the field it fills, empty ones left out: those its kind
-// declares, the variable a key is read from, the program whose sign-in it uses and what a sign-in of an extension keeps. An error when one
-// is none of those or none is left
+// declares, the variable a key is read from, the command that prints it, the program whose sign-in it uses and what a sign-in of an
+// extension keeps. An error when one is none of those or none is left
 func credentialFields(instance Instance, fields map[string]any, exists bool) (map[string]any, error) {
-	declared := map[string]config.Setting{}
-	for _, field := range instance.Spec.AccountFields() {
-		declared[field.Key] = field
-	}
-	for _, field := range providerconfig.Kept(instance.Spec.Keyed()) {
-		switch field.Key {
-		case providerconfig.KeyEnv, providerconfig.Program, providerconfig.SignIn, providerconfig.SignInKept, providerconfig.SignInExpires:
-			declared[field.Key] = field
-		}
-	}
+	declared := declaredFields(instance)
 	out := map[string]any{}
 	for name, value := range fields {
 		field, ok := declared[name]
@@ -399,13 +443,31 @@ func credentialFields(instance Instance, fields map[string]any, exists bool) (ma
 	return nil, fmt.Errorf("There is no API key or sign-in to save, so no %s account was created.", instance.Label())
 }
 
+// Fields a credential of an account of the provider may fill, by name: those its kind declares, the variable a key is read from, the
+// command that prints it, the program whose sign-in it uses and what a sign-in of an extension keeps
+func declaredFields(instance Instance) map[string]config.Setting {
+	declared := map[string]config.Setting{}
+	for _, field := range instance.Spec.AccountFields() {
+		declared[field.Key] = field
+	}
+	for _, field := range providerconfig.Kept(instance.Spec.Keyed()) {
+		switch field.Key {
+		case providerconfig.KeyEnv, providerconfig.KeyCmd, providerconfig.Program, providerconfig.SignIn, providerconfig.SignInKept,
+			providerconfig.SignInExpires:
+			declared[field.Key] = field
+		}
+	}
+	return declared
+}
+
 // What a removal did besides removing the thing: the variables it cleared from the profile's .env, and what named the thing, a phrase each
 type Removed struct {
 	Variables []string
 	Named     []string
 }
 
-// Removes a provider from the profile with its accounts, then clears every setting and everything else that named it
+// Removes a provider from the profile with its accounts, then clears every setting and everything else that named it. The variables of the
+// profile's .env its accounts and the settings its kind binds to its address kept keys in are cleared too, unless something else reads them
 func (r *Registry) Remove(ctx context.Context, cfg *config.Config, id string) (Removed, error) {
 	instance, ok := r.Instance(cfg, id)
 	if !ok || instance.ID != strings.ToLower(strings.TrimSpace(id)) {
@@ -413,11 +475,15 @@ func (r *Registry) Remove(ctx context.Context, cfg *config.Config, id string) (R
 	}
 	var linked []string
 	for _, account := range instance.Accounts {
-		if variable := strings.TrimSpace(instance.AccountFields(account).GetString(providerconfig.KeyEnv)); variable != "" {
-			linked = append(linked, variable)
-		}
+		entry, _ := instance.AccountFields(account).Stored("").(map[string]any)
+		linked = append(linked, instance.keyVariables(entry)...)
 	}
+	own, _ := instance.Settings.Stored("").(map[string]any)
+	linked = append(linked, instance.boundVariables(own)...)
 	if err := providers(cfg).View(instance.ID).Remove(); err != nil {
+		return Removed{}, err
+	}
+	if err := inherited(cfg, providers(cfg).Key(instance.ID)); err != nil {
 		return Removed{}, err
 	}
 	var removed Removed
@@ -430,15 +496,16 @@ func (r *Registry) Remove(ctx context.Context, cfg *config.Config, id string) (R
 }
 
 // Removes an account of the provider, with everything it keeps, in one write with the provider's choice of account: a provider that always
-// used it tries every account in order again, or takes turns when some of the accounts left take turns. The variable it read its key from
-// is cleared from the profile's .env too, unless another account reads it. Then every setting and everything else that named the account
-// is cleared
+// used it tries every account in order again, or takes turns when some of the accounts left take turns. The variables it kept its keys in,
+// the one it read its key from and those its secret fields refer to, are cleared from the profile's .env too, unless something else reads
+// them. Then every setting and everything else that named the account is cleared
 func (r *Registry) RemoveAccount(ctx context.Context, cfg *config.Config, id, name string) (Removed, error) {
 	instance, ok := r.Instance(cfg, id)
 	if !ok || !slices.Contains(instance.Accounts, name) {
 		return Removed{}, noAccount(instance, id, name)
 	}
-	linked := strings.TrimSpace(instance.AccountFields(name).GetString(providerconfig.KeyEnv))
+	entry, _ := instance.AccountFields(name).Stored("").(map[string]any)
+	linked := instance.keyVariables(entry)
 	err := r.rewrite(instance, func(kept map[string]any) error {
 		accounts := table(kept, providerconfig.Accounts)
 		delete(accounts, name)
@@ -458,7 +525,7 @@ func (r *Registry) RemoveAccount(ctx context.Context, cfg *config.Config, id, na
 		return Removed{}, err
 	}
 	var removed Removed
-	if err := r.unlink(cfg, &removed, linked); err != nil {
+	if err := r.unlink(cfg, &removed, linked...); err != nil {
 		return removed, err
 	}
 	named, err := r.follow(ctx, cfg, Change{Provider: instance.ID, Account: name})
@@ -466,10 +533,10 @@ func (r *Registry) RemoveAccount(ctx context.Context, cfg *config.Config, id, na
 	return removed, err
 }
 
-// Clears the variables from the profile's .env that no account of any provider reads any more, noting each one cleared
+// Clears the variables from the profile's .env that nothing of the profile reads any more, noting each one cleared
 func (r *Registry) unlink(cfg *config.Config, removed *Removed, variables ...string) error {
 	for _, variable := range variables {
-		if variable == "" || r.linked(cfg, variable) || slices.Contains(removed.Variables, variable) {
+		if variable == "" || slices.Contains(removed.Variables, variable) || r.linked(cfg, variable) {
 			continue
 		}
 		cleared, err := cfg.RemoveEnv(variable)
@@ -483,27 +550,34 @@ func (r *Registry) unlink(cfg *config.Config, removed *Removed, variables ...str
 	return nil
 }
 
-// Whether an account of any provider of the profile reads its key from the variable
+// Whether anything of the profile reads the variable: an account of any provider, turned off or not, that reads its key from it, a
+// provider whose kind takes its key from the variable outside its accounts and that has not left the variable out, or any setting that
+// refers to it as ${NAME}
 func (r *Registry) linked(cfg *config.Config, variable string) bool {
-	for _, instance := range r.Instances(cfg) {
+	for _, instance := range r.Every(cfg) {
+		if slices.Contains(instance.Spec.KeyEnvNames(), variable) && instance.Takes(variable) {
+			return true
+		}
 		for _, account := range instance.Accounts {
 			if strings.TrimSpace(instance.AccountFields(account).GetString(providerconfig.KeyEnv)) == variable {
 				return true
 			}
 		}
 	}
-	return false
+	return len(cfg.Readers(variable)) > 0
 }
 
-// Uses the account for the provider from now on: one by name, Rotation for the accounts that take turns, or Sequential or none for every
-// account in order, which is the default and so is written as no value. Taking turns is refused while no account takes turns
+// Uses the account for the provider from now on: one by name, Rotation for the accounts that take turns, RoundRobin or Random for every
+// account in turn or at random, or Sequential or none for every account in order, which is the default and so is written as no value.
+// Taking turns is refused while no account takes turns
 func (r *Registry) UseAccount(cfg *config.Config, id, name string) error {
 	instance, ok := r.Instance(cfg, id)
 	switch {
 	case !ok:
 		return noProvider(id)
 	case name == "" || name == providerconfig.Sequential:
-		return instance.Settings.Set(providerconfig.Account, nil)
+		return takeOut(instance.Settings, providerconfig.Account)
+	case name == providerconfig.RoundRobin || name == providerconfig.Random:
 	case name == providerconfig.Rotation:
 		if !slices.ContainsFunc(instance.Accounts, func(account string) bool { return instance.AccountFields(account).GetBool(providerconfig.InRotation) }) {
 			return fmt.Errorf("No %s account is in rotation yet. Turn on Takes turns for the accounts to rotate.", instance.Label())
@@ -596,6 +670,9 @@ func (r *Registry) rekeyAccount(ctx context.Context, cfg *config.Config, instanc
 	if to == name {
 		return nil
 	}
+	if err := inherited(cfg, accounts.Key(name)); err != nil {
+		return err
+	}
 	_, err := r.follow(ctx, cfg, Change{Provider: instance.ID, Account: name, To: to})
 	return err
 }
@@ -659,6 +736,9 @@ func (r *Registry) rekey(ctx context.Context, cfg *config.Config, instance Insta
 	if to == instance.ID {
 		return nil
 	}
+	if err := inherited(cfg, all.Key(instance.ID)); err != nil {
+		return err
+	}
 	_, err := r.follow(ctx, cfg, Change{Provider: instance.ID, To: to})
 	return err
 }
@@ -669,7 +749,7 @@ func retitle(fields config.View, title string) error {
 		return nil
 	}
 	if title == "" {
-		return fields.Set(providerconfig.Title, nil)
+		return takeOut(fields, providerconfig.Title)
 	}
 	return fields.Set(providerconfig.Title, title)
 }
@@ -705,16 +785,40 @@ func (r *Registry) MoveAccount(cfg *config.Config, id, name string, place int) (
 }
 
 // Writes the provider's settings in one write, as the edit leaves a copy of what is kept, so that no reader sees half of a change; nothing
-// once the provider is gone
+// once the provider is gone. What the edit took out is kept with no value where Remote Config would still give it from above
 func (r *Registry) rewrite(instance Instance, edit func(kept map[string]any) error) error {
-	kept, _ := clone(instance.Settings.Stored("")).(map[string]any)
+	stored := instance.Settings.Stored("")
+	kept, _ := clone(stored).(map[string]any)
 	if kept == nil {
 		return noProvider(instance.ID)
 	}
 	if err := edit(kept); err != nil {
 		return err
 	}
-	return instance.Settings.Replace(kept)
+	if err := instance.Settings.Replace(kept); err != nil {
+		return err
+	}
+	return inherited(instance.Settings.Config(), takenOut(instance.Settings.Prefix(), stored, kept)...)
+}
+
+// Keys under the prefix of the parts the table held before and holds no more, the outermost of each part taken out
+func takenOut(prefix string, before, after any) []string {
+	was, _ := before.(map[string]any)
+	now, _ := after.(map[string]any)
+	var keys []string
+	for _, name := range slices.Sorted(maps.Keys(was)) {
+		if was[name] == nil {
+			continue
+		}
+		key := prefix + "." + config.Escape(name)
+		switch inner, kept := now[name]; {
+		case !kept || inner == nil:
+			keys = append(keys, key)
+		default:
+			keys = append(keys, takenOut(key, was[name], inner)...)
+		}
+	}
+	return keys
 }
 
 // Table under the name in a copy of what is kept, made when there is none
@@ -846,7 +950,8 @@ func (s sections) Sections(values *config.Config) []config.Section {
 		settings := all.View(p.ID)
 		accounts := settings.View(providerconfig.Accounts)
 		names := accounts.Names()
-		instance := providerconfig.Instance(p.Kind, shown(p.Spec, p.ID, ""), p.Spec.BaseURL, p.Spec.BaseURLEnv, p.Spec.Own(), titled(accounts, names))
+		instance := providerconfig.Instance(p.Kind, shown(p.Spec, p.ID, ""), p.Spec.BaseURL, p.Spec.BaseURLEnv, string(p.Spec.KeyHeader), p.Spec.Own(),
+			titled(accounts, names))
 		out = append(out,
 			config.Section{Key: settings.Prefix(), Parent: providerconfig.Key, Title: p.Label, About: "This provider's models, accounts and limits",
 				Order:    (place + 1) * 10,

@@ -103,16 +103,24 @@ func (a *Agent) freeze(ctx context.Context, id string, variables map[string]stri
 // programs, or that the project's own plugins the client asked for are not loaded. Whether the client runs on this machine is what its
 // shell froze, so a shell the create froze for a remote client is told as remote whatever connection sends the first message
 func (a *Agent) greet(r *run, client *tools.Client, directory string) {
-	settings := a.settings(r)
+	r.mu.Lock()
+	greeted := r.greeted
+	r.mu.Unlock()
+	if greeted {
+		return
+	}
+	// The project folder is read before the run's lock is taken
+	note := remoteClientNote
+	if client.Local {
+		note = projectPlugins(a.settings(r), client, directory)
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.greeted {
 		return
 	}
 	r.greeted = true
-	if !client.Local {
-		a.notify(r, remoteClientNote)
-	} else if note := projectPlugins(settings, client, directory); note != "" {
+	if note != "" {
 		a.notify(r, note)
 	}
 }

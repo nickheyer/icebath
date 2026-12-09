@@ -210,7 +210,8 @@ func (r *registrant) execute(ctx context.Context, call *tools.Call) string {
 		return tools.ErrorResult(fmt.Errorf("execute_code refused: %s (the profile's terminal policy is unresolved, so fix the profile's settings and retry)", err))
 	}
 	if !backend.Isolated && call.Env.Gate != nil {
-		err := call.Env.Gate(ctx, tools.Gate{Key: "execute_code", Description: description, Target: "Python script:\n" + code, Code: true,
+		err := call.Env.Gate(ctx, tools.Gate{Key: "execute_code", Description: description, Target: "Python script:\n" + code,
+			Reviewed: "execute_code <<'PY'\n" + code + "\nPY", Code: true,
 			Subject: "execute_code runs arbitrary local Python (including subprocess calls that bypass shell-string approval checks)"})
 		if refusal, ok := errors.AsType[*tools.Refusal](err); ok {
 			return failed(cmp.Or(refusal.Message, "execute_code blocked by approval guard."), 0, 0, refusal.Summary)

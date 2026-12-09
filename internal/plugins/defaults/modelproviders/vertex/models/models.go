@@ -46,13 +46,14 @@ func Register(registry *models.Registry) {
 	registry.Register(lister{})
 }
 
+func (lister) Kinds() []string {
+	return []string{vertexconfig.Name}
+}
+
 // List reads Vertex AI's Model Garden publisher models at the route's location, with the route's Google credential and project, and
 // returns a row for each model, with the API it is served over and the id that API takes.
 func (lister) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
 	route := env.Route
-	if route.Spec != vertexconfig.Name {
-		return nil, false
-	}
 	origin, project, ok := target(route.BaseURL)
 	if !ok {
 		log.Debug().Str("address", route.Shown()).Msg("A Vertex AI address names no project and location, so its models were not listed")
@@ -176,7 +177,7 @@ func authorized(ctx context.Context, route provider.Route, origin, project strin
 	maps.Copy(headers, route.Headers)
 	switch {
 	case route.APIKey != "":
-		headers["Authorization"] = "Bearer " + route.APIKey
+		maps.Copy(headers, route.ModelsKeyForm().Headers(route.APIKey))
 	case route.Sign != nil:
 		request, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+"/v1beta1/publishers/*/models", nil)
 		if err != nil {

@@ -175,23 +175,30 @@ func (g *Gateway) bind(ctx context.Context, link *Link, r *route, store sessions
 		return err
 	}
 	r.mu.Lock()
-	old := r.Session
+	old, moved := r.Session, r.moved != ""
 	r.Session, r.Sent, r.Asked, r.stamp, r.asking, r.answered, r.prompted, r.Started = session, sent, "", time.Time{}, nil, 0, nil, ""
 	r.mu.Unlock()
-	if old != session {
+	// A session that moved to another profile is followed for that profile's chats only
+	if old != session && !moved {
 		g.unfollowSession(old)
 	}
 	return g.save(ctx, link.Config, r)
 }
 
-// Has the chat talk to a session made for it, leaving the one it talked to as it is
-func (g *Gateway) fresh(ctx context.Context, link *Link, r *route, store sessions.Store) error {
-	r.mu.Lock()
-	old := r.Session
-	err := g.open(ctx, link.Config, store, r)
-	r.mu.Unlock()
+// Has the chat talk to a session made for it in place of the session from, leaving that one as it is. The chat that went on in another
+// session while the new one was made stays there
+func (g *Gateway) fresh(ctx context.Context, link *Link, r *route, store sessions.Store, from string) error {
+	session, err := g.open(ctx, link.Config, store, r)
 	if err != nil {
 		return err
+	}
+	old, moved, ok := r.restart(session, from)
+	switch {
+	case !ok:
+		unmade(ctx, link, store, session)
+		return nil
+	case moved:
+		return nil
 	}
 	g.unfollowSession(old)
 	return g.save(ctx, link.Config, r)
@@ -213,13 +220,18 @@ func (g *Gateway) settle(ctx context.Context, link *Link, r *route, now time.Tim
 	session, err := store.Get(ctx, id)
 	switch {
 	case errors.Is(err, sessions.ErrNotFound):
-		return "", g.fresh(ctx, link, r, store)
+		return "", g.fresh(ctx, link, r, store, id)
 	case err != nil:
 		return "", err
 	}
 	// A reply cut off as icebath stopped ends the chat's session once the session can no longer pick it up
 	if reason, said := g.cutOff(ctx, link, r, store, now); reason != "" {
-		return said, g.renew(ctx, link, r, reason)
+		// The chat that went on in another session meanwhile is told nothing
+		started, err := g.renew(ctx, link, r, id, reason)
+		if !started {
+			said = ""
+		}
+		return said, err
 	}
 	if session.GetEnded() != nil {
 		switch {
@@ -227,7 +239,7 @@ func (g *Gateway) settle(ctx context.Context, link *Link, r *route, now time.Tim
 			if tip, err := store.Tip(ctx, id); err == nil && tip != "" && tip != id {
 				return "", g.bind(ctx, link, r, store, tip)
 			}
-			return "", g.fresh(ctx, link, r, store)
+			return "", g.fresh(ctx, link, r, store, id)
 		case session.GetEndReason() == sessions.EndSupersededByRepair:
 			// An orphan repair gave the chat's key to the session the chat went on in, so the chat follows it there. With no such session
 			// left the chat starts over, since the repair retired the one it talked to
@@ -239,7 +251,7 @@ func (g *Gateway) settle(ctx context.Context, link *Link, r *route, now time.Tim
 				return "", err
 			}
 			if recovered == nil || recovered.Session.GetId() == id {
-				return "", g.fresh(ctx, link, r, store)
+				return "", g.fresh(ctx, link, r, store, id)
 			}
 			tip, err := store.Tip(ctx, recovered.Session.GetId())
 			if err != nil {
@@ -247,7 +259,7 @@ func (g *Gateway) settle(ctx context.Context, link *Link, r *route, now time.Tim
 			}
 			return "", g.bind(ctx, link, r, store, tip)
 		case sessions.Boundary(session.GetEndReason()):
-			return "", g.fresh(ctx, link, r, store)
+			return "", g.fresh(ctx, link, r, store, id)
 		}
 		return "", nil
 	}
@@ -265,5 +277,9 @@ func (g *Gateway) settle(ctx context.Context, link *Link, r *route, now time.Tim
 	if reason == "" {
 		return "", nil
 	}
-	return said, g.renew(ctx, link, r, reason)
+	started, err := g.renew(ctx, link, r, id, reason)
+	if !started {
+		said = ""
+	}
+	return said, err
 }

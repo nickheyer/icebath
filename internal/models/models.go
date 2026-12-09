@@ -3,6 +3,8 @@ package models
 import (
 	"context"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -12,9 +14,18 @@ import (
 	pkgregistry "github.com/nickheyer/icebath/v2/pkg/registry"
 )
 
-// Registrant is what a plugin registers with the host: a Lister that reads a provider's listing, a Guard that judges a pick, or both. A
-// registry registered into the host's own hands its registrants over.
-type Registrant any
+// Registrant is what a plugin registers with the host: a Lister that reads a provider's listing, a Guard that judges a pick, or both. Kinds
+// names the provider kinds it answers for, and nil stands for every kind. A registry registered into the host's own hands its registrants
+// over.
+type Registrant interface {
+	Kinds() []string
+}
+
+// serves reports whether the registrant answers for the kind: one of the kinds it names, or any kind when it names none.
+func serves(registrant Registrant, kind string) bool {
+	kinds := registrant.Kinds()
+	return kinds == nil || slices.Contains(kinds, kind)
+}
 
 // Env is what a registrant is asked about: the route, the settings of its profile, and the host that reaches everything else known.
 type Env struct {
@@ -55,6 +66,11 @@ func (r *Registry) Register(registrant Registrant) {
 	root.registrants.Register(registrant)
 }
 
+// Kinds returns nil, as the host asks each registrant a registry hands over about its own kinds.
+func (r *Registry) Kinds() []string {
+	return nil
+}
+
 // root returns the registry that has every registrant: the host's own, which every registry registered into it answers through.
 func (r *Registry) root() *Registry {
 	for r.into != nil {
@@ -78,9 +94,10 @@ type Former interface {
 	Format() provider.APIMode
 }
 
-// ServerProber identifies an inference server at an unclaimed local endpoint.
+// ServerProber identifies an inference server at an unclaimed local endpoint, asking with the headers given, which carry the route's key
+// in the form the route sends it.
 type ServerProber interface {
-	ProbeServer(ctx context.Context, cfg *config.Config, base, key string) (kind string, hit bool, timedOut bool)
+	ProbeServer(ctx context.Context, cfg *config.Config, base string, headers map[string]string) (kind string, hit bool, timedOut bool)
 }
 
 // EndpointLister handles model listing for a specific detected server kind before standard /models probing.
@@ -98,19 +115,42 @@ type ModelProber interface {
 	ProbeModel(ctx context.Context, env *Env, serverKind string) (provider.Facts, bool)
 }
 
-// list returns the listing of the route: from the Former of its request format that answers, otherwise from the first other Lister that
-// answers for its kind.
+// list returns the listing of the route: from the Former of its request format that answers, otherwise from the first other Lister of its
+// kind that answers, otherwise from the first Lister of the kind that claims the host of the route's address, asked about the route as
+// it is, with its own key and address. Each registrant is asked only about the kinds it answers for.
 func (r *Registry) list(ctx context.Context, env *Env) ([]provider.Facts, bool) {
 	registrants := r.root().registrants.All()
+	kind := env.Route.Spec
 	for _, registrant := range registrants {
-		if former, ok := registrant.(Former); ok && former.Format() == env.Route.Mode {
+		if former, ok := registrant.(Former); ok && former.Format() == env.Route.Mode && serves(registrant, kind) {
 			if rows, ok := former.List(ctx, env); ok {
 				return rows, true
 			}
 		}
 	}
+	if rows, ok := firstListing(ctx, env, registrants, func(registrant Registrant) bool { return serves(registrant, kind) }); ok {
+		return rows, true
+	}
+	host := env.Host
+	if host == nil {
+		host = r.Host()
+	}
+	if host == nil || strings.TrimSpace(env.Route.BaseURL) == "" {
+		return nil, false
+	}
+	claimed := host.Kind(env.Route.BaseURL)
+	if claimed == "" || claimed == kind {
+		return nil, false
+	}
+	// A registrant for every kind was asked already, so only those that name the claiming kind are asked again
+	return firstListing(ctx, env, registrants, func(registrant Registrant) bool { return slices.Contains(registrant.Kinds(), claimed) })
+}
+
+// firstListing returns the rows of the first Lister among the registrants that is not a Former, that asks takes, and that answers for the
+// route.
+func firstListing(ctx context.Context, env *Env, registrants []Registrant, asks func(registrant Registrant) bool) ([]provider.Facts, bool) {
 	for _, registrant := range registrants {
-		if _, former := registrant.(Former); former {
+		if _, former := registrant.(Former); former || !asks(registrant) {
 			continue
 		}
 		if lister, ok := registrant.(Lister); ok {

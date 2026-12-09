@@ -1,6 +1,7 @@
 package profile
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -603,8 +604,8 @@ func Chosen(flag, home string) (name, by string) {
 // says picked as Chosen tells. Otherwise on the profile a new terminal opens with. A profile picked for the run that isn't there refuses
 // the start, as a mistyped name would run the wrong profile. The opening profile that is gone gives way to the default one with a warning.
 // From then on this process follows the acts every process makes on profiles, until Close
-func (p *Profiles) Load(picked, by string, warn io.Writer) error {
-	if err := p.load(picked, by, warn); err != nil {
+func (p *Profiles) Load(ctx context.Context, picked, by string, warn io.Writer) error {
+	if err := p.load(ctx, picked, by, warn); err != nil {
 		return err
 	}
 	// Acts made before this process started are skipped, but those not settled are tried again
@@ -616,7 +617,7 @@ func (p *Profiles) Load(picked, by string, warn io.Writer) error {
 	return nil
 }
 
-func (p *Profiles) load(picked, by string, warn io.Writer) error {
+func (p *Profiles) load(ctx context.Context, picked, by string, warn io.Writer) error {
 	if err := p.config.Load(); err != nil {
 		return err
 	}
@@ -629,7 +630,7 @@ func (p *Profiles) load(picked, by string, warn io.Writer) error {
 		return refuseError(warn, err)
 	}
 	// The folders take the mode ICEBATH_HOME_MODE asks, and a process running as root gives them to the owner ICEBATH_UID names
-	p.settle()
+	p.settle(ctx)
 	if picked != "" {
 		name, err := Canon(picked)
 		switch {

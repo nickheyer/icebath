@@ -919,9 +919,13 @@ func (c *chat) onFacts(y int) bool {
 	return c.inside.at >= 0 && c.inside.shown > 0 && y >= c.inside.at && y < c.inside.at+c.inside.shown
 }
 
-// doing returns the session activity, the active subagents and the voice status in the top edge colour: cool during normal activity, and
-// warm when a subagent cap or pause holds new launches back.
+// doing returns the session activity, the tokens the running reply wrote, the active subagents and the voice status in the top edge colour:
+// cool during normal activity, and warm when a subagent cap or pause holds new launches back.
 func (c *chat) doing() string {
+	flow := ""
+	if c.log.busy && c.desk.says(agentconfig.FieldReplyTokens) {
+		flow = tokenFlow(c.log.state.GetReplyOutput())
+	}
 	hud := ""
 	if c.desk.says(agentconfig.FieldSubagents) {
 		hud = c.hudText()
@@ -930,7 +934,7 @@ func (c *chat) doing() string {
 	if c.desk.says(agentconfig.FieldVoice) {
 		voice = c.desk.voice.status(c)
 	}
-	parts := slices.DeleteFunc([]string{c.status(), hud, voice}, func(part string) bool { return part == "" })
+	parts := slices.DeleteFunc([]string{c.status(), flow, hud, voice}, func(part string) bool { return part == "" })
 	text := strings.Join(parts, " · ")
 	if text == "" {
 		return ""

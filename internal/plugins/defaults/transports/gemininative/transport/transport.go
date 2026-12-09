@@ -8,8 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
+	"reflect"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -49,6 +53,15 @@ type registrant struct {
 	providers *provider.Registry
 	pool      transport.Pool
 }
+
+// Field a refusal of a strict tool schema that requires nothing is kept under in Facts.Refused. Remedy on: every object of the tools'
+// strict schemas that requires nothing is sent with a stand-in property it requires, which the calls are given back without
+const fieldStandIns = "tools.functionDeclarations.parameters.required"
+
+// Fields of the chat completions body a request is translated from, which a provider's extra_body sets before the translation. Its other
+// fields are fields of the generateContent body
+var chatFields = []string{"service_tier", "tool_choice", "thinking_config", "thinkingConfig", "max_tokens", "max_completion_tokens",
+	"max_output_tokens", "temperature", "top_p", "stop", "response_format"}
 
 func Register(registry *transport.Registry, cfg *config.Config, providers *provider.Registry, m *models.Models) {
 	registry.Register(&registrant{builder: chatcompletions.NewBuilder(registry, cfg, providers, m), providers: providers})
@@ -106,13 +119,19 @@ type prepared struct {
 	header   http.Header
 	envelope map[string]any
 	thoughts bool
-	// The tools' schemas carry placeholders, which their calls are given back without
+	// The tools' schemas carry required stand-ins, which their calls are given back without
 	placed bool
 }
 
 // prepare translates the chat completions body built from what is known of the model into a generateContent request: known when it is
 // built again after a refusal taught something, otherwise what the models host knows now.
 func (c *client) prepare(ctx context.Context, request *provider.Request, known *transport.Model) (*prepared, error) {
+	return c.build(ctx, request, known, false)
+}
+
+// build shapes the request as prepare does. A request sent again at the usual tier passes usual, and then none of its fields asks for a
+// tier, neither its own nor those the provider's settings add
+func (c *client) build(ctx context.Context, request *provider.Request, known *transport.Model, usual bool) (*prepared, error) {
 	built, err := c.r.builder.Build(ctx, c.route, request, known)
 	if err != nil {
 		return nil, err
@@ -127,7 +146,37 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 	if c.assist != nil && c.assist.Tools != nil {
 		schemas = c.assist.Tools(built.Call())
 	}
-	generate := built.Known().Facts.ApplyRefused(generateBody(body, built.Known().Facts, jsonSchema, thoughts, schemas))
+	// A strict schema that requires nothing was refused for the model, so its schemas carry the required stand-ins from then on
+	if remedy, ok := built.Known().Facts.Remedy(fieldStandIns); ok && remedy.Kind == provider.RemedyOn && schemas.Strict {
+		schemas.Placeholders = true
+	}
+	// The provider's extra_body fields, then its model's, go over the request as it was built and under the request's own fields: those of
+	// a chat completions body before the request is translated, every other one into the generateContent body
+	asked := c.asks(request.Extra)
+	native := map[string]any{}
+	chat, copied := body, false
+	for key, value := range transport.ExtraBody(built.Settings(), cmp.Or(strings.TrimSpace(request.Model), c.route.Model)) {
+		if !slices.Contains(chatFields, key) {
+			native[key] = value
+			continue
+		}
+		if _, own := asked[key]; own {
+			continue
+		}
+		if !copied {
+			chat, copied = maps.Clone(body), true
+		}
+		chat[key] = cloned(value)
+	}
+	facts := built.Known().Facts
+	generate := generateBody(chat, facts, jsonSchema, thoughts, schemas)
+	if len(native) > 0 {
+		layer(generate, native, generateBody(asked, provider.Facts{}, jsonSchema, false, provider.Schemas{}))
+	}
+	if tier := facts.AskedTier(generate); usual || tier != "" && facts.TierRefused(provider.ModeGeminiNative, tier) {
+		generate = facts.WithoutTier(generate)
+	}
+	generate = facts.ApplyRefused(generate)
 	p := &prepared{built: built, model: model, request: generate, thoughts: thoughts, placed: schemas.Placeholders}
 	if c.assist != nil {
 		p.envelope = c.wrap(built.Call(), model, generate)
@@ -149,14 +198,17 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 			h.Set(name, value)
 		}
 	}
+	for name, value := range headersOf(request.Extra) {
+		h.Set(name, value)
+	}
 	if err := transport.Extra(h, request.Config, built.Refused().Spec, c.route, built.Settings(), transport.Affinity(ctx, request), false); err != nil {
 		return nil, err
 	}
+	form := c.route.KeyForm()
 	if c.bearer() {
-		h.Set("Authorization", "Bearer "+strings.TrimSpace(c.route.APIKey))
-	} else {
-		h.Set("x-goog-api-key", strings.TrimSpace(c.route.APIKey))
+		form = provider.KeyBearer
 	}
+	form.Set(h, c.route.APIKey)
 	p.header = h
 	return p, nil
 }
@@ -230,23 +282,33 @@ func (c *client) Stream(ctx context.Context, request *provider.Request, fn provi
 	var slower transport.Slower
 	known := c.r.builder.Know(ctx, c.route, request)
 	for asked := request; ; {
+		var sent map[string]any
 		response, err := transport.Resend(ctx, known, fn, func(fn provider.StreamFunc) (*provider.Response, map[string]any, error) {
-			return c.attempt(ctx, asked, known, fn)
-		}, jsonWithTools)
+			response, body, err := c.attempt(ctx, asked, known, slower.Refused(), fn)
+			sent = body
+			return response, body, err
+		}, c.readers()...)
 		if err == nil && response != nil && slower.Refused() {
 			response.Refused = "flex"
 		}
 		if err == nil || ctx.Err() != nil {
 			return response, err
 		}
-		again, stopped := slower.Again(ctx, err, asked, "Google's Gemini API", known, fn)
+		// The tier is read from the body sent, which holds the fields that the provider's settings add as well
+		view := *asked
+		view.Extra = sent
+		again, stopped := slower.Again(ctx, err, &view, "Google's Gemini API", known, fn)
 		if stopped != nil {
 			return nil, stopped
 		}
 		if again == nil {
 			return nil, err
 		}
-		asked = again
+		if slower.Refused() {
+			usual := *asked
+			usual.Extra = known.Facts.WithoutTier(asked.Extra)
+			asked = &usual
+		}
 	}
 }
 
@@ -273,10 +335,196 @@ func jsonWithTools(failure *provider.APIError, sent map[string]any, _ provider.F
 	return []transport.Lesson{{Field: fieldJSONWithTools, Remedy: provider.RemedyDrop}}
 }
 
-// One request of the stream, with the body it sent
-func (c *client) attempt(ctx context.Context, request *provider.Request, known *transport.Model, fn provider.StreamFunc) (*provider.Response,
-	map[string]any, error) {
-	p, err := c.prepare(ctx, request, known)
+// readers returns what reads a refusal for what only this wire knows: a JSON response format beside tools, and for a Code Assist route
+// a strict tool schema that requires nothing
+func (c *client) readers() []transport.Reader {
+	if c.assist == nil {
+		return []transport.Reader{jsonWithTools}
+	}
+	return []transport.Reader{jsonWithTools, emptySchema}
+}
+
+// emptySchema reads a refusal of a tool schema that requires nothing, as a backend that validates function calls gives one, which the
+// request then sends with the required stand-ins. A request that declares no such schema, or a model that already learned it, learns
+// nothing
+func emptySchema(failure *provider.APIError, sent map[string]any, facts provider.Facts) []transport.Lesson {
+	if remedy, ok := facts.Remedy(fieldStandIns); ok && remedy.Kind == provider.RemedyOn {
+		return nil
+	}
+	if !requiresNothing(sent) {
+		return nil
+	}
+	text := strings.ToLower(failure.Message)
+	if raw, err := json.Marshal(failure.Body); err == nil {
+		text += " " + strings.ToLower(string(raw))
+	}
+	schema := strings.Contains(text, "parameters") || strings.Contains(text, "schema") || strings.Contains(text, "properties") ||
+		strings.Contains(text, "function_declarations") || strings.Contains(text, "functiondeclarations")
+	empty := strings.Contains(text, "empty") || strings.Contains(text, "required") && strings.Contains(text, "propert")
+	if !schema || !empty {
+		return nil
+	}
+	return []transport.Lesson{{Field: fieldStandIns, Remedy: provider.RemedyOn}}
+}
+
+// requiresNothing reports whether a tool the request declares has parameters that are, or hold, an object that requires nothing
+func requiresNothing(request map[string]any) bool {
+	tools, _ := request["tools"].([]any)
+	for _, raw := range tools {
+		tool, _ := raw.(map[string]any)
+		decls, _ := tool["functionDeclarations"].([]any)
+		for _, d := range decls {
+			decl, _ := d.(map[string]any)
+			if params, ok := decl["parameters"].(map[string]any); ok && unrequired(params) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// unrequired reports whether the schema is an object that requires nothing, or holds one in its properties, its items or its branches
+func unrequired(node map[string]any) bool {
+	if strings.EqualFold(transport.Text(node["type"]), "object") {
+		switch required := node["required"].(type) {
+		case []any:
+			if len(required) == 0 {
+				return true
+			}
+		case []string:
+			if len(required) == 0 {
+				return true
+			}
+		default:
+			return true
+		}
+	}
+	properties, _ := node["properties"].(map[string]any)
+	for _, raw := range properties {
+		if child, ok := raw.(map[string]any); ok && unrequired(child) {
+			return true
+		}
+	}
+	if items, ok := node["items"].(map[string]any); ok && unrequired(items) {
+		return true
+	}
+	branches, _ := node["anyOf"].([]any)
+	for _, raw := range branches {
+		if branch, ok := raw.(map[string]any); ok && unrequired(branch) {
+			return true
+		}
+	}
+	return false
+}
+
+// asks returns the fields the request asks for itself, as the chat completions body it is built as takes them: those nested in its
+// extra_body, of which Google's own API takes only the thinking config and the output cap, then its other fields over them
+func (c *client) asks(extra map[string]any) map[string]any {
+	asked := map[string]any{}
+	if nested, ok := extra["extra_body"].(map[string]any); ok {
+		native := provider.NativeGemini(c.route.BaseURL)
+		for key, value := range nested {
+			if !native || key == "thinking_config" || key == "thinkingConfig" || key == "max_output_tokens" {
+				asked[key] = value
+			}
+		}
+	}
+	for key, value := range extra {
+		if _, nested := value.(map[string]any); key != "extra_body" || !nested {
+			asked[key] = value
+		}
+	}
+	return asked
+}
+
+// headersOf returns the headers the request's fields add, such as those a service tier is asked with: the extra_headers nested in its
+// extra_body, then its own over them
+func headersOf(extra map[string]any) map[string]string {
+	headers := map[string]string{}
+	if nested, ok := extra["extra_body"].(map[string]any); ok {
+		maps.Copy(headers, headersOf(nested))
+	}
+	switch table := extra["extra_headers"].(type) {
+	case map[string]string:
+		maps.Copy(headers, table)
+	case map[string]any:
+		for name, value := range table {
+			if value != nil {
+				headers[name] = fmt.Sprint(value)
+			}
+		}
+	}
+	return headers
+}
+
+// layer puts the provider's fields into the body: an object into the body's object key by key, a list after the entries of the body's
+// list, any other value in place of the body's. A field own holds keeps what the body has, and stays out of a body without it
+func layer(body, fields, own map[string]any) {
+	for key, value := range fields {
+		mine, kept := own[key]
+		inner, nested := mine.(map[string]any)
+		if kept && !nested {
+			continue
+		}
+		if object, ok := value.(map[string]any); ok {
+			if held, holds := body[key].(map[string]any); holds || nested {
+				target := maps.Clone(held)
+				if target == nil {
+					target = map[string]any{}
+				}
+				layer(target, object, inner)
+				if holds || len(target) > 0 {
+					body[key] = target
+				}
+				continue
+			}
+		} else if nested {
+			continue
+		}
+		if list, ok := value.([]any); ok {
+			if held, holds := body[key].([]any); holds {
+				body[key] = joined(held, list)
+				continue
+			}
+		}
+		body[key] = cloned(value)
+	}
+}
+
+// joined returns the body's list with each of the provider's entries the list does not hold already after it
+func joined(held, list []any) []any {
+	out := slices.Clone(held)
+	for _, entry := range list {
+		if !slices.ContainsFunc(out, func(have any) bool { return reflect.DeepEqual(have, entry) }) {
+			out = append(out, cloned(entry))
+		}
+	}
+	return out
+}
+
+// cloned returns a copy of a value the settings hold, its objects and lists copied all the way down, so no request changes the settings
+func cloned(value any) any {
+	switch typed := value.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(typed))
+		for key, inner := range typed {
+			out[key] = cloned(inner)
+		}
+		return out
+	case []any:
+		out := make([]any, len(typed))
+		for i, inner := range typed {
+			out[i] = cloned(inner)
+		}
+		return out
+	}
+	return value
+}
+
+// One request of the stream, every tier field left out when it goes at the usual tier, with the body it sent
+func (c *client) attempt(ctx context.Context, request *provider.Request, known *transport.Model, usual bool, fn provider.StreamFunc) (
+	*provider.Response, map[string]any, error) {
+	p, err := c.build(ctx, request, known, usual)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -291,13 +539,16 @@ func (c *client) streamed(ctx context.Context, p *prepared, fn provider.StreamFu
 	if asked == "flex" {
 		timeouts = timeouts.Flex()
 	}
-	watch := &transport.Watch{Timeouts: timeouts, Model: p.model, Tokens: p.built.Tokens(), Emit: fn, Known: p.built.Known()}
+	tell := &told{fn: fn}
+	watch := &transport.Watch{Timeouts: timeouts, Model: p.model, Tokens: p.built.Tokens(), Emit: tell.stream(), Known: p.built.Known()}
 	attempt, cancel := context.WithCancel(ctx)
 	defer cancel()
-	src := &source{c: c, p: p, ctx: attempt, connect: timeouts.Connect, slots: newSlots(), hops: maxHops(p.request), body: p.request}
+	defer tell.end()
+	src := &source{c: c, p: p, ctx: attempt, connect: timeouts.Connect, slots: newSlots(), hops: maxHops(p.request), body: p.request,
+		tell: tell}
 	src.slots.thoughts = p.thoughts
 	if p.placed {
-		src.slots.placed = placeholders(p.request)
+		src.slots.placed = standIns(p.request)
 	}
 	if c.assist != nil {
 		src.hops = assistLegs
@@ -306,6 +557,9 @@ func (c *client) streamed(ctx context.Context, p *prepared, fn provider.StreamFu
 	first, err := src.open()
 	stop()
 	if err != nil {
+		if halted, ok := errors.AsType[*stopped](err); ok {
+			return nil, halted.err
+		}
 		if failure, ok := errors.AsType[*provider.APIError](err); ok {
 			return nil, failure
 		}
@@ -313,7 +567,7 @@ func (c *client) streamed(ctx context.Context, p *prepared, fn provider.StreamFu
 	}
 	src.response = first
 	defer func() { src.close() }()
-	chunks := p.built.Chunks(fn, first.Header, first.StatusCode)
+	chunks := p.built.Chunks(tell.stream(), first.Header, first.StatusCode)
 	handle := func(f *transport.Frame) (bool, bool, error) {
 		var event map[string]any
 		if json.Unmarshal([]byte(f.Data), &event) != nil {
@@ -328,6 +582,9 @@ func (c *client) streamed(ctx context.Context, p *prepared, fn provider.StreamFu
 		return true, false, nil
 	}
 	if err := watch.Run(ctx, src.next, handle); err != nil {
+		if halted, ok := errors.AsType[*stopped](err); ok {
+			return nil, halted.err
+		}
 		if stream, ok := errors.AsType[*transport.StreamError](err); ok {
 			return nil, p.built.Refused().Stream(stream)
 		}
@@ -361,6 +618,8 @@ type source struct {
 	resume   string
 	sends    int
 	done     bool
+	// What tells the turn's consumer each answer that opens, whichever hop opens it
+	tell *told
 }
 
 func (s *source) close() {
@@ -390,6 +649,10 @@ func (s *source) open() (*http.Response, error) {
 	response, err := transport.Send(s.c.sender(s.p.built.Settings(), s.connect), call, data, true)
 	if err != nil {
 		return nil, transport.Timed(err, transport.PhaseConnect)
+	}
+	if err := s.tell.opened(response.Header); err != nil {
+		response.Body.Close()
+		return nil, &stopped{err}
 	}
 	if response.StatusCode != http.StatusOK {
 		defer response.Body.Close()
@@ -473,3 +736,49 @@ func withToken(request map[string]any, token string) map[string]any {
 	out["continuationToken"] = token
 	return out
 }
+
+// told passes the events of one attempt to its consumer one at a time, whichever goroutine of the attempt tells them, and none once the
+// attempt ended
+type told struct {
+	mu    sync.Mutex
+	fn    provider.StreamFunc
+	ended bool
+}
+
+// stream returns the consumer as the attempt tells it its events, nil for none
+func (t *told) stream() provider.StreamFunc {
+	if t.fn == nil {
+		return nil
+	}
+	return t.event
+}
+
+func (t *told) event(event provider.StreamEvent) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.ended {
+		return nil
+	}
+	return t.fn(event)
+}
+
+// opened tells the consumer that an answer of the provider arrived, with its headers, before its status is judged
+func (t *told) opened(header http.Header) error {
+	if t.fn == nil {
+		return nil
+	}
+	return t.event(provider.StreamEvent{Kind: provider.EventOpened, Header: header})
+}
+
+func (t *told) end() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.ended = true
+}
+
+// Error the consumer returned when told an answer opened, which ends the request as it is
+type stopped struct{ err error }
+
+func (e *stopped) Error() string { return e.err.Error() }
+
+func (e *stopped) Unwrap() error { return e.err }

@@ -133,6 +133,9 @@ type Setting struct {
 	Starts []string
 	// Least and most a number may be, no bound when nil. The zero value of an Empty setting is taken whatever they are
 	Least, Most *float64
+	// A number written outside Least and Most reads as the bound it passes rather than the default, and the row shows invalid. A write
+	// outside them is refused all the same
+	Clamp bool
 	// What one entry of a table holds, nil for a table whose entries are free. On a list whose default is a list of anything, what one
 	// record of the list holds
 	Entry *Entry
@@ -574,6 +577,9 @@ func (s Setting) checked(value any, written bool) (any, error) {
 				number = n
 			} else if n == math.Trunc(n) && math.Abs(n) < math.MaxInt {
 				number = int(n)
+			} else if s.Unlimited && math.Abs(n) < math.MaxInt {
+				// A count whose zero means no limit takes a fraction as its whole part, as a count of steps is read
+				number = int(math.Trunc(n))
 			}
 		}
 		if number == nil {
@@ -782,6 +788,8 @@ type core struct {
 	// Who decides the modes of the settings files and the .env files in place of icebath, such as the package manager, the container or the
 	// system, empty while icebath does; nil before the home is told (KeepModes)
 	modes func() string
+	// Progress lease of the startup watchdog, which a wait as the process starts takes, nil before Leasing
+	leasing func(expected time.Duration, phase string)
 }
 
 // Whether the notice is given for the first time, which tells it
@@ -1047,6 +1055,25 @@ func (c *core) othersKept() bool {
 	return kept != nil && kept() != ""
 }
 
+// Leasing hands over the progress lease of the startup watchdog, which the image defaults seed and every call to Remote Config's plane that
+// holds up a caller take for as long as they may wait
+func (c *Config) Leasing(lease func(expected time.Duration, phase string)) {
+	c.mu.Lock()
+	c.leasing = lease
+	c.mu.Unlock()
+	c.plane.Leasing(lease)
+}
+
+// Takes the progress lease of the startup watchdog for the phase, nothing before Leasing
+func (c *Config) lease(expected time.Duration, phase string) {
+	c.mu.RLock()
+	lease := c.leasing
+	c.mu.RUnlock()
+	if lease != nil {
+		lease(expected, phase)
+	}
+}
+
 // Value of a variable of the deployment, the same for every profile of the settings folder, such as BackendEnv and where Remote Config is:
 // the administrator's .env, otherwise the environment icebath started with, otherwise the .env beside the program, never a profile's own
 // .env or a secret store. Trimmed, empty when none of them sets it
@@ -1182,13 +1209,14 @@ func (c *Config) Parseable() error {
 				continue
 			}
 		}
-		return unparseable(path, data, err)
+		return unparseable(path, data, err, c.othersKept())
 	}
 	return nil
 }
 
-// Refusal of a run on the settings file at the path that does not read or parse, a copy of a broken one kept beside it
-func unparseable(path string, data []byte, err error) error {
+// Refusal of a run on the settings file at the path that does not read or parse, a copy of a broken one kept beside it with the file's
+// mode when kept (backup)
+func unparseable(path string, data []byte, err error, kept bool) error {
 	instead := "or start once with " + IgnoreEnv + "=1 to use the default settings."
 	if osError(err) {
 		return fmt.Errorf("icebath stopped because your settings file %s could not be read. Fix the file's permissions, %s The error: %s.",
@@ -1206,7 +1234,7 @@ func unparseable(path string, data []byte, err error) error {
 		message = fmt.Sprintf("icebath stopped because your settings file %s has a formatting error%s. Fix it in Settings files in /settings, %s",
 			path, at, instead)
 	}
-	if copied := brokenCopy(path, data); copied != "" {
+	if copied := brokenCopy(path, data, kept); copied != "" {
 		message += " A copy of the broken file is at " + copied + "."
 	}
 	return errors.New(message + " The error: " + details(err) + ".")
@@ -1214,8 +1242,8 @@ func unparseable(path string, data []byte, err error) error {
 
 // Copy of the broken settings file kept beside it: a new one, or the newest kept already when it holds the same bytes. Empty when none could
 // be kept
-func brokenCopy(path string, data []byte) string {
-	if copied := Backup(path, Corrupt, BackupKeep); copied != "" {
+func brokenCopy(path string, data []byte, kept bool) string {
+	if copied := backup(path, Corrupt, BackupKeep, kept); copied != "" {
 		return copied
 	}
 	if kept := Backups(path, Corrupt); len(kept) > 0 {
@@ -2147,6 +2175,7 @@ func (c *Config) getWith(key string, kept *keeps, expand bool) (any, Setting, bo
 				}
 				return value
 			}
+			written := value
 			if expand {
 				// A reference to an unset or blank variable sets nothing, so the default applies
 				if text, isText := value.(string); isText && c.dangling(setting, text) {
@@ -2163,7 +2192,11 @@ func (c *Config) getWith(key string, kept *keeps, expand bool) (any, Setting, bo
 				value = c.expandedAt(setting.Key, value)
 			}
 			// Every kind passes through the one rule. Read as written, a text that holds a reference is kept as the reference
-			if taken, ok := setting.taken(value, !expand); ok {
+			taken, ok, whole := setting.judge(value, !expand)
+			if expand && known && !whole {
+				c.tellMisfit(setting, read.path, written, value, ok)
+			}
+			if ok {
 				return taken
 			}
 		}
@@ -2210,6 +2243,60 @@ func (c *Config) fromEnv(setting Setting, variable, text string) (any, bool) {
 		log.Warn().Msgf("The %s environment variable is set to %q, which %s can't take. The default applies.", variable, text, setting.Key)
 	}
 	return nil, false
+}
+
+// Tells the user once, for each value a settings file holds that its setting can't take as written, why and what the setting reads meanwhile:
+// what the start of icebath says of a hand edit that went wrong, as the Settings check in /doctor finds it. taken says the setting still
+// reads part of the value or the value as written, otherwise it reads its default. A blank or a reference says nothing here, and neither does
+// a value of a session's own settings, which were checked as they were written
+func (c *Config) tellMisfit(setting Setting, path keyPath, written, value any, taken bool) {
+	if text, isText := value.(string); isText && (strings.TrimSpace(text) == "" || Referencing(text)) {
+		return
+	}
+	if _, layered := c.layered(path.String()); layered {
+		return
+	}
+	_, err := setting.checked(value, false)
+	if err == nil {
+		return
+	}
+	store, serr := c.reader(path.String())
+	if serr != nil {
+		return
+	}
+	where := store.where()
+	if !c.once("misfit file", where, setting.Key, fmt.Sprint(written)) {
+		return
+	}
+	reason := strings.TrimSpace(err.Error())
+	if !strings.HasSuffix(reason, ".") {
+		reason += "."
+	}
+	message := fmt.Sprintf("%s sets %s to %s, which it can't take as written: %s", where, setting.Key, misfitSaid(setting, written), reason)
+	if !taken {
+		message += " Until it is fixed, " + setting.Key + " reads its default."
+	}
+	message += " The Settings check in /doctor can repair it."
+	c.core.tell("⚠ "+message, message, where)
+}
+
+// Value a settings file holds as a warning about it says it: a secret never, a list or a set of named values by what it is
+func misfitSaid(setting Setting, written any) string {
+	switch v := written.(type) {
+	case string:
+		if setting.Secret && !Referencing(v) {
+			return "a secret"
+		}
+		return strconv.Quote(v)
+	case []any:
+		return "a list"
+	case map[string]any:
+		return "a set of named values"
+	}
+	if setting.Secret {
+		return "a secret"
+	}
+	return fmt.Sprint(written)
 }
 
 func (c *Config) GetString(key string) string {

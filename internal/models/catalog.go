@@ -17,7 +17,10 @@ type Catalog struct {
 	Rows []CatalogRow
 	// StandIn is true when the provider could not be asked, and the rows are the models.dev registry's models for the route's kind.
 	StandIn bool
-	// Unlisted is the reason the provider did not give its own list. It is nil when the provider gave a list now or earlier.
+	// Stale is true when the rows are a kept listing the provider has not confirmed within the time a listing is kept: one past that
+	// time, or one kept from before a read that failed. A source whose rows hold models only a confirmed read may offer leaves them out
+	Stale bool
+	// Unlisted is the reason the provider did not give its own list. It is nil when the provider gave a list with models now or earlier.
 	Unlisted *Unlisted
 }
 
@@ -46,7 +49,17 @@ func (c Catalog) Row(id string) (CatalogRow, bool) {
 func (m *Models) Catalog(ctx context.Context, cfg *config.Config, route provider.Route, refresh bool) Catalog {
 	read := m.listing(ctx, cfg, route, refresh)
 	if read.ok {
-		return m.catalogOf(ctx, cfg, route, read.rows)
+		rows := read.rows
+		if read.stale {
+			rows = confirmed(rows)
+		}
+		catalog := m.catalogOf(ctx, cfg, route, rows)
+		catalog.Stale = read.stale
+		// A server that listed no model, or a provider whose listing is off with no model picked, says why its list is empty
+		if len(catalog.Rows) == 0 {
+			catalog.Unlisted = read.unlisted
+		}
+		return catalog
 	}
 	unlisted := read.unlisted
 	if unlisted == nil || unlisted.URL == "" && unlisted.Err == nil && unlisted.Status == 0 && !unlisted.Shape {
@@ -57,21 +70,40 @@ func (m *Models) Catalog(ctx context.Context, cfg *config.Config, route provider
 	return catalog
 }
 
+// confirmed returns the rows of a kept listing the provider has not confirmed that a catalog still offers: every row but the gated ones,
+// which only a confirmed read of the provider offers
+func confirmed(rows []provider.Facts) []provider.Facts {
+	return slices.DeleteFunc(slices.Clone(rows), func(row provider.Facts) bool { return row.Gated })
+}
+
 // catalogOf returns a catalog with the rows that answer in text and are not hidden, each row with every known fact.
 func (m *Models) catalogOf(ctx context.Context, cfg *config.Config, route provider.Route, rows []provider.Facts) Catalog {
 	var catalog Catalog
 	for _, row := range rows {
-		if !row.Chat() || row.Hidden {
+		if row.Hidden {
 			continue
 		}
 		facts := m.merged(ctx, cfg, route, &row, false)
+		if !chats(row, facts) {
+			continue
+		}
 		catalog.IDs = append(catalog.IDs, facts.ID)
 		catalog.Rows = append(catalog.Rows, CatalogRow{Facts: facts, Note: noteOf(facts)})
 	}
 	return catalog
 }
 
-// noteOf returns what sets a model apart in a picker: the provider's default, free, deprecated.
+// chats reports whether a listed model answers in text: as its listing row states when the row states its kind or outputs, otherwise as
+// the rest of its facts, such as the models.dev registry, state
+func chats(row, facts provider.Facts) bool {
+	if row.Kind != "" || len(row.Outputs) > 0 {
+		return row.Chat()
+	}
+	return facts.Chat()
+}
+
+// noteOf returns what sets a model apart in a picker: the provider's default, free, deprecated, and no tools for a model its sources
+// state can't call tools.
 func noteOf(facts provider.Facts) string {
 	var notes []string
 	if facts.Default {
@@ -82,6 +114,9 @@ func noteOf(facts provider.Facts) string {
 	}
 	if facts.Deprecated {
 		notes = append(notes, "deprecated")
+	}
+	if facts.Tools == provider.No {
+		notes = append(notes, "no tools")
 	}
 	return strings.Join(notes, ", ")
 }
@@ -139,11 +174,13 @@ func (m *Models) filled(ctx context.Context, cfg *config.Config, route provider.
 	return out
 }
 
-// pickDefault returns the default model among a provider's rows: a row the listing marks as its default, then the row the provider ranks
-// first among rows not hidden or deprecated, then the newest released chat row that calls tools, then the first chat row. When the user
-// picked models for the provider, only the picked models count, and the first picked model is the default when the listing lacks all of
-// them. It is empty when there is no chat row.
-func pickDefault(rows []provider.Facts, picked []string) string {
+// pickDefault returns the default model among a provider's rows, a choice made for the user without a confirmation: a row the listing
+// marks as its default, then the row the provider ranks first among rows not hidden or deprecated, then the newest released chat row that
+// calls tools, then the first chat row. Past the listing's default, the rows costly flags and the rows that can't call tools are passed
+// over: a costly row that calls tools is taken only when every row is flagged, and a row that can't call tools only when no row calls
+// them. When the user picked models for the provider, only the picked models count, and the first picked model is the default when the
+// listing lacks all of them. It is empty when there is no chat row.
+func pickDefault(rows []provider.Facts, picked []string, costly func(provider.Facts) bool) string {
 	usable := slices.DeleteFunc(slices.Clone(rows), func(row provider.Facts) bool { return !row.Chat() || row.Hidden })
 	if len(picked) > 0 {
 		chosen := slices.DeleteFunc(slices.Clone(usable), func(row provider.Facts) bool {
@@ -159,7 +196,18 @@ func pickDefault(rows []provider.Facts, picked []string) string {
 			return row.ID
 		}
 	}
-	current := slices.DeleteFunc(slices.Clone(usable), func(row provider.Facts) bool { return row.Deprecated })
+	toolless := func(row provider.Facts) bool { return row.Tools == provider.No }
+	pool := usable
+	for _, flagged := range []func(provider.Facts) bool{
+		func(row provider.Facts) bool { return toolless(row) || costly != nil && costly(row) },
+		toolless,
+	} {
+		if kept := slices.DeleteFunc(slices.Clone(usable), flagged); len(kept) > 0 {
+			pool = kept
+			break
+		}
+	}
+	current := slices.DeleteFunc(slices.Clone(pool), func(row provider.Facts) bool { return row.Deprecated })
 	best := -1
 	for i, row := range current {
 		if row.Rank > 0 && (best < 0 || row.Rank < current[best].Rank) {
@@ -169,46 +217,18 @@ func pickDefault(rows []provider.Facts, picked []string) string {
 	if best >= 0 {
 		return current[best].ID
 	}
-	for _, generalOnly := range []bool{true, false} {
-		for i, row := range current {
-			if generalOnly && specializedChat(row.ID) {
-				continue
-			}
-			if row.Tools == provider.Yes && !row.Released.IsZero() && (best < 0 || row.Released.After(current[best].Released)) {
-				best = i
-			}
-		}
-		if best >= 0 {
-			return current[best].ID
+	for i, row := range current {
+		if row.Tools == provider.Yes && !row.Released.IsZero() && (best < 0 || row.Released.After(current[best].Released)) {
+			best = i
 		}
 	}
-	for _, row := range usable {
-		if !specializedChat(row.ID) {
-			return row.ID
-		}
+	if best >= 0 {
+		return current[best].ID
 	}
-	if len(usable) > 0 {
-		return usable[0].ID
+	if len(pool) > 0 {
+		return pool[0].ID
 	}
 	return ""
-}
-
-// specializedChat reports whether id names a domain-specific or single-modality variant that should not win default fallback over general chat models.
-func specializedChat(id string) bool {
-	tokens := strings.FieldsFunc(strings.ToLower(strings.TrimSpace(id)), func(r rune) bool {
-		return r == '-' || r == '_' || r == '/'
-	})
-	for i, token := range tokens {
-		switch token {
-		case "healthcare", "medical", "audio", "realtime", "search", "moderation", "safeguard", "transcribe", "tts":
-			return true
-		case "deep":
-			if i+1 < len(tokens) && tokens[i+1] == "research" {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // DefaultModel returns the provider's default model, the rule every screen and every route follows: the provider's default model
@@ -219,12 +239,12 @@ func (m *Models) DefaultModel(cfg *config.Config, instance provider.Instance) st
 	if set := strings.TrimSpace(instance.Model.Read); set != "" || m == nil {
 		return set
 	}
-	route := provider.Route{Provider: instance.ID, Spec: instance.Spec.Name, BaseURL: instance.Spec.BaseURL, Mode: instance.Spec.Mode}
+	route := instanceRoute(instance)
 	rows, ok := m.keptForInstance(cfg, instance)
 	if !ok {
 		rows = m.Registered(cfg, route, false)
 	}
-	return pickDefault(m.filled(context.Background(), cfg, route, rows), instance.Models)
+	return pickDefault(m.filled(context.Background(), cfg, route, rows), instance.Models, overLimits(cfg, route))
 }
 
 // RouteDefault returns the route provider's default model by the DefaultModel rules, and reads the route's listing when no listing is
@@ -236,7 +256,7 @@ func (m *Models) RouteDefault(ctx context.Context, cfg *config.Config, route pro
 			return set
 		}
 	}
-	return pickDefault(m.candidates(ctx, cfg, route), instance.Models)
+	return pickDefault(m.candidates(ctx, cfg, route), instance.Models, overLimits(cfg, route))
 }
 
 // cheapest returns the row with the lowest price for a million tokens read and a million written among the rows that pass the test. ok is

@@ -310,7 +310,7 @@ func (s *service) Show(ctx context.Context, request *skillsv1.ShowRequest) (*ski
 			}
 		}
 	}
-	if findings, err := skills.LintFile(skillMD); err == nil {
+	if findings, err := skills.LintFile(skillMD, skills.IndexWidth(scope.Config)); err == nil {
 		for _, f := range findings {
 			response.Findings = append(response.Findings, &skillsv1.Finding{Severity: f.Severity, Rule: f.Rule, Message: f.Message})
 		}

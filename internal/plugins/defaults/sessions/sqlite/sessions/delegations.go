@@ -973,6 +973,10 @@ func (c coordination) Delegation(ctx context.Context, profile, delegation string
 	if err != nil || len(found) == 0 {
 		return nil, err
 	}
+	if err := found[0].Check(); err != nil {
+		return nil, &fault.StoreError{Kind: fault.ErrCorrupt, Text: "The background delegation " + delegation + " is stored damaged, so it " +
+			"could not be read. Check the session database with Repair in /storage.", Err: err}
+	}
 	return &found[0], nil
 }
 

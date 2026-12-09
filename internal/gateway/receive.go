@@ -277,7 +277,7 @@ func (g *Gateway) converse(ctx context.Context, link *Link, message Message, nam
 		return agent.Stop(ctx, session)
 	}
 	if resets(link.Config, message.Text) {
-		if err := g.renew(ctx, link, r, sessions.EndReset); err != nil {
+		if _, err := g.renew(ctx, link, r, "", sessions.EndReset); err != nil {
 			return err
 		}
 		g.followed(link, r, true)
@@ -400,7 +400,7 @@ func (g *Gateway) converse(ctx context.Context, link *Link, message Message, nam
 	err = agent.Send(ctx, session, said)
 	if errors.Is(err, sessions.ErrNotFound) {
 		// The session was deleted since the chat last wrote, so the chat goes on in a new one
-		if err = g.renew(ctx, link, r, sessions.EndReset); err != nil {
+		if _, err = g.renew(ctx, link, r, session, sessions.EndReset); err != nil {
 			return err
 		}
 		session = g.asked(ctx, link, r, agent, message.ID, named, spoke)

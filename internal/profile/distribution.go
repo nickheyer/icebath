@@ -781,7 +781,8 @@ func (p *Profiles) Install(ctx context.Context, source, name string, force bool)
 		return plan, nil
 	}
 	// A new profile is made beside the others and published with one rename, then every feature puts in what a new profile gets
-	if err := fsx.MakeUserDir(p.root(), 0o700); err != nil {
+	h := Settled(p.config)
+	if err := p.ensure(p.root(), h); err != nil {
 		return nil, err
 	}
 	staging, err := os.MkdirTemp(p.root(), ".install-")
@@ -790,7 +791,7 @@ func (p *Profiles) Install(ctx context.Context, source, name string, force bool)
 	}
 	defer os.RemoveAll(staging)
 	for _, dir := range layout {
-		if err := os.MkdirAll(filepath.Join(staging, dir), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Join(staging, dir), h.Made); err != nil {
 			return nil, err
 		}
 	}

@@ -130,8 +130,7 @@ var (
 // Whether the text pipes what curl or wget fetched into a shell or a stdin interpreter. The first fetch is found once and a sink is tried
 // only at each operator after it, so the scan stays linear. The bare sink reads the raw text, as every carrier's quoted payload is code;
 // the widened sink reads the text with quoted prose blanked, unless a shell carrier runs quoted text as code
-func pipeRemoteToShell(text string) bool {
-	l := shell.Lexer{}
+func pipeRemoteToShell(l shell.Lexer, text string) bool {
 	rt := runesOf(text)
 	fetch := rt.find(fetchWriter, 0, len(rt.r))
 	if fetch == nil {
@@ -163,8 +162,7 @@ func scanPipe(rt *runeText, pos int, sink, operator *regexp2.Regexp, lookup bool
 // Whether a redirect operator of the text opens a /dev/tcp or /dev/udp target: a reverse shell. The operators are found with quoted prose
 // blanked, so prose that quotes a redirect stays quiet, and each operand is read from the real text and dequoted, so a quoted target
 // such as > "/dev/tcp/h/1" or > /"dev"/tcp/h/1 still counts
-func devSocketRedirect(text string) bool {
-	l := shell.Lexer{}
+func devSocketRedirect(l shell.Lexer, text string) bool {
 	masked := blankProse(l, text)
 	for i := 0; i < len(masked); {
 		end := socketRedirect(masked, i)
@@ -249,8 +247,7 @@ func shellRedirect(text string, pos int) int {
 // the flag letters but take a delimiter and upload nothing. A range runs from a word that may run curl or wget (xargs curl, ssh host curl,
 // $CURL) to the end of its simple command, and covers the inside of a quoted word holding a blank, which another program may parse again as
 // a command (eval "curl -d ...", ssh host "curl ..."). The command is read once, so many delimiter flags cost one parse
-func uploadOwners(command string) (starts, ends []int) {
-	l := shell.Lexer{}
+func uploadOwners(l shell.Lexer, command string) (starts, ends []int) {
 	var ranges [][2]int
 	for ws := range l.CommandWords(command) {
 		end := ws.Start + len(l.CommandAt(command, ws.Start))
@@ -457,7 +454,7 @@ func quotedTextExecuted(l shell.Lexer, variant string, re *regexp2.Regexp) bool 
 	for ws := range l.CommandWords(variant) {
 		stage := previous
 		previous = ws.Start
-		name := strings.TrimSuffix(strings.ToLower(shell.Base(l.Deobfuscate(ws.Word))), ".exe")
+		name := strings.TrimSuffix(pythonLowerName(shell.Base(l.Deobfuscate(ws.Word))), ".exe")
 		if !psQuotedLaunchers[name] {
 			continue
 		}

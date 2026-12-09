@@ -38,7 +38,8 @@ func (oauth) Credential(account credentials.Account) (credentials.Credential, bo
 	}
 	base := strings.TrimRight(account.Fields.GetString(minimaxconfig.Endpoint), "/")
 	credential := credentials.Credential{APIKey: token, Auth: provider.AuthOAuth, Origin: credentials.Saved, BaseURL: base,
-		Address: provider.Written{As: strings.TrimRight(account.Fields.WrittenString(minimaxconfig.Endpoint), "/"), Read: base, Set: account.Fields.Configured(minimaxconfig.Endpoint)}}
+		Address:  provider.Written{As: strings.TrimRight(account.Fields.WrittenString(minimaxconfig.Endpoint), "/"), Read: base, Set: account.Fields.Configured(minimaxconfig.Endpoint)},
+		Identity: credentials.Identity(token)}
 	if ms := int64(account.Fields.GetInt(minimaxconfig.Expiry)); ms > 0 {
 		credential.Expires = time.UnixMilli(ms)
 	}
@@ -279,7 +280,7 @@ func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 			return credentials.Signed{Fields: map[string]any{minimaxconfig.AccessToken: credentials.Text(payload["access_token"]),
 				minimaxconfig.RefreshToken: credentials.Text(payload["refresh_token"]), minimaxconfig.Expiry: expires.UnixMilli(),
 				minimaxconfig.Portal: portal, minimaxconfig.Client: minimaxconfig.OAuthClientID, minimaxconfig.Region: region,
-				minimaxconfig.Endpoint: inference}}, nil
+				minimaxconfig.Endpoint: inference}, Identity: credentials.Identity(credentials.Text(payload["access_token"]))}, nil
 		}
 	}
 	return credentials.Signed{}, failed("The sign-in was not approved in time.", credentials.Expired, false)

@@ -222,7 +222,8 @@ func limitParts(limit *providerv1.Limit) []string {
 	for _, ability := range []struct {
 		on   *bool
 		name string
-	}{{limit.Tools, "tools"}, {limit.Vision, "images"}, {limit.Reasoning, "reasoning"}} {
+	}{{limit.Tools, "tools"}, {limit.Vision, "images"}, {limit.Reasoning, "reasoning"}, {limit.PromptCaching, "prompt caching"},
+		{limit.AnswerInReasoning, "answers in reasoning"}, {limit.DeveloperInstructions, "developer instructions"}} {
 		switch {
 		case ability.on == nil:
 		case *ability.on:
@@ -303,7 +304,7 @@ func (m *modelList) addLimit() tea.Cmd {
 		m.hub.Quiet()
 		var choices []tui.Choice
 		for _, entry := range response.GetProviders() {
-			choices = append(choices, tui.Choice{ID: entry.GetName(), Title: entry.GetDisplayName(), Detail: entry.GetState()})
+			choices = append(choices, tui.Choice{ID: entry.GetName(), Title: entry.GetDisplayName(), Detail: stateOf(entry)})
 		}
 		return j.Show(m.choices(j.title, "Pick a provider.", choices, func(choice tui.Choice) tea.Cmd {
 			return m.pickModel(j, choice)
@@ -395,14 +396,49 @@ const (
 	fieldTools     = "tools"
 	fieldVision    = "vision"
 	fieldReasoning = "reasoning"
+	fieldCaching   = "caching"
+	fieldAnswer    = "answer"
+	fieldDeveloper = "developer"
 	fieldRemove    = "remove"
 )
 
-// limitPage opens a limit's page: its context window, whether the model uses tools, reads images and reasons, and the row that removes
-// the limit.
+// abilityTitles are the row titles of the abilities a limit sets, by field
+var abilityTitles = map[string]string{fieldTools: "Tools", fieldVision: "Images", fieldReasoning: "Reasoning", fieldCaching: "Prompt caching",
+	fieldAnswer: "Answers in reasoning", fieldDeveloper: "Developer instructions"}
+
+// abilityAbout says what each ability a limit sets does when it is on, by field
+var abilityAbout = map[string]string{
+	fieldTools:     "Whether the model takes tools in its requests.",
+	fieldVision:    "Whether the model reads images.",
+	fieldReasoning: "Whether the model takes a reasoning effort.",
+	fieldCaching:   "Whether requests mark the prompt for the provider to cache.",
+	fieldAnswer:    "Whether an answer the model gives only in its reasoning is shown as its answer.",
+	fieldDeveloper: "Whether the instructions go to the model as a developer message rather than a system message.",
+}
+
+// abilityOf returns the place a limit keeps an ability's setting, by field
+func abilityOf(limit *providerv1.Limit, field string) **bool {
+	switch field {
+	case fieldTools:
+		return &limit.Tools
+	case fieldVision:
+		return &limit.Vision
+	case fieldReasoning:
+		return &limit.Reasoning
+	case fieldCaching:
+		return &limit.PromptCaching
+	case fieldAnswer:
+		return &limit.AnswerInReasoning
+	case fieldDeveloper:
+		return &limit.DeveloperInstructions
+	}
+	return nil
+}
+
+// limitPage opens a limit's page: its context window, each ability it sets, and the row that removes the limit.
 func (m *modelList) limitPage(provider, model string) tea.Cmd {
 	t := m.kit.Env.Theme
-	fields := []string{fieldContext, fieldTools, fieldVision, fieldReasoning, fieldRemove}
+	fields := []string{fieldContext, fieldTools, fieldVision, fieldReasoning, fieldCaching, fieldAnswer, fieldDeveloper, fieldRemove}
 	current := func() *providerv1.Limit { return m.limit(provider, model) }
 	list := cards.NewList(m.kit.Env, cards.ListSpec{
 		Title:   current().GetProviderTitle() + " · " + cmp.Or(model, "All models"),
@@ -413,8 +449,29 @@ func (m *modelList) limitPage(provider, model string) tea.Cmd {
 		Columns: pageColumns,
 		Rows: func() [][]string {
 			limit := current()
-			return [][]string{{"Context", "", windowWords(limit.GetContextWindow())}, {"Tools", "", ability(limit.Tools)},
-				{"Images", "", ability(limit.Vision)}, {"Reasoning", "", ability(limit.Reasoning)}, {"Remove", "", ""}}
+			rows := make([][]string, 0, len(fields))
+			for _, field := range fields {
+				switch field {
+				case fieldContext:
+					rows = append(rows, []string{"Context", "", windowWords(limit.GetContextWindow())})
+				case fieldRemove:
+					rows = append(rows, []string{"Remove", "", ""})
+				default:
+					rows = append(rows, []string{abilityTitles[field], "", ability(*abilityOf(limit, field))})
+				}
+			}
+			return rows
+		},
+		Detail: func(i int) []string {
+			switch {
+			case i < 0 || i >= len(fields):
+				return nil
+			case fields[i] == fieldContext:
+				return []string{"Tokens the model reads at once."}
+			case abilityAbout[fields[i]] != "":
+				return []string{abilityAbout[fields[i]]}
+			}
+			return nil
 		},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			switch {
@@ -455,7 +512,8 @@ func ability(on *bool) string {
 // changeLimit changes a limit field with the field's control: a typed context window or a picked ability.
 func (m *modelList) changeLimit(l *cards.List, limit *providerv1.Limit, field string) tea.Cmd {
 	next := &providerv1.Limit{Provider: limit.GetProvider(), Model: limit.GetModel(), ContextWindow: limit.GetContextWindow(), Tools: limit.Tools,
-		Vision: limit.Vision, Reasoning: limit.Reasoning}
+		Vision: limit.Vision, Reasoning: limit.Reasoning, PromptCaching: limit.PromptCaching, AnswerInReasoning: limit.AnswerInReasoning,
+		DeveloperInstructions: limit.DeveloperInstructions}
 	switch field {
 	case fieldRemove:
 		return m.removeLimit(l, limit)
@@ -473,20 +531,23 @@ func (m *modelList) changeLimit(l *cards.List, limit *providerv1.Limit, field st
 			return m.keep(next)
 		})
 	}
-	target := map[string]**bool{fieldTools: &next.Tools, fieldVision: &next.Vision, fieldReasoning: &next.Reasoning}[field]
+	target := abilityOf(next, field)
+	if target == nil {
+		return nil
+	}
 	held := map[bool]string{true: "yes", false: "no"}
 	current := ""
 	if *target != nil {
 		current = held[**target]
 	}
 	choices := []tui.Choice{{ID: "yes", Title: "Yes"}, {ID: "no", Title: "No"}}
-	title := map[string]string{fieldTools: "Tools", fieldVision: "Images", fieldReasoning: "Reasoning"}[field]
+	title := abilityTitles[field]
 	// The empty key gives the choice back to what icebath finds
 	ask := tui.Ask{Empty: func() tea.Cmd {
 		*target = nil
 		return m.keep(next)
 	}}
-	return m.kit.PickAsked(m.hub, ask, title, nil, "choose", choices, current, func(choice tui.Choice) tea.Cmd {
+	return m.kit.PickAsked(m.hub, ask, title, []string{abilityAbout[field]}, "choose", choices, current, func(choice tui.Choice) tea.Cmd {
 		on := choice.ID == "yes"
 		*target = &on
 		return m.keep(next)

@@ -836,7 +836,40 @@ func (m *Models) devOf(cfg *config.Config, route provider.Route, network bool) (
 // false when the block does not list the model.
 func (m *Models) devFacts(cfg *config.Config, route provider.Route, id string) (provider.Facts, bool) {
 	_, p := m.devOf(cfg, route, false)
-	return p.lookup(id)
+	facts, ok := p.lookup(id)
+	if ok && m.providers != nil && !m.providers.FirstParty(route) {
+		facts = facts.Relayed()
+	}
+	return facts, ok
+}
+
+// maker returns the maker of the model with the id as models.dev states it: the models.dev id of a kind that is a maker's own API (one
+// that bills at the list prices of a domain of its own) whose block lists the id. Kinds of one domain are one maker, named by the first of
+// them by kind name; when kinds of two domains list the id, models.dev states no maker. Nothing is fetched
+func (m *Models) maker(cfg *config.Config, id string) string {
+	if m.providers == nil || strings.TrimSpace(id) == "" {
+		return ""
+	}
+	catalog := m.registry(cfg, false)
+	specs := m.providers.Specs()
+	slices.SortStableFunc(specs, func(a, b provider.Spec) int { return strings.Compare(a.Name, b.Name) })
+	domain, maker := "", ""
+	for _, spec := range specs {
+		if strings.TrimSpace(spec.ListPrices) == "" || spec.ModelsDevID == "" {
+			continue
+		}
+		if _, ok := catalog.provider(spec.ModelsDevID).lookup(id); !ok {
+			continue
+		}
+		listed := strings.ToLower(strings.TrimSpace(spec.ListPrices))
+		switch {
+		case maker == "":
+			domain, maker = listed, spec.ModelsDevID
+		case listed != domain:
+			return ""
+		}
+	}
+	return maker
 }
 
 // Registered returns the facts of every model in the registry block of the route's provider, newest first, then by id. The registry is
@@ -847,8 +880,12 @@ func (m *Models) Registered(cfg *config.Config, route provider.Route, network bo
 		return nil
 	}
 	rows := make([]provider.Facts, len(p.rows))
+	first := m.providers == nil || m.providers.FirstParty(route)
 	for i, row := range p.rows {
 		rows[i] = row.Clone()
+		if !first {
+			rows[i] = rows[i].Relayed()
+		}
 	}
 	return rows
 }

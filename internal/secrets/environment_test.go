@@ -74,13 +74,13 @@ func TestAFailedFetchKeepsWhatTheStoreSetBefore(t *testing.T) {
 // What is masked is each value as a program of the profile gets it: a credential without its characters outside ASCII, and the value the
 // profile had already for a variable a store supplied that was kept
 func TestKeptValuesAreMaskedAsTheProfileReadsThem(t *testing.T) {
-	_, cfg, _ := stores(t, keeping)
+	h, cfg, _ := stores(t, keeping)
 	profile := cfg.Profile()
 	t.Cleanup(func() { redact.Publish(profile, redact.SourcesOrigin, map[string]string{}, redact.Least) })
 	s := &scope{report: Report{Sources: []SourceReport{{Name: "keeper", Existing: []string{"DB_PASSWORD"}}},
 		Values:  map[string]string{"SERVICE_TOKEN": "Zq7xLmP2kk" + string(rune(0x2019)) + "R9vT4wB8"},
 		Applied: map[string]Applied{"SERVICE_TOKEN": {Source: "keeper"}}}}
-	s.keep(cfg, map[string]string{"DB_PASSWORD": "correcthorse-shell"})
+	s.keep(h, cfg, map[string]string{"DB_PASSWORD": "correcthorse-shell"})
 	sources := redact.Sources(profile)
 	if !slices.Contains(sources, "Zq7xLmP2kkR9vT4wB8") || !slices.Contains(sources, "correcthorse-shell") {
 		t.Fatalf("the masked values are %q", sources)

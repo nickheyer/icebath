@@ -152,7 +152,7 @@ func TestAClearedSessionRevokesItsLeases(t *testing.T) {
 		t.Fatalf("the lease is still held: %v", a.leases)
 	}
 	a.Watch("parent", func() {})
-	gateRefused(t, a.Gate(ctx, child, gate), "cancelled", "background task ended")
+	gateRefused(t, a.Gate(ctx, child, gate), "notify_failed", "no approval channel is available")
 
 	a, cfg = gateProfile(t, "")
 	l = a.Acquire("parent")

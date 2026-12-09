@@ -45,9 +45,9 @@ func TestBoundActivity(t *testing.T) {
 		{"\x1c\U00003000\t reading a file \U000000a0\x1f\n", "reading a file"},
 		{"line one\nline two", "line one\nline two"},
 		{"\x00 kept", "\x00 kept"},
-		// White space that the cut leaves at the end of the kept characters goes before the periods
-		{strings.Repeat("a", 116) + "  " + strings.Repeat("b", 10), strings.Repeat("a", 116) + "..."},
-		{strings.Repeat("a", 116) + "\x1f" + strings.Repeat("b", 10), strings.Repeat("a", 116) + "..."},
+		// The cut keeps white space that falls at its end, as upstream's slice keeps it
+		{strings.Repeat("a", 116) + "  " + strings.Repeat("b", 10), strings.Repeat("a", 116) + " ..."},
+		{strings.Repeat("a", 116) + "\x1f" + strings.Repeat("b", 10), strings.Repeat("a", 116) + "\x1f..."},
 		// Bytes that are not UTF-8 become one replacement character for each run
 		{"tool \xff\xfe ran", "tool " + string(utf8.RuneError) + " ran"},
 		{"\xff" + strings.Repeat("x", 130), string(utf8.RuneError) + strings.Repeat("x", 116) + "..."},

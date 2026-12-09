@@ -99,7 +99,9 @@ var launchOnlyNames = map[string]bool{
 	remote.InstanceEnv: true,
 }
 
-func launchOnly(name string) bool {
+// LaunchOnly reports whether the variable belongs only to the process launch or the deployment: refused in any case by the .env writer,
+// and never read from a profile's .env or a secret store
+func LaunchOnly(name string) bool {
 	return launchOnlyNames[strings.ToUpper(name)]
 }
 
@@ -166,7 +168,7 @@ type lookedUp struct {
 // Value of the variable for the profile as LookupEnv finds it now
 func (c *Config) lookupEnv(name string) (string, bool) {
 	// Launch-only variables never come from a profile's .env or a secret store
-	if launchOnly(name) {
+	if LaunchOnly(name) {
 		switch strings.ToUpper(name) {
 		case HomeVariable, ProfileVariable, EnvironVariable:
 			if value, ok := c.Carried()[fold(name)]; ok {
@@ -218,7 +220,7 @@ func (c *Config) Shared(name string) bool {
 	case "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY":
 		return true
 	}
-	if launchOnly(name) {
+	if LaunchOnly(name) {
 		return true
 	}
 	for _, registrant := range c.snapshot().registrants {
@@ -338,7 +340,7 @@ func (c *Config) Environ() map[string]string {
 	}
 	maps.Copy(out, c.loadedAdminEnv())
 	// Launch-only variables never come from a profile's .env or a store
-	maps.DeleteFunc(out, func(name, _ string) bool { return launchOnly(name) })
+	maps.DeleteFunc(out, func(name, _ string) bool { return LaunchOnly(name) })
 	for _, name := range []string{ManagedDirEnv, ManagedSystemEnv} {
 		if value, ok := os.LookupEnv(name); ok {
 			out[name] = value
@@ -593,7 +595,7 @@ func (c *Config) envWritable(name, path string) error {
 	c.mu.RUnlock()
 	folded := fold(name)
 	launches := launching != nil && slices.ContainsFunc(launching(), func(launch string) bool { return fold(launch) == folded })
-	if launchOnly(name) || launches || unwritable[folded] || slices.ContainsFunc(unwritablePrefixes, func(prefix string) bool { return strings.HasPrefix(folded, prefix) }) {
+	if LaunchOnly(name) || launches || unwritable[folded] || slices.ContainsFunc(unwritablePrefixes, func(prefix string) bool { return strings.HasPrefix(folded, prefix) }) {
 		return fmt.Errorf("icebath does not save %s for you, because the variable changes how programs start or where icebath keeps its files and "+
 			"what it allows. To set it anyway, edit %s yourself.", name, filepath.Clean(path))
 	}
@@ -652,14 +654,14 @@ func (c *Config) SaveEnv(name, value string) error {
 	if path == "" {
 		return errors.New("No profile is active, so there is no .env file to save to.")
 	}
-	if err := c.envWritable(name, path); err != nil {
-		return err
-	}
 	if c.Ignored() {
 		return &IgnoredError{}
 	}
 	if locked := c.envLock(name); locked != nil {
 		return envRefusal(locked)
+	}
+	if err := c.envWritable(name, path); err != nil {
+		return err
 	}
 	if profile := c.Profile(); profile != "" && profile != defaultProfile && !fsx.IsDir(filepath.Dir(path)) {
 		return &GoneError{Profile: profile}
@@ -672,6 +674,40 @@ func (c *Config) SaveEnv(name, value string) error {
 	if warning != "" {
 		log.Warn().Msg(strings.TrimSpace(warning))
 	}
+	return c.writeEnv(path, name, value)
+}
+
+// Puts the variable of the profile's .env back as it was before a write that did not happen: the value it held then, written as it was
+// without the refusal of a mask and the cleaning of a new value, or no assignment of it at all when it held none
+func (c *Config) RestoreEnv(name, value string, had bool) error {
+	if !had {
+		_, err := c.RemoveEnv(name)
+		return err
+	}
+	c.readAgain()
+	defer c.readAgain()
+	path := c.EnvPath()
+	if path == "" {
+		return errors.New("No profile is active, so there is no .env file to save to.")
+	}
+	if c.Ignored() {
+		return &IgnoredError{}
+	}
+	if locked := c.envLock(name); locked != nil {
+		return envRefusal(locked)
+	}
+	if !EnvName(name) {
+		return fmt.Errorf("%q can't be the name of a variable. A name is letters, digits and underscores, and does not start with a digit.", name)
+	}
+	if profile := c.Profile(); profile != "" && profile != defaultProfile && !fsx.IsDir(filepath.Dir(path)) {
+		return &GoneError{Profile: profile}
+	}
+	return c.writeEnv(path, name, value)
+}
+
+// Writes the variable into the .env at the path under the lock beside the file, replacing the first assignment of it and removing any
+// later ones, and reads the profile's variables again
+func (c *Config) writeEnv(path, name, value string) error {
 	err := fsx.UpdateKeep(path, 0o600, c.othersKept(), func(data []byte) ([]byte, error) {
 		data = Recoded(data)
 		line := name + "=" + quote(value)
@@ -690,7 +726,8 @@ func (c *Config) SaveEnv(name, value string) error {
 		}
 		out = append(out, data[from:]...)
 		if !done {
-			if n := len(out); n > 0 && out[n-1] != '\n' && out[n-1] != '\r' {
+			// A file of nothing but its byte order mark takes the line right after the mark
+			if n := len(out); n > 0 && string(out) != utf8Mark && out[n-1] != '\n' && out[n-1] != '\r' {
 				out = append(out, '\n')
 			}
 			out = append(out, line+"\n"...)
@@ -706,14 +743,14 @@ func (c *Config) SaveEnv(name, value string) error {
 func (c *Config) RemoveEnv(name string) (bool, error) {
 	c.readAgain()
 	defer c.readAgain()
-	if !EnvName(name) {
-		return false, fmt.Errorf("%q can't be the name of a variable. A name is letters, digits and underscores, and does not start with a digit.", name)
-	}
 	if c.Ignored() {
 		return false, &IgnoredError{}
 	}
 	if locked := c.envLock(name); locked != nil {
 		return false, envRefusal(locked)
+	}
+	if !EnvName(name) {
+		return false, fmt.Errorf("%q can't be the name of a variable. A name is letters, digits and underscores, and does not start with a digit.", name)
 	}
 	path := c.EnvPath()
 	if path == "" {

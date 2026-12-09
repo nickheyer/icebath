@@ -28,7 +28,7 @@ func Register(cfg *config.Config, transports func(values *config.Config) []confi
 		Group: config.GroupSafety,
 		Order: 10,
 		Settings: []config.Setting{
-			{Key: Mode, Title: "Mode", About: "Whether the agent asks you before it runs a risky command.", Default: Manual, Slash: "approvals",
+			{Key: Mode, Title: "Mode", About: "Whether the agent asks you before it runs a risky command.", Default: Smart, Slash: "approvals",
 				Options: config.Options(
 					config.Option{Value: Manual, Title: "Always", About: "Ask before every risky command"},
 					config.Option{Value: Smart, Title: "Smart", About: "A helper model approves clearly safe commands"},

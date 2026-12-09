@@ -338,7 +338,7 @@ func describeHolders(lines []string) string {
 func exclusive(task, path string, force bool) error {
 	holders := foreignHolders(path)
 	if slices.ContainsFunc(holders, func(h holder) bool { return !h.unsure && h.pid > 0 }) {
-		return &fault.StoreError{Kind: fault.ErrContention, Text: refusal(task, path, holders, false)}
+		return fault.Contention(refusal(task, path, holders, false), nil)
 	}
 	if refused := refusal(task, path, holders, force); refused != "" {
 		return &sessions.HeldError{Text: refused}

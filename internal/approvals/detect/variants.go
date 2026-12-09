@@ -19,11 +19,6 @@ var (
 	rmPrefix = regexp2.MustCompile(dialect(rmFlags), regexp2.IgnoreCase|regexp2.Singleline)
 )
 
-// Every spelling of the command the rules read, in the order they read them, each once. Eval code past maxEvalNesting goes into capped
-func (r *Reader) variants(l shell.Lexer, command string, depth int, capped *[]string, floor bool) []string {
-	return slices.Collect(r.variantSeq(l, command, depth, capped, floor))
-}
-
 // The spellings of variants, made as they are read so a rule that matches early stops the work. They are read over each source
 // heredocSources gives: the command with heredoc bodies that are data dropped, since a quote in a body (it's) would put every quote aware
 // pass out of step and hide the command after the heredoc; the floors read the raw command as well
@@ -52,9 +47,9 @@ func (r *Reader) singleVariants(l shell.Lexer, command string, depth int, capped
 		// Quoted newlines are masked before normalization, which strips escapes (\" becomes ") and would put the quote tracking out of
 		// step. $'...' is rewritten first so the raw command keeps the quoting the shell reads ($'\'' would otherwise desync every pass)
 		command = shell.ExpandANSIC(command)
-		masked := l.MaskQuotedNewlines(command)
 		normalize := func(text string) string { return r.normalize(l, text) }
-		normalized := normalize(masked)
+		// Each pass masks the raw command afresh, as upstream does, so the budget spends what upstream's spends
+		normalized := normalize(l.MaskQuotedNewlines(command))
 		// Only grep pattern operands read with certainty are blanked; malformed or unclear input stays as written
 		safe, _ := l.GrepSafe(normalized)
 		seen := map[string]bool{safe: true}
@@ -80,7 +75,7 @@ func (r *Reader) singleVariants(l shell.Lexer, command string, depth int, capped
 				pending = append(pending, payload{slashed, depth})
 			}
 			// Its command starts (a; rd /s /q C:\), marked on the raw command, whose quoting is faithful, then made /
-			if marked := normalize(strings.ReplaceAll(l.Mark(masked, " \n", nil), `\`, "/")); fresh(marked) {
+			if marked := normalize(strings.ReplaceAll(l.Mark(l.MaskQuotedNewlines(command), " \n", nil), `\`, "/")); fresh(marked) {
 				if !yield(marked) {
 					return
 				}
@@ -91,7 +86,7 @@ func (r *Reader) singleVariants(l shell.Lexer, command string, depth int, capped
 		for len(pending) > 0 {
 			source := pending[len(pending)-1]
 			pending = pending[:len(pending)-1]
-			for _, p := range nestedPayloads(l, source.text, source.depth, capped) {
+			for p := range nestedPayloadSeq(l, source.text, source.depth, capped) {
 				if !fresh(p.text) {
 					continue
 				}
@@ -113,7 +108,7 @@ func (r *Reader) singleVariants(l shell.Lexer, command string, depth int, capped
 		}
 		// Code read from the normalized text lost its escapes before its own quoting was read (bash -c "$'\\x72\\x6d' -rf /" reached the
 		// rules as $'x72x6d'), so the raw code is read as new shell input too; each is shorter than its source, so the recursion ends
-		for _, p := range nestedPayloads(l, masked, depth, capped) {
+		for p := range nestedPayloadSeq(l, l.MaskQuotedNewlines(command), depth, capped) {
 			if p.text != command && !r.nestedVariants(l, p, capped, floor, fresh, yield) {
 				return
 			}
@@ -128,7 +123,7 @@ func (r *Reader) singleVariants(l shell.Lexer, command string, depth int, capped
 		// The passes above track quotes on normalized text, where \" is already ", so in cat "f\"n.txt"; rm -rf / the start of rm sat inside
 		// a phantom quote. Starts marked on the raw command, then normalized; the blank before the line break keeps it from reading as a
 		// continuation after a trailing backslash
-		if faithful := normalize(l.Mark(masked, " \n", nil)); fresh(faithful) {
+		if faithful := normalize(l.Mark(l.MaskQuotedNewlines(command), " \n", nil)); fresh(faithful) {
 			if !yield(faithful) {
 				return
 			}
@@ -190,11 +185,13 @@ func deobfuscatedVariants(l shell.Lexer, normalized string, fresh func(string) b
 			}
 		}
 		variant := shell.Splice(normalized, applied)
+		// A dequoted verb after a separator (ls; "reboot") meets the command position only once its start is marked; marked before the
+		// round is handed on, as upstream builds both before either is read
+		marked := l.Mark(variant, "\n", shell.LiteralHeredocs(variant))
 		if fresh(variant) && !yield(variant) {
 			return false
 		}
-		// A dequoted verb after a separator (ls; "reboot") meets the command position only once its start is marked
-		if marked := l.Mark(variant, "\n", shell.LiteralHeredocs(variant)); fresh(marked) && !yield(marked) {
+		if fresh(marked) && !yield(marked) {
 			return false
 		}
 		edits = carry
@@ -213,7 +210,7 @@ func (f floors) Variants(l shell.Lexer, command string, capped *[]string) iter.S
 // Non-empty code the command's interpreter, shell and program flags run
 func (f floors) Payloads(l shell.Lexer, command string) iter.Seq[string] {
 	return func(yield func(string) bool) {
-		for _, found := range execFindings(l, command) {
+		for found := range execFindings(l, command) {
 			if found.has && found.payload != "" && !yield(found.payload) {
 				return
 			}

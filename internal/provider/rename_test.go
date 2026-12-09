@@ -294,7 +294,7 @@ func TestWritesKeepReferences(t *testing.T) {
 	filed(t, cfg, path, "providers:\n  acme:\n    type: acme\n    ignored:\n      - ${ACME_SOURCE}\n      - OTHER_KEY\n  other:\n    type: acme\n"+
 		"    models:\n      - ${ACME_PICKED}\n")
 	// The address is checked as it reads and kept as written
-	if err := p.SetAddress(cfg, "acme", "https://${ACME_HOST}/v2/"); err != nil {
+	if _, err := p.SetAddress(context.Background(), cfg, "acme", "https://${ACME_HOST}/v2/", nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := cfg.Stored("providers.acme.base_url"); got != "https://${ACME_HOST}/v2" {
@@ -304,7 +304,7 @@ func TestWritesKeepReferences(t *testing.T) {
 		t.Fatalf("the address reads as %q", instance.Spec.BaseURL)
 	}
 	// One whose variable is not set is refused, saying so and never the value of one that is
-	err := p.SetAddress(cfg, "acme", "https://${ACME_NOWHERE}/v1")
+	_, err := p.SetAddress(context.Background(), cfg, "acme", "https://${ACME_NOWHERE}/v1", nil)
 	if err == nil || !strings.Contains(err.Error(), "ACME_NOWHERE is not set") || strings.Contains(err.Error(), "acme.example") {
 		t.Fatalf("an address of nothing: %v", err)
 	}

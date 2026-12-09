@@ -4,11 +4,13 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -46,6 +48,9 @@ const (
 // turns, so theirs stay
 var staleOpenSources = []string{"cron", "kanban", sessions.SourceSubagent, "tool", recoveredSource}
 
+// errOwnedPrune refuses a prune, and its estimate, whose filter takes the sessions a live process runs
+var errOwnedPrune = errors.New("Deleting never takes a session a terminal or the server runs now. Archive it instead.")
+
 // unpinnedSQL returns the SQL condition that no session of the conversation of the session row under the alias is pinned. A pin on any
 // segment keeps the whole conversation: the segments a summary continued and the ones that continue it alike
 func unpinnedSQL(alias string) string {
@@ -65,7 +70,16 @@ func (s *store) mediaRoot(profile string) string {
 // session only when the filter includes archived sessions, and a conversation with a pinned session only when the filter includes pinned
 // sessions. A prune or archive takes every session in a selected conversation
 func (s *store) selection(f *sessionsv1.Filter, keys []string) ([]string, []any) {
-	where, args := s.where(f, true)
+	// The recency bounds read the most recent trusted time of a session, its activity or its newest message time, as lastActive gives it
+	bounded := cloneFilter(f)
+	bounded.ActiveBefore, bounded.ActiveAfter = nil, nil
+	where, args := s.where(bounded, true)
+	if t := f.GetActiveBefore(); t != nil {
+		where, args = append(where, lastActive("s")+" < ?"), append(args, seconds(t.AsTime()))
+	}
+	if t := f.GetActiveAfter(); t != nil {
+		where, args = append(where, lastActive("s")+" >= ?"), append(args, seconds(t.AsTime()))
+	}
 	where = append(where, "NOT "+continuedSQL("s"))
 	if !f.GetIncludeOwned() && len(keys) > 0 {
 		where = append(where, "s.owner NOT IN ("+marks(len(keys))+")")
@@ -84,9 +98,10 @@ func (s *store) selection(f *sessionsv1.Filter, keys []string) ([]string, []any)
 	return where, args
 }
 
-// candidates returns the sessions that match the conditions, least recently active first
+// candidates returns the sessions that match the conditions, least recently active first and then earliest started
 func (s *store) candidates(ctx context.Context, q querier, where []string, args []any) ([]*sessionsv1.Session, error) {
-	rows, err := q.QueryContext(ctx, `SELECT `+columns+` FROM sessions s`+whereSQL(where)+` ORDER BY COALESCE(s.last_activity_at, s.started_at), s.id`, args...)
+	rows, err := q.QueryContext(ctx, `SELECT `+columns+` FROM sessions s`+whereSQL(where)+` ORDER BY `+lastActive("s")+`, s.started_at, s.id`,
+		args...)
 	if err != nil {
 		return nil, err
 	}
@@ -106,14 +121,15 @@ func (s *store) candidates(ctx context.Context, q querier, where []string, args 
 	return out, nil
 }
 
-// spared counts the matching sessions that a rule spares: first the sessions a live process runs, then the sessions of a pinned conversation
-func (s *store) spared(ctx context.Context, q querier, f *sessionsv1.Filter, keys []string) (int32, int32, error) {
+// spared counts the matching sessions that a rule spares: first the sessions a live process runs, then the sessions of a pinned conversation.
+// The more conditions narrow every count
+func (s *store) spared(ctx context.Context, q querier, f *sessionsv1.Filter, keys []string, more ...string) (int32, int32, error) {
 	count := func(change func(f *sessionsv1.Filter)) (int32, error) {
 		copied := cloneFilter(f)
 		change(copied)
 		where, args := s.selection(copied, keys)
 		var n int32
-		err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions s`+whereSQL(where), args...).Scan(&n)
+		err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions s`+whereSQL(append(where, more...)), args...).Scan(&n)
 		return n, err
 	}
 	total, err := count(func(*sessionsv1.Filter) {})
@@ -145,20 +161,21 @@ func cloneFilter(f *sessionsv1.Filter) *sessionsv1.Filter {
 	return proto.Clone(f).(*sessionsv1.Filter)
 }
 
-// selected returns the sessions the filter selects and the owned and pinned counts that the rules spare. It opens the read database once
-// for every query
-func (s *store) selected(ctx context.Context, f *sessionsv1.Filter, keys []string) ([]*sessionsv1.Session, int32, int32, error) {
+// selected returns the sessions the filter selects and the owned and pinned counts that the rules spare, all of them narrowed by the more
+// conditions over alias s. It opens the read database once for every query
+func (s *store) selected(ctx context.Context, f *sessionsv1.Filter, keys []string, more ...string) ([]*sessionsv1.Session, int32, int32,
+	error) {
 	db, done, err := s.read(ctx)
 	if err != nil {
 		return nil, 0, 0, err
 	}
 	defer done()
-	owned, pinned, err := s.spared(ctx, db, f, keys)
+	owned, pinned, err := s.spared(ctx, db, f, keys, more...)
 	if err != nil {
 		return nil, 0, 0, err
 	}
 	where, args := s.selection(f, keys)
-	list, err := s.candidates(ctx, db, where, args)
+	list, err := s.candidates(ctx, db, append(where, more...), args)
 	return list, owned, pinned, err
 }
 
@@ -176,9 +193,9 @@ func (s *store) Prune(ctx context.Context, request *sessionsv1.PruneRequest) (*s
 	if request.NeverActiveDays != nil {
 		return s.pruneNeverActive(ctx, request)
 	}
-	f := request.GetFilter()
+	f := cloneFilter(request.GetFilter())
 	if f.GetIncludeOwned() {
-		return nil, errors.New("Deleting never takes a session a terminal or the server runs now. Archive it instead.")
+		return nil, errOwnedPrune
 	}
 	keys := s.living()
 	out := &sessionsv1.PruneResponse{}
@@ -248,6 +265,7 @@ func (s *store) sweep(ctx context.Context, f *sessionsv1.Filter, keys []string, 
 			if len(removed) > 0 && errors.Is(err, fault.ErrContention) {
 				log.Warn().Int("deleted", len(removed)).Msg("The session prune stopped early, because another writer kept the session database " +
 					"busy. Its next run deletes the rest")
+				out.StoppedEarly = true
 				break
 			}
 			failure = err
@@ -276,6 +294,7 @@ func (s *store) sweep(ctx context.Context, f *sessionsv1.Filter, keys []string, 
 		s.deleted(ctx, byProfile, "prune", "")
 	}
 	out.Deleted = int32(len(removed))
+	out.DeletedIds = removed
 	slices.Sort(skipped)
 	out.Skipped = slices.Compact(skipped)
 	if failure != nil {
@@ -519,12 +538,12 @@ func batches(ids []string, conversations map[string]string) [][]string {
 func (s *store) cleanUp(ctx context.Context, f *sessionsv1.Filter, out *sessionsv1.PruneResponse) (*sessionsv1.PruneResponse, error) {
 	listed := out.GetSessions()
 	out.Sessions = nil
-	if len(listed) == 0 {
-		return out, nil
-	}
-	epoch, err := s.cleanUpEpoch(ctx)
-	if err != nil {
-		return nil, err
+	var epoch authority.Epoch
+	if len(listed) > 0 {
+		var err error
+		if epoch, err = s.cleanUpEpoch(ctx); err != nil {
+			return nil, err
+		}
 	}
 	// The consent of a clean-up covers the pinned conversations only when the filter takes them
 	command := authority.Delete{KeepPinned: new(true)}
@@ -569,7 +588,16 @@ func (s *store) cleanUp(ctx context.Context, f *sessionsv1.Filter, out *sessions
 		out.Sessions = append(out.Sessions, session)
 		if mutated.Gone != nil {
 			out.Deleted += int32(len(mutated.Gone.Sessions))
+			out.DeletedIds = append(out.DeletedIds, mutated.Gone.Sessions...)
 		}
+	}
+	// Every prune reaps the tombstones that aged past the retry horizon, also one that deleted nothing
+	if err := s.write(ctx, func(tx *sql.Tx) error { return pruneTombstones(ctx, tx) }); err != nil {
+		if out.GetDeleted() == 0 || !errors.Is(err, fault.ErrContention) {
+			return finish(err)
+		}
+		log.Warn().Int32("deleted", out.GetDeleted()).Msg("The session clean-up left its tombstone cleanup to the next prune, because " +
+			"another writer kept the session database busy")
 	}
 	return finish(nil)
 }
@@ -641,7 +669,7 @@ func staleOpenRule(profile string) emptyRule {
 	listed := marks(len(staleOpenSources))
 	args := append(strings2any(staleOpenSources), strings2any(staleOpenSources)...)
 	return emptyRule{where: `s.ended_at IS NULL AND ` + unpinnedSQL("s") + ` AND COALESCE(s.title, '') = '' AND (s.source IN (` + listed +
-		`) OR ` + surfaceOf("s") + ` IN (` + listed + `)) AND s.started_at < ? AND COALESCE(s.last_activity_at, s.started_at) < ?
+		`) OR ` + surfaceOf("s") + ` IN (` + listed + `)) AND s.started_at < ? AND ` + lastActive("s") + ` < ?
 		AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id) AND (? = '' OR s.profile = ?)`,
 		args: append(args, cutoff, cutoff, profile, profile)}
 }
@@ -657,14 +685,15 @@ type emptySwept struct {
 // on a dry run: terminal app sessions that ended with no title and no message, and open sessions with no title and no message that a
 // schedule, a board, a subagent run, a tool or a rescue started, each a day after it started and was last active. Each goes as the prune
 // sweeps a session, in writes of at most pruneBatch sessions that check each one again; a session that another live process runs, that a
-// turn lease or a summary lock holds, or that has live work stays, and a terminal app session stays while a continuation of it stays.
+// turn lease or a summary lock holds, or that has live work stays, and a terminal app session stays while a continuation of it stays. A
+// later write that fails after some committed tells what went before it and then returns its error.
 func (s *store) SweepEmpty(ctx context.Context, r *sessionsv1.MaintainRequest, progress sessions.Progress) error {
-	found, err := s.sweepEmpty(ctx, r.GetProfile(), r.GetDryRun())
-	if err != nil {
+	found, err := s.Sweep(ctx, &sessionsv1.SweepRequest{Profile: r.GetProfile(), DryRun: r.GetDryRun()})
+	if found == nil {
 		return err
 	}
-	ghosts, open := len(found.Ghosts), len(found.StaleOpen)
-	if ghosts+open == 0 {
+	ghosts, open := len(found.GetGhosts()), len(found.GetStaleOpen())
+	if err == nil && ghosts+open == 0 {
 		return &sessions.Unneeded{Text: "No empty session is old enough to remove."}
 	}
 	what := fmt.Sprintf("%s of the terminal app that ended with no message and %s of schedules, boards, subagents, tools or rescues "+
@@ -673,13 +702,198 @@ func (s *store) SweepEmpty(ctx context.Context, r *sessionsv1.MaintainRequest, p
 		progress("The sweep would remove "+what+". Run it without a dry run to remove them.", sessions.ToneGood)
 		return nil
 	}
-	if found.StoppedEarly {
+	if err != nil {
+		progress("Removed "+what+" before the sweep failed.", sessions.ToneWarn)
+		return err
+	}
+	if found.GetStoppedEarly() {
 		progress("Removed "+what+", and stopped there because another writer kept the database busy. Run the sweep again for the rest.",
 			sessions.ToneWarn)
 		return nil
 	}
 	progress("Removed "+what+".", sessions.ToneGood)
 	return nil
+}
+
+// Estimate measures, before anything is deleted, what the prune of the request would delete: how many sessions it takes and the stored
+// bytes of their messages, beside every session and every stored message byte of the store, the bytes only when it takes a session.
+// Without whole it counts the newest session of each conversation the prune takes. With whole it counts every session the prune deletes
+// with them: each whole conversation of a sweep, and everything the runtime delete of each session reaches for the clean-up of listed ids
+// and for the prune of the chat app sessions that never ran a turn, which takes those that are each their whole conversation. A message
+// row's size is the stored length of each text and binary column the file declares, active and inactive rows alike
+func (s *store) Estimate(ctx context.Context, request *sessionsv1.PruneRequest, whole bool) (*sessionsv1.PruneEstimate, error) {
+	f := cloneFilter(request.GetFilter())
+	neverActive := request.NeverActiveDays != nil
+	// ids are the sessions taken when they are read one by one rather than picked in the SQL of the estimate
+	var ids []string
+	if neverActive {
+		profile, age, err := neverActiveAge(request)
+		if err != nil {
+			return nil, err
+		}
+		found, err := routing{s}.NeverActive(ctx, profile, age)
+		if err != nil {
+			return nil, err
+		}
+		ids, err = routing{s}.loneCandidates(ctx, found)
+		if err != nil {
+			return nil, err
+		}
+	} else if f.GetIncludeOwned() {
+		return nil, errOwnedPrune
+	}
+	listed := neverActive || len(f.GetIds()) > 0
+	var keys []string
+	if !neverActive {
+		keys = s.living()
+	}
+	db, done, err := s.read(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	var taken string
+	var args []any
+	if !neverActive {
+		where, values := s.selection(f, keys)
+		taken, args = `SELECT s.id FROM sessions s`+whereSQL(where), values
+		switch {
+		case listed:
+			rows, err := db.QueryContext(ctx, taken, args...)
+			if err != nil {
+				return nil, err
+			}
+			if ids, err = collect(rows); err != nil {
+				return nil, err
+			}
+		case whole:
+			taken = `SELECT w.id FROM sessions w WHERE w.conversation_id IN (SELECT s.conversation_id FROM sessions s` + whereSQL(where) + `)`
+		}
+	}
+	if listed {
+		if whole {
+			if ids, err = deleteReach(ctx, db, ids); err != nil {
+				return nil, err
+			}
+		}
+		// An empty list is the JSON array, since json_each reads null as one row
+		list, err := json.Marshal(append([]string{}, ids...))
+		if err != nil {
+			return nil, err
+		}
+		taken, args = `SELECT id FROM sessions WHERE id IN (SELECT value FROM json_each(?))`, []any{string(list)}
+	}
+	out := &sessionsv1.PruneEstimate{}
+	if err := db.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM (`+taken+`)), (SELECT COUNT(*) FROM sessions)`, args...).Scan(&out.Prunable,
+		&out.Total); err != nil {
+		return nil, err
+	}
+	if out.Prunable == 0 {
+		return out, nil
+	}
+	size, err := messageBytes(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	if err := db.QueryRowContext(ctx, `SELECT COALESCE(SUM(`+size+`), 0) FROM messages m WHERE m.session_id IN (`+taken+`)`, args...).Scan(
+		&out.PrunableBytes); err != nil {
+		return nil, err
+	}
+	var total int64
+	if err := db.QueryRowContext(ctx, `SELECT COALESCE(SUM(`+size+`), 0) FROM messages m`).Scan(&total); err != nil {
+		return nil, err
+	}
+	out.TotalBytes = &total
+	return out, nil
+}
+
+// deleteReach returns the sessions that the runtime deletes of the sessions take one after the other, each id once: what the delete walk
+// of each one reaches, and nothing for a session an earlier delete took along
+func deleteReach(ctx context.Context, q querier, ids []string) ([]string, error) {
+	seen := map[string]bool{}
+	var out []string
+	for _, id := range ids {
+		if seen[id] {
+			continue
+		}
+		targets, err := deleteTargets(ctx, q, id, nil)
+		if err != nil {
+			return nil, err
+		}
+		for _, target := range targets {
+			if !seen[target] {
+				seen[target] = true
+				out = append(out, target)
+			}
+		}
+	}
+	return out, nil
+}
+
+// messageBytes returns the SQL sum, over the message row under alias m, of the stored length of each text, binary or untyped column that
+// the messages table of the file declares, so a column added later counts too
+func messageBytes(ctx context.Context, q querier) (string, error) {
+	rows, err := q.QueryContext(ctx, `SELECT name FROM pragma_table_info('messages') WHERE UPPER(type) IN ('TEXT', 'BLOB', '')`)
+	if err != nil {
+		return "", err
+	}
+	names, err := collect(rows)
+	if err != nil {
+		return "", err
+	}
+	terms := make([]string, len(names))
+	for i, name := range names {
+		terms[i] = `COALESCE(LENGTH(CAST(m."` + strings.ReplaceAll(name, `"`, `""`) + `" AS BLOB)), 0)`
+	}
+	return cmp.Or(strings.Join(terms, " + "), "0"), nil
+}
+
+// CountPrune counts, in one read and before the prune runs, what the prune of the filter matches: the conversations it takes by their
+// newest session, the matching ones it leaves because a live process runs them, none when the filter takes those, and the matching ones a
+// pin on any of their sessions keeps from it, counted also when the filter takes pinned sessions
+func (s *store) CountPrune(ctx context.Context, f *sessionsv1.Filter) (*sessionsv1.PruneCounts, error) {
+	f = cloneFilter(f)
+	keys := s.living()
+	db, done, err := s.read(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	count := func(f *sessionsv1.Filter, extra ...string) (int64, error) {
+		where, args := s.selection(f, keys)
+		var n int64
+		err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions s`+whereSQL(append(where, extra...)), args...).Scan(&n)
+		return n, err
+	}
+	out := &sessionsv1.PruneCounts{}
+	if out.Matches, err = count(f); err != nil {
+		return nil, err
+	}
+	if !f.GetIncludeOwned() {
+		all := cloneFilter(f)
+		all.IncludeOwned = true
+		taken, err := count(all)
+		if err != nil {
+			return nil, err
+		}
+		out.Open = taken - out.Matches
+	}
+	pinned := cloneFilter(f)
+	pinned.IncludePinned = true
+	if out.Pinned, err = count(pinned, "NOT "+unpinnedSQL("s")); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// Sweep removes the empty sessions that SweepEmpty removes, on the profile of the request or on every profile for an empty one, or lists
+// them on a dry run, and answers them by kind. A later write that fails after some committed returns its error with what went before it
+func (s *store) Sweep(ctx context.Context, request *sessionsv1.SweepRequest) (*sessionsv1.SweepResponse, error) {
+	found, err := s.sweepEmpty(ctx, request.GetProfile(), request.GetDryRun())
+	if err != nil && (request.GetDryRun() || len(found.Ghosts)+len(found.StaleOpen) == 0) {
+		return nil, err
+	}
+	return &sessionsv1.SweepResponse{Ghosts: found.Ghosts, StaleOpen: found.StaleOpen, StoppedEarly: found.StoppedEarly}, err
 }
 
 // sweepEmpty runs the ghost sweep and then the sweep of open empty sessions on the profile, or on every profile for an empty one, and only
@@ -764,14 +978,19 @@ func (s *store) sweepRows(ctx context.Context, rule emptyRule, dryRun bool) ([]s
 		var owners map[string][]string
 		err := s.write(ctx, func(tx *sql.Tx) error {
 			got, owners = nil, nil
-			rows, err := tx.QueryContext(ctx, `SELECT s.id FROM sessions s WHERE s.id IN (`+marks(len(batch))+`) AND `+rule.where,
-				append(strings2any(batch), rule.args...)...)
-			if err != nil {
-				return err
-			}
-			still, err := collect(rows)
-			if err != nil {
-				return err
+			// A conversation larger than one IN list goes whole in its batch, so the check runs over the batch in lists of chunks' size
+			var still []string
+			for _, chunk := range chunks(batch) {
+				rows, err := tx.QueryContext(ctx, `SELECT s.id FROM sessions s WHERE s.id IN (`+marks(len(chunk))+`) AND `+rule.where,
+					append(strings2any(chunk), rule.args...)...)
+				if err != nil {
+					return err
+				}
+				matched, err := collect(rows)
+				if err != nil {
+					return err
+				}
+				still = append(still, matched...)
 			}
 			var quiet []string
 			for _, id := range still {
@@ -820,36 +1039,29 @@ func (s *store) sweepRows(ctx context.Context, rule emptyRule, dryRun bool) ([]s
 	return removed, stopped, failure
 }
 
-// pruneNeverActive deletes the chat app sessions of the filter's profile that never ran a turn and started more than the request's days
-// ago, or lists them on a dry run, oldest started first. Owned counts the sessions a live turn or summary kept, and Routes the chat
-// routes that went with the deleted sessions. A filter that sets anything besides its profile is refused, because the two prunes pick
-// sessions in different ways, and so is a count of days that is negative or not a number. Infinite days match no session
+// pruneNeverActive deletes the chat app sessions of the filter's profile that never ran a turn, started more than the request's days ago
+// and are each their whole conversation, or lists them on a dry run, oldest started first. Owned counts the sessions a live turn or
+// summary kept, and Routes the chat routes that went with the deleted sessions. The request is read by neverActiveAge. A failure of the
+// route sweep after the delete committed comes back with the response of what it deleted
 func (s *store) pruneNeverActive(ctx context.Context, request *sessionsv1.PruneRequest) (*sessionsv1.PruneResponse, error) {
-	rest := &sessionsv1.Filter{}
-	if request.GetFilter() != nil {
-		rest = proto.Clone(request.GetFilter()).(*sessionsv1.Filter)
-	}
-	profile := rest.GetProfile()
-	rest.Profile = ""
-	if !proto.Equal(rest, &sessionsv1.Filter{}) {
-		return nil, fault.Refuse(fault.ReasonInvalidParams, "never_active_days",
-			"a prune of sessions that never ran a turn takes no filter but the profile")
-	}
-	days := request.GetNeverActiveDays()
-	if math.IsNaN(days) || days < 0 {
-		return nil, fault.Refuse(fault.ReasonInvalidParams, "never_active_days", "the days must be a number of 0 or more")
-	}
-	age := time.Duration(math.MaxInt64)
-	if days < float64(math.MaxInt64)/float64(neverActiveDay) {
-		age = time.Duration(days * float64(neverActiveDay))
+	profile, age, err := neverActiveAge(request)
+	if err != nil {
+		return nil, err
 	}
 	found, err := routing{s}.NeverActive(ctx, profile, age)
 	if err != nil {
 		return nil, err
 	}
-	ids := make([]string, len(found))
-	for i, candidate := range found {
-		ids[i] = candidate.ID
+	// The prune leaves a session that is not its whole conversation, so the listing leaves it out too
+	lone, err := routing{s}.loneCandidates(ctx, found)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, candidate := range found {
+		if _, ok := slices.BinarySearch(lone, candidate.ID); ok {
+			ids = append(ids, candidate.ID)
+		}
 	}
 	listed, err := s.listedByID(ctx, ids)
 	if err != nil {
@@ -861,7 +1073,7 @@ func (s *store) pruneNeverActive(ctx context.Context, request *sessionsv1.PruneR
 		return out, nil
 	}
 	pruned, err := routing{s}.PruneNeverActive(ctx, profile, age)
-	if err != nil {
+	if err != nil && len(pruned.Deleted) == 0 {
 		return nil, err
 	}
 	byID := map[string]*sessionsv1.Session{}
@@ -877,7 +1089,30 @@ func (s *store) pruneNeverActive(ctx context.Context, request *sessionsv1.PruneR
 		out.Sessions = append(out.Sessions, session)
 	}
 	out.Deleted, out.Routes, out.Owned = int32(pruned.Sessions), int32(pruned.Routes), int32(pruned.Skipped)
-	return out, nil
+	out.DeletedIds = pruned.Removed
+	return out, err
+}
+
+// neverActiveAge reads the profile and the age of a prune of the chat app sessions that never ran a turn. A filter that sets anything
+// besides its profile is refused, because the two prunes pick sessions in different ways, and so is a count of days that is negative or
+// not a number. Infinite days are the longest age, which no session reaches
+func neverActiveAge(request *sessionsv1.PruneRequest) (string, time.Duration, error) {
+	rest := cloneFilter(request.GetFilter())
+	profile := rest.GetProfile()
+	rest.Profile = ""
+	if !proto.Equal(rest, &sessionsv1.Filter{}) {
+		return "", 0, fault.Refuse(fault.ReasonInvalidParams, "never_active_days",
+			"a prune of sessions that never ran a turn takes no filter but the profile")
+	}
+	days := request.GetNeverActiveDays()
+	if math.IsNaN(days) || days < 0 {
+		return "", 0, fault.Refuse(fault.ReasonInvalidParams, "never_active_days", "the days must be a number of 0 or more")
+	}
+	age := time.Duration(math.MaxInt64)
+	if days < float64(math.MaxInt64)/float64(neverActiveDay) {
+		age = time.Duration(days * float64(neverActiveDay))
+	}
+	return profile, age, nil
 }
 
 // listedByID returns the sessions with the ids in the order of the ids, leaving out an id the store no longer has, in one read

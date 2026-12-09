@@ -12,11 +12,11 @@ import (
 )
 
 func hasRoute(route provider.Route) bool {
-	return strings.TrimSpace(route.APIKey) != "" || route.Sign != nil
+	return strings.TrimSpace(route.APIKey) != "" || route.Sign != nil || route.Token != nil
 }
 
 func hasAuth(credential Credential, spec provider.Spec, auth provider.AuthKind) bool {
-	if strings.TrimSpace(credential.APIKey) == "" && credential.Sign == nil {
+	if strings.TrimSpace(credential.APIKey) == "" && credential.Sign == nil && credential.Token == nil {
 		return false
 	}
 	return auth == "" || cmp.Or(credential.Auth, spec.Auth) == auth
@@ -115,9 +115,11 @@ func (r *Registry) routeAuth(ctx context.Context, instance provider.Instance, au
 	if !instance.Known {
 		return provider.Route{}, false
 	}
-	first, spare, _ := rows(instance)
+	// A provider with no accounts of its own takes the default profile's provider's accounts after its own credential outside them
+	owner := r.accountsOf(instance)
+	first, spare, _ := rows(owner)
 	seen := map[string]bool{}
-	candidates := make([]Account, 0, len(instance.Accounts)+1)
+	candidates := make([]Account, 0, len(owner.Accounts)+1)
 	add := func(account Account) {
 		if seen[account.Name] {
 			return
@@ -125,20 +127,23 @@ func (r *Registry) routeAuth(ctx context.Context, instance provider.Instance, au
 		seen[account.Name] = true
 		candidates = append(candidates, account)
 	}
+	if len(instance.Accounts) == 0 {
+		add(Outside(instance))
+	}
 	for _, account := range first {
 		add(account)
 	}
 	for _, account := range spare {
 		add(account)
 	}
-	for _, name := range instance.Accounts {
-		add(Of(instance, name))
+	for _, name := range owner.Accounts {
+		add(Of(owner, name))
 	}
 	add(Outside(instance))
 
-	sole := r.sole(instance)
+	sole := r.sole(owner)
 	for _, account := range candidates {
-		credential, ok, _ := r.usable(ctx, account, "", sole, renew)
+		credential, ok, _ := r.usable(ctx, instance, account, "", sole, renew)
 		if !ok || !hasAuth(credential, instance.Spec, auth) {
 			continue
 		}

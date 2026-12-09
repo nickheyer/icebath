@@ -12,12 +12,6 @@ type Registrant interface {
 	SignIns() []credentials.SignIn
 }
 
-// Registrant that keeps a profile's choice of provider in a setting, such as the provider the agent starts new sessions with. Choice
-// returns the setting's key, and a logout clears that setting when its value is the provider being signed out
-type Chooser interface {
-	Choice() string
-}
-
 type Registry struct {
 	registrants registry.List[Registrant]
 }
@@ -32,17 +26,6 @@ func (r *Registry) SignIns() []credentials.SignIn {
 		ways = append(ways, registrant.SignIns()...)
 	}
 	return ways
-}
-
-// Lists the keys for the settings where registrants keep a profile's choice of provider, in the order the registrants registered
-func (r *Registry) Choices() []string {
-	var keys []string
-	for _, registrant := range r.registrants.All() {
-		if chooser, ok := registrant.(Chooser); ok {
-			keys = append(keys, chooser.Choice())
-		}
-	}
-	return keys
 }
 
 // Sign-ins plugins register, run by auth add

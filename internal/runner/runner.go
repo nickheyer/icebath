@@ -118,6 +118,9 @@ type Scheduler interface {
 	Job(ctx context.Context, cfg *config.Config, ref string) (Job, error)
 	// Runs the job now, what fired it told to the agent as context of this run alone
 	Fire(ctx context.Context, cfg *config.Config, ref, context string) error
+	// Runs the job now for an outside event, what the event says told to the agent as context of this run alone. A run whose event the
+	// strict scan of a prompt flags fails, and the failure is kept with the job
+	Event(ctx context.Context, cfg *config.Config, ref, event string) error
 }
 
 // One job of the scheduler as other features see it

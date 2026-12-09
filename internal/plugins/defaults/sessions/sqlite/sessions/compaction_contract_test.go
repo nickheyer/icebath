@@ -65,7 +65,7 @@ func TestCompactHandsOutTheVersionALaterEditRewritesWith(t *testing.T) {
 	first := plainMessage(sessionsv1.Role_ROLE_USER, "m0")
 	st, id := pruneOwned(t, first)
 	partial := plainMessage(sessionsv1.Role_ROLE_ASSISTANT, "partial")
-	if err := st.Compact(ctx, id, first.GetId(), revisionOf(t, st, id), []*sessionsv1.Message{partial}); err != nil {
+	if err := st.Compact(ctx, id, first.GetId(), revisionOf(t, st, id), []*sessionsv1.Message{partial}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if partial.GetId() <= 0 || partial.GetVersion() == "" {
@@ -90,7 +90,7 @@ func TestCompactKeepsTheExactTimeOfACopy(t *testing.T) {
 	turn := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "one logical turn", Time: timestamppb.New(fromSeconds(exact))}
 	st, id := pruneOwned(t, turn)
 	copied := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "one logical turn", Uid: turn.GetUid(), Time: turn.GetTime()}
-	if err := st.Compact(ctx, id, turn.GetId(), revisionOf(t, st, id), []*sessionsv1.Message{copied}); err != nil {
+	if err := st.Compact(ctx, id, turn.GetId(), revisionOf(t, st, id), []*sessionsv1.Message{copied}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, row := range []int64{turn.GetId(), copied.GetId()} {
@@ -118,7 +118,7 @@ func TestCompactWithAMessageThatCannotBeStoredChangesNothing(t *testing.T) {
 	st, id := pruneOwned(t, plainMessage(sessionsv1.Role_ROLE_USER, "old-user"), reply)
 	before := rowsAll(t, st, id)
 	err := st.Compact(ctx, id, reply.GetId(), revisionOf(t, st, id), []*sessionsv1.Message{plainMessage(sessionsv1.Role_ROLE_ASSISTANT, "summary"),
-		{Role: sessionsv1.Role_ROLE_USER, Merged: -1}})
+		{Role: sessionsv1.Role_ROLE_USER, Merged: -1}}, nil, nil)
 	if err == nil {
 		t.Fatal("a compaction with a message that can't be stored was stored")
 	}
@@ -136,7 +136,7 @@ func TestCompactFoldsTheActiveRows(t *testing.T) {
 		plainMessage(sessionsv1.Role_ROLE_USER, "m2")}
 	st, id := pruneOwned(t, seeded...)
 	summary := plainMessage(sessionsv1.Role_ROLE_ASSISTANT, "SUMMARY")
-	if err := st.Compact(ctx, id, seeded[2].GetId(), revisionOf(t, st, id), []*sessionsv1.Message{summary}); err != nil {
+	if err := st.Compact(ctx, id, seeded[2].GetId(), revisionOf(t, st, id), []*sessionsv1.Message{summary}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	model := messagesContractModel(t, st, id)
@@ -163,7 +163,7 @@ func TestCompactCountsTheMessagesItStored(t *testing.T) {
 	st, id := pruneOwned(t, first)
 	if err := st.Compact(ctx, id, first.GetId(), revisionOf(t, st, id), []*sessionsv1.Message{plainMessage(sessionsv1.Role_ROLE_ASSISTANT, "SUMMARY"),
 		{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "calls", ToolCalls: messagesContractCalls(1, "post")},
-		{Role: sessionsv1.Role_ROLE_TOOL, Text: "out", ToolName: "terminal", ToolCallId: "call-post-0"}}); err != nil {
+		{Role: sessionsv1.Role_ROLE_TOOL, Text: "out", ToolName: "terminal", ToolCallId: "call-post-0"}}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if messages, calls := rowsCounts(t, st, id); messages != 3 || calls != 1 {
@@ -187,7 +187,8 @@ func TestCompactMovesTheRowsPastTheWatermark(t *testing.T) {
 	if err := st.Append(ctx, id, tailA, tailB); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.Compact(ctx, id, watermark, revisionOf(t, st, id), []*sessionsv1.Message{plainMessage(sessionsv1.Role_ROLE_ASSISTANT, "SUMMARY")}); err != nil {
+	if err := st.Compact(ctx, id, watermark, revisionOf(t, st, id), []*sessionsv1.Message{plainMessage(sessionsv1.Role_ROLE_ASSISTANT, "SUMMARY")}, nil,
+		nil); err != nil {
 		t.Fatal(err)
 	}
 	model := messagesContractModel(t, st, id)
@@ -246,7 +247,8 @@ func TestCompactFromAnEmptyWatermarkKeepsEveryLaterRow(t *testing.T) {
 	if err := st.Append(ctx, id, plainMessage(sessionsv1.Role_ROLE_USER, "appeared later")); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.Compact(ctx, id, watermark, revisionOf(t, st, id), []*sessionsv1.Message{plainMessage(sessionsv1.Role_ROLE_ASSISTANT, "SUMMARY")}); err != nil {
+	if err := st.Compact(ctx, id, watermark, revisionOf(t, st, id), []*sessionsv1.Message{plainMessage(sessionsv1.Role_ROLE_ASSISTANT, "SUMMARY")}, nil,
+		nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := rowsTexts(messagesContractModel(t, st, id)); !slices.Equal(got, []string{"SUMMARY", "appeared later"}) {

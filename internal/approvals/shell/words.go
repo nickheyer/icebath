@@ -155,7 +155,7 @@ func (l Lexer) literalOutput(script string) (string, bool) {
 	if len(tokens) == 0 {
 		return "", false
 	}
-	command, args := strings.ToLower(tokens[0]), tokens[1:]
+	command, args := lowerName(tokens[0]), tokens[1:]
 	switch command {
 	case "echo":
 		for len(args) > 0 && echoFlags.MatchString(args[0]) {
@@ -421,7 +421,7 @@ func (l Lexer) CommandWords(text string) iter.Seq[Span] {
 				}
 				pos = end
 				plain := l.Deobfuscate(word)
-				name := strings.ToLower(Base(plain))
+				name := lowerName(Base(plain))
 				if skipArg {
 					skipArg = false
 					continue

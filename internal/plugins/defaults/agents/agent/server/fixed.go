@@ -39,7 +39,9 @@ func (a *Agent) sessionValues(settings *config.Config) (map[string]any, string) 
 	// shortcut reaches new sessions alone
 	if written, _ := values[agentconfig.Model].(string); written != "" {
 		if found, ok := lookupAlias(settings, written); ok {
-			values[agentconfig.Model] = cmp.Or(found.writtenModel, found.model)
+			if !found.direct {
+				values[agentconfig.Model] = cmp.Or(found.writtenModel, found.model)
+			}
 			named = cmp.Or(found.provider, named)
 		}
 	}

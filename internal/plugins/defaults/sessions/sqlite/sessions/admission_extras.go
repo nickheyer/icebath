@@ -10,6 +10,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 
 	"github.com/nickheyer/icebath/v2/internal/contexts"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
@@ -195,8 +196,8 @@ func claimAPITarget(ctx context.Context, tx *sql.Tx, in authority.Input) error {
 }
 
 // rewriteIn runs the /retry rewrite of the transcript inside the admission write and returns the session it rewrote. A refusal and a
-// failure of the database come back as they are, and any other failure of the rewrite is a *authority.RetryRewriteRefused, so the input
-// is refused and nothing is written
+// failure of the database that rewriteRefusedBy does not name come back as they are, and any other failure of the rewrite is a
+// *authority.RetryRewriteRefused, so the input is refused and nothing is written
 func (s *store) rewriteIn(ctx context.Context, tx *sql.Tx, rewrite authority.TranscriptRewrite) (string, error) {
 	var session string
 	var err error
@@ -214,15 +215,29 @@ func (s *store) rewriteIn(ctx context.Context, tx *sql.Tx, rewrite authority.Tra
 		return session, nil
 	}
 	var problem *sqlite.Error
-	if _, refused := fault.Refused(err); refused || errors.As(err, &problem) || ctx.Err() != nil {
+	if _, refused := fault.Refused(err); refused || errors.As(err, &problem) && !rewriteRefusedBy(problem) || ctx.Err() != nil {
 		return "", err
 	}
 	return "", &authority.RetryRewriteRefused{Session: session, Err: err}
 }
 
+// rewriteRefusedBy reports whether SQLite refused a statement of the rewrite for what the statement wrote and not for the state of the
+// database: a constraint, a mismatched type, a value too big, a misused or out of range binding, or an internal error. Upstream's
+// _retry_rewrite lets only Python's OperationalError through, which SQLite's contention and file errors raise, and refuses the others as
+// the rewrite's own. A damaged file goes through as well, so the store latches the damage
+func rewriteRefusedBy(problem *sqlite.Error) bool {
+	switch problem.Code() & 0xff {
+	case sqlite3.SQLITE_INTERNAL, sqlite3.SQLITE_NOTFOUND, sqlite3.SQLITE_TOOBIG, sqlite3.SQLITE_CONSTRAINT, sqlite3.SQLITE_MISMATCH,
+		sqlite3.SQLITE_MISUSE, sqlite3.SQLITE_RANGE:
+		return true
+	}
+	return false
+}
+
 // rewindCarrier rewinds the transcript of the session to the message a /retry sends again and keeps the summary handoff that message
-// carries, as a hidden row the model reads. It applies only while the active message ids are still the ones the caller planned with,
-// the message is an active user message that carries a summary handoff, and what it says besides the handoff is still the text given
+// carries, as a hidden row the model reads with the message's data use. It applies only while the active message ids are still the ones the
+// caller planned with, the message is an active user message that carries a summary handoff, and what it says besides the handoff is still
+// the text given
 func (s *store) rewindCarrier(ctx context.Context, tx *sql.Tx, r authority.CarrierRewind) error {
 	if err := s.ledgerGuards(ctx, tx, r.Session); err != nil {
 		return err
@@ -267,7 +282,8 @@ func (s *store) rewindCarrier(ctx context.Context, tx *sql.Tx, r authority.Carri
 	if _, err := takeBack(ctx, tx, r.Session, r.Row, r.Row); err != nil {
 		return err
 	}
-	kept := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: handoff, Summary: true, ModelOnly: true, Display: "hidden"}
+	kept := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: handoff, Summary: true, ModelOnly: true, Display: "hidden",
+		Time: target.GetTime(), DataUse: slices.Clone(target.GetDataUse())}
 	if err := insert(ctx, tx, r.Session, kept); err != nil {
 		return err
 	}
@@ -283,8 +299,9 @@ func (s *store) rewindCarrier(ctx context.Context, tx *sql.Tx, r authority.Carri
 }
 
 // replaceActive replaces the active messages of the transcript of the session with the messages given, while the active message ids are
-// still the ones the caller planned with. The replaced rows leave the transcript and stay stored, so a later row that is a copy of one
-// keeps its place
+// still the ones the caller planned with, the way a live replace does (upstream replace_messages_in_transaction with active_only): the
+// active rows are deleted and the rows a compaction or a prune folded stay, the notices shown after the deleted rows stay where they were
+// shown, a message whose first row went keeps one place, and the messages given are stored as active rows
 func (s *store) replaceActive(ctx context.Context, tx *sql.Tx, r authority.ActiveReplace) error {
 	if err := s.ledgerGuards(ctx, tx, r.Session); err != nil {
 		return err
@@ -292,40 +309,72 @@ func (s *store) replaceActive(ctx context.Context, tx *sql.Tx, r authority.Activ
 	if err := sameActive(ctx, tx, r.Session, r.Active); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE messages SET active = 0 WHERE session_id = ? AND active = 1`, r.Session); err != nil {
+	var from sql.NullInt64
+	if err := tx.QueryRowContext(ctx, `SELECT MIN(id) FROM messages WHERE session_id = ? AND active = 1`, r.Session).Scan(&from); err != nil {
 		return err
+	}
+	if from.Valid {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE session_id = ? AND active = 1`, r.Session); err != nil {
+			return err
+		}
+		if err := keepNotes(ctx, tx, r.Session, from.Int64); err != nil {
+			return err
+		}
+		if err := reslotLost(ctx, tx, r.Session); err != nil {
+			return err
+		}
 	}
 	for _, m := range r.Messages {
 		if m == nil {
 			return errors.New("A message of the transcript to write in place of the active one is missing.")
 		}
-		if err := insert(ctx, tx, r.Session, proto.Clone(m).(*sessionsv1.Message)); err != nil {
+		copied := proto.Clone(m).(*sessionsv1.Message)
+		copied.Compacted, copied.Removed = false, false
+		if err := insert(ctx, tx, r.Session, copied); err != nil {
 			return err
 		}
 	}
 	return recount(ctx, tx, r.Session)
 }
 
-// ledgerGuards refuses a rewrite of the transcript of the session while it can't take one: a missing session (not_found), a session a
-// summary ended (*fault.CompressionClosed, with the newest session along its line of summaries), and then what requireUnleased refuses:
-// a live summary lock on the session, a live turn lease on its conversation and a session another live process runs. A summary ended the
-// session only when it has an end time with that reason, as upstream's _ended_by_compression reads it
+// ledgerGuards refuses a rewrite of the transcript of the session while it can't take one, in the order of upstream's
+// _check_transcript_write_guards: a missing session (sessions.ErrNotFound), a live summary lock on the session, a live turn lease on its
+// conversation, a session a summary ended (*fault.CompressionClosed, with the tip of its compression chain), and last a session another
+// live process runs. A lock or a lease that expired, or whose holder process ended, is deleted in the same write. A summary ended the
+// session only when it has an end time with that reason, as upstream's _ended_by_compression reads it. None of these is a refusal, so
+// rewriteIn hands each back as a *authority.RetryRewriteRefused, as upstream's _retry_rewrite does
 func (s *store) ledgerGuards(ctx context.Context, tx *sql.Tx, session string) error {
 	var reason sql.NullString
-	err := tx.QueryRowContext(ctx, `SELECT CASE WHEN ended_at IS NOT NULL THEN end_reason END FROM sessions WHERE id = ?`, session).Scan(&reason)
+	var conversation string
+	err := tx.QueryRowContext(ctx, `SELECT CASE WHEN ended_at IS NOT NULL THEN end_reason END, COALESCE(NULLIF(conversation_id, ''), id)
+		FROM sessions WHERE id = ?`, session).Scan(&reason, &conversation)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return fault.Refuse(fault.ReasonNotFound, "session_id", "no session has this id")
+		return sessions.ErrNotFound
 	case err != nil:
 		return err
-	case reason.String == sessions.EndCompression:
-		chain, err := ledgerChain(ctx, tx, session)
+	}
+	live, err := s.liveHold(ctx, tx, "compression_locks", "session_id", session)
+	if err != nil {
+		return err
+	}
+	if live {
+		return fault.CompressionInProgress(session)
+	}
+	if live, err = s.liveHold(ctx, tx, "session_turn_leases", "conversation_id", conversation); err != nil {
+		return err
+	}
+	if live {
+		return fault.TurnLeaseLost(session, "A turn is running in session "+session+", so nothing was changed. Try again once it finishes.")
+	}
+	if reason.String == sessions.EndCompression {
+		tip, err := tipOn(ctx, tx, session)
 		if err != nil {
 			return err
 		}
-		return &fault.CompressionClosed{Session: session, Tip: chain[len(chain)-1]}
+		return &fault.CompressionClosed{Session: session, Tip: tip}
 	}
-	return s.requireUnleased(ctx, tx, session)
+	return s.check(ctx, tx, session, false)
 }
 
 // sameActive refuses with fault.RewindHistoryChanged unless the active message ids of the session, in order, are the ones given
@@ -395,13 +444,9 @@ func ledgerBoundary(ctx context.Context, tx *sql.Tx, row ledgerRow, notice strin
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", err
 	}
-	var metadata any
-	if display != nil {
-		text, err := authority.StoredObject(display)
-		if err != nil {
-			return "", err
-		}
-		metadata = text
+	metadata, err := boundaryDisplay(display)
+	if err != nil {
+		return "", err
 	}
 	if forced && after != nil && tail && role == "assistant" && kind.String == ledgerFailedTurn && id > *after {
 		_, err := tx.ExecContext(ctx, `UPDATE messages SET content = ?, display_metadata = ? WHERE id = ?`, notice, metadata, id)
@@ -415,7 +460,7 @@ func ledgerBoundary(ctx context.Context, tx *sql.Tx, row ledgerRow, notice strin
 	if err := insert(ctx, tx, target, m); err != nil {
 		return "", err
 	}
-	if metadata != nil && metadata != "{}" {
+	if metadata != nil {
 		if _, err := tx.ExecContext(ctx, `UPDATE messages SET display_metadata = ? WHERE id = ?`, metadata, m.GetId()); err != nil {
 			return "", err
 		}
@@ -425,6 +470,30 @@ func ledgerBoundary(ctx context.Context, tx *sql.Tx, row ledgerRow, notice strin
 		return "", err
 	}
 	return target, recount(ctx, tx, target)
+}
+
+// boundaryDisplay returns the display metadata of a boundary as its column keeps it, the way upstream's _encode_display_metadata writes
+// it: none for a value Python reads as false, text is read as the JSON it holds, and a value that is no JSON object then is none too, so
+// display metadata that can't be drawn never fails the settlement that writes the boundary
+func boundaryDisplay(display any) (any, error) {
+	if !jsonx.Truthy(display) {
+		return nil, nil
+	}
+	if text, ok := display.(string); ok {
+		value, err := jsonx.DecodeLoose([]byte(text))
+		if err != nil {
+			return nil, nil
+		}
+		display = value
+	}
+	if jsonx.KindOf(display) != jsonx.KindDict {
+		return nil, nil
+	}
+	text, err := authority.StoredObject(display)
+	if err != nil {
+		return nil, err
+	}
+	return text, nil
 }
 
 // ledgerResult returns the text a settled input stores of its result: the result kept to what a replay and the accounting read, with

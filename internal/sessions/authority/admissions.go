@@ -275,7 +275,8 @@ type APITarget struct {
 
 // TranscriptRewrite is the rewrite of the transcript that a /retry runs inside its admission write: a CarrierRewind or an ActiveReplace.
 // When the transcript moved since the caller planned the rewrite, the admission is refused with a RetryRewriteRefused and nothing is
-// written. A refusal or a store failure from the rewrite is returned as it is.
+// written. A refusal is returned as it is, and so is a store failure that is no fault of the rewrite's own statements, such as a
+// busy or damaged database; a constraint, type, size or binding failure of those statements is a RetryRewriteRefused too.
 type TranscriptRewrite interface {
 	rewrite()
 }

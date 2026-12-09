@@ -26,6 +26,10 @@ func Register(registry *models.Registry) {
 	registry.Register(catalog{})
 }
 
+func (catalog) Kinds() []string {
+	return []string{bedrockconfig.Name}
+}
+
 const (
 	// listWait is the time limit for one call that lists models.
 	listWait = 30 * time.Second
@@ -57,6 +61,23 @@ func bearer(route provider.Route) string {
 		return ""
 	}
 	return strings.TrimSpace(route.APIKey)
+}
+
+// signed returns how a listing request carries the route's credential: AWS's signature, otherwise the route's Bedrock API key in the form
+// the provider's Key header setting sends it. It is nil when the route has neither.
+func signed(route provider.Route) func(*http.Request, []byte) error {
+	if route.Sign != nil {
+		return route.Sign
+	}
+	key := bearer(route)
+	if key == "" {
+		return nil
+	}
+	form := route.ModelsKeyForm()
+	return func(request *http.Request, _ []byte) error {
+		form.Set(request.Header, key)
+		return nil
+	}
 }
 
 // control returns the region control plane's address for the route: the address its credential resolves, with the user's FIPS and
@@ -122,7 +143,7 @@ type replies struct {
 // profiles, then the models only Bedrock Mantle lists. Each row has every fact the listings state and the prices AWS's price list states.
 func (catalog) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
 	route := env.Route
-	if route.Spec != bedrockconfig.Name || route.Sign == nil && bearer(route) == "" {
+	if route.Sign == nil && bearer(route) == "" {
 		return nil, false
 	}
 	got := read(ctx, env, route)
@@ -160,7 +181,7 @@ func read(ctx context.Context, env *models.Env, route provider.Route) replies {
 		var listing struct {
 			ModelSummaries []foundation `json:"modelSummaries"`
 		}
-		if err := aws.Call(ctx, client, "ListFoundationModels", http.MethodGet, base+"/foundation-models", nil, route.Sign, bearer(route),
+		if err := aws.Call(ctx, client, "ListFoundationModels", http.MethodGet, base+"/foundation-models", nil, signed(route), "",
 			&listing); err != nil {
 			log.Warn().Err(err).Str("region", region).Msg("Bedrock's foundation models could not be listed")
 		} else {
@@ -176,7 +197,7 @@ func read(ctx context.Context, env *models.Env, route provider.Route) replies {
 				Summaries []profile `json:"inferenceProfileSummaries"`
 				NextToken string    `json:"nextToken"`
 			}
-			if err := aws.Call(ctx, client, "ListInferenceProfiles", http.MethodGet, address, nil, route.Sign, bearer(route), &page); err != nil {
+			if err := aws.Call(ctx, client, "ListInferenceProfiles", http.MethodGet, address, nil, signed(route), "", &page); err != nil {
 				log.Debug().Err(err).Str("region", region).Msg("Bedrock's inference profiles could not be listed")
 				break
 			}
@@ -193,7 +214,7 @@ func read(ctx context.Context, env *models.Env, route provider.Route) replies {
 	for _, path := range mantlePaths {
 		var reply any
 		address := host + path + "/models"
-		if err := aws.Call(ctx, client, "ListModels", http.MethodGet, address, nil, route.Sign, bearer(route), &reply); err != nil {
+		if err := aws.Call(ctx, client, "ListModels", http.MethodGet, address, nil, signed(route), "", &reply); err != nil {
 			log.Debug().Err(err).Str("address", address).Msg("Bedrock Mantle's models could not be listed")
 			continue
 		}

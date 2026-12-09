@@ -27,13 +27,14 @@ func Register(registry *models.Registry) {
 	registry.Register(catalog{})
 }
 
+func (catalog) Kinds() []string {
+	return []string{fireworksconfig.Name}
+}
+
 // List reads the OpenAI compatible listing at the provider's base URL, then the model list of every account the listed ids name, and
 // fills each listed model with the control plane's facts for it. The listing's own facts win.
 func (catalog) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
 	route := env.Route
-	if route.Spec != fireworksconfig.Name {
-		return nil, false
-	}
 	items, ok := models.Fetch(ctx, env.Config, route, "")
 	if !ok {
 		return nil, false
@@ -98,8 +99,8 @@ func plane(ctx context.Context, env *models.Env, route provider.Route, rows []pr
 		}
 	}
 	headers := map[string]string{"Accept": "application/json", "User-Agent": provider.UserAgent("icebath-cli")}
-	if route.APIKey != "" {
-		headers["Authorization"] = "Bearer " + route.APIKey
+	for name, value := range route.ModelsKeyForm().Headers(route.APIKey) {
+		headers[name] = value
 	}
 	var out []provider.Facts
 	for account, ids := range wanted {

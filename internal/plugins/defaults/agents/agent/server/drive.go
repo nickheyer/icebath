@@ -607,20 +607,24 @@ func (t *ticket) end(e turnEnd) {
 // the queue before it does. Another turn of the session is never touched
 func (a *Agent) cancelTicket(r *run, t *ticket, cause string) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if t.stop != nil {
 		if r.halt == "" {
 			r.halt = cause
 		}
 		t.stop()
+		r.mu.Unlock()
 		return
 	}
+	admission := ""
 	if at := slices.IndexFunc(r.queue, func(q queued) bool { return q.ticket == t }); at >= 0 {
-		a.settleAdmission(r, r.queue[at].admission)
+		admission = r.queue[at].admission
 		r.queue = slices.Delete(r.queue, at, at+1)
 		r.unhold()
 		t.end(turnEnd{stopped: true})
 	}
+	r.mu.Unlock()
+	// The withdrawal from the admission ledger is asked outside the run's lock, which a write to the store is never made under
+	a.settleAdmission(r, admission)
 }
 
 // Follows the turn of the run's message to its end, the turns of what the user sent the session before and after it left alone: what
@@ -902,7 +906,7 @@ func (d Driver) Steer(ctx context.Context, session, text string) (bool, error) {
 	if r == nil || text == "" {
 		return false, nil
 	}
-	return a.steerAll(ctx, r, text, false, ""), nil
+	return a.steerAll(ctx, r, text, false, "", ""), nil
 }
 
 // What the goal judge decides of the session's reply against a stop condition, on the session's helper model: done, blocked, or neither

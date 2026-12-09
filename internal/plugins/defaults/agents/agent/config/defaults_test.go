@@ -71,7 +71,7 @@ func TestWhatTheChatsShowIsKeptOnceForEveryProfile(t *testing.T) {
 	if got := cfg.GetString(agentconfig.Markup); got != agentconfig.MarkupRaw {
 		t.Errorf("another profile reads markup %q", got)
 	}
-	if got := cfg.GetInt(agentconfig.MaxTurns); got != agentconfig.Steps {
+	if got := cfg.GetInt(agentconfig.MaxTurns); got != 0 {
 		t.Errorf("another profile reads max_turns %d", got)
 	}
 }

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"os"
 	"strings"
 	"testing"
 
@@ -14,6 +15,9 @@ import (
 // agent/subagents/redaction.py redact_child_text)
 func TestChildTextMasksAsTheProfileSays(t *testing.T) {
 	cfg := config.New(t.TempDir())
+	if err := os.MkdirAll(cfg.ProfileDir("childtext"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	toolsconfig.Register(cfg, func() []config.Option { return nil }, nil, nil)
 	if err := cfg.Load(); err != nil {
 		t.Fatal(err)

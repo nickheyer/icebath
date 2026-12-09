@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 // Speed tiers a request can ask for, as their words and the tiers they stand for: normal is none
@@ -82,6 +83,32 @@ func (f Facts) TierMode(tier string) (Mode, bool) {
 		}
 	}
 	return Mode{}, false
+}
+
+// FirstParty reports whether the route goes to its kind's own API, the one the speed and service modes that models.dev states for the
+// kind's models describe. With the kind as its plugin registers it, that is a route with no address of its own, one at the origin of the
+// address the kind registers, and for a kind whose address is not the user's to give, one at an address its Native names. A route anywhere
+// else, such as a proxy, a relay of the kind's API or another host below the kind's own, takes the facts Relayed gives
+func (r *Registry) FirstParty(route Route) bool {
+	if strings.TrimSpace(route.BaseURL) == "" {
+		return true
+	}
+	registered, _ := r.Spec(route.Spec)
+	switch {
+	case httpx.SameBaseOrigin(route.BaseURL, registered.BaseURL):
+		return true
+	case registered.Own() || registered.Native == nil:
+		return false
+	}
+	return registered.Native(route.BaseURL)
+}
+
+// Relayed returns the facts that models.dev states for a model as they hold on a route that is not first party: without the speed and
+// service modes, which describe the vendor's own API, so TierMode and Tiers list none and TierFields asks a tier with the API's plain
+// fields, which the provider's refusal then teaches about
+func (f Facts) Relayed() Facts {
+	f.Modes = nil
+	return f
 }
 
 // Tiers returns the tiers that a source lists for the model, in the order priority, ultrafast, flex.
@@ -315,7 +342,7 @@ func (r *Registry) Untiered(ctx context.Context, cfg *config.Config, known Knowe
 	}
 	spec := instance.Spec
 	route := Route{Provider: instance.ID, Spec: spec.Name, Model: model, BaseURL: spec.BaseURL, Address: instance.Address, Mode: spec.Mode,
-		Auth: spec.Auth, Local: spec.Local, Resolved: &spec}
+		Auth: spec.Auth, KeyHeader: spec.KeyHeader, Local: spec.Local, Resolved: &spec}
 	if TierFields(known.Facts(ctx, cfg, route), spec.Mode, tier) != nil {
 		return "", "", false
 	}

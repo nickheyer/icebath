@@ -25,11 +25,12 @@ func Register(registry *models.Registry) {
 	registry.Register(listing{name: kimicodingconfig.CNName, base: kimicodingconfig.CNEndpoint})
 }
 
+func (l listing) Kinds() []string {
+	return []string{l.name}
+}
+
 // List returns every model the route's endpoint lists, with every fact each row states.
 func (l listing) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
-	if env.Route.Spec != l.name {
-		return nil, false
-	}
 	items, ok := models.Fetch(ctx, env.Config, env.Route, endpoint(cmp.Or(env.Route.BaseURL, l.base)))
 	if !ok {
 		return nil, false

@@ -327,7 +327,7 @@ func (a *Agent) parentRoute(parent *run, p *placement) (provider.Instance, provi
 	// The parent's own settings, never what a run asks of the turn running, a fallback, a mixture or a model for one reply
 	instance, route, err := a.routeBy(parent, a.ownSettings(parent), a.viewing(parent))
 	if err == nil && p.model != "" {
-		route, err = a.viewing(parent)(instance, p.model)
+		route, err = a.viewing(parent).Route(instance, p.model)
 	}
 	return instance, route, err
 }

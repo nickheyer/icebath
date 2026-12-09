@@ -1,18 +1,15 @@
 package transport
 
 import (
-	"cmp"
-	"crypto/tls"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/rs/zerolog/log"
 	"github.com/spf13/cast"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -33,10 +30,9 @@ type Pool struct {
 // sets the proxy and the authorities that the profile trusts
 type trust struct {
 	connect time.Duration
-	// ca is the file with the authorities that the provider adds, read from the setting, and caShown is the setting text that a warning shows
-	ca, caShown string
-	insecure    bool
-	base        *http.Transport
+	// check is how the connections check the provider's server: the CA file the provider adds and its setting text, or no check at all
+	check httpx.Trust
+	base  *http.Transport
 	// plain reports whether the provider speaks only HTTP/1.1, without an ALPN protocol in the handshake
 	plain bool
 }
@@ -55,14 +51,15 @@ func (p *Pool) Plain(settings config.View, connect time.Duration, follow bool) *
 }
 
 func (p *Pool) client(settings config.View, connect time.Duration, follow, plain bool) *http.Client {
-	key := trust{connect: connect, ca: strings.TrimSpace(settings.GetString(providerconfig.CACert)),
-		caShown:  strings.TrimSpace(settings.WrittenString(providerconfig.CACert)),
-		insecure: settings.Exists() && !settings.GetBool(providerconfig.VerifyTLS), base: httpx.Transport(settings.Getenv), plain: plain}
+	key := trust{connect: connect, check: httpx.Trust{CA: strings.TrimSpace(settings.GetString(providerconfig.CACert)),
+		Shown:    strings.TrimSpace(settings.WrittenString(providerconfig.CACert)),
+		Insecure: settings.Exists() && !settings.GetBool(providerconfig.VerifyTLS)}, base: httpx.Transport(settings.Getenv), plain: plain}
 	pooled, ok := p.transports.Load(key)
 	if !ok {
 		transport := key.base.Clone()
 		transport.DialContext = httpx.Dialing(&net.Dialer{Timeout: connect, KeepAlive: 30 * time.Second})
-		transport.TLSClientConfig = tlsConfig(key, settings.Getenv)
+		// Config tells a CA file it can't use in the log and leaves it out, so its error has nothing more for a connection
+		transport.TLSClientConfig, _ = key.check.Config(settings.Getenv)
 		transport.TLSHandshakeTimeout = connect
 		transport.MaxIdleConns = 100
 		transport.IdleConnTimeout = 90 * time.Second
@@ -133,27 +130,37 @@ func strayed(request *http.Request) bool {
 	return slices.ContainsFunc(hops, func(hop *http.Request) bool { return !httpx.SameBaseOrigin(first.URL.String(), hop.URL.String()) })
 }
 
-// tlsConfig returns the TLS settings for a provider: the authorities that the profile environment trusts plus the authorities that the
-// provider adds, or no server check at all
-func tlsConfig(t trust, env httpx.Env) *tls.Config {
-	config := &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: t.insecure, RootCAs: httpx.Roots(env)}
-	if t.ca == "" {
-		return config
+// ExtraBody returns the fields the provider's settings add to the body of a request for the model: its extra_body, then the fields
+// model_extra_body keeps for the model over them, the model found by its id as written, otherwise in any case. The map is the caller's
+// own and empty when they add none. A wire puts them under the request's own Extra, so a field the request sets wins
+func ExtraBody(settings config.View, model string) map[string]any {
+	body := map[string]any{}
+	if fields, ok := settings.Get(providerconfig.ExtraBody).(map[string]any); ok {
+		maps.Copy(body, fields)
 	}
-	pool := httpx.Pool(env)
-	raw, err := os.ReadFile(t.ca)
-	if err != nil || !pool.AppendCertsFromPEM(raw) {
-		// The warning shows the file path from the setting text and never the value from a variable in that text
-		shown, why := cmp.Or(t.caShown, t.ca), "it has no certificates"
-		if err != nil {
-			why = strings.ReplaceAll(err.Error(), t.ca, shown)
+	if fields, ok := modelBody(settings.Get(providerconfig.ModelBodies), model); ok {
+		maps.Copy(body, fields)
+	}
+	return body
+}
+
+// modelBody returns the fields that a model_extra_body table keeps for the model: the entry under the model's id as written, otherwise the
+// first entry, in name order, whose name is the id in another case or with spaces around it
+func modelBody(table any, model string) (map[string]any, bool) {
+	models, _ := table.(map[string]any)
+	model = strings.TrimSpace(model)
+	if model == "" || len(models) == 0 {
+		return nil, false
+	}
+	if fields, ok := models[model].(map[string]any); ok {
+		return fields, true
+	}
+	for _, name := range slices.Sorted(maps.Keys(models)) {
+		if fields, ok := models[name].(map[string]any); ok && strings.EqualFold(strings.TrimSpace(name), model) {
+			return fields, true
 		}
-		log.Warn().Str("file", shown).Str("error", why).
-			Msg("A provider's CA certificate file could not be used, so its server is checked against the authorities the profile trusts")
-		return config
 	}
-	config.RootCAs = pool
-	return config
+	return nil, false
 }
 
 // Extra sets the provider headers on every request, over the request's own headers: the transports' extra headers for the OpenAI APIs

@@ -135,7 +135,7 @@ func TestStorageStateNamesTheSessionAndStateOfAnyRow(t *testing.T) {
 	if got, found := state(turns[3].GetId()); !found || got != (sessions.StorageState{Session: id, State: sessions.RowRewound}) {
 		t.Fatalf("a rewound row reads %+v, %v", got, found)
 	}
-	if err := st.Compact(ctx, id, math.MaxInt64, compressionRevision(t, st, id), []*sessionsv1.Message{compressionSummary("summary")}); err != nil {
+	if err := st.Compact(ctx, id, math.MaxInt64, compressionRevision(t, st, id), []*sessionsv1.Message{compressionSummary("summary")}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got, found := state(turns[0].GetId()); !found || got != (sessions.StorageState{Session: id, State: sessions.RowArchived}) {
@@ -217,7 +217,7 @@ func TestAcceptedFindsTheUserRowOfAnInput(t *testing.T) {
 	if held, row := accepted(ownedTestSession(t, st), "input-a"); held || row != 0 {
 		t.Fatalf("another session reads %v, %d", held, row)
 	}
-	if err := st.Compact(ctx, id, math.MaxInt64, compressionRevision(t, st, id), []*sessionsv1.Message{compressionSummary("S")}); err != nil {
+	if err := st.Compact(ctx, id, math.MaxInt64, compressionRevision(t, st, id), []*sessionsv1.Message{compressionSummary("S")}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if held, row := accepted(id, "input-a"); !held || row != 0 {

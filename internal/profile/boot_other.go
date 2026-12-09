@@ -2,7 +2,11 @@
 
 package profile
 
-import "github.com/nickheyer/icebath/v2/internal/server"
+import (
+	"context"
+
+	"github.com/nickheyer/icebath/v2/internal/server"
+)
 
 // What this process finds as it starts from the container image of icebath, which is Linux alone: the zero Boot here
 func Booted(bool) (Boot, error) {
@@ -10,7 +14,7 @@ func Booted(bool) (Boot, error) {
 }
 
 // Hands nothing to an account here, where no process starts from the container image of icebath: the zero account, which becomes no one
-func (p *Profiles) Hand(boot Boot) server.Account {
+func (p *Profiles) Hand(_ context.Context, boot Boot) server.Account {
 	p.mu.Lock()
 	p.boot = boot
 	p.mu.Unlock()

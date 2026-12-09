@@ -275,7 +275,7 @@ func TestTimelineAndJumpReadTheDisplayOrderOfACompaction(t *testing.T) {
 		copied.Id = 0
 		copies = append(copies, copied)
 	}
-	if err := st.Compact(ctx, id, retained[1].GetId(), revisionOf(t, st, id), copies); err != nil {
+	if err := st.Compact(ctx, id, retained[1].GetId(), revisionOf(t, st, id), copies, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	live := askAndReply("live ask", 20)

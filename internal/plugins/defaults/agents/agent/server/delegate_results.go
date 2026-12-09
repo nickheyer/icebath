@@ -47,6 +47,10 @@ type entry struct {
 	Route      *routed  `json:"route,omitempty"`
 	// What the failure was caused by, as the provider's refusal said
 	FailureReason string `json:"failure_reason,omitempty"`
+	// When the limit that refused it lifts, in seconds since the epoch, absent when the provider did not say
+	FailureResetsAt *float64 `json:"failure_resets_at,omitempty"`
+	// How the subagent may be continued, absent when it completed or a person stopped it
+	ResumeMode string `json:"resume_mode,omitempty"`
 	// Whether the final answer satisfied the output schema of its task, after how many correction turns, and what failed
 	SchemaValid   *bool    `json:"schema_valid,omitempty"`
 	SchemaRetries int      `json:"schema_retries,omitempty"`

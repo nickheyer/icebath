@@ -1,52 +1,80 @@
 package provider
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/models"
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Where a Claude subscription's limits are read
-const usageURL = "https://api.anthropic.com/api/oauth/usage"
+// Where a Claude subscription's limits are read, and the domain whose addresses a Claude account's token may be sent from
+const (
+	usageURL = "https://api.anthropic.com/api/oauth/usage"
+	domain   = "anthropic.com"
+)
 
 // accountUsage returns the usage windows for a Claude account signed in with OAuth: the session, the week and every narrower week the
 // reply states, then the extra spending the account allows. An API key gets an empty reading, since icebath can't read an API key's
 // limits.
 func accountUsage(ctx context.Context, cfg *config.Config, route provider.Route) (*provider.AccountUsage, error) {
-	token := strings.TrimSpace(route.APIKey)
+	token, err := route.Key(ctx)
+	if err != nil {
+		return nil, err
+	}
 	if token == "" {
 		return nil, nil
+	}
+	if base := strings.TrimSpace(route.BaseURL); base != "" && !httpx.BaseHostMatches(base, domain) {
+		reading := provider.NewAccountUsage(route.Provider, "oauth_usage_api", nil, nil)
+		reading.Unavailable = "Anthropic account limits are only available for a Claude account at Anthropic's own address."
+		return reading, nil
 	}
 	if !oauthToken(token) {
 		reading := provider.NewAccountUsage(route.Provider, "oauth_usage_api", nil, nil)
 		reading.Unavailable = "Anthropic account limits are only available for OAuth-backed Claude accounts."
 		return reading, nil
 	}
-	headers := map[string]string{"Authorization": "Bearer " + token, "Accept": "application/json", "Content-Type": "application/json",
-		"anthropic-beta": "oauth-2025-04-20", "User-Agent": "claude-code/2.1.0"}
-	payload, err := models.Request(ctx, cfg, "GET", usageURL, headers, nil, 15*time.Second)
+	read := func(token string) (map[string]any, error) {
+		headers := map[string]string{"Accept": "application/json", "Content-Type": "application/json", "anthropic-beta": "oauth-2025-04-20",
+			"User-Agent": "claude-code/2.1.0"}
+		maps.Copy(headers, route.ModelsKeyForm().Headers(token))
+		return models.Request(ctx, cfg, "GET", usageURL, headers, nil, 15*time.Second)
+	}
+	payload, err := read(token)
+	if models.Status(err) == 401 {
+		if next, ok := replaced(ctx, route, token); ok {
+			payload, err = read(next)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
 	var windows []provider.UsageWindow
 	for _, window := range limitWindows(payload) {
 		entry, _ := payload[window[0]].(map[string]any)
-		used, ok := entry["utilization"].(float64)
+		used, ok := number(entry["utilization"])
 		if !ok {
 			continue
 		}
 		if used <= 1 {
 			used *= 100
 		}
-		w := provider.AccountWindow(window[1], &used, resetTime(entry["resets_at"]), "")
+		var resets *time.Time
+		if at, ok := provider.UsageTime(entry["resets_at"]); ok {
+			resets = &at
+		}
+		w := provider.AccountWindow(window[1], &used, resets, "")
 		w.Model = window[0] != "five_hour" && window[0] != "seven_day"
 		windows = append(windows, w)
 	}
@@ -56,12 +84,21 @@ func accountUsage(ctx context.Context, cfg *config.Config, route provider.Route)
 	limit, hasLimit := extra["monthly_limit"].(float64)
 	if enabled, _ := extra["is_enabled"].(bool); enabled && hasSpent && hasLimit {
 		currency, _ := extra["currency"].(string)
-		if currency == "" {
-			currency = "USD"
-		}
-		details = append(details, fmt.Sprintf("Extra usage: %s of %s %s", strs.Number(math.Round(spent*100)/100), strs.Number(math.Round(limit*100)/100), currency))
+		details = append(details, fmt.Sprintf("Extra usage: %s of %s %s", amount(spent), amount(limit), cmp.Or(strings.TrimSpace(currency), "USD")))
 	}
-	return provider.NewAccountUsage(route.Provider, "oauth_usage_api", windows, details), nil
+	reading := provider.NewAccountUsage(route.Provider, "oauth_usage_api", windows, details)
+	reading.Raw = payload
+	return reading, nil
+}
+
+// The sign-in token the route's keeper renews the refused one into on the same account, false when there is none unlike the refused one
+func replaced(ctx context.Context, route provider.Route, refused string) (string, bool) {
+	if route.Keeper == nil || route.Keeper.Replace == nil {
+		return "", false
+	}
+	next, ok := route.Keeper.Replace(ctx)
+	next = strings.TrimSpace(next)
+	return next, ok && next != "" && next != refused && oauthToken(next)
 }
 
 // Whether a credential is an OAuth or setup token rather than a Console API key
@@ -74,20 +111,32 @@ func oauthToken(key string) bool {
 	return strings.HasPrefix(key, "sk-ant-") || strings.HasPrefix(key, "eyJ") || strings.HasPrefix(key, "cc-")
 }
 
-// resetTime returns when a window resets, from seconds since the epoch or ISO text. It returns nil when the time is not known.
-func resetTime(value any) *time.Time {
+// A JSON number, or a text that holds one, as a finite number
+func number(value any) (float64, bool) {
+	var n float64
 	switch v := value.(type) {
 	case float64:
-		at := time.Unix(0, int64(v*1e9)).UTC()
-		return &at
+		n = v
 	case string:
-		for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05.999999", "2006-01-02T15:04:05"} {
-			if at, err := time.Parse(layout, strings.TrimSpace(v)); err == nil {
-				return &at
-			}
+		parsed, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+		if err != nil {
+			return 0, false
 		}
+		n = parsed
+	default:
+		return 0, false
 	}
-	return nil
+	return n, !math.IsNaN(n) && !math.IsInf(n, 0)
+}
+
+// An amount with two decimals and its digits grouped in thousands
+func amount(value float64) string {
+	cents := int64(math.Round(math.Abs(value) * 100))
+	sign := ""
+	if value < 0 && cents > 0 {
+		sign = "-"
+	}
+	return fmt.Sprintf("%s%s.%02d", sign, strs.Thousands(cents/100), cents%100)
 }
 
 // limitWindows returns the usage windows the reply states, each as its key and its title: the session, the week, then every other week the

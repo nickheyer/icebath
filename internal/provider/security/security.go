@@ -34,7 +34,7 @@ func (c checks) Checks(*config.Config) []security.Check {
 // as ${NAME} is kept in the vault or the profile's .env and is fine
 func (c checks) secrets(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	var out []security.Finding
-	for _, instance := range c.providers.Instances(cfg) {
+	for _, instance := range c.providers.Every(cfg) {
 		name := cmp.Or(instance.Spec.DisplayName, instance.ID)
 		for _, table := range []struct{ key, title, noun string }{{providerconfig.ExtraHeaders, "Headers", "header"},
 			{providerconfig.ExtraQuery, "Query", "parameter"}} {
@@ -61,11 +61,15 @@ func (c checks) secrets(_ context.Context, cfg *config.Config) ([]security.Findi
 }
 
 // Whether a provider of the profile is reached over plain HTTP on another computer, or with the certificate of its server unchecked: what
-// is sent, prompts and keys alike, can then be read or changed on the way
+// is sent, prompts and keys alike, can then be read or changed on the way. A provider turned off is reached so once it is turned on
 func (c checks) connections(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	var out []security.Finding
-	for _, instance := range c.providers.Instances(cfg) {
+	for _, instance := range c.providers.Every(cfg) {
 		name := cmp.Or(instance.Spec.DisplayName, instance.ID)
+		later := ""
+		if instance.Disabled {
+			later = " " + name + " is turned off, so this holds from the moment it is turned on."
+		}
 		keyed := false
 		for _, account := range instance.Accounts {
 			held := instance.Settings.View(providerconfig.Accounts).View(account).Within()
@@ -84,6 +88,7 @@ func (c checks) connections(_ context.Context, cfg *config.Config) ([]security.F
 				finding.Title = "The " + name + " key crosses the network unencrypted"
 				finding.About = strings.Replace(finding.About, "the prompts, files", "its key and the prompts, files", 1)
 			}
+			finding.About += later
 			out = append(out, finding)
 		}
 		if instance.Settings.Exists() && instance.Settings.Stored(providerconfig.VerifyTLS) != nil &&
@@ -92,7 +97,7 @@ func (c checks) connections(_ context.Context, cfg *config.Config) ([]security.F
 			out = append(out, security.Finding{Key: instance.ID + "/certificate", Severity: security.High,
 				Title: "The " + name + " certificate is not checked",
 				About: "Check certificate is off for " + name + ", so anyone between this computer and its server can pass for it and read " +
-					"its key, the prompts and the replies.",
+					"its key, the prompts and the replies." + later,
 				Fix: "Turn Check certificate on for " + name + " in /providers, and give the authority that signed its certificate in CA " +
 					"certificate when it is one of your own.",
 				Repairs: "Turns Check certificate on for " + name + ".",

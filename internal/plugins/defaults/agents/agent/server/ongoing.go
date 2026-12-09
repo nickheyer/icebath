@@ -3,13 +3,13 @@ package server
 import (
 	"context"
 	"slices"
-	"sync"
 	"time"
 
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/proto"
 
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
+	"github.com/nickheyer/icebath/v2/pkg/memlock"
 )
 
 // ongoingEvery is the minimum pause between two running session lists that one stream sends, so a burst of changes sends one list.
@@ -20,7 +20,7 @@ const ongoingRetry = 2 * time.Second
 
 // ongoing keeps the running session streams, each woken when the list or a field in it may have changed.
 type ongoing struct {
-	mu      sync.Mutex
+	mu      memlock.Lock
 	streams map[chan struct{}]struct{}
 }
 

@@ -10,6 +10,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/nickheyer/icebath/v2/internal/contexts"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
@@ -251,7 +252,7 @@ type handoffHead struct {
 
 func (s *store) HandoffRows(ctx context.Context, shown []int64, segments []string) (map[int64][]*sessionsv1.Message, error) {
 	found := map[int64][]*sessionsv1.Message{}
-	if len(shown) == 0 {
+	if len(shown) == 0 && len(segments) == 0 {
 		return found, nil
 	}
 	asked, err := storedIDs(shown)
@@ -275,13 +276,17 @@ func (s *store) HandoffRows(ctx context.Context, shown []int64, segments []strin
 
 // handoffRows reads through q what HandoffRows returns for the shown rows whose ids asked holds as a JSON list, over the segments whose ids
 // lineage holds. It makes at most three reads of messages, whatever the number of rows asked about: the shown rows by id without their
-// bodies, the earlier copies of their messages along the session and uid index, and the whole rows of only those shown rows that can hold
-// a handoff themselves. One more read fills the reactions of every row it returns
+// bodies, the earlier copies of their messages and the summaries standing alone before them or after the last shown row of a segment
+// (handoffCopies), and the whole rows of only those shown rows that can hold a handoff themselves. One more read fills the reactions of
+// every row it returns
 func handoffRows(ctx context.Context, q querier, asked, lineage string) (map[int64][]*sessionsv1.Message, error) {
 	found := map[int64][]*sessionsv1.Message{}
-	heads, err := handoffHeads(ctx, q, asked, lineage)
-	if err != nil {
-		return nil, err
+	var heads []handoffHead
+	if asked != "[]" {
+		var err error
+		if heads, err = handoffHeads(ctx, q, asked, lineage); err != nil {
+			return nil, err
+		}
 	}
 	var uids []string
 	var holders []int64
@@ -296,19 +301,15 @@ func handoffRows(ctx context.Context, q querier, asked, lineage string) (map[int
 		below = max(below, head.id)
 	}
 	slices.Sort(uids)
-	uids = slices.Compact(uids)
-	var copies, bodies []*sessionsv1.Message
-	if len(uids) > 0 {
-		named, err := storedIDs(uids)
-		if err != nil {
-			return nil, err
-		}
-		if copies, err = query(ctx, q, `SELECT `+messageColumns+` FROM messages g INDEXED BY idx_messages_session_uid
-			WHERE g.session_id IN (SELECT value FROM json_each(?1)) AND g.message_uid IN (SELECT value FROM json_each(?2)) AND g.id < ?3
-			AND `+handoffHolder("g", "?4"), lineage, named, below, sessions.SummaryPrefix); err != nil {
-			return nil, err
-		}
+	named, err := storedIDs(slices.Compact(uids))
+	if err != nil {
+		return nil, err
 	}
+	copies, alone, trailing, standsBefore, err := handoffCopies(ctx, q, lineage, named, below)
+	if err != nil {
+		return nil, err
+	}
+	var bodies []*sessionsv1.Message
 	if len(holders) > 0 {
 		named, err := storedIDs(holders)
 		if err != nil {
@@ -321,7 +322,7 @@ func handoffRows(ctx context.Context, q querier, asked, lineage string) (map[int
 	// Each stored row is read once and gets its reactions once, and a row that two shown messages hold goes to the second as a copy
 	byID := map[int64]*sessionsv1.Message{}
 	var each []*sessionsv1.Message
-	for _, m := range slices.Concat(copies, bodies) {
+	for _, m := range slices.Concat(copies, alone, trailing, bodies) {
 		if byID[m.GetId()] == nil {
 			byID[m.GetId()] = m
 			each = append(each, m)
@@ -330,10 +331,18 @@ func handoffRows(ctx context.Context, q querier, asked, lineage string) (map[int
 	if err := reacted(ctx, q, each); err != nil {
 		return nil, err
 	}
-	slices.SortFunc(copies, func(a, b *sessionsv1.Message) int { return cmp.Compare(a.GetId(), b.GetId()) })
+	byRow := func(a, b *sessionsv1.Message) int { return cmp.Compare(a.GetId(), b.GetId()) }
+	slices.SortFunc(copies, byRow)
+	slices.SortFunc(alone, byRow)
+	slices.SortFunc(trailing, byRow)
 	byUID := map[string][]int64{}
 	for _, m := range copies {
 		byUID[m.GetUid()] = append(byUID[m.GetUid()], m.GetId())
+	}
+	aloneBefore := map[string][]int64{}
+	for _, m := range alone {
+		uid := standsBefore[m.GetId()]
+		aloneBefore[uid] = append(aloneBefore[uid], m.GetId())
 	}
 	given := map[int64]bool{}
 	give := func(row int64) *sessionsv1.Message {
@@ -346,6 +355,10 @@ func handoffRows(ctx context.Context, q querier, asked, lineage string) (map[int
 	for _, head := range heads {
 		var held []*sessionsv1.Message
 		if head.uid != "" {
+			// A summary standing alone stood before the message and every handoff the message holds, so it comes first
+			for _, row := range aloneBefore[head.uid] {
+				held = append(held, give(row))
+			}
 			for _, row := range byUID[head.uid] {
 				if row < head.id {
 					held = append(held, give(row))
@@ -358,6 +371,9 @@ func handoffRows(ctx context.Context, q querier, asked, lineage string) (map[int
 		if len(held) > 0 {
 			found[head.id] = held
 		}
+	}
+	for _, m := range trailing {
+		found[0] = append(found[0], give(m.GetId()))
 	}
 	return found, nil
 }
@@ -385,6 +401,86 @@ func handoffHeads(ctx context.Context, q querier, asked, lineage string) ([]hand
 	return out, rows.Err()
 }
 
+// rollingOpening is how the marker of a rolling summary opens: the model alone reads it, and no transcript shows it as a compaction
+const rollingOpening = contexts.Handoff + "\n\n" + contexts.TaskHeading
+
+// shownUID returns the SQL condition that a person is shown the message of the row under the alias: a row with its uid that a user can be
+// shown is stored in a session that within, a condition on v.session_id, keeps
+func shownUID(alias, within string) string {
+	return `EXISTS (SELECT 1 FROM messages v WHERE ` + within + ` AND v.message_uid = ` + alias + `.message_uid AND ` + displayable("v") + `)`
+}
+
+// loneHandoff returns the SQL condition for a row under the alias that is a summary standing alone: a row only the model reads, active or
+// folded, that holds a compaction handoff (opening names the parameter bound to sessions.SummaryPrefix), whose message no person is shown in
+// the sessions within keeps, and that is not the marker of a rolling summary (rolling names the parameter bound to rollingOpening). A
+// person is shown it as a compaction row just before the first message after it that they are shown
+func loneHandoff(alias, within, opening, rolling string) string {
+	return alias + `.model_only = 1 AND (` + alias + `.active = 1 OR ` + alias + `.compacted = 1) AND ` + handoffHolder(alias, opening) +
+		` AND NOT (` + alias + `.role = 'assistant' AND instr(COALESCE(NULLIF(` + alias + `.api_content, ''), ` + alias + `.content, ''), ` +
+		rolling + `) = 1) AND NOT ` + shownUID(alias, within)
+}
+
+// handoffCopies reads in one statement, over the segments whose ids lineage holds, the rows that can hold a handoff for the messages whose
+// uids named holds: the copies with an id below below, and the summaries standing alone (loneHandoff) before one of those messages, with
+// the uid of that message by the id of each. A summary stands before the first message after it in its session that a person is shown, so
+// it lies between a row of that message and the last row before that row whose message a person is shown. A summary of the compressor
+// that only the model reads takes the place of the messages it summarized, which a person goes on seeing, and stands before the message the
+// model reads after it. The summaries standing alone in each segment above every row of it whose message a person is shown stand before
+// no message of their session, and come last, found by one probe back from the segment's newest row
+func handoffCopies(ctx context.Context, q querier, lineage, named string, below int64) ([]*sessionsv1.Message, []*sessionsv1.Message,
+	[]*sessionsv1.Message, map[int64]string, error) {
+	within := `v.session_id IN (SELECT value FROM json_each(?1))`
+	rows, err := q.QueryContext(ctx, `SELECT '', `+messageColumns+` FROM messages g INDEXED BY idx_messages_session_uid
+		WHERE g.session_id IN (SELECT value FROM json_each(?1)) AND g.message_uid IN (SELECT value FROM json_each(?2)) AND g.id < ?3
+		AND `+handoffHolder("g", "?4")+`
+		UNION ALL
+		SELECT lone.before_uid, `+messageColumns+` FROM (SELECT n.message_uid AS before_uid, s.id AS lone_id
+			FROM messages n INDEXED BY idx_messages_session_uid JOIN messages s ON s.session_id = n.session_id AND s.id < n.id
+			AND s.id > COALESCE((SELECT m.id FROM messages m WHERE m.session_id = n.session_id AND m.id < n.id AND `+shownUID("m", within)+`
+				ORDER BY m.id DESC LIMIT 1), 0)
+			WHERE n.session_id IN (SELECT value FROM json_each(?1)) AND n.message_uid IN (SELECT value FROM json_each(?2))
+			AND `+loneHandoff("s", within, "?4", "?5")+`) lone JOIN messages ON messages.id = lone.lone_id
+		UNION ALL
+		SELECT NULL, `+messageColumns+` FROM (SELECT s.id AS stand_id FROM json_each(?1) seg JOIN messages s INDEXED BY idx_messages_session
+			ON s.session_id = seg.value AND s.id > COALESCE((SELECT m.id FROM messages m INDEXED BY idx_messages_session
+				WHERE m.session_id = seg.value AND `+shownUID("m", within)+` ORDER BY m.id DESC LIMIT 1), 0)
+			WHERE `+loneHandoff("s", within, "?4", "?5")+`) stand JOIN messages ON messages.id = stand.stand_id`,
+		lineage, named, below, sessions.SummaryPrefix, rollingOpening)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	defer rows.Close()
+	var copies, alone, trailing []*sessionsv1.Message
+	standsBefore := map[int64]string{}
+	for rows.Next() {
+		var before sql.NullString
+		m, err := scanMessage(uidFirst{row: rows, uid: &before})
+		if err != nil {
+			return nil, nil, nil, nil, err
+		}
+		switch {
+		case !before.Valid:
+			trailing = append(trailing, m)
+		case before.String == "":
+			copies = append(copies, m)
+		default:
+			alone, standsBefore[m.GetId()] = append(alone, m), before.String
+		}
+	}
+	return copies, alone, trailing, standsBefore, rows.Err()
+}
+
+// uidFirst reads the uid that leads a row of handoffCopies, null for a summary that stands before no message, before handing the message
+// columns to scanMessage
+type uidFirst struct {
+	row scanner
+	uid *sql.NullString
+}
+
+func (u uidFirst) Scan(dest ...any) error {
+	return u.row.Scan(append([]any{u.uid}, dest...)...)
+}
+
 func (s *store) HandoffsBefore(ctx context.Context, id string, before int64, handoffs []sessions.Handoff) ([]*sessionsv1.Message, error) {
 	var uids, texts []string
 	for _, handoff := range handoffs {
@@ -409,15 +505,19 @@ func (s *store) HandoffsBefore(ctx context.Context, id string, before int64, han
 	}
 	var out []*sessionsv1.Message
 	err = s.ledgerSnapshot(ctx, func(tx *sql.Tx) error {
-		// A row holds the handoff copy g when it is g itself or a later row of g's message, it sits at a slot below before, and it is the
-		// row the shown-row rule picks for its message. A handoff without a uid matches only a stored copy without one, by its text
+		// A row holds the handoff copy g when it is g itself or a later row of g's message, or, for a summary standing alone, a row of the
+		// first message after it that a person is shown, it sits at a slot below before, and it is the row the shown-row rule picks for its
+		// message. A handoff without a uid matches only a stored copy without one, by its text
+		within := `v.session_id = ?1`
 		var err error
 		if out, err = query(ctx, tx, `SELECT `+messageColumns+` FROM messages g WHERE g.session_id = ?1 AND `+handoffHolder("g", "?2")+`
 			AND (g.message_uid IN (SELECT value FROM json_each(?3)) OR (g.message_uid = '' AND g.content IN (SELECT value FROM json_each(?4))))
 			AND EXISTS (SELECT 1 FROM messages w WHERE w.session_id = g.session_id
-				AND (w.id = g.id OR (g.message_uid <> '' AND w.message_uid = g.message_uid AND w.id > g.id))
+				AND (w.id = g.id OR (g.message_uid <> '' AND w.message_uid = g.message_uid AND w.id > g.id) OR (`+loneHandoff("g", within, "?2", "?6")+`
+					AND w.message_uid = (SELECT n.message_uid FROM messages n WHERE n.session_id = g.session_id AND n.id > g.id
+						AND `+shownUID("n", within)+` ORDER BY n.id LIMIT 1)))
 				AND COALESCE(w.display_slot, w.id) < ?5 AND `+shownRow("w")+`)
-			ORDER BY g.id`, id, sessions.SummaryPrefix, named, stored, before); err != nil {
+			ORDER BY g.id`, id, sessions.SummaryPrefix, named, stored, before, rollingOpening); err != nil {
 			return err
 		}
 		return reacted(ctx, tx, out)

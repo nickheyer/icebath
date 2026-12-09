@@ -235,8 +235,13 @@ func (a *Agent) outlast(ctx context.Context, r *run, settings *config.Config, in
 			a.outlasted(r, c, OutcomeStopped)
 			return nil, served, &outwaited{err: last, label: label, waits: c.steps.Tries(), waited: c.steps.Waited(), why: cut}
 		}
-		a.rested(r)
-		if instance, route, err = a.step(ctx, r); err != nil {
+		a.rested(ctx, r)
+		instance, route, err = a.step(ctx, r)
+		// A main route that can't be had before any request goes out moves the session onto its fallback chain
+		if err != nil && a.unroutable(ctx, r, settings, err) {
+			instance, route, err = a.step(ctx, r)
+		}
+		if err != nil {
 			a.outlasted(r, c, OutcomeGaveUp)
 			return nil, route, err
 		}
@@ -437,8 +442,8 @@ func overloaded(failure *provider.APIError) bool {
 
 // Has the session walk its models again after a wait: back on its main model once its own wait after a rate limit is over, otherwise on the
 // fallback it runs on and the chain from its first entry after it. The stalled streams counted against its requests forgotten
-func (a *Agent) rested(r *run) {
-	a.restore(r)
+func (a *Agent) rested(ctx context.Context, r *run) {
+	a.restore(ctx, r)
 	r.mu.Lock()
 	if f := r.failover; f != nil {
 		f.tried = nil

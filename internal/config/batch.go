@@ -124,6 +124,10 @@ func (f *fileLayer) take() (func(), error) {
 		return f.releaser(), nil
 	}
 	f.owning.Unlock()
+	// The lock beside the file makes its folder, so a write into a named profile that is gone is refused before it is taken
+	if err := f.gone(); err != nil {
+		return nil, err
+	}
 	deadline := time.Now().Add(writeWait)
 	for !f.writing.TryLock() {
 		if time.Now().After(deadline) {

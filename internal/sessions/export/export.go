@@ -309,12 +309,15 @@ func message(session string, m *sessionsv1.Message) map[string]any {
 	return out
 }
 
-// What the message keeps for a client to draw beside its text, as the display_metadata column holds it: the notice of a refused turn and the
-// reactions. nil when it keeps neither
+// What the message keeps for a client to draw beside its text, as the display_metadata column holds it: the notice of a refused turn, the
+// data use and the reactions. nil when it keeps none of them
 func metadata(m *sessionsv1.Message) any {
 	out := map[string]any{}
 	if notice := m.GetRefused(); notice != "" {
 		out["content_refused"] = map[string]any{"notice": notice}
+	}
+	if use := m.GetDataUse(); len(use) > 0 {
+		out["data_use"] = use
 	}
 	if len(m.GetReactions()) > 0 {
 		reactions := make([]map[string]any, len(m.GetReactions()))

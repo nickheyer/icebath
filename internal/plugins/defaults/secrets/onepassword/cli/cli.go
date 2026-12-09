@@ -267,6 +267,10 @@ func action(c *cli.Console, kind string) string {
 		return c.Paint("Could not be read, as the warnings below say", cli.Red)
 	case "skip_token":
 		return c.Paint("Left alone, because it holds the token", cli.Dim)
+	case "skip_protected":
+		return c.Paint("Left alone, because icebath itself sets it", cli.Dim)
+	case "skip_invalid":
+		return c.Paint("Left alone, because no variable can have that name", cli.Dim)
 	case "skip_set":
 		return c.Paint("Left alone, because it is set already", cli.Dim)
 	case "override":

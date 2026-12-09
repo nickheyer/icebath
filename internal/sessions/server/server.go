@@ -198,7 +198,12 @@ func (s *service) Watch(ctx context.Context, _ *sessionsv1.WatchRequest, stream 
 		case <-ctx.Done():
 			return ctx.Err()
 		case ids := <-changes:
-			if err := stream.Send(&sessionsv1.WatchResponse{Ids: ids}); err != nil {
+			response := &sessionsv1.WatchResponse{Ids: ids}
+			// A client whose last list carries the same revision and cookie skips the read of a change that no listed column saw
+			if revision, cookie, kept, err := store.ListRevision(ctx, sessions.ListWait); err == nil && kept {
+				response.ListRevision, response.ListCookie = revision, cookie
+			}
+			if err := stream.Send(response); err != nil {
 				return err
 			}
 		}

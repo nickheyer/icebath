@@ -3,12 +3,14 @@ package engine
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/cast"
 
+	"github.com/nickheyer/icebath/v2/internal/auxiliary"
 	"github.com/nickheyer/icebath/v2/internal/contexts"
 	contextsconfig "github.com/nickheyer/icebath/v2/internal/contexts/config"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
@@ -27,7 +29,11 @@ func (c *compressor) feasibility(ctx context.Context, env *contexts.Env) error {
 		configured := strings.TrimSpace(env.Config.GetString("auxiliary." + Task + ".provider"))
 		message := "⚠ No helper model can summarize long sessions, so their older messages are cut without a summary. Connect a provider " +
 			"with /providers, or set a summary model in /settings under Helper models › Summaries."
-		if configured != "" && configured != "auto" {
+		if unavailable, ok := errors.AsType[*auxiliary.Unavailable](err); ok {
+			// The provider set for summaries can't take a call now, and its own reason says what to do
+			message = "⚠ Older messages of long sessions are cut without a summary while the summary provider can't take calls. " +
+				unavailable.Error()
+		} else if configured != "" && configured != "auto" {
 			// The provider is named as the settings write it, never with the value of a variable it names
 			named := strings.TrimSpace(cast.ToString(env.Config.Written("auxiliary." + Task + ".provider")))
 			message = fmt.Sprintf("⚠ The summary provider %s can't be used, so older messages of long sessions are cut without a summary. Sign "+

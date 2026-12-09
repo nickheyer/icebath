@@ -91,10 +91,10 @@ func place(kind string) int {
 	return slices.Index([]string{KindAction, KindPattern, KindCommand}, kind)
 }
 
-// Items of the list of text under the key, such as the allowlist or the blocked commands, in the order the settings hold them: each as the
-// settings hold it, which a change of another item writes back as it is. As a user wrote it, every ${NAME} kept, which is what a person
-// is shown and what a change starts from. And as it reads for use, which is what a command is matched against. A list written as one text
-// is one item for each of its lines, never one for each of its words
+// Items of the list of text under the key, such as the allowlist or the blocked commands, in the order the source that decides it holds
+// them: each as that source holds it. As a user wrote it, every ${NAME} kept, which is what a person is shown. And as it reads for use,
+// which is what a command is matched against. A list written as one text is one item for each of its lines, never one for each of its
+// words. A change starts from the file's own list instead (ItemsOf inside Edit), so no pin and no session's layer is copied into the file
 func items(cfg *config.Config, key string) []config.Item {
 	return cfg.Items(key)
 }
@@ -134,6 +134,37 @@ func count(held []config.Item) int {
 		}
 	}
 	return len(seen)
+}
+
+// The entries trimmed, each once, empty ones left out
+func trimmed(entries []string) []string {
+	var out []string
+	for _, entry := range entries {
+		if entry = strings.TrimSpace(entry); entry != "" && !slices.Contains(out, entry) {
+			out = append(out, entry)
+		}
+	}
+	return out
+}
+
+// The entries the items hold neither as written nor as one of them reads, trimmed, each once, empty ones left out
+func fresh(held []config.Item, entries []string) []string {
+	var out []string
+	for _, entry := range trimmed(entries) {
+		if !slices.ContainsFunc(held, func(each config.Item) bool { return each.Is(entry) }) {
+			out = append(out, entry)
+		}
+	}
+	return out
+}
+
+// The items as the settings hold them, each written back as it is, with the entries after them
+func appended(held []config.Item, added []string) []any {
+	list := raws(held)
+	for _, entry := range added {
+		list = append(list, entry)
+	}
+	return list
 }
 
 // Every entry of the profile's allowlist, in its order
@@ -193,26 +224,21 @@ func (a *Approvals) Count(cfg *config.Config) int {
 func (a *Approvals) Allow(cfg *config.Config, entries []string) ([]string, int, error) {
 	a.allow.Lock()
 	defer a.allow.Unlock()
-	held := items(cfg, approvalsconfig.Allowlist)
 	var added []string
-	for _, entry := range entries {
-		entry = strings.TrimSpace(entry)
-		if entry == "" || slices.Contains(added, entry) || slices.ContainsFunc(held, func(each config.Item) bool { return each.Is(entry) }) {
-			continue
+	size := 0
+	err := cfg.Edit(approvalsconfig.Allowlist, func(raw any) (any, error) {
+		held := cfg.ItemsOf(approvalsconfig.Allowlist, raw)
+		added = fresh(held, entries)
+		size = count(held) + len(added)
+		if len(added) == 0 {
+			return raw, nil
 		}
-		added = append(added, entry)
-	}
-	if len(added) == 0 {
-		return nil, count(held), nil
-	}
-	list := raws(held)
-	for _, entry := range added {
-		list = append(list, entry)
-	}
-	if err := cfg.Set(approvalsconfig.Allowlist, list); err != nil {
+		return appended(held, added), nil
+	})
+	if err != nil {
 		return nil, 0, err
 	}
-	return added, count(held) + len(added), nil
+	return added, size, nil
 }
 
 // Adds command globs to the profile's list of commands blocked always, even in yolo or with approvals off, as the allowlist takes its
@@ -221,23 +247,18 @@ func (a *Approvals) Allow(cfg *config.Config, entries []string) ([]string, int, 
 func (a *Approvals) Forbid(cfg *config.Config, entries []string) ([]string, error) {
 	a.allow.Lock()
 	defer a.allow.Unlock()
-	held := items(cfg, approvalsconfig.Deny)
 	var added []string
-	for _, entry := range entries {
-		entry = strings.TrimSpace(entry)
-		if entry == "" || slices.Contains(added, entry) || slices.ContainsFunc(held, func(each config.Item) bool { return each.Is(entry) }) {
-			continue
+	err := cfg.Edit(approvalsconfig.Deny, func(raw any) (any, error) {
+		held := cfg.ItemsOf(approvalsconfig.Deny, raw)
+		if added = fresh(held, entries); len(added) == 0 {
+			return raw, nil
 		}
-		added = append(added, entry)
+		return appended(held, added), nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	if len(added) == 0 {
-		return nil, nil
-	}
-	list := raws(held)
-	for _, entry := range added {
-		list = append(list, entry)
-	}
-	return added, cfg.Set(approvalsconfig.Deny, list)
+	return added, nil
 }
 
 // Takes command globs out of the profile's list of commands blocked always, every other item kept exactly as it is written. Whether it took
@@ -246,29 +267,35 @@ func (a *Approvals) Forbid(cfg *config.Config, entries []string) ([]string, erro
 func (a *Approvals) Unforbid(cfg *config.Config, entries []string) (bool, error) {
 	a.allow.Lock()
 	defer a.allow.Unlock()
-	held := items(cfg, approvalsconfig.Deny)
-	kept := []any{}
-	for _, each := range held {
-		switch {
-		case slices.ContainsFunc(entries, func(entry string) bool { return alone(each, strings.TrimSpace(entry)) }):
-		case slices.ContainsFunc(entries, each.Is):
-			var named []string
-			for _, entry := range entries {
-				if each.Is(entry) {
-					named = append(named, strings.TrimSpace(entry))
-				}
-			}
-			written := strings.TrimSpace(each.Written)
-			return false, fmt.Errorf("%s blocks more than %s, so nothing was unblocked. Change %s itself.", written, strs.Or(named),
-				written)
-		default:
-			kept = append(kept, each.Raw)
-		}
-	}
-	if len(kept) == len(held) {
+	gone := trimmed(entries)
+	if len(gone) == 0 {
 		return false, nil
 	}
-	return true, cfg.Set(approvalsconfig.Deny, kept)
+	took := false
+	err := cfg.Edit(approvalsconfig.Deny, func(raw any) (any, error) {
+		held := cfg.ItemsOf(approvalsconfig.Deny, raw)
+		kept := []any{}
+		for _, each := range held {
+			switch {
+			case slices.ContainsFunc(gone, func(entry string) bool { return alone(each, entry) }):
+			case slices.ContainsFunc(gone, each.Is):
+				named := slices.DeleteFunc(slices.Clone(gone), func(entry string) bool { return !each.Is(entry) })
+				written := strings.TrimSpace(each.Written)
+				return nil, fmt.Errorf("%s blocks more than %s, so nothing was unblocked. Change %s itself.", written, strs.Or(named),
+					written)
+			default:
+				kept = append(kept, each.Raw)
+			}
+		}
+		if took = len(kept) < len(held); !took {
+			return raw, nil
+		}
+		return kept, nil
+	})
+	if err != nil {
+		return false, err
+	}
+	return took, nil
 }
 
 // Takes entries out of the profile's allowlist, the one way anything stops being allowed for good: every item written as one of them, or
@@ -277,23 +304,28 @@ func (a *Approvals) Unforbid(cfg *config.Config, entries []string) (bool, error)
 func (a *Approvals) Disallow(cfg *config.Config, entries []string) (bool, error) {
 	a.allow.Lock()
 	defer a.allow.Unlock()
-	var gone []string
-	for _, entry := range entries {
-		if entry = strings.TrimSpace(entry); entry != "" {
-			gone = append(gone, entry)
-		}
-	}
-	held := items(cfg, approvalsconfig.Allowlist)
-	kept := []any{}
-	for _, each := range held {
-		if !slices.ContainsFunc(gone, each.Is) {
-			kept = append(kept, each.Raw)
-		}
-	}
-	if len(kept) == len(held) {
+	gone := trimmed(entries)
+	if len(gone) == 0 {
 		return false, nil
 	}
-	return true, cfg.Set(approvalsconfig.Allowlist, kept)
+	took := false
+	err := cfg.Edit(approvalsconfig.Allowlist, func(raw any) (any, error) {
+		held := cfg.ItemsOf(approvalsconfig.Allowlist, raw)
+		kept := []any{}
+		for _, each := range held {
+			if !slices.ContainsFunc(gone, each.Is) {
+				kept = append(kept, each.Raw)
+			}
+		}
+		if took = len(kept) < len(held); !took {
+			return raw, nil
+		}
+		return kept, nil
+	})
+	if err != nil {
+		return false, err
+	}
+	return took, nil
 }
 
 // Puts one allowed command or pattern in the place of another in one write, so neither is ever missing: the item written as the old one, or
@@ -303,37 +335,42 @@ func (a *Approvals) Change(cfg *config.Config, old, entry string) error {
 	a.allow.Lock()
 	defer a.allow.Unlock()
 	old, entry = strings.TrimSpace(old), strings.TrimSpace(entry)
-	held := items(cfg, approvalsconfig.Allowlist)
-	match := func(each config.Item) bool { return strings.TrimSpace(each.Written) == old }
-	if !slices.ContainsFunc(held, match) {
-		match = func(each config.Item) bool { return alone(each, old) }
-	}
-	at := slices.IndexFunc(held, match)
 	switch {
 	case entry == "":
 		return errors.New("Type a command or a pattern.")
 	case entry == old:
 		return nil
-	case at < 0:
-		if within := slices.IndexFunc(held, func(each config.Item) bool { return each.Is(old) }); within >= 0 {
-			return fmt.Errorf("%s is allowed through %s, which allows more than it. Change %s instead.", old,
-				strings.TrimSpace(held[within].Written), strings.TrimSpace(held[within].Written))
-		}
-		return fmt.Errorf("%s is no longer allowed, so there is nothing to change.", old)
+	case old == "":
+		return errors.New("Name the allowed command or pattern to change.")
 	}
-	list := make([]any, 0, len(held))
-	for i, each := range held {
-		switch {
-		case i == at:
-			list = append(list, entry)
-		case match(each):
-		case each.Is(entry):
-			return fmt.Errorf("%s is allowed already.", entry)
-		default:
-			list = append(list, each.Raw)
+	return cfg.Edit(approvalsconfig.Allowlist, func(raw any) (any, error) {
+		held := cfg.ItemsOf(approvalsconfig.Allowlist, raw)
+		match := func(each config.Item) bool { return strings.TrimSpace(each.Written) == old }
+		if !slices.ContainsFunc(held, match) {
+			match = func(each config.Item) bool { return alone(each, old) }
 		}
-	}
-	return cfg.Set(approvalsconfig.Allowlist, list)
+		at := slices.IndexFunc(held, match)
+		if at < 0 {
+			if within := slices.IndexFunc(held, func(each config.Item) bool { return each.Is(old) }); within >= 0 {
+				return nil, fmt.Errorf("%s is allowed through %s, which allows more than it. Change %s instead.", old,
+					strings.TrimSpace(held[within].Written), strings.TrimSpace(held[within].Written))
+			}
+			return nil, fmt.Errorf("%s is no longer allowed, so there is nothing to change.", old)
+		}
+		list := make([]any, 0, len(held))
+		for i, each := range held {
+			switch {
+			case i == at:
+				list = append(list, entry)
+			case match(each):
+			case each.Is(entry):
+				return nil, fmt.Errorf("%s is allowed already.", entry)
+			default:
+				list = append(list, each.Raw)
+			}
+		}
+		return list, nil
+	})
 }
 
 // Write of the allowlist that Settings and the command line ask for: the entries in the order sent, each once and without empty ones, an
@@ -361,29 +398,31 @@ func (a *Approvals) writeAllowlist(cfg *config.Config, key string, value any) (b
 	if err != nil {
 		return true, err
 	}
-	held := items(cfg, approvalsconfig.Allowlist)
-	if config.Equal(value, raws(held)) {
-		return true, nil
-	}
 	sent, _ := checked.([]string)
-	list := make([]any, 0, len(sent))
-	var seen []string
-	for _, text := range sent {
-		entry := strings.TrimSpace(text)
-		if entry == "" || slices.Contains(seen, entry) {
-			continue
+	return true, cfg.Edit(approvalsconfig.Allowlist, func(raw any) (any, error) {
+		held := cfg.ItemsOf(approvalsconfig.Allowlist, raw)
+		if config.Equal(value, raws(held)) {
+			return raw, nil
 		}
-		seen = append(seen, entry)
-		if at := slices.IndexFunc(held, func(each config.Item) bool { return each.Written == text }); at >= 0 {
-			list = append(list, held[at].Raw)
-		} else {
-			list = append(list, entry)
+		list := make([]any, 0, len(sent))
+		var seen []string
+		for _, text := range sent {
+			entry := strings.TrimSpace(text)
+			if entry == "" || slices.Contains(seen, entry) {
+				continue
+			}
+			seen = append(seen, entry)
+			if at := slices.IndexFunc(held, func(each config.Item) bool { return each.Written == text }); at >= 0 {
+				list = append(list, held[at].Raw)
+			} else {
+				list = append(list, entry)
+			}
 		}
-	}
-	if config.Equal(list, raws(held)) {
-		return true, nil
-	}
-	return true, cfg.Set(approvalsconfig.Allowlist, list)
+		if config.Equal(list, raws(held)) {
+			return raw, nil
+		}
+		return list, nil
+	})
 }
 
 // What Mode takes, as a refusal says it

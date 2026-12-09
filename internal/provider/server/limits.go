@@ -15,8 +15,8 @@ import (
 	providerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1"
 )
 
-// Limits and abilities set for the models of the profile's providers, by provider and model, the entry for every model of a provider first,
-// each as the user wrote it
+// Limits and abilities set for the models of the profile's providers, those turned off among them, by provider and model, the entry for
+// every model of a provider first, each as the user wrote it
 func (s *service) Limits(ctx context.Context, request *providerv1.LimitsRequest) (*providerv1.LimitsResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -24,7 +24,7 @@ func (s *service) Limits(ctx context.Context, request *providerv1.LimitsRequest)
 	}
 	response := &providerv1.LimitsResponse{}
 	overrides, _ := cfg.Written(modelsconfig.Overrides).(map[string]any)
-	for _, instance := range s.providers.Instances(cfg) {
+	for _, instance := range s.providers.Every(cfg) {
 		models, _ := overrides[instance.ID].(map[string]any)
 		for _, model := range slices.SortedFunc(maps.Keys(models), func(a, b string) int {
 			return strings.Compare(strings.TrimPrefix(a, modelsconfig.EveryModel), strings.TrimPrefix(b, modelsconfig.EveryModel))
@@ -51,7 +51,8 @@ func limitOf(entry map[string]any) *providerv1.Limit {
 		limit.ContextWindow = int64(n)
 	}
 	for field, into := range map[string]**bool{modelsconfig.OverrideTools: &limit.Tools, modelsconfig.OverrideVision: &limit.Vision,
-		modelsconfig.OverrideReasoning: &limit.Reasoning} {
+		modelsconfig.OverrideReasoning: &limit.Reasoning, modelsconfig.OverrideCaching: &limit.PromptCaching,
+		modelsconfig.OverrideAnswer: &limit.AnswerInReasoning, modelsconfig.OverrideDeveloper: &limit.DeveloperInstructions} {
 		if on, ok := entry[field].(bool); ok {
 			*into = &on
 		}
@@ -66,7 +67,8 @@ func entryOf(limit *providerv1.Limit) map[string]any {
 		entry[modelsconfig.OverrideContext] = int(n)
 	}
 	for field, value := range map[string]*bool{modelsconfig.OverrideTools: limit.Tools, modelsconfig.OverrideVision: limit.Vision,
-		modelsconfig.OverrideReasoning: limit.Reasoning} {
+		modelsconfig.OverrideReasoning: limit.Reasoning, modelsconfig.OverrideCaching: limit.PromptCaching,
+		modelsconfig.OverrideAnswer: limit.AnswerInReasoning, modelsconfig.OverrideDeveloper: limit.DeveloperInstructions} {
 		if value != nil {
 			entry[field] = *value
 		}

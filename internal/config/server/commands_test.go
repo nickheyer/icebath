@@ -13,6 +13,8 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/config/credential"
+	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 )
@@ -74,7 +76,7 @@ func TestListedSecretsKept(t *testing.T) {
 	if err := cfg.Set("net.servers", held); err != nil {
 		t.Fatal(err)
 	}
-	s, ctx := &service{config: cfg}, context.Background()
+	s, ctx := &service{config: cfg, providers: &provider.Registry{}}, context.Background()
 	// The table as the listing answers it, and the passphrase of one of its entries as its own setting answers it
 	listed := func() (table, one, two string) {
 		response, err := s.List(ctx, &configv1.ListRequest{Entries: true})
@@ -126,11 +128,13 @@ func TestListedSecretsKept(t *testing.T) {
 	if got := passphrase("three"); got != long || cfg.Stored("net.servers.one") != nil {
 		t.Fatalf("renamed, the passphrase is %v", got)
 	}
-	// Any other value is a new passphrase, which the mask alone then leaves as it is
+	// Any other value is a new passphrase, kept in the profile's .env with the file referring to it, which the mask alone then leaves as it
+	// is
 	set("net.servers.three.passphrase", `"new"`)
 	set("net.servers.three.passphrase", masked)
-	if got := passphrase("three"); got != "new" {
-		t.Fatalf("changed, the passphrase is %v", got)
+	variable := credential.Variable("net.servers.three.passphrase")
+	if got := passphrase("three"); got != "${"+variable+"}" || cfg.Dotenv()[variable] != "new" {
+		t.Fatalf("changed, the passphrase is %v and the .env holds %q", got, cfg.Dotenv()[variable])
 	}
 	// The mask is never kept as a passphrase, where none was kept before
 	set("net.servers.four", "{command: run, passphrase: "+masked+"}")
@@ -177,7 +181,7 @@ func TestWholeWritesKeepTheFile(t *testing.T) {
 	if err := cfg.Use("default"); err != nil {
 		t.Fatal(err)
 	}
-	s, ctx := &service{config: cfg}, context.Background()
+	s, ctx := &service{config: cfg, providers: &provider.Registry{}}, context.Background()
 	// The table as the listing answers it
 	listed := func() map[string]any {
 		response, err := s.List(ctx, &configv1.ListRequest{})
@@ -285,7 +289,7 @@ func listing(t *testing.T) (*service, *config.Config, string) {
 	if err := cfg.Use("default"); err != nil {
 		t.Fatal(err)
 	}
-	return &service{config: cfg}, cfg, filepath.Join(cfg.ProfileDir("default"), "config.yaml")
+	return &service{config: cfg, providers: &provider.Registry{}}, cfg, filepath.Join(cfg.ProfileDir("default"), "config.yaml")
 }
 
 // Writes the profile's settings file, then has it written once as icebath writes it, so a write after it changes only what it writes; the

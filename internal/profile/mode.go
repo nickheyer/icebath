@@ -1,17 +1,34 @@
 package profile
 
 import (
+	"context"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
+	"time"
 
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/launch"
 	"github.com/nickheyer/icebath/v2/internal/profile/home"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	"github.com/nickheyer/icebath/v2/pkg/proc"
+)
+
+// Progress lease a walk handing folders to an owner takes from the startup watchdog before it starts, renewed every handRenew entries it
+// visits, so a walk that moves on keeps its lease and one stuck on a single entry loses it
+const (
+	handLease = 15 * time.Minute
+	handRenew = 4096
+)
+
+// Phases of the start those walks lease under, as the watchdog's dump names them: the data volume of the container image handed to its
+// account, and the settings folder given to the owner ICEBATH_UID names
+const (
+	volumePhase = "container_volume"
+	ownerPhase  = "home_owner"
 )
 
 // What this process and the system say of the home: its variables, the user's folders, the working folder, the system, the container and
@@ -127,8 +144,9 @@ func Unsettled(cfg *config.Config, most int) []string {
 }
 
 // Puts the home in force on the folders of the settings folder: each gets the mode, and a process running as root that the home names an
-// owner for gives them, and what is below them, to it. How many folders changed, and what went wrong, a sentence each
-func Settle(cfg *config.Config) (int, []string) {
+// owner for gives them, and what is below them, to it, under a progress lease of the startup watchdog given, nil for none. How many
+// folders changed, and what went wrong, a sentence each
+func Settle(cfg *config.Config, lease *launch.Startup) (int, []string) {
 	h := Settled(cfg)
 	changed := 0
 	var problems []string
@@ -143,7 +161,7 @@ func Settle(cfg *config.Config) (int, []string) {
 		}
 	}
 	if h.Owned() && os.Geteuid() == 0 {
-		given, left, err := give(cfg.Dir(), h.UID, h.GID)
+		given, left, err := give(cfg.Dir(), h.UID, h.GID, lease)
 		switch {
 		case err != nil:
 			problems = append(problems, "The files in "+cfg.Dir()+" could not be given to their configured owner ("+h.By+"): "+err.Error())
@@ -164,13 +182,14 @@ func Settle(cfg *config.Config) (int, []string) {
 	return changed, problems
 }
 
-// Works out the home as the settings are loaded and puts it in force on the folders, what of the variables is not taken said in the log
-func (p *Profiles) settle() {
+// Works out the home as the settings are loaded and puts it in force on the folders, what of the variables is not taken said in the log.
+// The walk that gives the folder to its owner leases the startup watchdog the context carries
+func (p *Profiles) settle(ctx context.Context) {
 	h := Settled(p.config)
 	for _, refused := range h.Refused {
 		log.Warn().Msg(refused)
 	}
-	changed, problems := Settle(p.config)
+	changed, problems := Settle(p.config, launch.StartupOf(ctx))
 	for _, problem := range problems {
 		log.Warn().Msg(problem)
 	}
@@ -196,6 +215,12 @@ func (p *Profiles) secureProfile(name string) {
 		if operatorLinked(root, path) {
 			continue
 		}
+		// The profile's own folders are icebath's to make group-shared in a home a package manager keeps, the folder of the profiles is not
+		if path != paths[0] {
+			if err := shareMade(h, path); err != nil {
+				log.Warn().Err(err).Str("folder", path).Msg("A profile folder could not be shared with the group of the managed install")
+			}
+		}
 		if _, err := secure(h, path); err != nil {
 			log.Warn().Err(err).Str("folder", path).Msg("A profile folder could not be set to the configured mode or owner")
 		}
@@ -204,7 +229,7 @@ func (p *Profiles) secureProfile(name string) {
 		}
 	}
 	if !operatorLinked(root, dir) && h.Owned() && os.Geteuid() == 0 {
-		if _, left, err := give(dir, h.UID, h.GID); err != nil || left != "" {
+		if _, left, err := give(dir, h.UID, h.GID, nil); err != nil || left != "" {
 			log.Warn().Err(err).Str("left", left).Str("folder", dir).Msg("A profile folder's files could not all be given to its owner")
 		}
 	}

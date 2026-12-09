@@ -1284,7 +1284,9 @@ func (x *SetRequest) GetProfile() string {
 }
 
 type SetResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// What to know about the change, such as a key kept in the profile's .env that the setting reads. Empty when nothing
+	Note          string `protobuf:"bytes,1,opt,name=note,proto3" json:"note,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1317,6 +1319,13 @@ func (x *SetResponse) ProtoReflect() protoreflect.Message {
 // Deprecated: Use SetResponse.ProtoReflect.Descriptor instead.
 func (*SetResponse) Descriptor() ([]byte, []int) {
 	return file_icebath_config_v1_config_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *SetResponse) GetNote() string {
+	if x != nil {
+		return x.Note
+	}
+	return ""
 }
 
 type ValueRequest struct {
@@ -1524,7 +1533,9 @@ type PutResponse struct {
 	// Saved as a variable of the profile's .env rather than a setting
 	Env bool `protobuf:"varint,4,opt,name=env,proto3" json:"env,omitempty"`
 	// What was taken out of the value before it was saved, such as characters outside ASCII, empty when nothing was
-	Warning       string `protobuf:"bytes,5,opt,name=warning,proto3" json:"warning,omitempty"`
+	Warning string `protobuf:"bytes,5,opt,name=warning,proto3" json:"warning,omitempty"`
+	// What to know about where the value went, such as a key kept in the profile's .env that the setting reads. Empty when nothing
+	Note          string `protobuf:"bytes,6,opt,name=note,proto3" json:"note,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1594,6 +1605,13 @@ func (x *PutResponse) GetWarning() string {
 	return ""
 }
 
+func (x *PutResponse) GetNote() string {
+	if x != nil {
+		return x.Note
+	}
+	return ""
+}
+
 type UnsetRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Key           string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
@@ -1649,8 +1667,10 @@ func (x *UnsetRequest) GetProfile() string {
 type UnsetResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Whether the key held a value
-	Found         bool   `protobuf:"varint,1,opt,name=found,proto3" json:"found,omitempty"`
-	Destination   string `protobuf:"bytes,2,opt,name=destination,proto3" json:"destination,omitempty"`
+	Found       bool   `protobuf:"varint,1,opt,name=found,proto3" json:"found,omitempty"`
+	Destination string `protobuf:"bytes,2,opt,name=destination,proto3" json:"destination,omitempty"`
+	// What to know about the removal, such as the keys that still read a variable removed. Empty when nothing
+	Note          string `protobuf:"bytes,3,opt,name=note,proto3" json:"note,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1695,6 +1715,13 @@ func (x *UnsetResponse) GetFound() bool {
 func (x *UnsetResponse) GetDestination() string {
 	if x != nil {
 		return x.Destination
+	}
+	return ""
+}
+
+func (x *UnsetResponse) GetNote() string {
+	if x != nil {
+		return x.Note
 	}
 	return ""
 }
@@ -1953,7 +1980,15 @@ type Variable struct {
 	Settings []string `protobuf:"bytes,3,rep,name=settings,proto3" json:"settings,omitempty"`
 	Secret   bool     `protobuf:"varint,4,opt,name=secret,proto3" json:"secret,omitempty"`
 	// What it is, such as the API key of a provider
-	About         string `protobuf:"bytes,5,opt,name=about,proto3" json:"about,omitempty"`
+	About string `protobuf:"bytes,5,opt,name=about,proto3" json:"about,omitempty"`
+	// Question a setup step asks for it
+	Prompt string `protobuf:"bytes,6,opt,name=prompt,proto3" json:"prompt,omitempty"`
+	// Where a key for it is made, empty when not known
+	SignupUrl string `protobuf:"bytes,7,opt,name=signup_url,json=signupUrl,proto3" json:"signup_url,omitempty"`
+	// Changed by few people, and listed behind Advanced
+	Advanced bool `protobuf:"varint,8,opt,name=advanced,proto3" json:"advanced,omitempty"`
+	// Kind of provider that declares it, by the name of its spec. Empty for a variable only settings read
+	Kind          string `protobuf:"bytes,9,opt,name=kind,proto3" json:"kind,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2019,6 +2054,34 @@ func (x *Variable) GetSecret() bool {
 func (x *Variable) GetAbout() string {
 	if x != nil {
 		return x.About
+	}
+	return ""
+}
+
+func (x *Variable) GetPrompt() string {
+	if x != nil {
+		return x.Prompt
+	}
+	return ""
+}
+
+func (x *Variable) GetSignupUrl() string {
+	if x != nil {
+		return x.SignupUrl
+	}
+	return ""
+}
+
+func (x *Variable) GetAdvanced() bool {
+	if x != nil {
+		return x.Advanced
+	}
+	return false
+}
+
+func (x *Variable) GetKind() string {
+	if x != nil {
+		return x.Kind
 	}
 	return ""
 }
@@ -2842,8 +2905,9 @@ const file_icebath_config_v1_config_proto_rawDesc = "" +
 	"SetRequest\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value\x12\x18\n" +
-	"\aprofile\x18\x03 \x01(\tR\aprofile\"\r\n" +
-	"\vSetResponse\"L\n" +
+	"\aprofile\x18\x03 \x01(\tR\aprofile\"!\n" +
+	"\vSetResponse\x12\x12\n" +
+	"\x04note\x18\x01 \x01(\tR\x04note\"L\n" +
 	"\fValueRequest\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x18\n" +
 	"\aprofile\x18\x02 \x01(\tR\aprofile\x12\x10\n" +
@@ -2857,19 +2921,21 @@ const file_icebath_config_v1_config_proto_rawDesc = "" +
 	"PutRequest\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value\x12\x18\n" +
-	"\aprofile\x18\x03 \x01(\tR\aprofile\"\x83\x01\n" +
+	"\aprofile\x18\x03 \x01(\tR\aprofile\"\x97\x01\n" +
 	"\vPutResponse\x12\x14\n" +
 	"\x05shown\x18\x01 \x01(\tR\x05shown\x12 \n" +
 	"\vdestination\x18\x02 \x01(\tR\vdestination\x12\x10\n" +
 	"\x03key\x18\x03 \x01(\tR\x03key\x12\x10\n" +
 	"\x03env\x18\x04 \x01(\bR\x03env\x12\x18\n" +
-	"\awarning\x18\x05 \x01(\tR\awarning\":\n" +
+	"\awarning\x18\x05 \x01(\tR\awarning\x12\x12\n" +
+	"\x04note\x18\x06 \x01(\tR\x04note\":\n" +
 	"\fUnsetRequest\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x18\n" +
-	"\aprofile\x18\x02 \x01(\tR\aprofile\"G\n" +
+	"\aprofile\x18\x02 \x01(\tR\aprofile\"[\n" +
 	"\rUnsetResponse\x12\x14\n" +
 	"\x05found\x18\x01 \x01(\bR\x05found\x12 \n" +
-	"\vdestination\x18\x02 \x01(\tR\vdestination\"(\n" +
+	"\vdestination\x18\x02 \x01(\tR\vdestination\x12\x12\n" +
+	"\x04note\x18\x03 \x01(\tR\x04note\"(\n" +
 	"\fFilesRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\"\x9a\x03\n" +
 	"\rFilesResponse\x12\x16\n" +
@@ -2893,13 +2959,18 @@ const file_icebath_config_v1_config_proto_rawDesc = "" +
 	"env_exists\x18\r \x01(\bR\tenvExists\x12#\n" +
 	"\rshared_exists\x18\x0e \x01(\bR\fsharedExists\"(\n" +
 	"\fCheckRequest\x12\x18\n" +
-	"\aprofile\x18\x01 \x01(\tR\aprofile\"z\n" +
+	"\aprofile\x18\x01 \x01(\tR\aprofile\"\xe1\x01\n" +
 	"\bVariable\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
 	"\x03set\x18\x02 \x01(\bR\x03set\x12\x1a\n" +
 	"\bsettings\x18\x03 \x03(\tR\bsettings\x12\x16\n" +
 	"\x06secret\x18\x04 \x01(\bR\x06secret\x12\x14\n" +
-	"\x05about\x18\x05 \x01(\tR\x05about\"'\n" +
+	"\x05about\x18\x05 \x01(\tR\x05about\x12\x16\n" +
+	"\x06prompt\x18\x06 \x01(\tR\x06prompt\x12\x1d\n" +
+	"\n" +
+	"signup_url\x18\a \x01(\tR\tsignupUrl\x12\x1a\n" +
+	"\badvanced\x18\b \x01(\bR\badvanced\x12\x12\n" +
+	"\x04kind\x18\t \x01(\tR\x04kind\"'\n" +
 	"\vShowRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\"[\n" +
 	"\x05Shown\x12\x14\n" +

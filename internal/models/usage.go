@@ -4,7 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
+	"errors"
 	"strings"
 	"time"
 
@@ -58,23 +58,37 @@ func (m *Models) Usage(ctx context.Context, cfg *config.Config, route provider.R
 	defer cancel()
 	reading, err := func() (reading *provider.AccountUsage, err error) {
 		defer func() {
+			// What the reader panicked with is free text that can carry a credential, so the failure is named by a sentence of icebath's own
 			if failure := recover(); failure != nil {
-				err = fmt.Errorf("%v", failure)
+				err = &provider.APIError{Provider: route.Provider, Kind: provider.ErrUnknown, Own: true,
+					Message: "The account usage reader of " + route.Provider + " stopped on a fault of its own."}
 			}
 		}()
 		return fetch(ctx, cfg, route)
 	}()
 	if err != nil {
-		log.Debug().Str("provider", route.Provider).Err(err).Msg("Account usage fetch failed")
+		// An account the credentials pool holds back is expected to fail while it waits, so the background refreshes don't warn of it, and
+		// the pool words its refusal itself
+		if failure, held := errors.AsType[pooled](err); held {
+			log.Debug().Str("provider", route.Provider).Str("error", failure.Error()).Msg("Account usage fetch failed")
+			return nil
+		}
+		log.Warn().Str("provider", route.Provider).Str("error", provider.UsageFailure(err)).Msg("Account usage fetch failed")
 		return nil
 	}
 	m.remember(cfg, route, reading, started)
 	return reading
 }
 
-// Lands a reading in the slot of its route's account, never over a fresher one nor with one that has no windows
+// pooled is a refusal of the credentials pool, which holds an account back while it waits out a limit or can't sign in
+type pooled interface {
+	error
+	RateLimited() bool
+}
+
+// Lands a reading in the slot of its route's account, never over a fresher one nor with one that says nothing of the account
 func (m *Models) remember(cfg *config.Config, route provider.Route, reading *provider.AccountUsage, started time.Time) {
-	if reading == nil || len(reading.Windows) == 0 {
+	if !reading.Available() {
 		return
 	}
 	key := m.usageSlot(route)

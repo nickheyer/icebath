@@ -19,6 +19,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
+	"github.com/nickheyer/icebath/v2/internal/sessions/workers"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -121,7 +122,7 @@ func (a *Agent) anchor(r *run, anchor *contexts.Anchor) {
 		return
 	}
 	if store, err := a.store(); err == nil {
-		contexts.SaveAnchor(a.ctx, store, r.sessionID(), anchor)
+		contexts.SaveAnchor(a.ctx, summaryOf(store, r), r.sessionID(), anchor)
 	}
 }
 
@@ -137,7 +138,7 @@ func (a *Agent) restoreAnchor(ctx context.Context, r *run, history []*sessionsv1
 	if err != nil {
 		return
 	}
-	if anchor := contexts.LoadAnchor(ctx, store, r.sessionID(), history); anchor != nil {
+	if anchor := contexts.LoadAnchor(ctx, summaryOf(store, r), r.sessionID(), history); anchor != nil {
 		r.mu.Lock()
 		if r.cx.usage == nil {
 			r.cx.usage = anchor
@@ -648,11 +649,12 @@ func (a *Agent) prune(ctx context.Context, r *run, settings *config.Config, env 
 // Stores what a prune shortened, and whether it stored it. Each stored message the prune changed is rewritten where it is stored, its
 // original kept for the user, and every other message stays as it is. A change the store can't name exactly stores the whole pruned list
 // through rewrite instead. Nothing is stored when another writer changed a pruned message after it was read, or changed the transcript in
-// place since the revision the full rewrite holds, because the next step reads the newer transcript. The patch is stored in the write of
-// the in-place rewrite, and kept tells whether it was
+// place since the revision the full rewrite holds, because the next step reads the newer transcript. The patch is stored in the write that
+// stores the messages on either path, and kept tells whether it was. A turn that writes through its receipt stream has no write there that
+// rewrites a row where it is stored, so its prune is stored whole as the stream's compaction, the write upstream's worker sends it as
 func (a *Agent) storePruned(ctx context.Context, r *run, store sessions.Store, env *contexts.Env, history, pruned []*sessionsv1.Message,
 	revision int64, patch map[string]any) (bool, bool, error) {
-	if changes, inPlace := prunedChanges(history, pruned); inPlace {
+	if changes, inPlace := prunedChanges(history, pruned); inPlace && r.writesThroughOn(env.Session) == nil {
 		r.writing.Lock()
 		_, err := store.RewritePruned(ctx, env.Session, changes, patch)
 		r.writing.Unlock()
@@ -670,14 +672,15 @@ func (a *Agent) storePruned(ctx context.Context, r *run, store sessions.Store, e
 		}
 		log.Info().Msgf("Proactive prune: in-place rewrite refused (%v); using the full rewrite (session %s)", err, env.Session)
 	}
-	if err := a.rewrite(ctx, r, store, env, history, pruned, revision); err != nil {
-		if errors.Is(err, sessions.ErrStale) {
+	if err := a.rewrite(ctx, r, store, env, history, pruned, revision, patch); err != nil {
+		// A stream that took no write because an earlier one failed is a failure of the store, whatever that failure was
+		if _, stopped := errors.AsType[*workers.Stopped](err); !stopped && errors.Is(err, fault.ErrHeldRowRewritten) {
 			log.Info().Msgf("Proactive tool-result prune skipped: the transcript changed in place after it was read (session %s)", env.Session)
 			return false, false, nil
 		}
 		return false, false, err
 	}
-	return true, false, nil
+	return true, true, nil
 }
 
 // Each stored message a prune changed, with the message as it was read, and whether the changes can be rewritten where they are stored:
@@ -699,13 +702,20 @@ func prunedChanges(history, pruned []*sessionsv1.Message) ([]sessions.PrunedChan
 	return changes, true
 }
 
-// Stores messages an engine rewrote without summarising in place of the session's, its originals kept for the user. Refused with
-// sessions.ErrStale when the transcript was changed in place since the revision the messages were read at
+// Stores messages an engine rewrote without summarising in place of the session's, its originals kept for the user. The patch changes the
+// session's model settings in the same write. Refused with sessions.ErrStale when a message read was changed in place since the revision
+// the messages were read at. While the run writes through a receipt stream, the rewrite is the stream's compaction under no summary lock,
+// which the messages read fence in its write
 func (a *Agent) rewrite(ctx context.Context, r *run, store sessions.Store, env *contexts.Env, history, rewritten []*sessionsv1.Message,
-	revision int64) error {
+	revision int64, patch map[string]any) error {
 	r.writing.Lock()
 	defer r.writing.Unlock()
-	return store.Compact(ctx, env.Session, history[len(history)-1].GetId(), revision, storable(history, rewritten, true))
+	through, stored := history[len(history)-1].GetId(), storable(history, rewritten, true)
+	if stream := r.writesThroughOn(env.Session); stream != nil {
+		return a.compactThrough(ctx, store, stream, env.Session, workers.Compaction{Messages: stored, Patch: patch, Watermark: &through,
+			HeldForCAS: casRows(history)})
+	}
+	return store.Compact(ctx, env.Session, through, revision, stored, history, patch)
 }
 
 // Work at the end of a turn: an engine that folds each finished exchange into a running summary told, its result stored, and a summary
@@ -731,7 +741,7 @@ func (a *Agent) finished(ctx context.Context, r *run, settings *config.Config, e
 		log.Debug().Str("session", env.Session).Err(err).Msg("context engine turn-end work failed")
 	}
 	if result != nil && len(result.Messages) > 0 && !same(history, result.Messages) {
-		if err := a.rewrite(ctx, r, store, env, history, result.Messages, revision); err != nil {
+		if err := a.rewrite(ctx, r, store, env, history, result.Messages, revision, nil); err != nil {
 			log.Warn().Str("session", env.Session).Err(err).Msg("Could not store the context the engine rewrote at the end of the turn")
 			engine.Settled(contexts.Outcome{Failure: err.Error()})
 		} else {

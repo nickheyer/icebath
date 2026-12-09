@@ -177,7 +177,7 @@ func (a *Agent) compactNow(ctx context.Context, r *run, job *compactJob) error {
 	if err != nil {
 		return err
 	}
-	a.restore(r)
+	a.restore(ctx, r)
 	settings := a.settings(r)
 	instance, route, err := a.current(r)
 	if err != nil {

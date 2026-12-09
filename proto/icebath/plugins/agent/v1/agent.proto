@@ -746,6 +746,8 @@ message State {
   string conversation_id = 35;
   // Why its calls run where model and provider say: fallback, mixture or voice. Empty for its own model
   string route_from = 36;
+  // Tokens the session's own model calls wrote since its reply began; 0 before the first call of a reply
+  int64 reply_output = 37;
 }
 
 message SendRequest {
@@ -922,7 +924,23 @@ message WatchResponse {
     // A message of the transcript as it stands now, what it said having changed since it was shown, such as one its writer took back in a
     // chat app
     icebath.sessions.v1.Message changed = 16;
+    // A turn failed because the session's provider needs the user to sign in again, which a client offers
+    SignIn sign_in = 17;
   }
+}
+
+// The session's provider needs a new sign-in: its sign-in failed, the session moved to its fallback, and the fallback failed the turn
+message SignIn {
+  string session_id = 1;
+  // Provider of the profile, by its name there, and the name a user knows it by
+  string provider = 2;
+  string provider_title = 3;
+  // How to sign it in again, as the user is told
+  string relogin = 4;
+  // Why its sign-in failed, masked
+  string why = 5;
+  // Fallback the session moved to, as a user knows it
+  string fallback = 6;
 }
 
 // Messages the user sent that the agent has not read yet, in the order they go: those steering the reply first, then the queued and

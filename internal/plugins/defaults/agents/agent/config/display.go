@@ -26,6 +26,7 @@ const (
 	FieldCacheHit      = "cache_hit"
 	FieldLatency       = "latency"
 	FieldRate          = "tps"
+	FieldReplyTokens   = "reply_tokens"
 	FieldMixture       = "mixture"
 	FieldBackground    = "bg_tasks"
 	FieldSubagents     = "bg_subagents"
@@ -54,6 +55,7 @@ func Fields() []config.Option {
 		{Value: FieldCacheHit, Title: "Cache reads", About: "Percentage of the prompt served from cache"},
 		{Value: FieldLatency, Title: "Latency", About: "Model call durations for the last reply"},
 		{Value: FieldRate, Title: "Output speed", About: "Tokens per second for the last reply"},
+		{Value: FieldReplyTokens, Title: "Reply tokens", About: "Tokens the running reply has written beside session activity"},
 		{Value: FieldBackground, Title: "Background tasks", About: "Running background tasks"},
 		{Value: FieldStash, Title: "Drafts", About: "Saved drafts"},
 		{Value: FieldBattery, Title: "Battery", About: "This computer's battery charge"},
@@ -64,7 +66,7 @@ func Fields() []config.Option {
 
 // DefaultFields returns the high-signal status fields shown by default.
 func DefaultFields() []string {
-	return []string{FieldModel, FieldContextShare, FieldApprovals, FieldProject, FieldSubagents}
+	return []string{FieldModel, FieldContextShare, FieldApprovals, FieldProject, FieldReplyTokens, FieldSubagents}
 }
 
 // FieldNames returns the name of every fact a status line can say, in the order they show.

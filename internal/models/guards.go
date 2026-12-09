@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/cast"
@@ -64,13 +65,25 @@ type Guard interface {
 	Guard(ctx context.Context, env *Env, pick Pick) []Warning
 }
 
-// Registrants that guard picks
-func (r *Registry) guards() []Guard {
+// Registrants that guard a pick on the route: those of every kind, and those of the route's kind or of the kind that claims its address
+func (m *Models) guards(route provider.Route) []Guard {
 	var out []Guard
-	for _, registrant := range r.root().registrants.All() {
-		if guard, ok := registrant.(Guard); ok {
-			out = append(out, guard)
+	claimed, looked := "", false
+	for _, registrant := range m.root().registrants.All() {
+		guard, ok := registrant.(Guard)
+		if !ok {
+			continue
 		}
+		if kinds := registrant.Kinds(); kinds != nil && !slices.Contains(kinds, route.Spec) {
+			if !looked && route.BaseURL != "" {
+				claimed = m.claimed(route.BaseURL)
+			}
+			looked = true
+			if claimed == "" || !slices.Contains(kinds, claimed) {
+				continue
+			}
+		}
+		out = append(out, guard)
 	}
 	return out
 }
@@ -207,7 +220,7 @@ func (m *Models) Unattended(ctx context.Context, cfg *config.Config, route provi
 func (m *Models) Warned(ctx context.Context, cfg *config.Config, pick Pick) []Warning {
 	env := m.env(cfg, pick.Route, false)
 	var warnings []Warning
-	for _, guard := range m.Registry.guards() {
+	for _, guard := range m.guards(pick.Route) {
 		warnings = append(warnings, guarding(ctx, guard, env, pick)...)
 	}
 	return warnings
@@ -330,6 +343,8 @@ func (m *Models) registerGuards(cfg *config.Config) {
 // ownGuards are the host's own guards: an expensive model, a deprecated model, and the switch of a session that has many tokens.
 type ownGuards struct{}
 
+func (ownGuards) Kinds() []string { return nil }
+
 func (ownGuards) Guard(ctx context.Context, env *Env, pick Pick) []Warning {
 	var out []Warning
 	if w, ok := env.Host.expensive(ctx, env.Config, pick); ok {
@@ -356,11 +371,31 @@ func (m *Models) expensive(ctx context.Context, cfg *config.Config, pick Pick) (
 	priced, source := false, ""
 	if !spec.Included {
 		if found, ok := m.pricing(ctx, cfg, route, true); ok && (found.source == FromProvider || found.source == FromDev) {
-			price, priced, source = found.price, true, priceSource(found, spec)
+			price, priced, source = found.price.At(time.Now()), true, priceSource(found, spec)
 		}
 	}
-	return Costly(route.Model, price, priced, source, cast.ToFloat64(cfg.Get(modelsconfig.GuardInput)),
-		cast.ToFloat64(cfg.Get(modelsconfig.GuardOutput)))
+	input, output := guardLimits(cfg)
+	return Costly(route.Model, price, priced, source, input, output)
+}
+
+// guardLimits returns the limits of Model safeguards on the profile, in dollars for a million tokens read and for a million written.
+func guardLimits(cfg *config.Config) (input, output float64) {
+	return cast.ToFloat64(cfg.Get(modelsconfig.GuardInput)), cast.ToFloat64(cfg.Get(modelsconfig.GuardOutput))
+}
+
+// overLimits returns the expensive guard's test of the models of the route's provider for a choice made without asking the user: a model
+// whose stated price is past a limit of Model safeguards, unless the user had the guards stop asking about it. It tests whether or not the
+// guard asks, and for a subscription too, whose allowance a pricier model spends sooner
+func overLimits(cfg *config.Config, route provider.Route) func(provider.Facts) bool {
+	input, output := guardLimits(cfg)
+	now := time.Now()
+	return func(row provider.Facts) bool {
+		if row.Price == nil || Accepted(cfg, provider.Route{Provider: route.Provider, Model: row.ID}) {
+			return false
+		}
+		_, over := Costly(row.ID, row.Price.At(now), true, "", input, output)
+		return over
+	}
 }
 
 // priceSource returns a price's source in words a user reads.
@@ -455,7 +490,7 @@ func (m *Models) switched(ctx context.Context, cfg *config.Config, pick Pick) (W
 	if !priced || m.Spec(pick.Route).Included {
 		return w, true
 	}
-	price := found.price
+	price := found.price.At(time.Now())
 	rate := price.Input
 	if price.Threshold > 0 && price.Above != nil && pick.Held > price.Threshold {
 		rate = price.Above.Input

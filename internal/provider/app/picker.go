@@ -207,6 +207,8 @@ type offer struct {
 	why   string
 	// fetching marks the row a new provider shows while a refresh reads its models.
 	fetching bool
+	// off marks the row of a provider turned off, which the ask names and which lists no models until it is turned on
+	off bool
 	// adds marks the row that adds a provider for a kind in the ask list, while the profile has no such provider. addsOf is that kind, or
 	// nil when the ask lists something other than a kind, and then the row opens the providers screen
 	adds   bool
@@ -244,7 +246,9 @@ type picker struct {
 	readingText string
 	// asked counts the started model readings for the providers or for the kind to add, and pending counts the readings without an answer
 	asked, pending int
-	loaded         bool
+	// early counts the providers whose rows stand in, from what was kept for them, while their own lists are read
+	early  int
+	loaded bool
 	// kept is true while an earlier reading's rows show, which a refresh replaces one provider at a time.
 	kept bool
 	err  error
@@ -263,11 +267,30 @@ type picker struct {
 	picked, using string
 	// adder is the row that adds a provider for the kind in the ask, or nil while the list has no such row
 	adder *offer
+	// alone is the one provider whose every model the picker lists with the row that asks for a model name, empty for every other ask
+	alone string
 	// version counts the row changes so far. cells, made and madeOK cache the last built cells and the inputs that built them
 	version uint64
 	cells   [][]string
 	made    cellsKey
 	madeOK  bool
+	// priced and laid cache which prices the rows have and the columns laid out for them
+	priced pricedRows
+	laid   laidColumns
+}
+
+// pricedRows records, for one row version, whether any model row has a price for a million tokens and whether any has a cache read price
+type pricedRows struct {
+	version     uint64
+	ok          bool
+	any, cached bool
+}
+
+// laidColumns records the columns built for the prices the rows have and for a search
+type laidColumns struct {
+	ok                    bool
+	priced, cached, found bool
+	cols                  []render.Column
 }
 
 // cellsKey records the inputs that built the row cells: the row version, the theme, whether a search shows the provider for each row,
@@ -311,12 +334,60 @@ var pickerKeys = []keys.Action{
 		Default: []string{"ctrl+o"}},
 }
 
-// modelColumns lay out the model rows: the mark for the model in use, the model and its context window. foundColumns add the provider
-// while a search drops the headings
-var (
-	modelColumns = []render.Column{{}, {Flex: 1}, {Right: true}}
-	foundColumns = []render.Column{{}, {Flex: 1}, {Right: true}, {}}
-)
+// modelColumns lay out the model rows before any row is read: the mark for the model in use, the model and its context window
+var modelColumns = []render.Column{{}, {Flex: 1}, {Right: true}}
+
+// priceUnit titles the column after the prices, which says what the prices count
+const priceUnit = "$/Mtok"
+
+// columns returns the model row columns: the price columns under titles while any row has a price, and the provider last during a search
+func (p *picker) columns(found bool) []render.Column {
+	priced, cached := p.pricing()
+	if p.laid.ok && p.laid.priced == priced && p.laid.cached == cached && p.laid.found == found {
+		return p.laid.cols
+	}
+	cols := slices.Clone(modelColumns)
+	if priced {
+		cols = append(cols, render.Column{Title: "In", Right: true}, render.Column{Title: "Out", Right: true})
+		if cached {
+			cols = append(cols, render.Column{Title: "Cache", Right: true})
+		}
+		if !found {
+			cols = append(cols, render.Column{Title: priceUnit, Rank: -1})
+		}
+	}
+	if found {
+		cols = append(cols, render.Column{})
+	}
+	p.laid = laidColumns{ok: true, priced: priced, cached: cached, found: found, cols: cols}
+	return cols
+}
+
+// pricing reports whether any model row has a price and whether any has a cache read price, once for each change of the rows
+func (p *picker) pricing() (priced, cached bool) {
+	if !p.priced.ok || p.priced.version != p.version {
+		p.priced = pricedRows{version: p.version, ok: true}
+		for _, row := range p.rows {
+			if !row.listed() {
+				continue
+			}
+			in, out, cache := priceCells(row.detail)
+			p.priced.any = p.priced.any || in != "" || out != "" || cache != ""
+			p.priced.cached = p.priced.cached || cache != ""
+		}
+	}
+	return p.priced.any, p.priced.cached
+}
+
+// priceCells returns a model's input, output and cache read prices for a million tokens, each empty when it is not known
+func priceCells(detail *providerv1.Model) (in, out, cache string) {
+	return models.PerMillion(detail.GetInputPrice()), models.PerMillion(detail.GetOutputPrice()), models.PerMillion(detail.GetCacheReadPrice())
+}
+
+// Whether the row is a model, rather than a row that adds a provider, asks for a name, waits for a list or says it is turned off
+func (o *offer) listed() bool {
+	return !o.adds && !o.typed && !o.fetching && !o.off
+}
 
 // open opens the list over the hub, or in its own dialog when no hub is given, and shows a reading note until the first models arrive
 func (p *picker) open() tea.Cmd {
@@ -338,12 +409,7 @@ func (p *picker) open() tea.Cmd {
 		OnFocus: func(*cards.List) tea.Cmd { return p.read(true) },
 		Intro:   func() []string { return p.ask.Intro },
 		Columns: modelColumns,
-		Layout: func() []render.Column {
-			if p.list.Query() != "" {
-				return foundColumns
-			}
-			return modelColumns
-		},
+		Layout:  func() []render.Column { return p.columns(p.list.Query() != "") },
 		// Rows rebuilds the cells only when the rows, the theme, the search state or the row visibility changes, and returns the same cells
 		// otherwise. The list treats the same cells as unchanged
 		Rows: func() [][]string {
@@ -375,6 +441,8 @@ func (p *picker) open() tea.Cmd {
 			switch row := p.rows[i]; {
 			case row.adds:
 				return []wm.Hint{{Action: "hub.use", Label: "add"}}
+			case row.off:
+				return []wm.Hint{{Action: "hub.use", Label: "open"}}
 			case row.fetching:
 				return more
 			case row.typed:
@@ -392,6 +460,9 @@ func (p *picker) open() tea.Cmd {
 					return nil
 				case row.adds:
 					return p.addKind(row)
+				case row.off:
+					// The provider's page has the Enabled option that turns it on
+					return p.kit.Open(Screen, profile.Join(p.ask.Profile, LoginsOf+row.provider.GetName()))
 				case row.typed:
 					return p.typing(row)
 				case p.efforts && p.effortful(row):
@@ -431,14 +502,15 @@ func (p *picker) open() tea.Cmd {
 	return tea.Batch(shown, p.read(false))
 }
 
-// visible reports whether the rows show: after the providers are read and either the first provider models arrived, no reading is
-// pending, the earlier rows are kept, or the reading failed. Until then the list shows a reading note beside a spinner
+// visible reports whether the rows show: after the providers are read and either the first provider models arrived, rows kept for a
+// provider stand in, no reading is pending, the earlier rows are kept, or the reading failed. Until then the list shows a reading note
+// beside a spinner
 func (p *picker) visible() bool {
-	return p.loaded && (p.kept || p.err != nil || p.pending == 0 || p.pending < p.asked)
+	return p.loaded && (p.kept || p.err != nil || p.pending == 0 || p.pending < p.asked || p.early > 0)
 }
 
-// makeCells returns the cells for every row, with the provider name last while a search drops the headings. It returns nil while the
-// rows are hidden
+// makeCells returns the cells for every row in the columns the rows lay out, with the provider name last while a search drops the
+// headings. It returns nil while the rows are hidden
 func (p *picker) makeCells(found, shows bool) [][]string {
 	if !shows {
 		return nil
@@ -446,14 +518,29 @@ func (p *picker) makeCells(found, shows bool) [][]string {
 	t := p.kit.Env.Theme
 	on, off, forward := p.kit.Mark(true, true), p.kit.Mark(true, false), render.Dim(t.Glyphs.Forward, t)
 	typed := render.Dim("Other model", t)
+	width := len(p.columns(found))
+	priced, cached := p.pricing()
+	// Places of the price cells and of the provider in a row, -1 for a column the rows don't have
+	in, out, cache, by := -1, -1, -1, -1
+	if priced {
+		in, out = 3, 4
+		if cached {
+			cache = 5
+		}
+	}
+	if found {
+		by = width - 1
+	}
 	// providers caches the dimmed provider name for search results, built once per provider
 	providers := map[string]string{}
 	cells := make([][]string, len(p.rows))
 	for i, row := range p.rows {
-		cell := make([]string, 3, 4)
+		cell := make([]string, width)
 		switch {
 		case row.adds:
 			cell[1] = p.addWords(row) + "  " + forward
+		case row.off:
+			cell[1] = render.Dim(offWord, t) + "  " + forward
 		case row.typed:
 			cell[0], cell[1] = off, typed
 		case row.fetching:
@@ -469,14 +556,21 @@ func (p *picker) makeCells(found, shows bool) [][]string {
 			if tokens := models.Tokens(row.detail.GetContext()); tokens != "" {
 				cell[2] = render.Dim(tokens+" context", t)
 			}
+			if priced {
+				input, output, read := priceCells(row.detail)
+				cell[in], cell[out] = input, output
+				if cache >= 0 {
+					cell[cache] = read
+				}
+			}
 		}
-		if found && row.provider != nil {
+		if by >= 0 && row.provider != nil {
 			name, ok := providers[row.provider.GetName()]
 			if !ok {
 				name = render.Dim(p.named(row.provider), t)
 				providers[row.provider.GetName()] = name
 			}
-			cell = append(cell, name)
+			cell[by] = name
 		}
 		cells[i] = cell
 	}
@@ -502,8 +596,11 @@ func (p *picker) words(row *offer) string {
 		words = p.addWords(row)
 	default:
 		said := []string{row.provider.GetDisplayName(), row.provider.GetName(), row.detail.GetAbilities(), row.detail.GetNote()}
-		if row.typed {
+		switch {
+		case row.typed:
 			said = append(said, "type model name")
+		case row.off:
+			said = append(said, "turned off")
 		}
 		words = strings.Join(said, " ")
 	}
@@ -521,7 +618,7 @@ func (p *picker) done(values map[string]string) tea.Cmd {
 
 // Whether the row is the model picked now
 func (p *picker) current(row *offer) bool {
-	if row.typed || row.adds || row.fetching {
+	if !row.listed() {
 		return false
 	}
 	if p.ask.Item {
@@ -541,12 +638,12 @@ func (p *picker) read(fresh bool) tea.Cmd {
 		p.rows, p.providers, p.shown, p.failed, p.loaded, p.err, p.placed, p.adder = nil, nil, nil, nil, false, nil, nil, nil
 	}
 	p.kept = again
-	p.asked, p.pending = 0, 0
+	p.asked, p.pending, p.early = 0, 0, 0
 	p.gen++
 	p.version++
 	gen := p.gen
 	p.list.Refresh()
-	only := owners.get(p.ask.Key)
+	only := cmp.Or(owners.get(p.ask.Key), p.alone)
 	return tui.Async(func() func() tea.Cmd {
 		response, err := p.service.List(p.kit.Env.Ctx, &providerv1.ListRequest{Profile: p.ask.Profile})
 		return func() tea.Cmd {
@@ -566,19 +663,38 @@ func (p *picker) read(fresh bool) tea.Cmd {
 				p.names.keep(p.ask.Profile, p.providers)
 			}
 			held := p.held()
-			var reading []*providerv1.Provider
+			// A list of every provider leaves out the providers turned off, and one the ask names shows it is turned off
+			var reading, off []*providerv1.Provider
 			for _, entry := range p.providers {
 				switch {
 				case only != "" && entry.GetName() != only:
 				case len(p.of) > 0 && !p.lists(entry):
-				case only != "" || len(p.of) > 0 || Ready(entry) && !entry.GetHidden():
+				case (only != "" || len(p.of) > 0) && entry.GetDisabled():
+					off = append(off, entry)
+				case only != "" || len(p.of) > 0 || Ready(entry) && !entry.GetHidden() && !entry.GetDisabled():
 					reading = append(reading, entry)
 				}
 			}
 			if again {
-				p.keepOnly(reading)
+				p.keepOnly(slices.Concat(reading, off))
 			}
 			p.version++
+			// A setting of the one provider turned off still takes a model name typed for it
+			for _, entry := range off {
+				block := []*offer{{provider: entry, off: true}}
+				if only != "" {
+					block = append(block, &offer{provider: entry, typed: true})
+				}
+				held = p.replace(entry, block, held)
+			}
+			// A list over many providers shows at once what each kept, and the providers are read behind it
+			how := askListed
+			switch {
+			case fresh:
+				how = askFresh
+			case len(reading) > 1:
+				how = askKept
+			}
 			var cmds []tea.Cmd
 			for _, entry := range reading {
 				p.asked++
@@ -587,10 +703,10 @@ func (p *picker) read(fresh bool) tea.Cmd {
 				if again && !slices.ContainsFunc(p.rows, func(row *offer) bool { return row.provider.GetName() == entry.GetName() }) {
 					p.insert(entry, []*offer{{provider: entry, fetching: true}})
 				}
-				cmds = append(cmds, p.load(entry, gen, fresh))
+				cmds = append(cmds, p.load(entry, gen, how))
 			}
 			// The profile has no provider for the kinds or names in the ask, so a single row offers to add such a provider
-			if err == nil && len(p.of) > 0 && p.pending == 0 {
+			if err == nil && len(p.of) > 0 && p.pending == 0 && len(off) == 0 {
 				p.asked++
 				p.pending++
 				cmds = append(cmds, p.offerAdding(gen))
@@ -722,6 +838,8 @@ func (p *picker) detail(row *offer) []string {
 	switch {
 	case row.adds:
 		return []string{p.lack()}
+	case row.off:
+		return []string{p.named(row.provider) + " is turned off. Open its page to turn it on and pick from its models."}
 	case row.typed && row.why != "":
 		return []string{render.Warm(row.why, p.kit.Env.Theme)}
 	}
@@ -730,7 +848,7 @@ func (p *picker) detail(row *offer) []string {
 
 // facts returns a model row's labeled values: the model's facts, the same as on its provider's models page, and the account it runs on.
 func (p *picker) facts(row *offer) []render.Fact {
-	if row.fetching || row.adds || row.typed {
+	if !row.listed() {
 		return nil
 	}
 	account := ""
@@ -813,16 +931,31 @@ func (p *picker) effortList(row *offer) *cards.List {
 	return efforts
 }
 
+// asking is how the picker asks a provider for its models
+type asking int
+
+const (
+	// askListed reads the listing the provider keeps, and the provider when none is kept
+	askListed asking = iota
+	// askFresh reads the provider's list again now
+	askFresh
+	// askKept reads only what is kept, at once, and the provider is read behind it
+	askKept
+	// askAfter reads the listing after a kept answer that stood in for it
+	askAfter
+)
+
 // load adds the provider models: the models picked for the model list, or every listed model for a single-provider setting or when no
-// model is picked. The default model comes first and the rest follow by name. Then comes the row that asks for a model name when the
-// provider has no list or runs on a local server, and that row shows why the list is missing. The picker builds and sorts the rows off
-// the UI thread and inserts them among the other provider rows in order
-func (p *picker) load(entry *providerv1.Provider, gen int, fresh bool) tea.Cmd {
-	only := owners.get(p.ask.Key) != ""
+// model is picked. The model in use comes first, then the default model, and the rest follow by name. Then comes the row that asks for a
+// model name when the provider has no list, runs on a local server or the picker lists it alone, and that row shows why the list is
+// missing. The picker builds and sorts the rows off the UI thread and inserts them among the other provider rows in order
+func (p *picker) load(entry *providerv1.Provider, gen int, how asking) tea.Cmd {
+	only := owners.get(p.ask.Key) != "" || p.alone != ""
 	return tui.Async(func() func() tea.Cmd {
 		offered := chosen(entry)
 		response, err := p.service.Models(p.kit.Env.Ctx, &providerv1.ModelsRequest{Provider: entry.GetName(), Profile: p.ask.Profile,
-			Refresh: fresh})
+			Refresh: how == askFresh, Cached: how == askKept})
+		early := how == askKept && err == nil && response.GetFallback()
 		details := map[string]*providerv1.Model{}
 		for _, detail := range response.GetDetails() {
 			details[detail.GetId()] = detail
@@ -835,7 +968,7 @@ func (p *picker) load(entry *providerv1.Provider, gen int, fresh bool) tea.Cmd {
 		default:
 			offered, why = response.GetModels(), response.GetUnlisted()
 		}
-		failed := why != "" && len(offered) == 0
+		failed := !early && why != "" && len(offered) == 0
 		standard := entry.GetDefaultModel()
 		if standard != "" && !slices.Contains(offered, standard) && err == nil {
 			offered = append(slices.Clip(offered), standard)
@@ -845,14 +978,28 @@ func (p *picker) load(entry *providerv1.Provider, gen int, fresh bool) tea.Cmd {
 			block = append(block, &offer{provider: entry, model: model, detail: details[model]})
 		}
 		slices.SortStableFunc(block, func(a, b *offer) int {
-			return cmp.Or(compareTrue(a.model == standard, b.model == standard), strings.Compare(a.model, b.model))
+			return cmp.Or(compareTrue(p.current(a), p.current(b)), compareTrue(a.model == standard, b.model == standard),
+				strings.Compare(a.model, b.model))
 		})
-		if len(offered) == 0 || why != "" || entry.GetLocal() {
+		switch {
+		case early && len(block) == 0:
+			block = append(block, &offer{provider: entry, fetching: true})
+		case early:
+		case len(offered) == 0 || why != "" || entry.GetLocal() || p.alone != "":
 			block = append(block, &offer{provider: entry, typed: true, why: why})
 		}
 		return func() tea.Cmd {
 			if gen != p.gen {
 				return nil
+			}
+			// Rows that stand in for a provider with no listing kept show until its own list is read
+			if early {
+				p.early++
+				p.place(p.replace(entry, block, p.held()))
+				return tea.Batch(p.progress(), p.load(entry, gen, askAfter))
+			}
+			if how == askAfter {
+				p.early--
 			}
 			p.pending--
 			name := p.named(entry)
@@ -928,7 +1075,7 @@ func pickProvider(kit *tui.Kit, service providerv1connect.ProviderServiceClient,
 	return providersOf(kit, service, hub, ask, func(response *providerv1.ListResponse) tea.Cmd {
 		var choices []tui.Choice
 		for _, entry := range response.GetProviders() {
-			choices = append(choices, tui.Choice{ID: entry.GetName(), Title: entry.GetDisplayName(), Detail: entry.GetState()})
+			choices = append(choices, tui.Choice{ID: entry.GetName(), Title: entry.GetDisplayName(), Detail: stateOf(entry)})
 		}
 		// Without providers to list, the picker shows a message instead of an empty list
 		if len(choices) == 0 {

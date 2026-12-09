@@ -60,7 +60,7 @@ func carried(providers *provider.Registry, creds *credentials.Registry, cfg *con
 			return credentials.Credential{}, false
 		}
 	}
-	credential, ok := creds.Credential(credentials.Carried(instance, route))
+	credential, ok := creds.Credential(creds.Carried(instance, route))
 	credential.APIKey = route.APIKey
 	return credential, ok && strings.TrimSpace(credential.APIKey) != ""
 }
@@ -81,7 +81,7 @@ func RenewXAI(ctx context.Context, providers *provider.Registry, creds *credenti
 			return credentials.ErrNotRenewable
 		}
 	}
-	return creds.Refresh(ctx, credentials.Carried(instance, route), true)
+	return creds.Refresh(ctx, creds.Carried(instance, route), true)
 }
 
 // Address of direct calls to xAI

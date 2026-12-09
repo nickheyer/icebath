@@ -102,7 +102,7 @@ func (s sections) agent(values *config.Config) config.Section {
 			{Key: FastWindow, Title: "Fast window", About: "Duration of fast mode after each message when speed is Automatic.",
 				Help:    "First reply only limits fast mode to the session's first reply. Steering or answering the agent resets the window.",
 				Default: provider.FastLength, Empty: true, Min: config.Bound(time.Second), Apply: config.NextMessage, Advanced: true},
-			{Key: BusyInputMode, Title: "Enter while busy", About: "How to handle messages sent during a reply.", Default: BusySteer,
+			{Key: BusyInputMode, Title: "Enter while busy", About: "How to handle messages sent during a reply.", Default: BusyInterrupt,
 				Apply: config.NewSessions, Options: BusyChoices},
 			{Key: BusyChatMode, Title: "Chat while busy", About: "How to handle chat app messages sent during a reply.",
 				Default: "", Empty: true, Follows: BusyInputMode, Options: BusyChoices, Advanced: true},
@@ -114,14 +114,14 @@ func (s sections) agent(values *config.Config) config.Section {
 				)},
 			{Key: Splash, Title: "Splash", About: "Show the backdrop when a new session opens.", Default: false},
 			{Key: TurnSummary, Title: "Reply summary", About: "Show a summary of actions and elapsed time after each reply.",
-				Help: "Includes edits, commands, reads, searches, elapsed time, tokens and cost. Appears when a reply uses tools or takes at least 2 seconds.", Default: false, Advanced: true},
+				Help: "Includes edits, commands, reads, searches, elapsed time, tokens and cost. Appears when a reply uses tools or takes at least 2 seconds.", Default: true, Advanced: true},
 			{Key: FailedEdits, Title: "Report failed edits", About: "List failed file edits below the final answer.",
-				Help: "Visible to you and in chat apps. Excludes files later edited successfully or changed since the failure. Not sent to the model.", Default: false, Apply: config.NextMessage, Advanced: true},
+				Help: "Visible to you and in chat apps. Excludes files later edited successfully or changed since the failure. Not sent to the model.", Default: true, Apply: config.NextMessage, Advanced: true},
 			{Key: ExplainEndings, Title: "Explain incomplete replies", About: "Explain why a reply ended without an answer and how to continue.",
 				Help:    "Visible to you and in chat apps, but not sent to the model.",
-				Default: false, Apply: config.NextMessage, Advanced: true},
-			{Key: MaxTurns, Title: "Max steps", About: "Maximum model calls per reply.", Default: Steps, Empty: true,
-				Counts: "calls", Least: config.Num(1), Apply: config.NextMessage},
+				Default: true, Apply: config.NextMessage, Advanced: true},
+			{Key: MaxTurns, Title: "Max steps", About: "Maximum model calls per reply.", Default: 0, Empty: true, Unlimited: true,
+				Counts: "calls", Apply: config.NextMessage},
 			{Key: GoalsMaxTurns, Title: "Goal replies", About: "Replies a goal can use before the agent pauses.",
 				Help: "Use /goal resume to reset the reply budget.", Default: 20, Counts: "replies", Least: config.Num(1),
 				Apply: config.NextMessage, Advanced: true},
@@ -198,7 +198,7 @@ func (s sections) agent(values *config.Config) config.Section {
 				Default: ToolLimit, Empty: true, Min: config.Bound(time.Second), Apply: config.NextMessage, Advanced: true},
 			{Key: ToolCallTimeout, Title: "Single tool limit", About: "Timeout for a single tool call.", Default: time.Duration(0),
 				Empty: true, Follows: ToolBatchTimeout, Min: config.Bound(time.Second), Apply: config.NextMessage, Advanced: true},
-			{Key: ClarifyTimeout, Title: "Response timeout", About: "Time allowed to answer the agent's question.", Default: time.Hour,
+			{Key: ClarifyTimeout, Title: "Response timeout", About: "Time allowed to answer the agent's question.", Default: 90 * time.Second,
 				Empty: true, Min: config.Bound(time.Second), Advanced: true},
 		},
 	}
@@ -287,7 +287,7 @@ func prompt(personalities, apps func() []config.Option) config.Section {
 			{Key: ParallelToolCallGuidance, Title: "Parallel tool calls", About: "Encourage independent tool calls to run in parallel.",
 				Default: true, Apply: config.NewSessions, Advanced: true},
 			{Key: EnvironmentProbe, Title: "Check Python setup", About: "Inspect available Python tools before the first reply.",
-				Default: false, Apply: config.NewSessions, Advanced: true},
+				Default: true, Apply: config.NewSessions, Advanced: true},
 			{Key: ContextFileMaxChars, Title: "Project file limit", About: "Maximum project instruction text included in the prompt.",
 				Help: "Leave empty to allocate part of the model's context window.", Default: 0, Empty: true, Counts: "characters", Least: config.Num(1),
 				Apply: config.NewSessions, Advanced: true},
@@ -336,13 +336,12 @@ func BusyChoices() []config.Option {
 
 // Title of an Enter while busy choice, which every page, note and command uses. A value with no choice gets the default's title
 func BusyTitle(mode string) string {
-	choices := BusyChoices()
-	for _, choice := range choices {
+	for _, choice := range BusyChoices() {
 		if choice.Value == mode {
 			return choice.Title
 		}
 	}
-	return choices[0].Title
+	return BusyTitle(BusyInterrupt)
 }
 
 // Names of the mixtures in the settings, in order

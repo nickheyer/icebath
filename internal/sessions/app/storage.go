@@ -20,6 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	sessionscli "github.com/nickheyer/icebath/v2/internal/sessions/cli"
 	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
+	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
@@ -589,7 +590,7 @@ func (s *storage) matches(f *tui.Flow, filter *sessionsv1.Filter, matches []*ses
 				if prune {
 					text = "Delete " + strs.Count(len(matches), "session") + "? Their history can't be brought back."
 				}
-				l.Confirm(cards.Question{Text: text, Verb: verb, Deletes: prune}, func() tea.Cmd { return s.apply(f, l, filter, prune, false) })
+				l.Confirm(cards.Question{Text: text, Verb: verb, Deletes: prune}, func() tea.Cmd { return s.apply(f, l, filter, matches, prune, false) })
 				return nil
 			},
 		},
@@ -608,18 +609,39 @@ func sessionRow(m *sessionsv1.Session, t theme.Theme) []string {
 	return []string{strs.When(m.GetUpdated().AsTime()), sessionscli.From(m), sessionscli.Title(m)}
 }
 
-// apply deletes or archives the sessions that the filter matches and reports how many. When other icebaths hold up a delete, it asks
-// whether to delete anyway.
-func (s *storage) apply(f *tui.Flow, l *cards.List, filter *sessionsv1.Filter, prune, force bool) tea.Cmd {
+// apply deletes or archives the sessions that the filter matches and reports how many. A delete names the listed sessions, so the
+// clean-up deletes what the listing showed through the delete of each session: a session pinned since the listing stays, and one that a
+// turn or queued work holds is skipped. A refusal says what sessions.Told says. When other icebaths hold up the change without refusing
+// it, it asks whether to go ahead anyway.
+func (s *storage) apply(f *tui.Flow, l *cards.List, filter *sessionsv1.Filter, listed []*sessionsv1.Session, prune, force bool) tea.Cmd {
+	verb := "Archive"
+	if prune {
+		verb = "Delete"
+	}
+	// No listed session leaves the delete nothing to name, and a filter with no ids would take every session it matches
+	if prune && len(listed) == 0 {
+		return tea.Batch(f.End(), s.hub.Done("Deleted 0 sessions."))
+	}
 	s.hub.Busy("Working...")
 	return tui.Async(func() func() tea.Cmd {
 		var note string
 		var err error
 		var owned int32
 		if prune {
+			chosen := proto.Clone(filter).(*sessionsv1.Filter)
+			chosen.Ids = make([]string, len(listed))
+			for i, session := range listed {
+				chosen.Ids[i] = session.GetId()
+			}
 			var r *sessionsv1.PruneResponse
-			if r, err = s.service.Prune(s.kit.Env.Ctx, &sessionsv1.PruneRequest{Filter: filter, Force: force}); err == nil {
+			if r, err = s.service.Prune(s.kit.Env.Ctx, &sessionsv1.PruneRequest{Filter: chosen, Force: force}); err == nil {
 				note, owned = "Deleted "+strs.Count(int(r.GetDeleted()), "session")+".", r.GetOwned()
+				if pinned := int(r.GetPinned()); pinned > 0 {
+					note += " Kept " + strs.Count(pinned, "conversation") + " pinned since the list was made."
+				}
+				if skipped := len(r.GetSkipped()); skipped > 0 {
+					note += " Skipped " + strs.Count(skipped, "conversation") + " that a turn or queued work holds."
+				}
 			}
 		} else {
 			var r *sessionsv1.ArchiveResponse
@@ -630,15 +652,17 @@ func (s *storage) apply(f *tui.Flow, l *cards.List, filter *sessionsv1.Filter, p
 		if owned > 0 {
 			note += " Skipped " + strs.Count(int(owned), "session") + " that a terminal or the server runs."
 		}
+		_, refused := fault.Refused(err)
 		return func() tea.Cmd {
 			s.hub.Quiet()
 			switch {
-			case connect.CodeOf(err) == connect.CodeAborted && !force:
-				l.Confirm(cards.Question{Text: heldText(err, "Delete anyway? Another icebath process writing to the database may pause until this "+
-					"finishes."), Verb: "Delete", Deletes: true}, func() tea.Cmd { return s.apply(f, l, filter, prune, true) })
+			case err != nil && !refused && connect.CodeOf(err) == connect.CodeAborted && !force:
+				l.Confirm(cards.Question{Text: heldText(err, verb+" anyway? Another icebath process writing to the database may pause until this "+
+					"finishes."), Verb: verb, Deletes: prune}, func() tea.Cmd { return s.apply(f, l, filter, listed, prune, true) })
 				return nil
 			case err != nil:
-				return s.hub.Fail(lang.Reason(err))
+				// A delete that failed partway can have deleted some sessions before, so the stats are read again
+				return tea.Batch(s.hub.Fail(sessions.Told(lang.Window(), err, nil)), s.load())
 			}
 			return tea.Batch(f.End(), s.hub.Done(note), s.load())
 		}
@@ -649,7 +673,7 @@ func (s *storage) apply(f *tui.Flow, l *cards.List, filter *sessionsv1.Filter, p
 func (s *storage) markers() tea.Cmd {
 	s.hub.Busy("Counting...")
 	return tui.Async(func() func() tea.Cmd {
-		lines, outcome, _, unneeded := s.lines(&sessionsv1.MaintainRequest{Task: sessionsv1.Task_TASK_CLEAN_MARKERS, DryRun: true,
+		lines, outcome, _, unneeded := s.lines(&sessionsv1.MaintainRequest{Task: sessionsv1.Task_TASK_BARE_MARKERS, DryRun: true,
 			Profile: s.profile})
 		return func() tea.Cmd {
 			s.hub.Quiet()
@@ -660,7 +684,7 @@ func (s *storage) markers() tea.Cmd {
 				return s.hub.Done(outcome.Note)
 			}
 			return s.kit.PickFrom(s.hub, "Clear tool markers", lines, "Clear", backups, "backup", func(choice tui.Choice) tea.Cmd {
-				return s.maintain("Clearing markers", &sessionsv1.MaintainRequest{Task: sessionsv1.Task_TASK_CLEAN_MARKERS, Backup: choice.ID == "backup"})
+				return s.maintain("Clearing markers", &sessionsv1.MaintainRequest{Task: sessionsv1.Task_TASK_BARE_MARKERS, Backup: choice.ID == "backup"})
 			})
 		}
 	})

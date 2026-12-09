@@ -198,9 +198,7 @@ func (a *Agent) initTurn(r *run, text string) *ticket {
 				log.Warn().Str("session", r.sessionID()).Err(err).Msg("Could not have the session read its new instruction file")
 			}
 		}
-		if !a.aside(refresh) {
-			refresh()
-		}
+		a.outside(refresh)
 	}
 	return turn
 }

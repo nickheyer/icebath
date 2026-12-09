@@ -11,10 +11,11 @@ import (
 	openaiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openai/config"
 	openaimodels "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openai/models"
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
 func identity(call *provider.Call) map[string]string {
-	if call.Route.Auth != provider.AuthOAuth && !provider.OfficialCodex(call.Route.BaseURL) {
+	if call.Route.Auth != provider.AuthOAuth && !httpx.BaseHostMatches(call.Route.BaseURL, "chatgpt.com") {
 		return nil
 	}
 	return openaimodels.Headers(call.Route.APIKey, call.Route.BaseURL)
@@ -25,6 +26,13 @@ const daybreakProgram = "daybreak_blue"
 var ownSurfaces = []string{"cli", "tui", "gui", "desktop", "oneshot"}
 
 func finish(call *provider.Call, body map[string]any) {
+	if region, ok := openaiconfig.Region(call.Route.BaseURL); ok && !slices.Contains(openaiconfig.FastRegions, region) {
+		requested, _ := body["service_tier"].(string)
+		if slices.Contains(fastTiers, strings.ToLower(strings.TrimSpace(requested))) {
+			delete(body, "service_tier")
+			log.Debug().Str("asked", requested).Msg("A fast service tier was left out because OpenAI serves none in the " + region + " region")
+		}
+	}
 	token := strings.TrimSpace(call.Route.APIKey)
 	if !provider.OfficialCodex(call.Route.BaseURL) || token == "" || len(credentials.Claims(token)) == 0 {
 		return

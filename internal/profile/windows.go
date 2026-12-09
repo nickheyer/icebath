@@ -447,7 +447,7 @@ func (p *Profiles) Close() error {
 	}
 	// A process running as root gives what it wrote meanwhile to the owner its settings folder names, as it did when it started
 	if h := Settled(p.config); h.Owned() && os.Geteuid() == 0 {
-		if _, problems := Settle(p.config); len(problems) > 0 {
+		if _, problems := Settle(p.config, nil); len(problems) > 0 {
 			return errors.New(strings.Join(problems, " "))
 		}
 	}

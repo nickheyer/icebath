@@ -83,8 +83,7 @@ func TestIngestRefusesWhatAHomeNeverWrites(t *testing.T) {
 			"An event author's name has 200 characters at most and no spaces around it, so the event 2 sent for the room spaced is not valid."},
 		{"author profile not an id", 1, []Event{testMade("profile"), testSent(2, "m", Actor{Kind: ActorUser, ID: "local",
 			Profile: "a b"}, 1, Message{Thread: "main", Text: "hi"})}, 1,
-			`"a b" is not a valid event author profile. It has up to 128 letters, digits, dots, dashes, underscores and colons, and starts ` +
-				"with a letter or a digit."},
+			`"a b" is not the name of a profile.`},
 		{"host named with more than its id", 1, []Event{testMade("named"), testSent(2, "h", Actor{Kind: ActorHost, ID: "install:home",
 			Profile: "default"}, 1, Halt{Cancel: "h"})}, 1, "The event 2 sent for the room named names its host with more than the host's id."},
 		{"host event by another host", 1, []Event{testMade("foreign"), testSent(2, "h", Actor{Kind: ActorHost, ID: "install:other"}, 1,

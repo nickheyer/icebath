@@ -361,7 +361,10 @@ func TestThingsWrittenWhole(t *testing.T) {
 }
 
 func TestProfilesAtOnce(t *testing.T) {
-	cfg, _ := setup(t)
+	cfg, dir := setup(t)
+	if err := os.MkdirAll(filepath.Join(dir, "profiles", "work"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	cfg.Register(config.Sections{{Key: "items", Title: "Items"}})
 	cfg.Register(moving{})
 	work := cfg.In("work")

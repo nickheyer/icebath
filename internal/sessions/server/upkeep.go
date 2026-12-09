@@ -29,10 +29,36 @@ func (s *service) Prune(ctx context.Context, request *sessionsv1.PruneRequest) (
 	}
 	request = proto.Clone(request).(*sessionsv1.PruneRequest)
 	request.Filter = filter
+	// The counts are read before anything is deleted. A prune of the sessions that never ran a turn picks them by its days and not by the
+	// filter, so it has none
+	var counts *sessionsv1.PruneCounts
+	if request.NeverActiveDays == nil {
+		if counts, err = store.CountPrune(ctx, filter); err != nil {
+			return nil, failure(err)
+		}
+	}
+	if request.GetEstimate() {
+		estimate, err := store.Estimate(ctx, request, request.GetWhole())
+		if err != nil {
+			return nil, failure(err)
+		}
+		return &sessionsv1.PruneResponse{Estimate: estimate, Counts: counts}, nil
+	}
 	response, err := store.Prune(ctx, request)
-	if err == nil && !request.GetDryRun() {
+	if response == nil {
+		return nil, failure(err)
+	}
+	response.Counts = counts
+	// Every session the prune deleted is let go here, the listed newest session of each conversation and every other one that went with
+	// it, also when a later write failed after some went
+	if !request.GetDryRun() {
+		gone := slices.Clone(response.GetDeletedIds())
 		for _, session := range response.GetSessions() {
-			s.sessions.Release(ctx, session.GetId())
+			gone = append(gone, session.GetId())
+		}
+		slices.Sort(gone)
+		for _, id := range slices.Compact(gone) {
+			s.sessions.Release(ctx, id)
 		}
 	}
 	return response, failure(err)

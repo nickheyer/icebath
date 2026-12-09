@@ -14,7 +14,7 @@ import (
 )
 
 // Who the agent is when the profile's SOUL.md says nothing, and what a new profile's SOUL.md starts as
-const defaultIdentity = provider.Identity
+const defaultIdentity = provider.Persona
 
 // Where the agent finds out about icebath itself
 const helpGuidance = "For help with Icebath Agent itself (configuring, setting up, using, extending, or troubleshooting it) or to " +

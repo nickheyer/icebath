@@ -19,7 +19,9 @@ import (
 	agentusage "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/usage"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 	"github.com/nickheyer/icebath/v2/internal/sessions/insights"
+	"github.com/nickheyer/icebath/v2/internal/sessions/workers"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -117,14 +119,60 @@ func (a *Agent) countUsage(r *run, route provider.Route, task string, usage *pro
 		r.mu.Lock()
 		surface := r.surface
 		r.mu.Unlock()
-		// The session's store applies the call's usage on its own writer, so the reply never waits for the database
-		err = store.QueueUsage(ctx, r.sessionID(), sessions.UsageDelta{Tokens: tokens, Calls: calls, Estimated: row.GetEstimatedCost(),
-			CostStatus: row.GetCostStatus(), CostSource: row.GetCostSource(), PricingVersion: row.GetPricingVersion(), Route: billed,
-			Source: surface, Profile: r.profileName(), Task: tag})
+		delta := sessions.UsageDelta{Tokens: tokens, Calls: calls, Estimated: row.GetEstimatedCost(), CostStatus: row.GetCostStatus(),
+			CostSource: row.GetCostSource(), PricingVersion: row.GetPricingVersion(), Route: billed, Source: surface,
+			Profile: r.profileName(), Task: tag}
+		if !a.recordUsage(ctx, store, r, delta) {
+			// Without a receipt stream the session's store applies the call's usage on its own writer, so the reply never waits for the
+			// database
+			err = store.QueueUsage(ctx, r.sessionID(), delta)
+		}
 	}
 	if err != nil {
 		log.Debug().Str("session", r.sessionID()).Err(err).Msg("Token persistence failed")
 	}
+}
+
+// recordUsage records the usage of a model call of the running turn as a write of the receipt stream the run writes through, so the usage
+// of a turn that is over is refused with its other writes, and reports whether the stream took it. It reports false, with nothing sent,
+// while the run writes through no stream and for a delta the stream would refuse, which the store's own writer then takes, and false for
+// a write the stream never sent or the store refused. A write the stream sent and did not store is logged and reported as taken, because
+// the stream may still store it when it sends the write again
+func (a *Agent) recordUsage(ctx context.Context, store sessions.Store, r *run, delta sessions.UsageDelta) bool {
+	stream := r.writesThrough()
+	texts := []string{delta.CostStatus, delta.CostSource, delta.PricingVersion, delta.Route.Model, delta.Route.Provider, delta.Route.BaseURL,
+		delta.Route.Mode, delta.Task, delta.Source}
+	if stream == nil || delta.Validate() != nil || delta.Estimated > workers.UsageCostMax ||
+		slices.ContainsFunc(texts, func(text string) bool { return len(text) > workers.UsageTextMax }) {
+		return false
+	}
+	text := func(value string) *string {
+		if value == "" {
+			return nil
+		}
+		return &value
+	}
+	usage := workers.Usage{Input: &delta.Tokens.Input, Output: &delta.Tokens.Output, CacheRead: &delta.Tokens.CacheRead,
+		CacheWrite: &delta.Tokens.CacheWrite, Reasoning: &delta.Tokens.Reasoning, Calls: &delta.Calls, Estimated: &delta.Estimated,
+		CostStatus: text(delta.CostStatus), CostSource: text(delta.CostSource), Pricing: text(delta.PricingVersion),
+		Provider: text(delta.Route.Provider), BaseURL: text(delta.Route.BaseURL), Mode: text(delta.Route.Mode), Task: text(delta.Task),
+		Source: text(delta.Source)}
+	if delta.Route.HasModel {
+		usage.Model = &delta.Route.Model
+	}
+	if _, _, err := receipted(ctx, store, stream, func() (struct{}, error) {
+		return struct{}{}, workers.RecordUsage(ctx, stream, usage)
+	}); err != nil {
+		// A write the store refused never lands, such as that of a turn that is over, whose calls still cost what they cost. One refused
+		// under an epoch this process no longer holds lands once the execution moved to the live one. One the stream never sent, because
+		// an earlier write's failure stands or that write still held the stream, never lands either
+		if _, stopped := errors.AsType[*workers.Stopped](err); stopped || errors.Is(err, workers.ErrPendingReceipt) ||
+			errors.Is(err, fault.ErrRefusal) && !errors.Is(err, fault.ErrStaleEpoch) {
+			return false
+		}
+		log.Debug().Str("session", r.sessionID()).Err(err).Msg("Token persistence failed")
+	}
+	return true
 }
 
 // Billing mode of the calls a subscription covers, as the usage of a session keeps it
@@ -162,26 +210,7 @@ func (a *Agent) capture(r *run, route provider.Route, header http.Header) {
 	if len(header) == 0 {
 		return
 	}
-	limits := provider.ParseRateLimits(header, route.Provider, time.Now())
-	var status string
-	if spec, ok := a.providers.RouteSpec(route); ok && spec.CacheHeader != "" {
-		status = strings.ToUpper(strings.TrimSpace(header.Get(spec.CacheHeader)))
-	}
-	r.mu.Lock()
-	if limits != nil {
-		r.spent.limits = limits
-	}
-	if status == "HIT" {
-		r.spent.cacheHits++
-	}
-	hits := r.spent.cacheHits
-	r.mu.Unlock()
-	switch {
-	case status == "HIT":
-		log.Info().Str("provider", route.Provider).Msgf("Provider response cache HIT (total: %d)", hits)
-	case status != "":
-		log.Debug().Str("provider", route.Provider).Msg("Provider response cache " + status)
-	}
+	a.opened(r, route, provider.StreamEvent{Kind: provider.EventOpened, Header: header})
 }
 
 // Why a session falls back when its provider wants paying
@@ -408,7 +437,7 @@ func (a *Agent) ModelFacts(ctx context.Context, settings *config.Config, name, m
 	if !ok || strings.TrimSpace(model) == "" {
 		return nil
 	}
-	route, err := a.looking()(instance, model)
+	route, err := a.looking().Route(instance, model)
 	if err != nil {
 		return nil
 	}

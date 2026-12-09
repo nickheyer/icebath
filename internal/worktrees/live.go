@@ -5,22 +5,28 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/rs/zerolog/log"
 
+	delegationconfig "github.com/nickheyer/icebath/v2/internal/delegation/config"
 	"github.com/nickheyer/icebath/v2/internal/running"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -124,9 +130,13 @@ func lockReason(ctx context.Context, repo, tree string, timeout time.Duration) (
 	return true, &reason, nil
 }
 
-// How the tree's lock stands: live while the process that made it runs or a resumable session works in it, dead once neither does or
-// for a lock icebath did not make, empty for a tree not locked. A process named by its record runs while it holds the record's lock
+// How the tree's lock stands: live while a subagent record pins it, while the process that made it runs or while a resumable session
+// works in it, dead once none of them does or for a lock icebath did not make, empty for a tree not locked. A process named by its
+// record runs while it holds the record's lock
 func (w *Worktrees) lockState(ctx context.Context, repo, tree string, timeout time.Duration) string {
+	if w.pinned(ctx, tree) != "" {
+		return "live"
+	}
 	found, reason, err := lockReason(ctx, repo, tree, timeout)
 	switch {
 	case err != nil:
@@ -184,19 +194,43 @@ func (w *Worktrees) inside(ctx context.Context, tree string) ([]*sessionsv1.Sess
 	var found []*sessionsv1.Session
 	seen := map[string]bool{}
 	for _, folder := range folders {
-		listed, _, err := sessions.ListBare(ctx, store, &sessionsv1.Filter{Directory: folder, IncludeArchived: true, IncludeHidden: true,
-			IncludeChildren: true, IncludeEmpty: true, IncludeOwned: true, IncludePinned: true})
+		listed, _, err := sessions.ListBare(ctx, store, &sessionsv1.Filter{Directory: listedUnder(folder), IncludeArchived: true,
+			IncludeHidden: true, IncludeChildren: true, IncludeEmpty: true, IncludeOwned: true, IncludePinned: true})
 		if err != nil {
 			return nil, err
 		}
 		for _, session := range listed {
-			if !seen[session.GetId()] {
+			if insideTree(session.GetDirectory(), folder) && !seen[session.GetId()] {
 				seen[session.GetId()] = true
 				found = append(found, session)
 			}
 		}
 	}
 	return found, nil
+}
+
+// Folder the listing of the sessions in a tree is narrowed to: the tree, or on Windows, where a path names its folder in any letter case
+// and the listing's exact match does not fold case, the nearest folder above it spelled in ASCII alone, whose prefix matches fold every
+// case of it. Empty, no narrowing, when there is none
+func listedUnder(folder string) string {
+	if runtime.GOOS != "windows" {
+		return folder
+	}
+	for dir := filepath.Dir(folder); ; dir = filepath.Dir(dir) {
+		if !strings.ContainsFunc(dir, func(r rune) bool { return r >= utf8.RuneSelf }) {
+			return dir
+		}
+		if filepath.Dir(dir) == dir {
+			return ""
+		}
+	}
+}
+
+// Whether a session's folder is the tree or lies under it by the system's identity of paths, either separator counted: on Windows in
+// any letter case
+func insideTree(cwd, tree string) bool {
+	slashed := func(path string) string { return strings.ReplaceAll(path, `\`, "/") }
+	return cwd != "" && fsx.Within(slashed(cwd), slashed(tree))
 }
 
 // Whether a session that can be resumed works in the tree: one with messages, or with messages waiting for their turn; pendingOnly
@@ -234,6 +268,9 @@ func (w *Worktrees) retained(ctx context.Context, tree string, pendingOnly bool)
 // session of the app or the command line this process leaves idle as it ends is no reason
 func (w *Worktrees) served(tree string) string {
 	ctx := context.Background()
+	if pin := w.pinned(ctx, tree); pin != "" {
+		return pin
+	}
 	found, err := w.inside(ctx, tree)
 	if err != nil {
 		log.Debug().Err(err).Msg("retained worktree serve check failed, keeping tree")
@@ -382,4 +419,314 @@ func inUseSince(tree string, since time.Time, exclude ...int) string {
 		return "it changed " + strs.Span(max(0, time.Since(active)).Truncate(time.Second)) + " ago"
 	}
 	return ""
+}
+
+// The longest the git discovery behind the pins of a running subagent record is kept. A record whose working folder moved is discovered
+// again at once, as the cache is keyed on every field the discovery reads, so all a kept answer can miss is a tree made within this time,
+// which is never past the idle tier of the sweep
+const pinMemo = 30 * time.Second
+
+// The git discovery of the pins of running subagent records, kept for pinMemo by the fields of the record it read
+type pinCache struct {
+	mu    sync.Mutex
+	found map[string]pinFound
+}
+
+type pinFound struct {
+	at    time.Time
+	paths []string
+}
+
+// The keys of a subagent run record that say where its run works. resumable.go of the agent plugin writes them
+const (
+	pinCwd       = "cwd"
+	pinStartCwd  = "start_cwd"
+	pinWorktree  = "worktree"
+	pinAtStart   = "worktrees_at_start"
+	pinBaselines = "repo_baselines"
+	// PinPathsKey holds the trees a stopped record pins, as PinPaths found them when the run stopped
+	PinPathsKey = "pin_paths"
+)
+
+// Why a subagent record pins the tree: a pin on the tree or on a folder inside it, read fresh from the records of every profile, so a
+// continue that claimed a record since a plan was made keeps its tree. Empty when no record pins it
+func (w *Worktrees) pinned(ctx context.Context, tree string) string {
+	root := fsx.Resolved(tree)
+	for _, p := range w.pins(ctx) {
+		if fsx.Within(p.path, root) {
+			return p.reason
+		}
+	}
+	return ""
+}
+
+// One tree a subagent record pins, resolved, and why
+type treePin struct {
+	path, reason string
+}
+
+// Why each tree a live subagent record pins is kept, by the tree resolved, across every profile the settings know: the pinned records of
+// each profile the sweep keeps (PinnedSubagents, at most the profile's delegation.max_resumable), a stopped one by the trees it recorded
+// as it stopped and a running or claimed one by where it works now as well. A tree is listed once, for the first record that pins it, in
+// the order of the profiles and of their records. It only reads the store, and a store it can't read pins nothing
+func (w *Worktrees) pins(ctx context.Context) []treePin {
+	var out []treePin
+	seen := map[string]bool{}
+	store, err := w.sessions.Current()
+	if err != nil {
+		return out
+	}
+	ctx, cancel := context.WithTimeout(ctx, treeReadWait)
+	defer cancel()
+	now := time.Now()
+	for _, profile := range w.config.Profiles() {
+		records, err := store.Subagents().PinnedSubagents(ctx, profile, w.config.In(profile).GetInt(delegationconfig.MaxResumable), now)
+		if err != nil {
+			log.Debug().Str("profile", profile).Err(err).Msg("The pins of resumable subagents could not be read")
+			continue
+		}
+		for _, record := range records {
+			paths := Texts(record.Document.Value(PinPathsKey))
+			if record.State.Inflight() {
+				paths = w.LivePins(ctx, record.Document, true)
+			}
+			until := "?"
+			if !record.Expires.IsZero() {
+				until = record.Expires.Local().Format("2006-01-02 15:04")
+			}
+			for _, path := range paths {
+				if key := fsx.Resolved(path); !seen[key] {
+					seen[key] = true
+					out = append(out, treePin{path: key, reason: fmt.Sprintf("resumable subagent %s (pinned until %s)", record.ID, until)})
+				}
+			}
+		}
+	}
+	return out
+}
+
+// LivePins returns the pins of a running or claimed subagent record: where its run works now (PinPaths) and where the run before it
+// stopped, the pin_paths a continued record kept, resolved and sorted. With memo the git discovery is kept for pinMemo by every field of
+// the record it reads; the boot recovery and a reclaim store their answer as the pins of the stopped record, so they ask without memo
+func (w *Worktrees) LivePins(ctx context.Context, record *jsonx.Object, memo bool) []string {
+	kept := Texts(record.Value(PinPathsKey))
+	if !memo {
+		return merged(kept, PinPaths(ctx, record))
+	}
+	key, err := jsonx.Encode([]any{record.Value(pinCwd), record.Value(pinStartCwd), record.Value(pinAtStart), record.Value(pinBaselines),
+		treeOf(record)})
+	if err != nil {
+		return merged(kept, PinPaths(ctx, record))
+	}
+	now := time.Now()
+	w.memo.mu.Lock()
+	hit, ok := w.memo.found[string(key)]
+	w.memo.mu.Unlock()
+	if !ok || now.Sub(hit.at) > pinMemo {
+		// git runs outside the lock
+		hit = pinFound{at: now, paths: PinPaths(ctx, record)}
+		w.memo.mu.Lock()
+		if w.memo.found == nil {
+			w.memo.found = map[string]pinFound{}
+		}
+		for stale, found := range w.memo.found {
+			if now.Sub(found.at) > pinMemo {
+				delete(w.memo.found, stale)
+			}
+		}
+		w.memo.found[string(key)] = hit
+		w.memo.mu.Unlock()
+	}
+	return merged(kept, hit.paths)
+}
+
+// PinPaths returns the trees a subagent run record pins, resolved and sorted: the tree of its last working folder, its own worktree, and
+// every worktree that a repository it worked in gained since it first entered that repository, which it may have added without ever
+// working in it, wherever its working folder went afterwards. Each repository is compared with its own baseline: the one it started in
+// with worktrees_at_start, every other with its entry of repo_baselines
+func PinPaths(ctx context.Context, record *jsonx.Object) []string {
+	cwd, _ := record.Value(pinCwd).(string)
+	var paths []string
+	if top := Toplevel(ctx, cwd); top != "" {
+		paths = append(paths, top)
+	}
+	if tree := treeOf(record); tree != "" {
+		paths = append(paths, tree)
+	}
+	start, _ := record.Value(pinStartCwd).(string)
+	paths = append(paths, gained(ctx, cmp.Or(start, cwd), Texts(record.Value(pinAtStart)))...)
+	if baselines, ok := record.Value(pinBaselines).(*jsonx.Object); ok {
+		for _, main := range baselines.Keys() {
+			paths = append(paths, gained(ctx, main, Texts(baselines.Value(main)))...)
+		}
+	}
+	return merged(paths)
+}
+
+// TreesOf returns every worktree of the repository the folder is in, as git worktree list names them with the main one first, each
+// resolved. None outside a repository, for a folder that is not there, and when git can't tell
+func TreesOf(ctx context.Context, dir string) []string {
+	if dir == "" || !fsx.IsDir(dir) {
+		return nil
+	}
+	env := repoEnv(ctx, dir)
+	if env == nil {
+		return nil
+	}
+	result, err := run(ctx, dir, env, 10*time.Second, "worktree", "list", "--porcelain")
+	if err != nil || result.Code != 0 {
+		return nil
+	}
+	var out []string
+	for _, line := range strings.Split(result.Stdout, "\n") {
+		if path, ok := strings.CutPrefix(strings.TrimRight(line, "\r"), "worktree "); ok {
+			out = append(out, fsx.Resolved(path))
+		}
+	}
+	return out
+}
+
+// Toplevel returns the resolved top folder of the checkout the folder is in, empty outside a checkout and when git can't tell
+func Toplevel(ctx context.Context, dir string) string {
+	if dir == "" || !fsx.IsDir(dir) {
+		return ""
+	}
+	env := repoEnv(ctx, dir)
+	if env == nil {
+		return ""
+	}
+	result, err := run(ctx, dir, env, 10*time.Second, "rev-parse", "--show-toplevel")
+	if err != nil || result.Code != 0 {
+		return ""
+	}
+	top, _, _ := strings.Cut(strings.TrimSpace(result.Stdout), "\n")
+	if top == "" {
+		return ""
+	}
+	return fsx.Resolved(top)
+}
+
+// Texts returns the strings of a list in a record, in order, as the store reads them back or as a writer set them
+func Texts(v any) []string {
+	switch list := v.(type) {
+	case []string:
+		return slices.Clone(list)
+	case []any:
+		out := make([]string, 0, len(list))
+		for _, item := range list {
+			if text, ok := item.(string); ok {
+				out = append(out, text)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+// Worktrees of the repository the folder is in that its baseline did not list. None without a baseline, which no tree is new against
+func gained(ctx context.Context, dir string, baseline []string) []string {
+	if len(baseline) == 0 {
+		return nil
+	}
+	var out []string
+	for _, tree := range TreesOf(ctx, dir) {
+		if !slices.Contains(baseline, tree) {
+			out = append(out, tree)
+		}
+	}
+	return out
+}
+
+// Path of the worktree a subagent run record names, empty for none
+func treeOf(record *jsonx.Object) string {
+	tree, ok := record.Value(pinWorktree).(*jsonx.Object)
+	if !ok {
+		return ""
+	}
+	path, _ := tree.Value("path").(string)
+	return path
+}
+
+// Every path of the lists, resolved, once each and sorted
+func merged(lists ...[]string) []string {
+	set := map[string]bool{}
+	for _, list := range lists {
+		for _, path := range list {
+			if path != "" {
+				set[fsx.Resolved(path)] = true
+			}
+		}
+	}
+	return slices.Sorted(maps.Keys(set))
+}
+
+// KeepSubagent reports what a stopped subagent left in its tree, inspected as FinishSubagent inspects it, and keeps the tree and its
+// branch whatever they hold, for a subagent that a continue picks up in that tree again. The pin of its record keeps the tree from the
+// sweep until the record expires
+func (w *Worktrees) KeepSubagent(tree Tree) Leftover {
+	l, proven := inspectSubagent(tree)
+	if proven {
+		l.Note = fmt.Sprintf("Worktree kept at %s with its branch %s, so the subagent can be continued there.", tree.Path, tree.Branch)
+	}
+	return l
+}
+
+// inspectSubagent counts the commits a finished subagent made in its tree and whether the tree holds uncommitted work, and reports
+// whether git proved both. A tree that is gone is pruned and proves nothing more, and a count git could not take marks the leftover
+// unproven, so nobody reads its zero counts as no work
+func inspectSubagent(tree Tree) (Leftover, bool) {
+	l := Leftover{Path: tree.Path, Branch: tree.Branch}
+	if tree.Path == "" || !fsx.IsDir(tree.Path) {
+		l.Pruned = true
+		return l, false
+	}
+	if tree.Base == "" {
+		return l.unproven("no base commit recorded, so the commits can't be counted", "commits"), false
+	}
+	ctx := context.Background()
+	env := repoEnv(ctx, tree.Path)
+	if env == nil {
+		return l.unproven("filter discovery failed", "dirty"), false
+	}
+	var failed, unmeasured []string
+	for _, probe := range []struct {
+		field, label string
+		args         []string
+	}{
+		{"commits", "rev-list", []string{"rev-list", "--count", tree.Base + "..HEAD"}},
+		{"dirty", "status", []string{"status", "--porcelain", "--untracked-files=normal"}},
+	} {
+		result, err := run(ctx, tree.Path, env, subagentGit, probe.args...)
+		if err != nil {
+			return l.unproven(fmt.Sprintf("git %s could not run: %v", probe.label, err), "commits/dirty"), false
+		}
+		if result.Code != 0 {
+			failed = append(failed, fmt.Sprintf("%s exit %d: %s", probe.label, result.Code, strings.TrimSpace(result.Stderr)))
+			unmeasured = append(unmeasured, probe.field)
+			continue
+		}
+		out := strings.TrimSpace(result.Stdout)
+		if probe.field == "dirty" {
+			l.Dirty = out != ""
+			continue
+		}
+		if out != "" {
+			n, err := strconv.Atoi(out)
+			if err != nil {
+				return l.unproven(fmt.Sprintf("git rev-list printed %s instead of a commit count", out), "commits/dirty"), false
+			}
+			l.Commits = n
+		}
+	}
+	if len(failed) > 0 {
+		return l.unproven(strings.Join(failed, ", "), strings.Join(unmeasured, "/")), false
+	}
+	if !l.Dirty {
+		edits, err := hiddenEdits(ctx, tree.Path, nil)
+		if err != nil {
+			return l.unproven(fmt.Sprintf("index flag probe failed: %v", err), "dirty"), false
+		}
+		l.Dirty = len(edits) > 0
+	}
+	return l, true
 }

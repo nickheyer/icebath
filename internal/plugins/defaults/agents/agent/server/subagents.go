@@ -24,6 +24,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/workers"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
+	"github.com/nickheyer/icebath/v2/pkg/memlock"
 	"github.com/nickheyer/icebath/v2/pkg/rpcerr"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -39,7 +40,7 @@ const (
 
 // A spawnTree holds the subagents running in this process, in the order they were spawned.
 type spawnTree struct {
-	mu   sync.Mutex
+	mu   memlock.Lock
 	live []*child
 	// Paused spawn trees, keyed by the run at the top of each tree. A paused tree refuses new subagents
 	paused map[*run]bool
@@ -50,7 +51,9 @@ type spawnTree struct {
 }
 
 func newSpawnTree() *spawnTree {
-	return &spawnTree{sets: map[string]map[string]int{}, paused: map[*run]bool{}}
+	t := &spawnTree{sets: map[string]map[string]int{}, paused: map[*run]bool{}}
+	t.mu.Named("spawns")
+	return t
 }
 
 func (t *spawnTree) add(c *child) {
@@ -310,7 +313,7 @@ func (a *Agent) Steer(ctx context.Context, session, id, text string) (bool, stri
 		return false, rpcerr.Reason(ctx, err)
 	}
 	if id == "" {
-		if !a.steerAll(ctx, r, text, false, "") {
+		if !a.steerAll(ctx, r, text, false, "", "") {
 			return false, "No reply is running, so there is nothing to steer. Send the text as a message instead."
 		}
 		return true, ""
@@ -625,7 +628,7 @@ type treeListing struct {
 // Listings read so far, by file path. A listing stays valid while its file keeps the version it had at the read. Only listings of
 // settled files are kept
 type treeListings struct {
-	mu    sync.Mutex
+	mu    memlock.Lock
 	files map[string]*treeListing
 	calls uint64
 }

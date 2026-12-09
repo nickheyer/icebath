@@ -14,10 +14,12 @@ import (
 
 	"github.com/rs/zerolog/log"
 
+	"github.com/nickheyer/icebath/v2/internal/launch"
 	sqliteconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/sessions/sqlite/config"
 	"github.com/nickheyer/icebath/v2/internal/power"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
+	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
@@ -26,6 +28,9 @@ import (
 
 // vacuumFreelist is the share of free pages that a database must exceed before automatic cleanup compacts it
 const vacuumFreelist = 0.25
+
+// upkeepLease is the progress lease each step of the cleanup takes from the startup watchdog, since the step waits on the disk
+const upkeepLease = 15 * time.Minute
 
 // Spacing of the background work of a running server: the housekeeping tick, which takes over the work of processes that ended, compacts
 // the results of settled inputs and retries the rebuild of set-aside search indexes, and the wait between two cleanups, whose steps their
@@ -90,6 +95,29 @@ func (s *store) counted(ctx context.Context, profile string) (*sessionsv1.StatsR
 	}
 	fileFacts(ctx, path, out)
 	return out, nil
+}
+
+func (s *store) ExportSafe(ctx context.Context, id string, most int64) (int64, error) {
+	if most < 0 {
+		return 0, fault.Refuse(fault.ReasonInvalidParams, "max_messages", "the most messages an export takes can't be below 0")
+	}
+	if most == 0 {
+		return 0, nil
+	}
+	db, done, err := s.read(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer done()
+	var count int64
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM (SELECT 1 FROM messages WHERE session_id = ? LIMIT ?)`, id, most+1).Scan(
+		&count); err != nil {
+		return 0, err
+	}
+	if count > most {
+		return count, sessions.TooLarge(id, count, most)
+	}
+	return count, nil
 }
 
 // statsWait is how long each read of a statistic of the database file waits for a connection that holds the database, short enough for a
@@ -259,17 +287,34 @@ func nameArgs(names []string) []any {
 	return out
 }
 
-// Start runs the background work of a long-lived server until ctx ends. It mends the search index. It runs the housekeeping tick at once
-// and then every upkeepTick, so the work of a process that ended is taken over even when no other process begins an epoch or writes one of
-// its sessions. It runs the cleanup at once and then every tidyEvery, so a server that runs for days still archives idle sessions, deletes
-// old sessions and compacts the file, each step only when its setting asks for it and its spacing allows it
+// Start runs the background work of a long-lived server until ctx ends or Close. It mends the search index. It runs the housekeeping tick
+// at once and then every upkeepTick, so the work of a process that ended is taken over even when no other process begins an epoch or writes
+// one of its sessions. It runs the cleanup at once and then every tidyEvery, so a server that runs for days still archives idle sessions,
+// deletes old sessions and compacts the file, each step only when its setting asks for it and its spacing allows it
 func (s *store) Start(ctx context.Context) {
 	s.mu.Lock()
-	s.background = ctx
-	s.mu.Unlock()
-	go s.mend(ctx)
-	go s.upkeep(ctx)
-	go s.tidy(ctx)
+	defer s.mu.Unlock()
+	if s.ending != nil {
+		s.ending()
+	}
+	s.background, s.ending = context.WithCancel(ctx)
+	s.spawn(s.mend)
+	s.spawn(s.upkeep)
+	s.spawn(s.tidy)
+}
+
+// spawn runs work on a goroutine of its own under the context of the server's background work, which Close ends and waits for. Nothing
+// runs before the server starts or once Close ended that work. The caller holds mu
+func (s *store) spawn(work func(ctx context.Context)) {
+	ctx := s.background
+	if ctx == nil {
+		return
+	}
+	s.errands.Add(1)
+	go func() {
+		defer s.errands.Done()
+		work(ctx)
+	}()
 }
 
 // upkeep runs the housekeeping tick of a running server at once and then every upkeepTick until ctx ends. A tick that outlasts the period
@@ -376,7 +421,8 @@ func (s *store) stamped(ctx context.Context, key string) (string, bool, error) {
 	return meta(ctx, db, key)
 }
 
-// autoPrune deletes sessions inactive past the keep time, then compacts the file when enough of it is free. It runs once per interval
+// autoPrune deletes sessions inactive past the keep time and the open empty sessions that runs left, then compacts the file when enough of
+// it is free. It runs once per interval, and a failed removal of the open empty sessions stops neither the compaction nor the stamp
 func (s *store) autoPrune(ctx context.Context, keep, interval time.Duration) error {
 	at := now()
 	if last, ok, err := s.stamped(ctx, "last_auto_prune"); err != nil {
@@ -389,10 +435,22 @@ func (s *store) autoPrune(ctx context.Context, keep, interval time.Duration) err
 	if power.Wait(ctx, s.config, power.Indexing, "Tidying the session database") != nil {
 		return nil
 	}
+	watchdog := launch.StartupOf(ctx)
+	watchdog.Lease(upkeepLease, "sessions_auto_prune")
 	cutoff := fromSeconds(at - keep.Seconds())
-	result, err := s.Prune(ctx, &sessionsv1.PruneRequest{Filter: &sessionsv1.Filter{ActiveBefore: timestampOf(cutoff)}})
+	// An archived session ages out as any other does, so the archive of idle sessions never keeps them past the retention
+	result, err := s.Prune(ctx, &sessionsv1.PruneRequest{Filter: &sessionsv1.Filter{ActiveBefore: timestampOf(cutoff), IncludeArchived: true}})
 	if err != nil {
 		return err
+	}
+	// Sessions removed before a failed write of the sweep count as freed, and the rest stay for the next run
+	watchdog.Lease(upkeepLease, "sessions_auto_open_empty_reap")
+	reaped, _, err := s.sweepRows(ctx, staleOpenRule(""), false)
+	if noteworthy(ctx, err) {
+		log.Warn().Err(err).Msg("Removing the open empty sessions that schedules and tools left failed")
+	}
+	if len(reaped) > 0 {
+		log.Info().Int("removed", len(reaped)).Msg("Session auto-maintenance removed open empty sessions")
 	}
 	vacuumed := false
 	last, ok, err := s.stamped(ctx, "last_vacuum")
@@ -401,7 +459,7 @@ func (s *store) autoPrune(ctx context.Context, keep, interval time.Duration) err
 	}
 	since, valid := elapsed(at, last, ok)
 	due := !valid || since >= s.config.GetDuration(sessionsconfig.MinVacuumIntervalDays).Seconds()
-	if s.config.GetBool(sessionsconfig.VacuumAfterPrune) && result.GetDeleted() > 0 && due {
+	if s.config.GetBool(sessionsconfig.VacuumAfterPrune) && result.GetDeleted()+int32(len(reaped)) > 0 && due {
 		ratio, known := s.freelist(ctx)
 		// A vacuum and the checkpoint after it retire the log generation that another holder of the file still reads, so it runs only with
 		// no other holder there and, once the store closed its own connections, no other connection writing
@@ -414,6 +472,7 @@ func (s *store) autoPrune(ctx context.Context, keep, interval time.Duration) err
 		case s.writerElsewhere(ctx):
 			log.Debug().Msg("Session auto-maintenance: skipping VACUUM while another connection writes to the store")
 		default:
+			watchdog.Lease(upkeepLease, "sessions_auto_vacuum")
 			if _, err := s.vacuum(ctx); err != nil {
 				log.Warn().Err(err).Msg("Session database VACUUM failed")
 			} else {

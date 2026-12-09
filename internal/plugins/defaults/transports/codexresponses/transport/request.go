@@ -3,6 +3,7 @@ package transport
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/hooks"
 	codexconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexresponses/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
@@ -50,10 +52,16 @@ type prepared struct {
 	knowledge *transport.Model
 	// The body asks for every turn's reasoning, which a model may refuse
 	allTurns bool
-	// The body is compressed, because the official Codex backend expects a compressed body
+	// The address is OpenAI's own Codex backend, whose identity headers win over any header that replaced them
+	official bool
+	// The body goes compressed, as the official Codex backend takes it unless the compression setting is off
 	compress bool
 	// The body asks for the flex tier, which answers later than the usual one
 	flex bool
+	// Digests of the encrypted reasoning and compaction blobs the body replays
+	replayed map[string]bool
+	// Tool call text leaked into a reply is taken for a call the model failed to make, which only the agent's own requests go on from
+	recovering bool
 }
 
 // kind returns the route kind that the provider instance resolved with its settings, otherwise the kind that the provider plugin
@@ -112,21 +120,35 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 	if len(payload) > 0 && payload[0].GetRole() == sessionsv1.Role_ROLE_SYSTEM {
 		instructions, payload = strings.TrimSpace(payload[0].GetText()), payload[1:]
 	}
-	instructions = cmp.Or(instructions, provider.Identity)
+	instructions = cmp.Or(instructions, provider.Persona)
 	sanitize := func(s string) string { return s }
 	if p.codex {
 		sanitize = neutralize
 	}
 	_, compaction := request.Extra["context_management"]
 	compaction = compaction && !hosted.ResponsesNoNativeCompaction
-	encrypted := !c.r.off(request.SessionID, p.model) && !(httpx.BaseHostMatches(base, "services.ai.azure.com") && afterTools(payload))
+	verdicts := replayKey(request.SessionID, p.issuer, p.model)
+	encrypted := !c.r.off(verdicts) && !(httpx.BaseHostMatches(base, "services.ai.azure.com") && afterTools(payload))
+	p.replayed = map[string]bool{}
 	rules := replayRules{issuer: p.issuer, model: p.model, encrypted: encrypted, ids: !hosted.ResponsesDropReplayItemIDs, compaction: compaction,
-		typed: p.issuer == "codex_backend", sanitize: sanitize, newestOnly: encrypted && azure(base)}
-	items := input(payload, rules)
+		typed: p.issuer == "codex_backend", sanitize: sanitize, newestOnly: encrypted && azure(base), replayed: p.replayed,
+		refused: func(digest string) bool { return c.r.refusedBlob(verdicts, digest) }, warned: &c.r.crossWarned, raster: c.r.raster}
+	items, err := input(ctx, payload, rules)
+	if errors.Is(err, errVideo) {
+		return nil, &provider.APIError{Provider: c.route.Provider, Model: p.model, Kind: provider.ErrInvalidRequest, Own: true, Err: err,
+			Message: fmt.Sprintf("%s can't take video in a message. Pick a model that reads video, or remove the video.", p.model)}
+	}
+	if err != nil {
+		return nil, err
+	}
 	if compaction {
 		items = pruneCheckpointed(items)
 	}
-	tools, aliases := c.tools(p, request.Tools)
+	tools, aliases, err := c.tools(p, request.Tools)
+	if err != nil {
+		return nil, &provider.APIError{Provider: c.route.Provider, Model: p.model, Kind: provider.ErrInvalidRequest, Own: true, Err: err,
+			Message: err.Error()}
+	}
 	if known.Facts.Tools == provider.No {
 		tools = nil
 	}
@@ -140,7 +162,7 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 	if !hosted.ResponsesOmitPromptCacheKey && !p.xai && key != "" {
 		body["prompt_cache_key"] = key
 	}
-	if retention := cacheRetention(cfg, request, c.route.BaseURL); retention != "" {
+	if retention := cacheRetention(cfg, request, c.route); retention != "" {
 		body["prompt_cache_retention"] = retention
 	}
 	effort, enabled := c.reasoning(p, model)
@@ -162,6 +184,20 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 		text["format"] = map[string]any{"type": "json_schema", "name": format.Name, "schema": format.Schema, "strict": format.Strict}
 		body["text"] = text
 	}
+	// A request that asks no cap takes the kind's, which every route but the Codex backend is sent: that one refuses the field
+	if !p.codex {
+		limit := request.MaxTokens
+		if spec.OutputCap != nil {
+			limit = spec.OutputCap(p.call, limit)
+		} else if limit <= 0 {
+			limit = spec.DefaultMaxTokens
+		}
+		if limit > 0 {
+			body["max_output_tokens"] = known.OutputCap(limit, 0)
+		}
+	}
+	// The provider's own extra_body fields, then its model's, go under the request's own fields
+	maps.Copy(body, transport.ExtraBody(settings, model))
 	headers := map[string]string{}
 	for k, v := range request.Extra {
 		switch k {
@@ -184,6 +220,14 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 		}
 	}
 	body["model"] = p.model
+	if given, ok := body["instructions"].(string); ok {
+		body["instructions"] = sanitize(given)
+	}
+	// A model whose facts say it bills top-level instructions uncached on every step reads the system prompt as a leading developer message
+	if known.Facts.DeveloperInstructions == provider.Yes && !p.xai {
+		_, kept := request.Extra["instructions"]
+		developer(body, sanitize(instructions), kept)
+	}
 	if _, ok := body["prompt_cache_options"]; ok {
 		delete(body, "prompt_cache_options")
 		log.Warn().Msg("Dropped prompt_cache_options: not a Responses field (use extra_body for wire-only fields).")
@@ -199,8 +243,7 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 		body = known.Facts.WithoutTier(body)
 	}
 	p.flex = body["service_tier"] == "flex"
-	switch {
-	case p.codex:
+	if p.codex {
 		if request.SessionID != "" {
 			headers["session_id"] = request.SessionID
 		}
@@ -213,8 +256,6 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 			delete(body, "prompt_cache_retention")
 			log.Warn().Msgf("Dropped unsupported prompt_cache_retention at consumer Codex wire boundary (model=%s).", p.model)
 		}
-	case request.MaxTokens > 0:
-		body["max_output_tokens"] = known.OutputCap(request.MaxTokens, 0)
 	}
 	if p.xai && request.SessionID != "" {
 		headers["x-grok-conv-id"] = scope
@@ -233,7 +274,9 @@ func (c *client) prepare(ctx context.Context, request *provider.Request, known *
 		return nil, err
 	}
 	p.url = address
-	p.compress = provider.OfficialCodex(c.route.BaseURL)
+	p.official = provider.OfficialCodex(c.route.BaseURL)
+	p.compress = p.official && cfg.GetBool(codexconfig.Compress)
+	p.recovering = hooks.TurnOf(ctx).Helper == ""
 	header, err := c.headers(p, headers)
 	if err != nil {
 		return nil, err
@@ -279,13 +322,10 @@ func (c *client) headers(p *prepared, extra map[string]string) (http.Header, err
 	if err := transport.Extra(h, p.cfg, p.spec, c.route, p.settings, p.call.Affinity, true); err != nil {
 		return nil, err
 	}
-	if key := strings.TrimSpace(c.route.APIKey); key != "" && c.route.Sign == nil {
-		h.Set("Authorization", "Bearer "+key)
-		if azure(c.route.BaseURL) || httpx.BaseHostMatches(c.route.BaseURL, "cognitiveservices.azure.com") {
-			h.Set("api-key", key)
-		}
+	if c.route.Sign == nil {
+		c.route.KeyForm().Set(h, c.route.APIKey)
 	}
-	if p.compress {
+	if p.official {
 		own()
 	}
 	h.Set("Content-Type", "application/json")
@@ -296,8 +336,9 @@ func (c *client) headers(p *prepared, extra map[string]string) (http.Header, err
 // tools converts the request tools to the Responses API tool format. It swaps web_search for the provider's built-in server side search
 // when the user's search backend is that provider's search, or on xAI when the search backend setting is empty. On xAI with another
 // search backend, it sends web_search under another name, because xAI reserves the name for its built-in search. It also renames tools
-// with names that the kind reserves for its own tools, and returns a map from each sent name to the original tool name.
-func (c *client) tools(p *prepared, defs []map[string]any) ([]map[string]any, map[string]string) {
+// with names that the kind reserves for its own tools, and returns a map from each sent name to the original tool name. On the Codex
+// backend every text of a tool has Harmony's reserved tokens neutralized, and a schema key that holds one is refused.
+func (c *client) tools(p *prepared, defs []map[string]any) ([]map[string]any, map[string]string, error) {
 	var tools []map[string]any
 	for _, def := range defs {
 		function, _ := def["function"].(map[string]any)
@@ -333,7 +374,47 @@ func (c *client) tools(p *prepared, defs []map[string]any) ([]map[string]any, ma
 	}
 	renamed, reserved := transport.Reserved(tools, slices.Concat(p.spec.ReservedTools, p.hosted.ReservedTools))
 	maps.Copy(aliases, reserved)
-	return renamed, aliases
+	if !p.codex {
+		return renamed, aliases, nil
+	}
+	neutral := make([]map[string]any, len(renamed))
+	for i, tool := range renamed {
+		clean, err := neutralizeAll(tool)
+		if err != nil {
+			return nil, nil, err
+		}
+		neutral[i], _ = clean.(map[string]any)
+		name, _ := tool["name"].(string)
+		if sent, _ := neutral[i]["name"].(string); sent != name {
+			aliases[sent] = cmp.Or(aliases[name], name)
+			delete(aliases, name)
+		}
+	}
+	return neutral, aliases, nil
+}
+
+// Puts the system prompt in a leading developer message, after the compaction checkpoints that lead the input, unless the input holds a
+// developer message already. The top-level instructions go, unless the request set them itself
+func developer(body map[string]any, prompt string, kept bool) {
+	items, ok := body["input"].([]any)
+	if !ok || strings.TrimSpace(prompt) == "" {
+		return
+	}
+	if !kept {
+		delete(body, "instructions")
+	}
+	if slices.ContainsFunc(items, func(item any) bool {
+		entry, _ := item.(map[string]any)
+		return entry != nil && (entry["type"] == nil || entry["type"] == "message") && entry["role"] == "developer"
+	}) {
+		return
+	}
+	at := 0
+	for at < len(items) && checkpoint(items[at]) {
+		at++
+	}
+	item := map[string]any{"type": "message", "role": "developer", "content": []map[string]any{{"type": "input_text", "text": prompt}}}
+	body["input"] = slices.Insert(slices.Clone(items), at, any(item))
 }
 
 // reasoning returns the reasoning effort for a request and whether the request reasons, from the facts known about the model. The effort
@@ -414,8 +495,8 @@ func (c *client) reasoningFields(p *prepared, effort string, enabled, encrypted 
 // cacheRetention returns the prompt cache retention for a request: a day on Meta's API, and a day when the cache duration setting asks
 // for the longer cache. When the provider refuses the field, later requests for the model leave it out. Otherwise cacheRetention returns
 // an empty string, so the endpoint default applies.
-func cacheRetention(cfg *config.Config, request *provider.Request, base string) string {
-	if httpx.BaseHost(base) == "api.meta.ai" || transport.LongCache(cfg, request) {
+func cacheRetention(cfg *config.Config, request *provider.Request, route provider.Route) string {
+	if httpx.BaseHost(route.BaseURL) == "api.meta.ai" || transport.LongCache(cfg, request, route) {
 		return "24h"
 	}
 	return ""

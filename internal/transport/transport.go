@@ -196,8 +196,13 @@ func (r *Registry) make(route provider.Route) (provider.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	if r.host != nil && r.host.root != nil {
-		made = &exchanged{client: made, root: r.host.root}
+	var root *Registry
+	if r.host != nil {
+		root = r.host.root
+	}
+	// A route whose key is minted as requests go out has its key asked before each request, with or without a host
+	if root != nil || route.Token != nil {
+		made = &exchanged{root: root, factory: factory, client: made}
 	}
 	var client provider.Client = &looping{client: &shaped{client: made}}
 	if r.host == nil {

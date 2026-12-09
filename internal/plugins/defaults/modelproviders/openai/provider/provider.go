@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"slices"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
@@ -47,7 +48,8 @@ func (specs) Specs() []provider.Spec {
 		ResetUsage:     resetUsage,
 		RequestHeaders: identity,
 		Finish:         finish,
-		Adjust:         largerWindow,
+		Adjust:         adjust,
+		Native:         native,
 		Route:          routeHook,
 		Settings: []config.Setting{
 			{Key: openaiconfig.Organization, Title: "Organization", About: "OpenAI organization billed for the requests.",
@@ -105,8 +107,28 @@ func routeHook(route provider.Route, settings config.View) provider.Route {
 	return route
 }
 
-func largerWindow(settings config.View, facts *provider.Facts) {
+// fastTiers are the service tiers OpenAI serves only in its FastRegions
+var fastTiers = []string{"priority", "ultrafast"}
+
+// native reports whether an address is OpenAI's own API away from its global host: its Codex backend, or the host of a data-residency
+// region that serves the fast tiers, where they are asked as on the global host
+func native(address string) bool {
+	if provider.OfficialCodex(address) {
+		return true
+	}
+	region, ok := openaiconfig.Region(address)
+	return ok && slices.Contains(openaiconfig.FastRegions, region)
+}
+
+// adjust gives the larger window the setting asks for, and on an address in a region with no fast tier reads both fast tiers as refused
+// for every model, so the speed command, the speed doctor and the fast model offers all see that the route has none
+func adjust(route provider.Route, settings config.View, facts *provider.Facts) {
 	if settings.GetBool(openaiconfig.LargerWindow) && facts.Largest > facts.Window {
 		facts.Window = facts.Largest
+	}
+	if region, ok := openaiconfig.Region(route.BaseURL); ok && !slices.Contains(openaiconfig.FastRegions, region) {
+		for _, tier := range fastTiers {
+			facts.Refuse(provider.TierRefusal(tier), provider.RemedyDrop)
+		}
 	}
 }

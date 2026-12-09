@@ -37,8 +37,18 @@ type Status struct {
 	Resets time.Time `json:"resets,omitzero"`
 	// Models the account may not use until the time each gives, its other models unaffected
 	Cooldowns map[string]time.Time `json:"cooldowns,omitempty"`
+	// HTTP status of the refusal that set each model of Cooldowns aside: 429 for a limit, another for a plan that leaves the model out
+	Causes map[string]int `json:"causes,omitempty"`
 	// When a session last took the account
 	Used time.Time `json:"used,omitzero"`
+	// Fingerprint of the credential a refusal for good was seen on, so a new sign-in or key of the account is not held to it
+	Seen string `json:"seen,omitempty"`
+}
+
+// Clears what stands against the account as a whole: its limit or the refusal for good of its credential. Its held back models and when
+// a session last took it stay
+func (s *Status) clear() {
+	s.State, s.At, s.Code, s.Reason, s.Message, s.Resets, s.Seen = "", time.Time{}, 0, "", "", time.Time{}, ""
 }
 
 // Key of an account in the ledger
@@ -120,7 +130,7 @@ func (r *Registry) Status(account Account) Status {
 	}
 	status := r.pool.ledger(account.Fields.Profile()).Accounts[ledgerKey(account.Provider.ID, account.Name)]
 	// The maps are the reader's own, so no change to them reaches the ledger every reader shares
-	status.Cooldowns = maps.Clone(status.Cooldowns)
+	status.Cooldowns, status.Causes = maps.Clone(status.Cooldowns), maps.Clone(status.Causes)
 	if status.Cooldowns == nil {
 		status.Cooldowns = map[string]time.Time{}
 	}
@@ -153,8 +163,16 @@ func (r *Registry) saveKey(profile, key string, edit func(status *Status)) error
 				delete(status.Cooldowns, model)
 			}
 		}
+		for model := range status.Causes {
+			if _, held := status.Cooldowns[model]; !held {
+				delete(status.Causes, model)
+			}
+		}
 		if len(status.Cooldowns) == 0 {
 			status.Cooldowns = nil
+		}
+		if len(status.Causes) == 0 {
+			status.Causes = nil
 		}
 		if status.State == "" && status.Cooldowns == nil && status.Used.IsZero() {
 			delete(l.Accounts, key)
@@ -171,8 +189,8 @@ func (r *Registry) Reset(account Account) (bool, error) {
 		return false, nil
 	}
 	return true, r.save(account, func(status *Status) {
-		status.State, status.At, status.Code, status.Reason, status.Message, status.Resets = "", time.Time{}, 0, "", "", time.Time{}
-		status.Cooldowns = nil
+		status.clear()
+		status.Cooldowns, status.Causes = nil, nil
 	})
 }
 

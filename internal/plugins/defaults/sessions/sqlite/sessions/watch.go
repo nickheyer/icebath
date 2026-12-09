@@ -45,11 +45,16 @@ func (s *store) Subscribe() (<-chan []string, func()) {
 	changes := make(chan []string, 64)
 	s.feedMu.Lock()
 	s.watchers[changes] = struct{}{}
-	start := !s.polling
-	s.polling = true
+	var ctx context.Context
+	var done chan struct{}
+	if s.pollDone == nil {
+		ctx, s.pollEnd = context.WithCancel(context.Background())
+		done = make(chan struct{})
+		s.pollDone = done
+	}
 	s.feedMu.Unlock()
-	if start {
-		go s.poll()
+	if done != nil {
+		go s.poll(ctx, done)
 	}
 	return changes, func() {
 		s.feedMu.Lock()
@@ -67,17 +72,21 @@ func (s *store) Subscribe() (<-chan []string, func()) {
 
 // poll watches for the changes other processes write while anyone watches the store, and tells the watchers which sessions changed. It
 // looks again when the database file, the log or the journal changes. While no trusted watch hears each write, it also looks every
-// changesEvery
-func (s *store) poll() {
-	ctx := context.Background()
+// changesEvery. It ends once the last watcher left or ctx ended, and closes done as it returns
+func (s *store) poll(ctx context.Context, done chan struct{}) {
+	defer close(done)
 	// A name watch opens none of the files, since closing a second handle on the database drops the locks SQLite holds on it
 	watch := fsx.NewNameWatch()
 	defer watch.Close()
 	last := int64(-1)
 	for {
 		s.feedMu.Lock()
-		if len(s.watchers) == 0 {
-			s.polling = false
+		if len(s.watchers) == 0 || ctx.Err() != nil {
+			// A poll that stopPoll ended is no longer the store's, which a later Subscribe may have started again
+			if s.pollDone == done {
+				s.pollEnd()
+				s.pollEnd, s.pollDone = nil, nil
+			}
 			s.feedMu.Unlock()
 			return
 		}
@@ -116,10 +125,23 @@ func (s *store) poll() {
 		case <-watch.Changed():
 		case <-due:
 		case <-s.feedGone:
+		case <-ctx.Done():
 		}
 		if t != nil {
 			t.Stop()
 		}
+	}
+}
+
+// stopPoll ends the poll and waits for it, so no look of it opens the database after Close. The next Subscribe polls for the watchers again
+func (s *store) stopPoll() {
+	s.feedMu.Lock()
+	end, done := s.pollEnd, s.pollDone
+	s.pollEnd, s.pollDone = nil, nil
+	s.feedMu.Unlock()
+	if done != nil {
+		end()
+		<-done
 	}
 }
 

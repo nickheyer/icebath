@@ -396,11 +396,25 @@ func (g *Gateway) rest(ctx context.Context, f *follow, id int64, files, named []
 		}
 	}
 	var delivered []File
-	for _, bundle := range link.Platform.bundles(files) {
+	// The voice messages the reply was read aloud into come first and go at once. Every file of the reply after them waits the one pause
+	// drawn for the reply, as a reply posted whole has it, and the end of the context ends the files, as no send goes after it
+	voiced := 0
+	for voiced < len(named) && named[voiced] == (File{}) {
+		voiced++
+	}
+	var wait time.Duration
+	if len(files) > voiced {
+		wait = link.pace()
+	}
+out:
+	for i, bundle := range link.Platform.bundles(files) {
 		// A file held back as its copy was made goes alone in its message, which tells why in its place
 		if why, ok := withheld[bundle[0].Path]; ok && len(bundle) == 1 {
 			refused(bundle[0], errors.New(why))
 			continue
+		}
+		if i >= voiced && paced(ctx, wait) != nil {
+			break
 		}
 		_, err := conn.Send(ctx, chat, Outgoing{Files: bundle, Role: role})
 		if err == nil {
@@ -411,7 +425,11 @@ func (g *Gateway) rest(ctx context.Context, f *follow, id int64, files, named []
 			refused(bundle[0], err)
 			continue
 		}
-		for _, file := range bundle {
+		for j, file := range bundle {
+			// The pause before the group stands for the pause before the first of its files sent alone
+			if j > 0 && paced(ctx, wait) != nil {
+				break out
+			}
 			if _, err := conn.Send(ctx, chat, Outgoing{Files: []File{file}, Role: role}); err != nil {
 				refused(file, err)
 				continue

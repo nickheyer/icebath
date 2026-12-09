@@ -6,6 +6,9 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
+// Variable that sets LocalStaleTimeout
+const LocalStaleTimeoutEnv = "ICEBATH_LOCAL_STREAM_STALE_TIMEOUT"
+
 func Register(cfg *config.Config) {
 	cfg.Register(config.Sections{{
 		Key:   Key,
@@ -22,7 +25,7 @@ func Register(cfg *config.Config) {
 				Help: "Leave empty to calculate a timeout, using Local idle timeout for local models. Set 0 to disable.", Default: time.Duration(0), Nullable: true, Min: config.Bound(0), Advanced: true},
 			{Key: LocalStaleTimeout, Title: "Local idle timeout", About: "Maximum wait without output from a model on your local network.",
 				Help: "An explicit Stream idle timeout overrides this value.", Default: 15 * time.Minute, Empty: true, Min: config.Bound(time.Second),
-				Advanced: true},
+				Env: []string{LocalStaleTimeoutEnv}, Advanced: true},
 			{Key: StreamMaxLifetime, Title: "Stream duration", About: "Maximum duration of a streaming reply.", Default: time.Duration(0),
 				Empty: true, Min: config.Bound(time.Second), Advanced: true},
 			{Key: StreamReadTimeout, Title: "Stream read timeout", About: "Maximum wait for data from a stream connection.",
@@ -38,7 +41,7 @@ func Register(cfg *config.Config) {
 				Help: "Overrides built-in headers with the same name.", Default: map[string]any{}, Advanced: true,
 				Entry: &config.Entry{Noun: "header", Name: "Header name", IgnoreCase: true, Fields: []config.Setting{
 					{Title: "Value", About: "Header value.", Default: ""}}}},
-			{Key: PromptCacheTTL, Title: "Prompt cache duration", About: "How long the provider caches request text.", Default: CacheShort, Advanced: true,
+			{Key: PromptCacheTTL, Title: "Prompt cache duration", About: "How long the provider caches request text.", Default: CacheAuto, Advanced: true,
 				Options: config.Options(config.Option{Value: CacheShort, Title: "5 minutes"}, config.Option{Value: CacheLong, Title: "1 hour"},
 					config.Option{Value: CacheAuto, Title: "Automatic", About: "1 hour for interactive sessions; 5 minutes for scheduled and scripted runs"},
 					config.Option{Value: CacheOff, Title: "Off"})},

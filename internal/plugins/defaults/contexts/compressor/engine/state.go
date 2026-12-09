@@ -27,6 +27,8 @@ const (
 	backoffWindow  = 300 * time.Second
 	// Wait after a summary failure that no other rung sets
 	failureCooldown = 600 * time.Second
+	// The store keeps a deadline as seconds in a float, so a deadline read back can fall short of the one written by this much at most
+	storedSlack = time.Millisecond
 )
 
 // Rungs of the wait after a summary that timed out or was cut off, by failures in a row
@@ -42,21 +44,21 @@ func (c *compressor) load(ctx context.Context) {
 	if c.store == nil || c.session == "" {
 		return
 	}
-	row, err := c.store.CompressionCooldown(ctx, c.session)
-	if err != nil {
-		log.Debug().Str("session", c.session).Err(err).Msg("compression state lookup failed")
-		return
+	if counters, err := c.store.Counters(ctx, c.session); err != nil {
+		log.Debug().Str("session", c.session).Err(err).Msg("compression counters lookup failed")
+	} else {
+		c.fallbackStreak, c.ineffective, c.overloadAborts = counters.Fallback, counters.Ineffective, counters.Overload
+		c.recoveryDeadline = counters.Recovery
 	}
-	c.fallbackStreak, c.ineffective, c.overloadAborts = max(row.FallbackStreak, 0), max(row.IneffectiveCount, 0), max(row.OverloadStreak, 0)
-	c.recoveryDeadline = row.RecoveryDeadline
-	if time.Until(row.Until) > 0 && !hygieneOnly(row.Error) {
-		c.cooldownUntil, c.lastError = row.Until, row.Error
+	if until, failure, err := c.store.ActiveCooldown(ctx, c.session, time.Now()); err != nil {
+		log.Debug().Str("session", c.session).Err(err).Msg("compression failure cooldown lookup failed")
+	} else if !until.IsZero() && !hygieneOnly(failure) {
+		c.cooldownUntil, c.lastError = until, failure
 	}
-	config := c.modelConfig(ctx)
-	if at := cast.ToFloat64(config[probeKey]); at > 0 {
+	if at := cast.ToFloat64(c.configValue(ctx, probeKey)); at > 0 {
 		c.probeAt = time.Unix(0, int64(at*1e9))
 	}
-	c.pruneRearm = max(cast.ToInt(config[pruneRearmKey]), 0)
+	c.pruneRearm = max(cast.ToInt(c.configValue(ctx, pruneRearmKey)), 0)
 }
 
 // Whether a stored failure is one of the cleanup of the session's chat before a reply that holds off that cleanup alone, never the
@@ -65,54 +67,98 @@ func hygieneOnly(text string) bool {
 	return sessions.CleanupOnly(strings.TrimSpace(text))
 }
 
-// Model settings stored with the session
-func (c *compressor) modelConfig(ctx context.Context) map[string]any {
-	session, err := c.store.Get(ctx, c.session)
-	if err != nil || session.GetModelConfig() == "" {
+// Value under the key of the session's model settings, nil when the key is not set or could not be read
+func (c *compressor) configValue(ctx context.Context, key string) any {
+	raw, err := c.store.ConfigValue(ctx, c.session, key)
+	if err != nil {
+		log.Debug().Str("key", key).Err(err).Msg("compression model settings lookup failed")
 		return nil
 	}
-	var config map[string]any
-	if json.Unmarshal([]byte(session.GetModelConfig()), &config) != nil {
+	var value any
+	if len(raw) == 0 || json.Unmarshal(raw, &value) != nil {
 		return nil
 	}
-	return config
+	return value
 }
 
-// Writes one key of the session's model settings, nil removing it. false when it could not be stored
+// Writes one key of the model settings of the conversation at the newest session of its compression chain, so a continuation published
+// meanwhile takes it, nil removing it. false when it could not be stored
 func (c *compressor) setModelConfig(ctx context.Context, key string, value any) bool {
 	if c.store == nil || c.session == "" {
 		return false
 	}
-	if err := c.store.Update(ctx, c.session, sessions.Change{ModelConfig: map[string]any{key: value}}); err != nil {
+	if _, err := c.store.PatchAtTip(ctx, c.session, map[string]any{key: value}); err != nil {
 		log.Debug().Str("key", key).Err(err).Msg("compression model settings persist failed")
 		return false
 	}
 	return true
 }
 
-// Stores the cooldown, the streaks and the recovery deadline as they are now. false when they could not be
-func (c *compressor) persist(ctx context.Context) bool {
+// Stores one counter of the session as this process holds it. Each counter is a write of its own, so a counter another process changed is
+// left as it is
+func (c *compressor) storeCounter(ctx context.Context, counter sessions.Counter, value int) {
 	if c.store == nil || c.session == "" {
-		return false
+		return
 	}
-	until, failure := c.cooldownUntil, c.lastError
-	if time.Until(until) <= 0 {
-		until = time.Time{}
-		// A wait the cleanup of the session's chat keeps for itself is none of the compressor's to clear
-		if row, err := c.store.CompressionCooldown(ctx, c.session); err == nil && time.Until(row.Until) > 0 && hygieneOnly(row.Error) {
-			until, failure = row.Until, row.Error
-		}
+	if err := c.store.SetCounter(ctx, c.session, counter, value); err != nil {
+		log.Debug().Str("session", c.session).Err(err).Msg("compression counter persist failed")
 	}
-	if err := c.store.SetCompressionCooldown(ctx, c.session, sessions.Cooldown{Until: until, Error: failure, FallbackStreak: c.fallbackStreak,
-		IneffectiveCount: c.ineffective, RecoveryDeadline: c.recoveryDeadline, OverloadStreak: c.overloadAborts}); err != nil {
-		log.Debug().Str("session", c.session).Err(err).Msg("compression state persist failed")
-		return false
-	}
-	return true
 }
 
+// Stores the recovery deadline of the session as this process holds it, the zero time disarming it
+func (c *compressor) storeRecovery(ctx context.Context) {
+	if c.store == nil || c.session == "" {
+		return
+	}
+	if err := c.store.SetRecovery(ctx, c.session, c.recoveryDeadline); err != nil {
+		log.Debug().Str("session", c.session).Err(err).Msg("compression recovery deadline persist failed")
+	}
+}
+
+// Stores the streaks and the recovery deadline as they are now, for a session the compressor moved to or an attempt put back as it was
+func (c *compressor) persist(ctx context.Context) {
+	c.storeCounter(ctx, sessions.CounterFallback, c.fallbackStreak)
+	c.storeCounter(ctx, sessions.CounterIneffective, c.ineffective)
+	c.storeCounter(ctx, sessions.CounterOverload, c.overloadAborts)
+	c.storeRecovery(ctx)
+}
+
+// Stores the count of summaries in a row that fell back
+func (c *compressor) persistFallback(ctx context.Context) {
+	c.storeCounter(ctx, sessions.CounterFallback, c.fallbackStreak)
+}
+
+// Starts the count of summaries in a row that gave up on an overloaded provider again, and always stores it, since another process that
+// runs the session may have counted on the stored one
+func (c *compressor) resetOverload(ctx context.Context) {
+	c.overloadAborts = 0
+	c.storeCounter(ctx, sessions.CounterOverload, 0)
+}
+
+// Stores the failure cooldown as this process holds it: a running one keeps the later of its deadline and the stored one, and one that ran
+// out clears the stored one. persistFailed tells afterwards whether the store failed to keep the running one
 func (c *compressor) persistCooldown(ctx context.Context) {
-	c.persistFailed = !c.persist(ctx) && c.store != nil && c.session != ""
+	c.persistFailed = false
+	if c.store == nil || c.session == "" {
+		return
+	}
+	if time.Until(c.cooldownUntil) <= 0 {
+		c.clearStored(ctx)
+		return
+	}
+	c.store.RecordCooldown(ctx, c.session, c.cooldownUntil, c.lastError)
+	// The store logs a write it could not make and returns nothing, so the cooldown is read back to tell whether it holds this one
+	until, _, err := c.store.ActiveCooldown(ctx, c.session, time.Now())
+	c.persistFailed = err != nil || until.Add(storedSlack).Before(c.cooldownUntil)
+}
+
+// Clears the stored failure cooldown, unless the stored one is a wait the cleanup of the session's chat keeps for itself, which is none of
+// the compressor's to clear
+func (c *compressor) clearStored(ctx context.Context) {
+	if until, failure, err := c.store.ActiveCooldown(ctx, c.session, time.Now()); err == nil && !until.IsZero() && hygieneOnly(failure) {
+		return
+	}
+	c.store.ClearCooldown(ctx, c.session)
 }
 
 // Sets the count of compactions that left the request over the trigger, stored when it changed
@@ -121,7 +167,7 @@ func (c *compressor) setIneffective(count int) {
 		return
 	}
 	c.ineffective = count
-	c.persist(context.Background())
+	c.storeCounter(context.Background(), sessions.CounterIneffective, count)
 }
 
 // Sets when the guard against useless compressions lets one probe through, stored when it changed
@@ -130,7 +176,7 @@ func (c *compressor) setRecovery(deadline time.Time) {
 		return
 	}
 	c.recoveryDeadline = deadline
-	c.persist(context.Background())
+	c.storeRecovery(context.Background())
 }
 
 // Sets when the benched summarising model is tried again, stored when it changed
@@ -172,7 +218,9 @@ func (c *compressor) clearCooldown() {
 	c.cooldownUntil, c.lastError = time.Time{}, ""
 	c.timeoutFailures, c.truncationFailures = 0, 0
 	c.persistFailed = false
-	c.persist(context.Background())
+	if c.store != nil && c.session != "" {
+		c.clearStored(context.Background())
+	}
 }
 
 // Cooldown of the session as it stands, read again from the store when asked: the time left and why; 0 when none
@@ -184,21 +232,54 @@ func (c *compressor) cooldown(ctx context.Context, refresh bool) (time.Duration,
 	if c.store == nil || c.session == "" {
 		return max(local, 0), c.lastError
 	}
-	row, err := c.store.CompressionCooldown(ctx, c.session)
+	until, failure, err := c.store.ActiveCooldown(ctx, c.session, time.Now())
 	if err != nil {
 		log.Debug().Err(err).Msg("compression failure cooldown lookup failed")
 		return max(local, 0), c.lastError
 	}
-	remaining := time.Until(row.Until)
-	if remaining <= 0 || hygieneOnly(row.Error) {
-		if local > 0 && c.persistFailed {
+	return c.takeStored(until, failure)
+}
+
+// Takes the stored failure cooldown, which holds summaries off until the time given, as the one this process holds, and returns the time
+// left and why; 0 when none holds them off. A running cooldown this process could not store stays, since the store can't tell it was
+// cleared
+func (c *compressor) takeStored(until time.Time, failure string) (time.Duration, string) {
+	remaining := time.Until(until)
+	if remaining <= 0 || hygieneOnly(failure) {
+		if local := time.Until(c.cooldownUntil); local > 0 && c.persistFailed {
 			return local, c.lastError
 		}
 		c.cooldownUntil, c.lastError = time.Time{}, ""
 		return 0, ""
 	}
-	c.cooldownUntil, c.lastError, c.persistFailed = row.Until, row.Error, false
-	return remaining, c.lastError
+	c.cooldownUntil, c.lastError, c.persistFailed = until, failure, false
+	return remaining, failure
+}
+
+// Reads the failure cooldown of the session exactly as the store keeps it, expired or absent ones included, and takes it as the one this
+// process holds, so a compression given up before it was stored puts the stored one back as it was. false when it could not be read
+func (c *compressor) storedCooldown(ctx context.Context) (sessions.CooldownSnapshot, bool) {
+	if c.store == nil || c.session == "" {
+		return sessions.CooldownSnapshot{}, false
+	}
+	snapshot, err := c.store.CooldownSnapshot(ctx, c.session)
+	if err != nil {
+		log.Debug().Str("session", c.session).Err(err).Msg("compression failure cooldown snapshot failed")
+		return sessions.CooldownSnapshot{}, false
+	}
+	c.takeStored(snapshot.Until, snapshot.Error)
+	return snapshot, true
+}
+
+// Puts the stored failure cooldown back as storedCooldown read it, and checks that it reads so. A cooldown that could not be read writes
+// nothing, so a stored state nobody knew never turns into a write
+func (c *compressor) restoreCooldown(ctx context.Context, snapshot sessions.CooldownSnapshot, known bool) {
+	if !known || c.store == nil || c.session == "" {
+		return
+	}
+	if err := c.store.RestoreCooldown(ctx, c.session, snapshot); err != nil {
+		log.Warn().Str("session", c.session).Err(err).Msg("The compression wait could not be put back after a summary was given up")
+	}
 }
 
 // Reads the stored guards again before a gate blocks, another process may have cleared or set them
@@ -207,19 +288,26 @@ func (c *compressor) refresh(ctx context.Context) {
 	if c.store == nil || c.session == "" {
 		return
 	}
-	if row, err := c.store.CompressionCooldown(ctx, c.session); err == nil {
-		c.ineffective = max(row.IneffectiveCount, 0)
-		c.fallbackStreak = max(row.FallbackStreak, 0)
+	counters, err := c.store.Counters(ctx, c.session)
+	if err != nil {
+		log.Debug().Str("session", c.session).Err(err).Msg("compression counters lookup failed")
+		return
 	}
+	c.ineffective, c.fallbackStreak = counters.Ineffective, counters.Fallback
 }
 
-// Counts a summary that failed for the provider's overload, the stored count winning over the one held here
+// Counts a summary that failed for the provider's overload. The stored count goes up by one in a single write and is the count from then
+// on, so two processes that run the session never lose a strike. Without a stored session the count held here goes up alone
 func (c *compressor) countOverload(ctx context.Context) {
 	if c.store != nil && c.session != "" {
-		if row, err := c.store.CompressionCooldown(ctx, c.session); err == nil {
-			c.overloadAborts = max(row.OverloadStreak, c.overloadAborts)
+		count, found, err := c.store.Overloaded(ctx, c.session)
+		if err != nil {
+			log.Debug().Str("session", c.session).Err(err).Msg("compression overload count failed")
+		}
+		if err == nil && found && count > 0 {
+			c.overloadAborts = count
+			return
 		}
 	}
 	c.overloadAborts++
-	c.persist(ctx)
 }

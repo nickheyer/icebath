@@ -20,6 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/acp"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
@@ -150,38 +151,94 @@ func modeKey(name string) string {
 	return providerconfig.Key + "." + name + "." + providerconfig.APIMode
 }
 
-// Has the provider of the profile run on the Codex app, or on the request format of its kind again. With a session, for that session
-// alone: the session keeps a choice of its own only while it differs from the profile's, an empty format standing for the kind's own
-func (c *Codex) Use(ctx context.Context, cfg *config.Config, name, session string, on bool) error {
+// Has the provider of the profile run on the Codex app, or on the request format of its kind again, answering whether anything changed:
+// nothing is written when it already runs as asked. With a session, for that session alone: the session keeps a choice of its own only
+// while it differs from what the session runs with otherwise, an empty format standing for the kind's own
+func (c *Codex) Use(ctx context.Context, cfg *config.Config, name, session string, on bool) (bool, error) {
 	instance, ok := c.providers.Instance(cfg, name)
 	if !ok {
-		return fmt.Errorf("The profile has no provider named %s. Its providers are in /providers.", name)
+		return false, fmt.Errorf("The profile has no provider named %s. Its providers are in /providers.", name)
 	}
 	key := modeKey(instance.ID)
 	if session == "" {
-		if on {
-			return cfg.Set(key, string(provider.ModeCodexAppServer))
+		// The profile's own settings, without the layer of the session the switch may come from
+		profile := cfg.In(cfg.Profile())
+		held, ok := c.providers.Instance(profile, instance.ID)
+		if !ok {
+			return false, fmt.Errorf("%s is set up for this session alone, not in the profile, so it can be switched for this session only.",
+				instance.Label())
 		}
-		return cfg.Set(key, nil)
+		if (held.Spec.Mode == provider.ModeCodexAppServer) == on {
+			return false, nil
+		}
+		var value any
+		if on {
+			value = string(provider.ModeCodexAppServer)
+		}
+		if err := profile.Set(key, value); err != nil {
+			return false, err
+		}
+		return true, nil
 	}
 	store, err := c.sessions.Of(cfg)
 	if err != nil {
-		return err
+		return false, err
 	}
 	record, err := store.Get(ctx, session)
 	if err != nil {
-		return err
+		return false, err
 	}
-	profile, _ := c.providers.Instance(c.config.In(record.GetProfile()), instance.ID)
+	running, _ := c.providers.Instance(sessions.Settings(c.config, record), instance.ID)
+	if (running.Spec.Mode == provider.ModeCodexAppServer) == on {
+		return false, nil
+	}
+	// What the session runs with but for a choice of its own: its profile's, or what it took from the profile when it first ran
+	without := sessions.OverridesOf(record).Merge(map[string]any{key: nil}, nil).Layer()
+	otherwise, _ := c.providers.Instance(c.config.In(record.GetProfile()).With(without), instance.ID)
 	var value any
-	switch held := profile.Spec.Mode == provider.ModeCodexAppServer; {
-	case on && !held:
-		value = string(provider.ModeCodexAppServer)
-	case !on && held:
+	if (otherwise.Spec.Mode == provider.ModeCodexAppServer) != on {
 		value = ""
+		if on {
+			value = string(provider.ModeCodexAppServer)
+		}
 	}
-	_, err = store.Configure(ctx, session, map[string]any{key: value}, nil, false)
-	return err
+	if _, err := store.Configure(ctx, session, map[string]any{key: value}, nil, false); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// A session of the profile as its Codex thread would start: the settings it runs with, its profile's with its own over them, the folder
+// it works in, and whether it is offered a tool that runs commands, without which Codex only reads and asks before each command
+type Session struct {
+	Config   *config.Config
+	Folder   string
+	Commands bool
+}
+
+// How the session of the profile would start a Codex thread, read from its record: the tools it is offered as the tools host offers them
+// on its place, its folder handed to the tools only where it is there, so no worktree is made again for a look
+func (c *Codex) Session(ctx context.Context, cfg *config.Config, session string) (Session, error) {
+	store, err := c.sessions.Of(cfg)
+	if err != nil {
+		return Session{}, err
+	}
+	record, err := store.Get(ctx, session)
+	if err != nil {
+		return Session{}, err
+	}
+	seated := Session{Config: sessions.Settings(c.config, record), Folder: record.GetDirectory()}
+	env := &tools.Env{Config: seated.Config, Platform: cmp.Or(sessions.Surface(record), "tui")}
+	if info, err := os.Stat(seated.Folder); err == nil && info.IsDir() {
+		env.Cwd = seated.Folder
+	}
+	for _, def := range c.tools.Offered(env) {
+		if def.Runs == tools.RunsCommands {
+			seated.Commands = true
+			break
+		}
+	}
+	return seated, nil
 }
 
 // Installs Codex with the package manager, or updates it to the version pinned, answering where its program is
@@ -214,11 +271,16 @@ func (e *errand) Request(_ context.Context, method string, _ json.RawMessage) (a
 // errand starts an app server for a profile task, such as reading Codex's sign-in status. The server uses Codex's own sign-in and folder,
 // does not receive a key, and writes its standard error to the profile's log.
 func (c *Codex) errand(ctx context.Context, cfg *config.Config) (*appserver.Program, *errand, error) {
-	home := ""
+	return c.errandIn(ctx, cfg, c.errandHome(cfg))
+}
+
+// Folder of Codex an errand of the profile runs on: the one its settings name, otherwise none, so the program finds its own as a thread's
+// program does
+func (c *Codex) errandHome(cfg *config.Config) string {
 	if strings.TrimSpace(cfg.GetString(codexappconfig.Folder)) != "" {
-		home = c.folder(cfg)
+		return c.folder(cfg)
 	}
-	return c.errandIn(ctx, cfg, home)
+	return ""
 }
 
 // An app server for an errand of the profile on the threads and sign-in of the folder of Codex named, the one Codex finds itself when empty
@@ -227,6 +289,11 @@ func (c *Codex) errandIn(ctx context.Context, cfg *config.Config, home string) (
 	if err != nil {
 		return nil, nil, err
 	}
+	return c.errandFrom(ctx, cfg, home, command)
+}
+
+// An app server for an errand of the profile on the folder of Codex named, started from the program given
+func (c *Codex) errandFrom(ctx context.Context, cfg *config.Config, home, command string) (*appserver.Program, *errand, error) {
 	if _, err := c.release(ctx, cfg, command); err != nil {
 		return nil, nil, err
 	}
@@ -362,6 +429,42 @@ type Extras struct {
 type Plugin struct {
 	Name, Marketplace string
 	Enabled           bool
+	// Whether Codex says it can be used, as Codex wrote it, empty from a release that says nothing of it
+	Available string
+}
+
+// Id Codex knows the plugin by
+func (p Plugin) ID() string {
+	return p.Name + "@" + p.Marketplace
+}
+
+// Whether Codex says the plugin can be used: AVAILABLE in any case, or nothing, from a release that says nothing of it
+func (p Plugin) Usable() bool {
+	return p.Available == "" || strings.EqualFold(p.Available, "AVAILABLE")
+}
+
+// Marketplace Codex names its own, which a plugin of a marketplace listed with no name is of
+const unnamedMarketplace = "openai-curated"
+
+// The plugins installed as plugin/list lists them, the first listed of an id kept
+func listedPlugins(list appserver.PluginList) []Plugin {
+	var out []Plugin
+	seen := map[string]bool{}
+	for _, market := range list.Marketplaces {
+		marketplace := cmp.Or(market.Name, unnamedMarketplace)
+		for _, plugin := range market.Plugins {
+			if !plugin.Installed || plugin.Name == "" {
+				continue
+			}
+			found := Plugin{Name: plugin.Name, Marketplace: marketplace, Enabled: plugin.Enabled == nil || *plugin.Enabled, Available: plugin.Availability}
+			if seen[found.ID()] {
+				continue
+			}
+			seen[found.ID()] = true
+			out = append(out, found)
+		}
+	}
+	return out
 }
 
 type Server struct {
@@ -387,14 +490,7 @@ func (c *Codex) Extras(ctx context.Context, cfg *config.Config) (Extras, error) 
 	if err := prog.Call(asking, appserver.MethodPluginList, map[string]any{}, &plugins); err != nil {
 		problems = append(problems, err)
 	}
-	for _, market := range plugins.Marketplaces {
-		for _, plugin := range market.Plugins {
-			if !plugin.Installed {
-				continue
-			}
-			extras.Plugins = append(extras.Plugins, Plugin{Name: plugin.Name, Marketplace: market.Name, Enabled: plugin.Enabled == nil || *plugin.Enabled})
-		}
-	}
+	extras.Plugins = listedPlugins(plugins)
 	cursor := ""
 	for range 20 {
 		var servers appserver.MCPServerList

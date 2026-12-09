@@ -37,21 +37,21 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		ID:    "autoprune",
 		Short: "Delete old sessions when the server starts",
 		Slash: []string{"autoprune"},
-		Usage: "[on|off|later]",
+		Usage: "[on|off|later|status]",
 		Open:  func(kit *tui.Kit, argument string) tea.Cmd { return autoprune(kit, settings, argument) },
 	}}
 }
 
 func autoprune(kit *tui.Kit, settings configv1connect.ConfigServiceClient, argument string) tea.Cmd {
-	switch word := strings.ToLower(strings.TrimSpace(argument)); word {
-	case "":
+	switch answer := sessions.PruneWord(argument); answer {
+	case sessions.PruneStatus:
 		return kit.Open(configapp.Settings, sessionsconfig.Key)
-	case "on", "off":
-		return keep(kit, settings, sessionsconfig.AutoPrune, strconv.FormatBool(word == "on"), "")
-	case "later":
+	case sessions.PruneOn, sessions.PruneOff:
+		return keep(kit, settings, sessionsconfig.AutoPrune, strconv.FormatBool(answer == sessions.PruneOn), "")
+	case sessions.PruneLater:
 		return keep(kit, settings, sessionsconfig.PruneAsk, strconv.Quote(sessions.Later(time.Now())), "icebath asks again in a week if the disk is still low.")
 	}
-	return kit.WM.Toast(strings.TrimSpace(argument)+" is not an option for /autoprune. Give on, off or later.", wm.Warn, wm.DefaultToastTTL)
+	return kit.WM.Toast(strings.TrimSpace(argument)+" is not an option for /autoprune. Give on, off, later or status.", wm.Warn, wm.DefaultToastTTL)
 }
 
 // keep saves a setting like its row in Settings does and shows the message that the row shows, or the told text when it is not empty

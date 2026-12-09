@@ -10,6 +10,8 @@ type Gate struct {
 	Description string
 	// What would run or change, as shown to the user
 	Target string
+	// What the smart reviewer reads in place of Target, such as code as the shell hands it to the tool that runs it. Target when empty
+	Reviewed string
 	// Asked every time whatever the mode, yolo, the allowlist or an earlier answer say, with no answer that lasts past this one: for
 	// actions the user must see each time, such as edits to the files that steer agents
 	Strict bool

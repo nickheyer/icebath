@@ -25,6 +25,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/pkg/lang"
 	"github.com/nickheyer/icebath/v2/pkg/logx"
+	"github.com/nickheyer/icebath/v2/pkg/memlock"
 )
 
 // A chat app icebath answers people on
@@ -551,7 +552,7 @@ type Gateway struct {
 	// it (language.go)
 	speak func(cfg *config.Config, told ...string) *lang.Language
 
-	mu sync.Mutex
+	mu *memlock.Lock
 	// Connections by profile and app, each kept until the profile is released, the app is turned off or its settings change, and the
 	// counts of connects and drops for each in this process
 	links   map[linkKey]*Link
@@ -603,8 +604,8 @@ type linkKey struct {
 func New(cfg *config.Config, host *runner.Runner, stores *sessions.Registry, guard *tools.Registry, engine *access.Access,
 	sandboxes *terminal.Terminal, events *hooks.Hooks, commands *slash.Registry) *Gateway {
 	g := &Gateway{config: cfg, runner: host, sessions: stores, guard: guard, access: engine, terminal: sandboxes, hooks: events,
-		commands: commands, links: map[linkKey]*Link{}, tallies: map[linkKey]tally{}, routes: map[string]*route{},
-		follows: map[string]*follow{}}
+		commands: commands, mu: memlock.New("gateway"), links: map[linkKey]*Link{}, tallies: map[linkKey]tally{},
+		routes: map[string]*route{}, follows: map[string]*follow{}}
 	g.Registry.host = g
 	if host != nil {
 		g.runs = host

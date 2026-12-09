@@ -505,10 +505,10 @@ func TestStoredSendsEachHandoffOnceBeforeItsMessage(t *testing.T) {
 	if len(second.messages) != 1 || second.messages[0].GetDisplay() == handoffDisplay || second.messages[0].GetId() != 3 {
 		t.Errorf("the next page holds %v, want the message alone", second.messages)
 	}
-	handoffs, err := r.handoffs(t.Context(), storedWindow{rows: []*sessionsv1.Message{carrier}, segments: []string{"s1"},
+	handoffs, _, err := r.handoffs(t.Context(), storedWindow{rows: []*sessionsv1.Message{carrier}, segments: []string{"s1"},
 		earlier: func(context.Context, []*sessionsv1.Message) (map[sessions.Handoff]bool, error) {
 			return occurrences(store.handoffs[3]), nil
-		}})
+		}}, nil)
 	if err != nil || len(handoffs[0]) != 0 {
 		t.Errorf("a handoff a row before the window holds shows again: %v, %v", handoffs, err)
 	}

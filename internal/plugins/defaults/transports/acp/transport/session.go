@@ -246,8 +246,8 @@ func (r *registrant) open(ctx context.Context, cfg *config.Config, route provide
 	if command == "" {
 		return nil, s.failed(provider.ErrInvalidRequest, "%s names no program to run. Set Command in the settings of the provider in /providers.", s.label)
 	}
-	found, err := exec.LookPath(command)
-	if err != nil {
+	found, ok := provider.Locate(command, cfg.LookupEnv)
+	if !ok {
 		return nil, s.failed(provider.ErrInvalidRequest, "%s could not be started: there is no program named %s on this computer. %s", s.label,
 			command, missing(instance))
 	}
@@ -257,6 +257,7 @@ func (r *registrant) open(ctx context.Context, cfg *config.Config, route provide
 			"older release or another program of the same name. Install a release that has it, or name the right program in the settings of "+
 			"the provider in /providers.", s.label, found)
 	}
+	var err error
 	if s.proc, err = r.started(ctx, s.l); err != nil {
 		return nil, s.failed(provider.ErrInvalidRequest, "%s could not be started: %s. %s", s.label, strs.Full(err.Error()), missing(instance))
 	}

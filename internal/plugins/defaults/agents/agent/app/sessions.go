@@ -15,6 +15,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
 	sessionsapp "github.com/nickheyer/icebath/v2/internal/sessions/app"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
@@ -1094,13 +1095,37 @@ func (b *browser) space(session *sessionsv1.Session) tea.Cmd {
 	return b.leave(tea.Batch(cmd, kit.WM.Switch(kit.WM.IndexOf(space)), kit.WM.Focus(c)))
 }
 
-// Clones the session into a new session in this terminal, then opens the clone just as picking a row opens its session
+// windowClearing is what a window adds to the server's sentence when work in a session holds up its delete: the command that drops the
+// messages waiting in the session and the one that marks its lost turn as handled
+var windowClearing = &sessions.Clearing{
+	Busy: "Run /queue clear in the session to drop the messages waiting in it, then delete it again.",
+	Lost: "Run /discard in the session to mark its lost turn as handled, then delete it again.",
+}
+
+// resent sends a change of the session off the UI loop the way every sender of one does (sessions.Resend), reading the session again
+// through the session service when it moved on since it was read, then hands the answer to then. A failure raises the hub's toast in the
+// words sessions.Told gives it, with clearing for a delete
+func resent[R any](d *desk, hub *cards.Hub, session *sessionsv1.Session, clearing *sessions.Clearing,
+	send func(ctx context.Context, session *sessionsv1.Session) (R, error), then func(response R) tea.Cmd) tea.Cmd {
+	ctx, read := d.kit.Env.Ctx, sessions.Reread(d.sessions, session.GetId(), session.GetProfile())
+	return tui.Async(func() func() tea.Cmd {
+		response, err := sessions.Resend(ctx, session, read, send)
+		return func() tea.Cmd {
+			if err != nil {
+				return hub.Fail(sessions.Told(lang.Window(), err, clearing))
+			}
+			return then(response)
+		}
+	})
+}
+
+// Clones the session into a new session in this terminal, then opens the clone just as picking a row opens its session. A clone is a
+// plain branch, which reads the session as it is when it copies it, so it carries no counts
 func (b *browser) clone(row listing) tea.Cmd {
-	kit := b.desk.kit
 	name, session := b.name(row), row.session
 	b.hub.Busy("Cloning " + name + "...")
-	return tui.Call(b.hub, func() (*sessionsv1.BranchResponse, error) {
-		return b.desk.sessions.Branch(kit.Env.Ctx, &sessionsv1.BranchRequest{Id: session.GetId(), Profile: session.GetProfile(), Source: "tui"})
+	return resent(b.desk, b.hub, session, nil, func(ctx context.Context, _ *sessionsv1.Session) (*sessionsv1.BranchResponse, error) {
+		return b.desk.sessions.Branch(ctx, &sessionsv1.BranchRequest{Id: session.GetId(), Profile: session.GetProfile(), Source: "tui"})
 	}, func(response *sessionsv1.BranchResponse) tea.Cmd {
 		b.hub.Quiet()
 		if cloned := response.GetSession(); cloned != nil && cloned.GetId() != "" {
@@ -1130,8 +1155,11 @@ func (b *browser) rename(row listing) tea.Cmd {
 			return nil
 		}
 		b.hub.Busy("Renaming " + name + "...")
-		return tui.Call(b.hub, func() (*sessionsv1.RenameResponse, error) {
-			return b.desk.sessions.Rename(kit.Env.Ctx, &sessionsv1.RenameRequest{Id: session.GetId(), Title: title, Profile: session.GetProfile()})
+		// A title is no turn's work, so the rename carries the revision it read and no generation
+		return resent(b.desk, b.hub, session, nil, func(ctx context.Context, read *sessionsv1.Session) (*sessionsv1.RenameResponse, error) {
+			revision, _ := sessions.Fences(read)
+			return b.desk.sessions.Rename(ctx, &sessionsv1.RenameRequest{Id: session.GetId(), Title: title, Profile: session.GetProfile(),
+				ExpectedRevision: revision})
 		}, func(response *sessionsv1.RenameResponse) tea.Cmd {
 			return tea.Batch(b.hub.Done(name+" is now called "+safeLine(cmp.Or(response.GetTitle(), title))+"."), b.load())
 		})
@@ -1142,15 +1170,16 @@ func (b *browser) pin(row listing) tea.Cmd {
 	if !b.writable(row) {
 		return b.notWritable(row)
 	}
-	kit := b.desk.kit
 	pinned := !row.session.GetPinned()
 	if pinned {
 		b.hub.Busy("Pinning " + b.name(row) + "...")
 	} else {
 		b.hub.Busy("Unpinning " + b.name(row) + "...")
 	}
-	return tui.Call(b.hub, func() (*sessionsv1.MarkResponse, error) {
-		return b.desk.sessions.Mark(kit.Env.Ctx, &sessionsv1.MarkRequest{Id: row.session.GetId(), Pinned: &pinned, Profile: row.session.GetProfile()})
+	return resent(b.desk, b.hub, row.session, nil, func(ctx context.Context, read *sessionsv1.Session) (*sessionsv1.MarkResponse, error) {
+		revision, generation := sessions.Fences(read)
+		return b.desk.sessions.Mark(ctx, &sessionsv1.MarkRequest{Id: row.session.GetId(), Pinned: &pinned, Profile: row.session.GetProfile(),
+			ExpectedRevision: revision, ExpectedGeneration: generation})
 	}, func(*sessionsv1.MarkResponse) tea.Cmd {
 		done := b.name(row) + " is now pinned to the top."
 		if !pinned {
@@ -1164,7 +1193,6 @@ func (b *browser) archive(row listing) tea.Cmd {
 	if !b.writable(row) {
 		return b.notWritable(row)
 	}
-	kit := b.desk.kit
 	archived := !row.session.GetArchived()
 	if archived && b.desk.showing(row.session.GetId()) != nil {
 		return b.hub.Fail(b.name(row) + " is open in a window. Close the window first, then archive the session.")
@@ -1174,9 +1202,10 @@ func (b *browser) archive(row listing) tea.Cmd {
 	} else {
 		b.hub.Busy("Restoring " + b.name(row) + "...")
 	}
-	return tui.Call(b.hub, func() (*sessionsv1.MarkResponse, error) {
-		return b.desk.sessions.Mark(kit.Env.Ctx, &sessionsv1.MarkRequest{Id: row.session.GetId(), Archived: &archived,
-			Profile: row.session.GetProfile()})
+	return resent(b.desk, b.hub, row.session, nil, func(ctx context.Context, read *sessionsv1.Session) (*sessionsv1.MarkResponse, error) {
+		revision, generation := sessions.Fences(read)
+		return b.desk.sessions.Mark(ctx, &sessionsv1.MarkRequest{Id: row.session.GetId(), Archived: &archived, Profile: row.session.GetProfile(),
+			ExpectedRevision: revision, ExpectedGeneration: generation})
 	}, func(*sessionsv1.MarkResponse) tea.Cmd {
 		done := "Archived " + b.name(row) + "."
 		if !archived {
@@ -1217,8 +1246,11 @@ func (b *browser) remove(row listing) tea.Cmd {
 	}
 	b.list.Confirm(cards.Question{Text: "Delete " + name + "? Its messages are gone for good.", Verb: "Delete", Deletes: true}, func() tea.Cmd {
 		b.hub.Busy("Deleting " + name + "...")
-		return tui.Call(b.hub, func() (*sessionsv1.DeleteResponse, error) {
-			return b.desk.sessions.Delete(kit.Env.Ctx, &sessionsv1.DeleteRequest{Id: id, Profile: on})
+		return resent(b.desk, b.hub, row.session, windowClearing, func(ctx context.Context, read *sessionsv1.Session) (*sessionsv1.DeleteResponse,
+			error) {
+			revision, generation := sessions.Fences(read)
+			return b.desk.sessions.Delete(ctx, &sessionsv1.DeleteRequest{Id: id, Profile: on, ExpectedRevision: revision,
+				ExpectedGeneration: generation})
 		}, func(*sessionsv1.DeleteResponse) tea.Cmd {
 			delete(b.desk.kept, id)
 			delete(b.desk.owned, id)

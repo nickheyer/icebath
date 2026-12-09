@@ -44,13 +44,6 @@ func minimax(base string) bool {
 	return slices.ContainsFunc(minimaxPrefixes, func(p string) bool { return strings.HasPrefix(n, p) })
 }
 
-// bearer reports whether the endpoint takes the key as a bearer token rather than x-api-key
-func bearer(base string) bool {
-	n := lower(base)
-	return strings.Contains(n, "azure.com") || minimax(base) || httpx.BaseHostMatches(n, "palantirfoundry.com") ||
-		httpx.BaseHostMatches(n, "api.commandcode.ai")
-}
-
 // Azure's Anthropic endpoints, which take an api-version query and gate the 1M window behind its beta
 func azureAnthropic(base string) bool {
 	u, err := url.Parse(strings.TrimSpace(base))

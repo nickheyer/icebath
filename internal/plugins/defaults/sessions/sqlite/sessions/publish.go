@@ -56,13 +56,10 @@ func (s *store) compressIn(ctx context.Context, tx *sql.Tx, session string, prep
 		out.touched = slices.Clone(out.revised)
 	} else {
 		model, _ := bindingText(receipt.Policy["model"])
-		if child, err = s.continueTx(ctx, tx, publication{parent: target, messages: list, model: model}); err != nil {
-			return applied{}, err
-		}
 		label, _ := bindingText(receipt.Policy["source"])
 		cwd, _ := bindingText(receipt.Policy["cwd"])
-		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET surface = COALESCE(NULLIF(?, ''), surface), cwd = COALESCE(NULLIF(?, ''), cwd)
-			WHERE id = ?`, label, cwd, child); err != nil {
+		// The label of the frozen settings is the surface the continuation goes on on, which also names its source while its parent has none
+		if child, err = s.continueTx(ctx, tx, publication{parent: target, messages: list, model: model, directory: cwd, surface: label}); err != nil {
 			return applied{}, err
 		}
 		// continueTx moved the receipt and the route of the conversation it found by the chat id of the target, which must be this one

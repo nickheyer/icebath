@@ -748,7 +748,6 @@ func (t *typedValues) call(n *pyast.Node) {
 			}
 		}
 		t.keywords(keywords, keyEntries, false)
-		return
 	}
 	e := textEntries
 	switch typingMethod(args, keywords) {

@@ -1,6 +1,9 @@
 package provider
 
 import (
+	"slices"
+	"strings"
+
 	"github.com/nickheyer/icebath/v2/internal/config"
 	acpagentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/acpagent/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
@@ -31,6 +34,20 @@ func (specs) Specs() []provider.Spec {
 			{Key: providerconfig.Args, Title: "Arguments", About: "Command-line arguments for the program.",
 				Help: "Include any arguments the program needs to speak the protocol.", Default: []string{},
 				Split: config.SplitArgs, Entry: &config.Entry{Noun: "argument"}},
+			{Key: acpagentconfig.SignInFiles, Title: "Sign-in files", About: "Files where the program keeps your sign-in.",
+				Help: "When one of these files changes, the models the program offers are read again. " +
+					"Write each path in full, or from the home folder with ~.",
+				Default: []string{}, Entry: &config.Entry{Noun: "file"}, Path: &config.Path{Kind: config.PathFile}, Split: config.SplitLines},
+		},
+		Resolve: func(spec provider.Spec, settings config.View) provider.Spec {
+			var files []string
+			for _, file := range settings.GetStringSlice(acpagentconfig.SignInFiles) {
+				if file = strings.TrimSpace(file); file != "" && !slices.Contains(files, file) {
+					files = append(files, file)
+				}
+			}
+			spec.CatalogFiles = files
+			return spec
 		},
 		AccountCard: map[string]string{"name": acpagentconfig.Title, "flow": "external"},
 	}}

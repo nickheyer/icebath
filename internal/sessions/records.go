@@ -20,7 +20,9 @@ type Records interface {
 	// the newest session with that title in any profile.
 	Resolve(ctx context.Context, profile, ref string) (*sessionsv1.Session, error)
 	// Titled finds the profile session by title only and follows it to its newest numbered continuation. An empty profile matches a
-	// session in any profile.
+	// session in any profile. The BotChat title is the exception: it resolves only to the session that holds it exactly, never to a
+	// numbered one, and skips a session archived on purpose, which no longer holds it, while a session only the idle sweep archived
+	// still resolves.
 	Titled(ctx context.Context, profile, title string) (*sessionsv1.Session, error)
 	// List returns the sessions that the filter matches, and reports whether more sessions match than the filter limit allows.
 	List(ctx context.Context, filter *sessionsv1.Filter) ([]*sessionsv1.Session, bool, error)
@@ -33,7 +35,11 @@ type Records interface {
 	// subagent conversation. It skips the previews and ignores the filter limit and offset.
 	SubagentsOf(ctx context.Context, filter *sessionsv1.Filter, parents []string) ([]*sessionsv1.Session, error)
 	// SetTitle sets the title at the authority level for source and returns the stored title. It returns an empty string when the
-	// session already has a title with more authority.
+	// session already has a title with more authority, and for an automatic title on a bot's hidden Bot Session. A title another session
+	// of the profile holds is refused with a *TitleConflict, unless that session gives it up: a compression ancestor of this session, a
+	// Bot Session archived on purpose, or an ended session that is shown, not archived and never held a message. A user title for a
+	// bot's hidden Bot Session is refused with a *BotChatLocked, and a source other than TitleDerived, TitleLLM and TitleUser as
+	// invalid_params for title_source.
 	SetTitle(ctx context.Context, id, title, source string) (string, error)
 	// NextTitle returns the first unused title for base among the profile sessions: base itself, otherwise base numbered one past the
 	// highest number in use.
@@ -140,12 +146,10 @@ type Change struct {
 	Model, Provider, BaseURL *string
 	// Working directory and its git facts
 	Directory, GitBranch, GitRoot *string
-	// The current session activity, which also moves its last activity time. Empty clears it
-	Activity *string
-	Yolo     *bool
 	// Keys merged into the session model settings, where a nil value removes its key
 	ModelConfig map[string]any
 	Peer        *sessionsv1.Peer
+	Yolo        *bool
 	// Surface that has the session now. The surface that made it never changes
 	Surface *string
 	// Provider account that the session uses

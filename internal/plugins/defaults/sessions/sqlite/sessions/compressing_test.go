@@ -499,7 +499,7 @@ func TestCompressingCooldownRecordRestoreAndClear(t *testing.T) {
 	r := newCompressingRig(t)
 	owned := func(until time.Time, failure string) {
 		t.Helper()
-		read, err := r.st.CompressionCooldown(t.Context(), r.session)
+		read, err := r.st.CooldownSnapshot(t.Context(), r.session)
 		if err != nil || !read.Until.Equal(until) || read.Error != failure {
 			t.Fatalf("the owner reads the cooldown %v and %q, %v, want %v and %q", read.Until, read.Error, err, until, failure)
 		}

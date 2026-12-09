@@ -84,6 +84,7 @@ var blockedScript = regexp.MustCompile(`^blocked-.*\.sh$`)
 func saveBlocked(cfg *config.Config, command string) string {
 	dir := filepath.Join(cfg.ProfileDir(cfg.Profile()), "cache", "blocked-scripts")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
+		log.Debug().Err(err).Msg("Failed to save blocked payload")
 		return ""
 	}
 	if entries, err := os.ReadDir(dir); err == nil {
@@ -105,7 +106,8 @@ func saveBlocked(cfg *config.Config, command string) string {
 	if !strings.HasSuffix(command, "\n") {
 		body += "\n"
 	}
-	if fsx.Write(path, []byte(strings.ToValidUTF8(body, "�")), 0o644) != nil {
+	if err := fsx.Write(path, []byte(strings.ToValidUTF8(body, "�")), 0o644); err != nil {
+		log.Debug().Err(err).Msg("Failed to save blocked payload")
 		return ""
 	}
 	return path

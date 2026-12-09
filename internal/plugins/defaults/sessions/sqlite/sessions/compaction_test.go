@@ -201,7 +201,8 @@ func TestContinueCarriesTheShownBodyOfAModelOnlyCopy(t *testing.T) {
 		t.Fatalf("stored %v: %v", stored, err)
 	}
 	shortened := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "short", Uid: stored[0].GetUid(), ModelOnly: true}
-	if err := st.Compact(ctx, parent, stored[0].GetId(), compressionRevision(t, st, parent), []*sessionsv1.Message{compressionSummary("before"), shortened}); err != nil {
+	if err := st.Compact(ctx, parent, stored[0].GetId(), compressionRevision(t, st, parent), []*sessionsv1.Message{compressionSummary("before"), shortened}, nil,
+		nil); err != nil {
 		t.Fatal(err)
 	}
 	carried := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "short", Uid: stored[0].GetUid(), ModelOnly: true}
@@ -524,7 +525,7 @@ func TestCompactMovesLaterMessagesWhole(t *testing.T) {
 		t.Fatalf("stored %v: %v", stored, err)
 	}
 	exec(`UPDATE messages SET observed = 1, display_metadata = '{"error_surface":"y"}', admission = 'a1' WHERE id = ?`, stored[1].GetId())
-	if err := st.Compact(ctx, id, stored[0].GetId(), compressionRevision(t, st, id), []*sessionsv1.Message{compressionSummary("sum")}); err != nil {
+	if err := st.Compact(ctx, id, stored[0].GetId(), compressionRevision(t, st, id), []*sessionsv1.Message{compressionSummary("sum")}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	var observed int
@@ -582,7 +583,7 @@ func TestAMovedMessageKeepsItsReactions(t *testing.T) {
 	if _, _, err := st.React(ctx, id, stored[1].GetId(), "+1", "user"); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.Compact(ctx, id, stored[0].GetId(), compressionRevision(t, st, id), []*sessionsv1.Message{compressionSummary("sum")}); err != nil {
+	if err := st.Compact(ctx, id, stored[0].GetId(), compressionRevision(t, st, id), []*sessionsv1.Message{compressionSummary("sum")}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	shown, err := st.Messages(ctx, id, sessions.Display)
@@ -694,7 +695,7 @@ func TestCompactTriedAgainStartsFromTheGivenMessages(t *testing.T) {
 	if list[0].GetId() != 0 || list[0].GetUid() != "" || list[0].GetTime() != nil || list[0].GetCompacted() {
 		t.Fatalf("the message was not put back as given: %v", list[0])
 	}
-	if err := st.Compact(ctx, id, stored[0].GetId(), revision, list); err != nil {
+	if err := st.Compact(ctx, id, stored[0].GetId(), revision, list, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	model, err := st.Messages(ctx, id, sessions.Model)

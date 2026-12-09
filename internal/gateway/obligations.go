@@ -409,7 +409,7 @@ func (g *Gateway) redeliver(ctx context.Context, link *Link, claim authority.Cla
 	var err error
 	var sent, told Sent
 	made := from
-	if from.Voice > 0 || from.Parts > 0 || from.Files > 0 || from.Rich {
+	if from.Voice > 0 || from.Parts > 0 || from.Files > 0 || from.Singles > 0 || from.Rich {
 		// What reached the chat before stays as it is, so the marker goes in a message of its own ahead of the rest
 		markdown = claim.Content
 		if marker != "" {
@@ -421,7 +421,7 @@ func (g *Gateway) redeliver(ctx context.Context, link *Link, claim authority.Cla
 	}
 	// A send that found no connection, or that the end of the work stopped, before anything of it reached the chat never started
 	untouched := len(told.IDs) == 0 && len(sent.IDs) == 0 && made.Voice == from.Voice && made.Parts == from.Parts &&
-		made.Files == from.Files && made.Rich == from.Rich
+		made.Files == from.Files && made.Singles == from.Singles && made.Rich == from.Rich
 	if err != nil && untouched && (errors.Is(err, ErrOffline) || ctx.Err() != nil) {
 		g.unclaim(ctx, link, deliveries, claim)
 		return

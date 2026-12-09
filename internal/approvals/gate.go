@@ -69,13 +69,13 @@ func display(cfg *config.Config, text string) string {
 // The approval as its hooks read it: what is asked, its keys, the session, where it is asked, and the turn and tool call that asked
 func approval(ctx context.Context, c Context, p Prompt, surface string) hooks.Approval {
 	return hooks.Approval{Command: p.Command, Description: p.Description, Key: strs.First(p.Keys), Keys: strs.List(slices.Clone(p.Keys)), SessionKey: c.Session,
-		Surface: surface, Session: c.Session, Turn: hooks.TurnOf(ctx).ID, Call: hooks.CallOf(ctx)}
+		Surface: surface, Session: cmp.Or(hooks.TurnOf(ctx).Session, c.Session), Turn: hooks.TurnOf(ctx).ID, Call: hooks.CallOf(ctx)}
 }
 
 // The wait for the user as the human input hooks read it
 func humanInput(ctx context.Context, c Context, p Prompt) hooks.HumanInput {
-	return hooks.HumanInput{Kind: "approval", ID: strs.Random(16), Session: c.Session, SessionKey: c.Session, Platform: cmp.Or(c.platform(), "cli"),
-		Prompt: display(c.Config, p.Command), Turn: hooks.TurnOf(ctx).ID, Call: hooks.CallOf(ctx)}
+	return hooks.HumanInput{Kind: "approval", ID: strs.Random(16), Session: cmp.Or(hooks.TurnOf(ctx).Session, c.Session), SessionKey: c.Session,
+		Platform: cmp.Or(c.platform(), "cli"), Prompt: display(c.Config, p.Command), Turn: hooks.TurnOf(ctx).ID, Call: hooks.CallOf(ctx)}
 }
 
 // Answer an approval came to as its hooks name it: the choice, cancelled when nobody could answer, timeout when nobody did
@@ -183,7 +183,9 @@ func scanIncomplete(why string) *refusal {
 // What is asked: the text shown, what it was flagged as, the keys its answer is remembered under
 type ask struct {
 	target, description string
-	keys                []string
+	// What the smart reviewer reads, the target when empty
+	reviewed string
+	keys     []string
 	// The smart reviewer checks it first
 	smart bool
 	// Answers that last past this one may be given
@@ -213,8 +215,9 @@ type decided struct {
 
 // Asks the user, after the smart reviewer when it is on, and turns the answer into the decision. A detached fork is refused before anyone
 // hears of it. A finding only the person whose work it can lose may decide skips the reviewer. A reviewer's deny the user overrides, such a
-// finding and a command too complex to read to the end are allowed for one run alone. A background child's prompt nothing can show is
-// refused at once. Only once, session and always count as consent: anything else refuses
+// finding and a command too complex to read to the end are allowed for one run alone. A background child's prompt nothing in the session
+// can show goes through the transport alone, and is refused once no transport answered it. A deny through a transport counts toward the
+// breaker as a reviewer's does. Only once, session and always count as consent: anything else refuses
 func (a *Approvals) decide(ctx context.Context, c Context, s spec, q ask) decided {
 	cfg, id := c.Config, c.Session
 	if c.Fork != "" {
@@ -228,7 +231,7 @@ func (a *Approvals) decide(ctx context.Context, c Context, s spec, q ask) decide
 		// The approval hooks hear of the reviewer's look, and of its verdict when it gave one
 		asked := approval(ctx, c, Prompt{Command: display(cfg, q.target), Description: display(cfg, q.description), Keys: q.keys}, "smart")
 		a.hooks.Fire(ctx, cfg, asked)
-		verdict := a.review(ctx, c, q.target, q.description)
+		verdict := a.review(ctx, c, cmp.Or(q.reviewed, q.target), q.description)
 		if verdict == approve || verdict == reject {
 			a.hooks.Fire(ctx, cfg, hooks.Approved{Approval: asked, Choice: "smart_" + verdict, DecidedBy: "aux_llm"})
 		}
@@ -245,9 +248,6 @@ func (a *Approvals) decide(ctx context.Context, c Context, s spec, q ask) decide
 	}
 	oneShot := smartDenied || manual || slices.Contains(q.keys, detect.ScanIncomplete)
 	lasting := q.lasting && !oneShot
-	if c.Lease != nil && !c.Lease.deliverable() {
-		return decided{refusal: refused(cfg, strandedMessage(s.noun), "notify_failed", s.noun, "")}
-	}
 	deny := func(template, outcome, reason string, fields map[string]string) decided {
 		all := map[string]string{"description": q.description, "breaker": "", "reason": "", "reason_addendum": "", "timeout_addendum": ""}
 		if strings.Contains(template, "{breaker}") {
@@ -300,8 +300,10 @@ func (a *Approvals) decide(ctx context.Context, c Context, s spec, q ask) decide
 	if s.transportDenied != "" && c.Answer == nil {
 		kind := kindAsked(s.noun)
 		// Beside the session the prompt waits in the windows of the session and goes through the transport at once, the first answer taken; a
-		// transport that is not there leaves it to the windows
-		if chosen, transport, written, _ := a.picked(c, kind); chosen && cfg.GetBool(approvalsconfig.TransportBeside) {
+		// transport that is not there leaves it to the windows. A background child's prompt nothing in the session can show goes through the
+		// transport alone
+		if chosen, transport, written, _ := a.picked(c, kind); chosen && cfg.GetBool(approvalsconfig.TransportBeside) &&
+			(transport == nil || c.Lease == nil || c.Lease.deliverable()) {
 			if transport == nil {
 				log.Warn().Str("transport", written).Msg("Selected approval transport is unavailable, so the prompt is asked only in the session")
 				a.tellTransported(written, "unavailable")
@@ -336,6 +338,9 @@ func (a *Approvals) decide(ctx context.Context, c Context, s spec, q ask) decide
 		return deny(s.refused, "cancelled", "", map[string]string{"reason": fmt.Sprintf("approval was withdrawn before the user answered (%s)", out.cancelled)})
 	case out.choice == "":
 		return deny(s.refused, "timeout", out.reason, map[string]string{"reason": "timed out without user response", "timeout_addendum": " Silence is not consent."})
+	case out.transported && Canonical(out.choice) == Deny:
+		a.deny(id)
+		return deny(s.transportDenied, "denied", out.reason, map[string]string{"reason_addendum": givenReason(out.reason)})
 	case Canonical(out.choice) == Deny:
 		return deny(s.refused, "denied", out.reason, map[string]string{"reason": "denied by user", "reason_addendum": givenReason(out.reason)})
 	}
@@ -472,6 +477,7 @@ func (a *Approvals) unattendedDeny(r *detect.Reader, cfg *config.Config, u unatt
 // always-deny patterns apply. A command the scanners could not read to the end only a person may allow: no skip, mode, allowlist entry,
 // unattended mode or reviewer lets it through. A flagged command an earlier answer covers runs with a note naming that answer
 func (a *Approvals) Command(ctx context.Context, c Context, command string, isolated bool) tools.Verdict {
+	c.Session = a.home(c)
 	cfg := c.Config
 	r := a.reader(cfg)
 	if isolated {
@@ -603,11 +609,12 @@ func gateBlock(g tools.Gate, u unattended, key, description string) string {
 // ahead. A strict gate asks every time and takes no answer that lasts. Where nobody watches, any context whose mode denies refuses it,
 // whatever the others say
 func (a *Approvals) Gate(ctx context.Context, c Context, g tools.Gate) error {
+	c.Session = a.home(c)
 	cfg := c.Config
 	key, description := cmp.Or(g.Key, g.Description), cmp.Or(g.Description, g.Key)
 	noHuman := cmp.Or(g.Unanswered, "BLOCKED: approval required ("+description+") but no interactive user or gateway is present to approve it.")
 	if g.Code {
-		return a.code(ctx, c, g, key, description, noHuman)
+		return a.code(ctx, c, g, key, description)
 	}
 	if g.Strict {
 		// Where nobody can answer in a window, only the channel of approvals asks, and only where every context nobody watches has it asked
@@ -661,9 +668,10 @@ var codeSpec = spec{noun: "code", user: true,
 	smartLog:        "Smart approval: auto-approved {tool} for session {session_key}"}
 
 // Asks before code runs that can reach past the command checks: let through under yolo, approvals off, where every context nobody watches
-// trusts it, and on the user's own window for a turn they submitted. Refused where any context nobody watches does not trust it. A surface
-// nobody answers is left out of those contexts while the session can still be asked on it. Else asked, the smart reviewer first
-func (a *Approvals) code(ctx context.Context, c Context, g tools.Gate, key, description, noHuman string) error {
+// trusts it, where nobody can be asked and no such context applies, as a command there runs, and on the user's own window for a turn they
+// submitted. Refused where any context nobody watches does not trust it. A surface nobody answers is left out of those contexts while the
+// session can still be asked on it. Else asked, the smart reviewer first
+func (a *Approvals) code(ctx context.Context, c Context, g tools.Gate, key, description string) error {
 	cfg := c.Config
 	if a.Skips(c.Session) || Mode(cfg) == approvalsconfig.Off {
 		return nil
@@ -679,18 +687,18 @@ func (a *Approvals) code(ctx context.Context, c Context, g tools.Gate, key, desc
 	case len(contexts) > 0:
 		return nil
 	}
-	if (through == nil && localSurfaces[c.platform()] && !c.execAsk() && c.Viewer) || a.approved(cfg, c.Session, key) {
+	if (through == nil && localSurfaces[c.platform()] && !c.execAsk() && c.viewing()) || a.approved(cfg, c.Session, key) {
 		return nil
 	}
 	if through == nil && !asked {
-		return refused(cfg, noHuman, "blocked", codeSpec.noun, "")
+		return nil
 	}
 	s := codeSpec
 	for _, text := range []*string{&s.refused, &s.transportDenied, &s.smartLog} {
 		*text = strings.ReplaceAll(*text, "{tool}", key)
 	}
-	q := ask{target: g.Target, description: description, keys: []string{key}, smart: Mode(cfg) == approvalsconfig.Smart, lasting: true,
-		unwatched: through}
+	q := ask{target: g.Target, description: description, reviewed: g.Reviewed, keys: []string{key}, smart: Mode(cfg) == approvalsconfig.Smart,
+		lasting: true, unwatched: through}
 	if d := a.decide(ctx, c, s, q); d.refusal != nil {
 		return d.refusal
 	}

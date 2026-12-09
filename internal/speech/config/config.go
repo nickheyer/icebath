@@ -7,6 +7,7 @@ const (
 	Voice              = "voice"
 	Input              = Voice + ".input_enabled"
 	SpeakReplies       = Voice + ".speak_replies"
+	SpeakScope         = Voice + ".speak_scope"
 	SubmitMode         = Voice + ".submit_mode"
 	BargeIn            = Voice + ".barge_in"
 	BargeInGrace       = Voice + ".barge_in_grace_seconds"
@@ -22,6 +23,8 @@ const (
 	DebugEnv           = "ICEBATH_VOICE_DEBUG"
 	SubmitDirect       = "direct"
 	SubmitDraft        = "draft"
+	ScopeAll           = "all"
+	ScopeVoiceOnly     = "voice_only"
 	DefaultSilence     = 200
 	DefaultSilenceSecs = 3.0
 	DefaultBeepVolume  = 0.3

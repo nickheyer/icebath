@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"math"
 	"slices"
@@ -17,6 +18,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/config/credential"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
@@ -57,8 +59,10 @@ type service struct {
 	providers *provider.Registry
 	// What else changes when config set or unset writes a credential variable of the profile's .env
 	credentials Credentials
-	// The chat apps config show lists
+	// The chat apps config show lists, and config check names when they could connect but are turned off
 	apps Apps
+	// What config check says of the tools of the places as the settings save them
+	places Places
 	// What each registered setting is whatever value a profile holds, kept from one answer to the next
 	shapes shapes
 }
@@ -68,6 +72,19 @@ type Apps interface {
 	// Calls each for every chat app of the profile of the settings, with what a user calls the app and whether the profile has it
 	// turned on with all it needs to connect
 	Apps(cfg *config.Config, each func(title string, set bool))
+}
+
+// What the chat apps of a profile that could connect are doing while turned off: an ability of the host of the chat apps
+type Idle interface {
+	// Calls each for every chat app of the profile of the settings that has what it needs to connect while it is turned off, with what a
+	// user calls the app
+	Idle(cfg *config.Config, each func(title string))
+}
+
+// The problems of the tools of the places as the settings save them: the tools host
+type Places interface {
+	// Each problem as a sentence of what is wrong and one of what sets it right
+	Problems(cfg *config.Config) []string
 }
 
 // What else changes when config set or unset writes a credential variable of the profile's .env: the credentials host
@@ -80,8 +97,8 @@ type Credentials interface {
 	Removed(cfg *config.Config, name, old string) (bool, error)
 }
 
-func Register(host *server.Server, cfg *config.Config, providers *provider.Registry, credentials Credentials, apps Apps) {
-	host.Register(&service{config: cfg, providers: providers, credentials: credentials, apps: apps})
+func Register(host *server.Server, cfg *config.Config, providers *provider.Registry, credentials Credentials, apps Apps, places Places) {
+	host.Register(&service{config: cfg, providers: providers, credentials: credentials, apps: apps, places: places})
 }
 
 func (s *service) Mount(services *connect.Server) {
@@ -136,9 +153,10 @@ func (s *service) List(ctx context.Context, request *configv1.ListRequest) (*con
 	return response, nil
 }
 
-// The declared fields of every entry the table holds, each a setting keyed below its entry, the entries by name. The table's value is the
-// one its own message was filled in with, and each field takes its form from the form of the table, drawn once for the answer: EntryField
-// gives, for an entry of any name that can be one part of a key, the first field declared with the key under the entry's key
+// The declared fields of every entry the table holds, each a setting keyed below its entry, the entries by name, a name with a dot written
+// \. in the keys of its fields. The table's value is the one its own message was filled in with, and each field takes its form from the
+// form of the table, drawn once for the answer: EntryField gives, for an entry of any name, the first field declared with the key under the
+// entry's key
 func (s *service) entryFields(values *config.Config, section config.Section, table config.Setting, shaped *form, whole any,
 	options bool) ([]*configv1.Setting, error) {
 	held, _ := whole.(map[string]any)
@@ -152,20 +170,19 @@ func (s *service) entryFields(values *config.Config, section config.Section, tab
 	var odd *form
 	var out []*configv1.Setting
 	for _, name := range slices.Sorted(maps.Keys(held)) {
-		// An entry whose name can't be one part of a key, such as one written by hand with a dot in it, has no field a key could name: it
-		// is listed by what it holds, and renamed or removed whole
-		if config.KeyName(name) != nil {
+		// An entry with a blank name has no field a key could name: it is listed by what it holds, and renamed or removed whole
+		if strings.TrimSpace(name) == "" {
 			continue
 		}
 		// An entry with a section of its own, such as a server whose page lists its fields, is listed by that section alone
-		if _, own := values.Section(table.Key + "." + name); own {
+		if _, own := values.Section(table.Key + "." + config.Escape(name)); own {
 			continue
 		}
 		for i, field := range declared {
 			if field.Key == "" {
 				continue
 			}
-			entry, ok := table.EntryField(name + "." + field.Key)
+			entry, ok := table.EntryField(config.Escape(name) + "." + field.Key)
 			drawn := shaped.fields[first[i]]
 			if !ok {
 				if odd == nil {
@@ -268,73 +285,141 @@ func same(x, y string) bool {
 }
 
 // Saves a value written in YAML, null putting the default back, once the setting it is for takes it. A part of a table setting, such as one
-// entry, takes any value. A secret sent back as the mask the listing answers it with stays as it is kept, and every part of a table or a
-// list sent as the listing answers it stays as the settings file holds it, only what changed written. The owner of a key that guards it
-// checks the write and may make it itself
+// entry, takes any value, and a section takes a mapping of its settings, written as one change. A secret sent back as the mask the listing
+// answers it with stays as it is kept, and every part of a table or a list sent as the listing answers it stays as the settings file holds
+// it, only what changed written. A new key for a secret is kept in the profile's .env and the setting refers to it. The owner of a key that
+// guards it checks the write and may make it itself
 func (s *service) Set(ctx context.Context, request *configv1.SetRequest) (*configv1.SetResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
 		return nil, err
 	}
-	_, setting, known := cfg.Setting(request.GetKey())
-	// The setting whose value the key names, or names a part of with the path inside it, which declares where its secrets are
-	whole, inside := setting, ""
-	if !known {
-		table, path, under := cfg.Under(request.GetKey())
-		if !under {
-			return nil, connect.NewError(connect.CodeNotFound, "There is no setting named "+request.GetKey()+".")
+	key := request.GetKey()
+	// A variable of the profile's .env is saved there as config set saves it, its one value the text of the YAML scalar as written
+	if s.envKey(cfg, key) {
+		if locked := cfg.Lock(key); locked != nil {
+			return nil, refusal(locked, connect.CodePermissionDenied)
 		}
-		whole, inside = table, path
-		setting.Key = cfg.Key(request.GetKey())
-		// A declared field of one entry is checked as the field it is. One emptied keeps its empty text in the entry, as an entry left with
-		// no field would be gone from the settings file
-		if field, ok := table.EntryField(path); ok {
-			setting, known = field, true
-			setting.Empty = setting.Empty || setting.Blank()
+		text, scalar, err := scalarText(request.GetValue())
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
+		}
+		if !scalar {
+			return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Sprintf("%s is a variable of the keys file, which holds one line of "+
+				"text, so it can't take a list or a set of named values. Nothing was changed.", strings.ToUpper(key)))
+		}
+		saved, err := s.putEnv(cfg, key, text)
+		if err != nil {
+			return nil, err
+		}
+		return &configv1.SetResponse{Note: strings.Join(strings.Fields(saved.GetWarning()), " ")}, nil
+	}
+	w, _, ok := target(cfg, key)
+	section, isSection := config.Section{}, false
+	if !ok {
+		if section, isSection = cfg.Section(key); !isSection {
+			return nil, s.unknown(cfg, key, true)
 		}
 	}
 	var value any
 	if err := yaml.Unmarshal([]byte(request.GetValue()), &value); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
 	}
-	// An empty input stores the setting's empty value when the setting has an empty value, and is refused for any other setting. null
-	// restores the default
-	if known {
-		if value, err = setting.Input(value); err != nil {
-			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
+	// What the owners of the keys say of the writes they make, which the answer carries after what it says of the keys kept in a .env
+	var notes []string
+	noted := cfg.Noting(func(note string) { notes = append(notes, note) })
+	writes := []*write{&w}
+	if isSection {
+		sent, mapping := value.(map[string]any)
+		if !mapping {
+			return nil, sectionRefusal(cfg, section, key)
 		}
-	}
-	// Each secret sent as the mask is put back as it is kept before anything checks the value. The mask alone changes nothing
-	sent := value
-	value, write := cfg.Restored(whole, inside, value)
-	if !write {
-		return &configv1.SetResponse{}, nil
-	}
-	checked := value
-	if known {
-		if checked, err = setting.Check(value); err != nil {
-			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
+		if writes, err = s.sectionWrites(cfg, section.Key, sent); err != nil {
+			return nil, err
 		}
-		if value, err = setting.Located(checked); err != nil {
-			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
-		}
+	} else if err := w.prepare(cfg, value); err != nil {
+		return nil, err
 	}
-	// What the value leaves as the listing answers it stays as the settings file holds it, and only what changed is written
-	if err := cfg.Plan(whole, inside, setting.Key, sent, checked, value).Keep(); err != nil {
-		return nil, refusal(err)
+	held, err := writeAll(noted, writes)
+	if err != nil {
+		return nil, err
 	}
-	return &configv1.SetResponse{}, nil
+	return &configv1.SetResponse{Note: strings.Join(append(held, notes...), " ")}, nil
 }
 
-// Error of a write as the caller reads it: a locked key or a config.yaml that can't be replaced refused as a failed precondition
-func refusal(err error) error {
-	if locked, ok := errors.AsType[*config.LockedError](err); ok {
-		return connect.NewError(connect.CodePermissionDenied, locked.Error())
+// Text of a value written in YAML that is one scalar, as it is written without its quotes, empty for no value; false for a list or a set of
+// named values
+func scalarText(written string) (string, bool, error) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(written), &doc); err != nil {
+		return "", false, err
 	}
-	if refused, ok := errors.AsType[*config.RefusedError](err); ok {
-		return connect.NewError(connect.CodeFailedPrecondition, refused.Error())
+	node := &doc
+	if node.Kind == yaml.DocumentNode {
+		if len(node.Content) == 0 {
+			return "", true, nil
+		}
+		node = node.Content[0]
 	}
-	return err
+	switch {
+	case node.Kind == 0:
+		return "", true, nil
+	case node.Kind != yaml.ScalarNode:
+		return "", false, nil
+	case node.ShortTag() == "!!null":
+		return "", true, nil
+	}
+	return node.Value, true, nil
+}
+
+// Types of the details a refused write carries, so a client tells one refusal from another without reading its words
+const (
+	// Something above the person decides the key: the administrator, a system that declares the settings, Remote Config or a package manager
+	LockedRefusal = "config_key_locked"
+	// This run leaves the settings files out
+	IgnoredRefusal = "config_ignored"
+	// The value puts a masked copy of a key where a key is kept
+	MaskRefusal = "config_masked"
+	// The key would make a name beside one that holds it with a dot, which no read finds
+	PhantomRefusal = "config_phantom"
+	// A settings file that does not read or parse, which the write would replace
+	UnreadableRefusal = "config_unreadable"
+	// The folder of the profile is gone
+	GoneRefusal = "config_profile_gone"
+)
+
+// Error of a write as the caller reads it: a refusal of the settings by its type, with the detail that names it, and any other error with
+// the code given. A refusal already made is left as it is
+func refusal(err error, otherwise connect.Code) error {
+	if refused, ok := err.(*connect.Error); ok {
+		return refused
+	}
+	code, kind := otherwise, ""
+	switch {
+	case refusedAs[*config.LockedError](err):
+		code, kind = connect.CodePermissionDenied, LockedRefusal
+	case refusedAs[*config.IgnoredError](err):
+		code, kind = connect.CodeFailedPrecondition, IgnoredRefusal
+	case refusedAs[*credential.MaskError](err):
+		code, kind = connect.CodeInvalidArgument, MaskRefusal
+	case refusedAs[*config.PhantomError](err):
+		code, kind = connect.CodeInvalidArgument, PhantomRefusal
+	case refusedAs[*config.ReadError](err), refusedAs[*config.RefusedError](err):
+		code, kind = connect.CodeFailedPrecondition, UnreadableRefusal
+	case refusedAs[*config.GoneError](err):
+		code, kind = connect.CodeNotFound, GoneRefusal
+	}
+	refused := server.Refuse(code, err)
+	if kind != "" {
+		refused = refused.WithDetail(&connect.ErrorDetail{Type: kind})
+	}
+	return refused
+}
+
+// Whether the error is, or wraps, a refusal of the type
+func refusedAs[E error](err error) bool {
+	_, ok := errors.AsType[E](err)
+	return ok
 }
 
 // Setting as the profile of the values has it, with the values it may take when options says so: its form, whose message is filled in
@@ -483,8 +568,9 @@ func (m *shapes) shape(setting config.Setting, place string, options bool) (*for
 	if options && said.Names != nil {
 		message.Names = listed(said.Names())
 	}
-	// An Empty setting whose default is a value shows that default, as only its empty text is a chosen nothing
-	if !setting.Secret && !(setting.Empty && setting.IsZero(setting.DefaultValue())) && setting.Follows == "" {
+	// An Empty setting whose default is a value shows that default, as only its empty text is a chosen nothing. The zero of a setting whose
+	// zero means no limit is a value: Unlimited
+	if !setting.Secret && !(setting.Empty && !setting.Unlimited && setting.IsZero(setting.DefaultValue())) && setting.Follows == "" {
 		message.DefaultShown = k.defaultShown
 		if !k.shown {
 			message.DefaultShown = said.Say(said.DefaultValue())
@@ -562,6 +648,7 @@ func copyOf(template *configv1.Setting) *configv1.Setting {
 		Slash:        template.Slash,
 		Empty:        template.Empty,
 		Nullable:     template.Nullable,
+		Unlimited:    template.Unlimited,
 		Counts:       template.Counts,
 		Least:        template.Least,
 		Most:         template.Most,
@@ -617,6 +704,7 @@ type traits struct {
 	path                      config.Path
 	pathed                    bool
 	empty, nullable           bool
+	unlimited                 bool
 	secret, entry             bool
 	options, optionsOf, names bool
 	fields                    int
@@ -645,8 +733,8 @@ func lengthBound(bound *time.Duration) limit {
 func traitsOf(setting config.Setting) traits {
 	t := traits{counts: setting.Counts, starts: strings.Join(setting.Starts, "\x00"), unit: setting.Unit, least: numberBound(setting.Least),
 		most: numberBound(setting.Most), min: lengthBound(setting.Min), max: lengthBound(setting.Max), empty: setting.Empty,
-		nullable: setting.Nullable,
-		secret:   setting.Secret, options: setting.Options != nil, optionsOf: setting.OptionsOf != nil, names: setting.Names != nil}
+		nullable: setting.Nullable, unlimited: setting.Unlimited,
+		secret: setting.Secret, options: setting.Options != nil, optionsOf: setting.OptionsOf != nil, names: setting.Names != nil}
 	if setting.Path != nil {
 		t.path, t.pathed = *setting.Path, true
 	}

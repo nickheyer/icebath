@@ -84,6 +84,8 @@ type Counters struct {
 	Overload int
 	// Recovery is when the recovery clock that keeps compression from thrashing runs out. The zero time means the clock is not armed
 	Recovery time.Time
+	// Compressions counts the compactions and continuations of the conversation up to the session. SetCounter never writes it
+	Compressions int
 }
 
 // Counter names one compression counter that SetCounter stores.

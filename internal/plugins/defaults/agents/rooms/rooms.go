@@ -31,7 +31,7 @@ func Register(registries *plugins.Registries) {
 	// The process key of this icebath, which the runtime records as the home of the members it serves and of the tries it admits
 	runtime.Keyed(registries.Sessions.Key)
 	verbs := server.Register(registries.Server, registries.Config, store, runtime, host, reach)
-	registerRunner(registries.Runner, runtime, verbs.Pump())
+	registerRunner(registries.Runner, runtime, store, verbs)
 	registerHooks(registries.Hooks)
 	seated := seats.New(registries.Config, store, host, registries.Terminal.Host(), registries.Approvals.Host())
 	registerSlash(registries.Slash, verbs)

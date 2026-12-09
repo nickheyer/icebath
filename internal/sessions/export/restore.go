@@ -282,7 +282,7 @@ func TranscriptOf(item sessions.ImportItem) *sessionsv1.Transcript {
 		ToolCalls: whole(o, "tool_call_count"), Directory: textOf(o, "cwd"), GitBranch: textOf(o, "git_branch"), GitRoot: textOf(o, "git_repo_root"),
 		Provider: textOf(o, "billing_provider"), BaseUrl: textOf(o, "billing_base_url"), BillingMode: textOf(o, "billing_mode"),
 		Title: textOf(o, "title"), TitleSource: textOf(o, "title_source"), Updated: instant(o, "last_activity_at", id, "session.last_activity_at"),
-		Activity: textOf(o, "last_activity_description"), LastActivityProvenance: textOf(o, "last_activity_provenance"),
+		Activity: textOf(o, "last_activity_description"), LastActivityProvenance: sessions.NormalizeProvenance(textOf(o, "last_activity_provenance")),
 		Rewinds: whole(o, "rewind_count"), Archived: flag(o, "archived", false), AutoArchived: flag(o, "auto_archived", false),
 		Pinned: flag(o, "pinned", false), Hidden: flag(o, "hidden", false), Yolo: flag(o, "yolo", false),
 		Read: instant(o, "last_read_at", id, "session.last_read_at"), ProjectId: textOf(o, "project_id"), ProjectDetached: o.Value("project_id") == "",
@@ -362,12 +362,21 @@ func messageOf(o *jsonx.Object, session string, index int) *sessionsv1.Message {
 		if refused := objectOf(held.Value("content_refused")); refused != nil {
 			m.Refused = textOf(refused, "notice")
 		}
+		m.DataUse = dataUse(held.Value("data_use"))
 		for _, raw := range listOf(held.Value("reactions")) {
 			if reaction := objectOf(raw); reaction != nil {
 				m.Reactions = append(m.Reactions, &sessionsv1.Reaction{Emoji: textOf(reaction, "emoji"), Author: textOf(reaction, "author"),
 					At:   instant(reaction, "at", session, "session.messages["+strconv.Itoa(index)+"].display_metadata.reactions.at"),
 					Seen: flag(reaction, "seen", false)})
 			}
+		}
+	}
+	// A data use beside the display metadata goes into it over the one it holds, while the display metadata is an object or null (upstream
+	// _message_row_params)
+	switch o.Value("display_metadata").(type) {
+	case nil, *jsonx.Object:
+		if use := dataUse(o.Value("data_use")); len(use) > 0 {
+			m.DataUse = use
 		}
 	}
 	if spent := objectOf(o.Value("spent")); spent != nil {
@@ -542,6 +551,17 @@ func listOrText(value any) ([]any, bool) {
 	}
 	items, ok := value.([]any)
 	return items, ok
+}
+
+// dataUse returns the texts of a data use list in order, nil for any other value
+func dataUse(value any) []string {
+	var out []string
+	for _, item := range listOf(value) {
+		if use, ok := item.(string); ok {
+			out = append(out, use)
+		}
+	}
+	return out
 }
 
 // listOf returns the items of a list, nil for any other value

@@ -286,7 +286,7 @@ func (p Peer) fetch(ctx context.Context, cfg *config.Config, method, address str
 		request.Header.Set("Content-Type", "application/json")
 		request.Header.Set("A2A-Version", protocolVersion)
 	}
-	response, err := httpx.Client(cfg.Getenv, limit).Do(request)
+	response, err := httpx.Client(gateway.Env(cfg), limit).Do(request)
 	if err != nil {
 		// A URL written with a reference is said as it is written, what went wrong without the URL it came to
 		if shown := p.said(address); shown != address {

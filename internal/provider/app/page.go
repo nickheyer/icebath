@@ -15,6 +15,7 @@ import (
 	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
 	providerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/nickheyer/icebath/v2/pkg/term"
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
@@ -43,6 +44,7 @@ const (
 	optionName      = "name"
 	optionDefault   = "default"
 	optionModels    = "models"
+	optionEnabled   = "enabled"
 	optionOffered   = "offered"
 	optionAddress   = "address"
 	optionUsed      = "used"
@@ -54,11 +56,12 @@ const (
 
 // optionKeys maps each option to the provider setting that the option represents
 var optionKeys = map[string]string{optionName: providerconfig.Title, optionDefault: providerconfig.DefaultModel, optionModels: providerconfig.Models,
-	optionAddress: providerconfig.BaseURL, optionUsed: providerconfig.Account, optionExhausted: providerconfig.OnExhausted}
+	optionEnabled: providerconfig.Enabled, optionAddress: providerconfig.BaseURL, optionUsed: providerconfig.Account,
+	optionExhausted: providerconfig.OnExhausted}
 
 // keyedOptions lists the options that represent a setting in a fixed order, so a page can compare the settings that drew it with the
 // settings from a later read
-var keyedOptions = [...]string{optionName, optionDefault, optionModels, optionAddress, optionUsed, optionExhausted}
+var keyedOptions = [...]string{optionName, optionDefault, optionModels, optionEnabled, optionAddress, optionUsed, optionExhausted}
 
 // pageKey records the inputs that built the rows on a provider page: the read provider, the theme, the count of provider name listings
 // kept so far, the current day for relative clock words, the setting count on the Advanced row and the setting for each keyed option.
@@ -94,7 +97,7 @@ func (p *providers) pages(spec string) []Page {
 // settingOf returns the provider setting that the option represents, or nil when the option has no setting
 func (p *providers) settingOf(entry *providerv1.Provider, option string) *configv1.Setting {
 	if name := optionKeys[option]; name != "" {
-		return p.options.Setting(entry.GetSection() + "." + name)
+		return p.optionsOf(entry, option).Setting(entry.GetSection() + "." + name)
 	}
 	return nil
 }
@@ -117,7 +120,7 @@ func (p *providers) entries(entry *providerv1.Provider, everyday []*configv1.Set
 	if len(p.ways(entry)) > 0 {
 		rows = append(rows, pageRow{adds: true})
 	}
-	options := []string{optionName, optionDefault, optionModels, optionOffered}
+	options := []string{optionName, optionDefault, optionModels, optionEnabled, optionOffered}
 	if entry.GetOwn() {
 		options = append(options, optionAddress)
 	}
@@ -187,6 +190,8 @@ func (p *providers) show(name string) tea.Cmd {
 			switch entry := current(); {
 			case entry == nil:
 				return nil
+			case entry.GetDisabled():
+				return []string{render.Dim(entry.GetDisplayName()+" is turned off. It takes no requests until it is turned on.", p.kit.Env.Theme)}
 			case Ready(entry):
 				return []string{entry.GetStanding()}
 			default:
@@ -242,9 +247,9 @@ func (p *providers) show(name string) tea.Cmd {
 				return row.account != nil || row.outside != ""
 			}):
 				// A provider without a credential row shows its sign-in under its first row
-				return append(p.signedFacts(name), p.options.Facts(p.rowSetting(entry, rows[i]))...)
+				return append(p.signedFacts(name), p.optionsOf(entry, rows[i].option).Facts(p.rowSetting(entry, rows[i]))...)
 			}
-			return p.options.Facts(p.rowSetting(entry, rows[i]))
+			return p.optionsOf(entry, rows[i].option).Facts(p.rowSetting(entry, rows[i]))
 		},
 		Empty: func() string { return tui.Waiting(p.loaded, p.err, "There is no provider "+name+" in this profile.") },
 		Free:  map[string]bool{"hub.add": true, "hub.refresh": true, "providers.check": true},
@@ -280,9 +285,17 @@ func (p *providers) show(name string) tea.Cmd {
 					return p.options.Reset(l, row.setting)
 				case row.option == optionName:
 					return p.unname(l, entry)
+				case row.option == optionEnabled:
+					// A provider is on by default, so resetting the row turns a provider that is off on again
+					if entry.GetDisabled() {
+						return p.turn(entry, true)
+					}
+					return nil
+				case row.option == optionAddress:
+					return p.unaddress(l, entry)
 				default:
 					if setting := p.settingOf(entry, row.option); setting != nil {
-						return p.options.Reset(l, setting)
+						return p.optionsOf(entry, row.option).Reset(l, setting)
 					}
 				}
 				return nil
@@ -513,6 +526,12 @@ func (p *providers) cells(entry *providerv1.Provider, row pageRow) []string {
 		return []string{row.pluginPage.Title, opens, ""}
 	}
 	switch row.option {
+	case optionEnabled:
+		title := cmp.Or(p.settingOf(entry, optionEnabled).GetTitle(), "Enabled")
+		if entry.GetDisabled() {
+			return []string{title, "", render.Dim(offWord, t)}
+		}
+		return []string{title, "", "On"}
 	case optionOffered:
 		if entry.GetHidden() {
 			return []string{"Listed", "", "Off"}
@@ -528,7 +547,7 @@ func (p *providers) cells(entry *providerv1.Provider, row pageRow) []string {
 		return []string{"Remove", "", ""}
 	}
 	if setting := p.settingOf(entry, row.option); setting != nil {
-		return p.options.Cells(setting)
+		return p.optionsOf(entry, row.option).Cells(setting)
 	}
 	return []string{row.option, "", ""}
 }
@@ -549,13 +568,17 @@ func offeredWords(entry *providerv1.Provider) string {
 	}
 }
 
-// accountWords returns the account state that the server reports, in a warm color while the account is not ready
+// accountWords returns the account state, warm while not ready, then dim the profile that keeps a lent account
 func (p *providers) accountWords(account *providerv1.Account) string {
 	t := p.kit.Env.Theme
+	words := render.Warm(account.GetState(), t)
 	if account.GetStatus() == "ready" {
-		return render.Good(account.GetState(), t)
+		words = render.Good(account.GetState(), t)
 	}
-	return render.Warm(account.GetState(), t)
+	if from := account.GetFromProfile(); from != "" {
+		words += " " + render.Dim("· from the profile "+from, t)
+	}
+	return words
 }
 
 // entryDetail returns the lines under a provider page row. They never repeat the row or the page's first line, so the detail is empty for
@@ -577,12 +600,17 @@ func (p *providers) entryDetail(entry *providerv1.Provider, row pageRow) []strin
 		return nil
 	case row.option == optionOffered:
 		return []string{"Show " + entry.GetDisplayName() + " models in the model list."}
+	case row.option == optionEnabled && p.settingOf(entry, optionEnabled) == nil:
+		return []string{"Use " + entry.GetDisplayName() + " for requests and model lists."}
 	}
 	setting := p.settingOf(entry, row.option)
 	if setting == nil {
 		return nil
 	}
-	lines := p.options.Detail(setting)
+	lines := p.optionsOf(entry, row.option).Detail(setting)
+	if from := lender(entry); from != "" && p.optionsOf(entry, row.option) == p.lent {
+		lines = append(lines, "This is the choice of the profile "+from+", whose accounts "+entry.GetDisplayName()+" uses.")
+	}
 	// The provider's alternative fix for this option, which differs from the fix in the first page line, goes under the option description
 	if instead := entry.GetInstead(); instead != "" && optionKeys[row.option] == entry.GetInsteadOf() && len(lines) > 0 {
 		lines = slices.Insert(lines, 1, render.Warm(instead, p.kit.Env.Theme))
@@ -608,7 +636,10 @@ func (p *providers) rowSetting(entry *providerv1.Provider, row pageRow) *configv
 // unusedOutside returns the reason the provider does not use the credential found outside its accounts.
 func unusedOutside(entry *providerv1.Provider) string {
 	name := entry.GetDisplayName()
-	switch {
+	switch from := lender(entry); {
+	case from != "":
+		// A provider that borrows accounts tries its own credential first, so one it does not use can't take requests now
+		return "Tried before the accounts of the profile " + from + ", and not used because it can't take requests now."
 	case entry.GetPinned():
 		return "Not used because " + name + " uses only the account " + accountTitle(entry, entry.GetAccount()) + "."
 	case entry.GetRotate():
@@ -647,6 +678,10 @@ func (p *providers) entryHints(entry *providerv1.Provider, row pageRow) []wm.Hin
 		return []wm.Hint{{Action: "hub.use", Label: "enable"}}
 	case row.option == optionOffered:
 		return []wm.Hint{{Action: "hub.use", Label: "disable"}}
+	case row.option == optionEnabled && entry.GetDisabled():
+		return []wm.Hint{{Action: "hub.use", Label: "turn on"}}
+	case row.option == optionEnabled:
+		return []wm.Hint{{Action: "hub.use", Label: "turn off"}}
 	}
 	hints := []wm.Hint{{Action: "hub.use", Label: "change"}}
 	if setting := p.settingOf(entry, row.option); setting != nil && setting.GetSource() == configv1.Source_SOURCE_FILE {
@@ -676,6 +711,8 @@ func (p *providers) use(l *cards.List, entry *providerv1.Provider, row pageRow) 
 		return p.pickDefault(entry)
 	case optionModels:
 		return p.models(entry.GetName())
+	case optionEnabled:
+		return p.turn(entry, entry.GetDisabled())
 	case optionOffered:
 		p.hub.Busy("Saving...")
 		return tui.Call(p.hub, func() (*providerv1.SetOfferedResponse, error) {
@@ -684,11 +721,11 @@ func (p *providers) use(l *cards.List, entry *providerv1.Provider, row pageRow) 
 			return tea.Batch(p.hub.Done(offered.GetSaid()), p.load(entry.GetName()))
 		})
 	case optionAddress:
-		return p.address(entry)
+		return p.address(l, entry)
 	case optionUsed:
 		return p.pickUsed(entry)
 	case optionExhausted:
-		return p.pickChoice(entry, p.settingOf(entry, row.option))
+		return p.pickChoice(entry, row.option)
 	case optionUsage:
 		return p.usage(entry.GetName())
 	case optionAdvanced:
@@ -751,14 +788,25 @@ func (p *providers) pickDefault(entry *providerv1.Provider) tea.Cmd {
 
 // save stores one provider setting as YAML through the server settings service, and shows the new value
 func (p *providers) save(entry *providerv1.Provider, key, value string) tea.Cmd {
+	return p.saveOption(entry, "", key, value)
+}
+
+// saveOption stores the setting of a provider page option as save does, in the profile that keeps it: the default profile's for how a
+// provider that borrows that profile's accounts chooses among them, said as that profile's
+func (p *providers) saveOption(entry *providerv1.Provider, option, key, value string) tea.Cmd {
+	rows, in, of := p.optionsOf(entry, option), p.profile, ""
+	if rows == p.lent {
+		in = lender(entry)
+		of = " of the profile " + in
+	}
 	p.hub.Busy("Saving...")
 	return tui.Call(p.hub, func() (*configv1.SetResponse, error) {
-		return p.settings.Set(p.kit.Env.Ctx, &configv1.SetRequest{Profile: p.profile, Key: key, Value: value})
+		return p.settings.Set(p.kit.Env.Ctx, &configv1.SetRequest{Profile: in, Key: key, Value: value})
 	}, func(*configv1.SetResponse) tea.Cmd {
-		return p.options.Load(func() tea.Cmd {
+		return rows.Load(func() tea.Cmd {
 			said := ""
-			if setting := p.options.Setting(key); setting != nil {
-				said = setting.GetTitle() + " is now " + ansi.Strip(p.options.Cells(setting)[2]) + "."
+			if setting := rows.Setting(key); setting != nil {
+				said = setting.GetTitle() + of + " is now " + ansi.Strip(rows.Cells(setting)[2]) + "."
 			}
 			return tea.Batch(p.hub.Done(said), p.load(entry.GetName()))
 		})
@@ -775,12 +823,78 @@ func (p *providers) store(entry *providerv1.Provider, key, value, said string) t
 	})
 }
 
-// address asks for the provider server address
-func (p *providers) address(entry *providerv1.Provider) tea.Cmd {
+// turn turns the provider on or off through the server
+func (p *providers) turn(entry *providerv1.Provider, on bool) tea.Cmd {
+	p.hub.Busy("Saving...")
+	return tui.Call(p.hub, func() (*providerv1.SetEnabledResponse, error) {
+		return p.service.SetEnabled(p.kit.Env.Ctx, &providerv1.SetEnabledRequest{Profile: p.profile, Provider: entry.GetName(), On: on})
+	}, func(turned *providerv1.SetEnabledResponse) tea.Cmd {
+		change, said := "enabled:", "Turned on "+entry.GetDisplayName()+"."
+		if !on {
+			change, said = "disabled:", "Turned off "+entry.GetDisplayName()+"."
+		}
+		return tea.Batch(p.hub.Done(cmp.Or(turned.GetSaid(), said)), p.kit.Set(providerconfig.Key, change+entry.GetName()), p.load(entry.GetName()),
+			p.options.Load(nil))
+	})
+}
+
+// address asks for the provider server address and saves it through the server
+func (p *providers) address(l *cards.List, entry *providerv1.Provider) tea.Cmd {
 	field := cards.Field{Label: "Address", Value: entry.GetBaseUrl(), Select: true, Check: checkAddress}
 	return p.kit.Ask(p.hub, "Address", field, "Save", func(address string) tea.Cmd {
-		return p.save(entry, entry.GetSection()+"."+providerconfig.BaseURL, strconv.Quote(strings.TrimRight(address, "/")))
+		return p.readdress(l, entry, strings.TrimRight(strings.TrimSpace(address), "/"), nil)
 	})
+}
+
+// unaddress asks before the provider's address goes back to its kind's own, then saves it as a typed address is saved
+func (p *providers) unaddress(l *cards.List, entry *providerv1.Provider) tea.Cmd {
+	setting := p.settingOf(entry, optionAddress)
+	if setting == nil || setting.GetSource() != configv1.Source_SOURCE_FILE {
+		return nil
+	}
+	l.Confirm(cards.Question{Text: "Reset " + setting.GetTitle() + "?", Verb: "Reset"}, func() tea.Cmd { return p.readdress(l, entry, "", nil) })
+	return nil
+}
+
+// readdress saves the address, nil key keeping the credentials, which a move to another origin answers by asking for the new key
+func (p *providers) readdress(l *cards.List, entry *providerv1.Provider, address string, key *string) tea.Cmd {
+	p.hub.Busy("Saving...")
+	return tui.Call(p.hub, func() (*providerv1.SetAddressResponse, error) {
+		return p.service.SetAddress(p.kit.Env.Ctx, &providerv1.SetAddressRequest{Profile: p.profile, Provider: entry.GetName(), Address: address,
+			Key: key})
+	}, func(set *providerv1.SetAddressResponse) tea.Cmd {
+		if set.GetNeedsKey() {
+			p.hub.Quiet()
+			return p.addressKey(l, entry, address, set.GetFrom(), set.GetTo())
+		}
+		said := cmp.Or(set.GetSaid(), "Saved the address of "+entry.GetDisplayName()+".")
+		return tea.Batch(p.hub.Done(said), p.options.Load(nil), p.load(entry.GetName()))
+	})
+}
+
+// addressKey asks for the key of the new address, a blank answer saving it without a key once the user agrees
+func (p *providers) addressKey(l *cards.List, entry *providerv1.Provider, address, from, to string) tea.Cmd {
+	from, to = term.SanitizeDisplay(from), term.SanitizeDisplay(to)
+	var form *cards.Form
+	form = cards.NewForm(p.kit.Env, cards.FormSpec{
+		Title:  "Address",
+		Intro:  []string{"The saved key is for " + from + "."},
+		Fields: []cards.Field{{ID: "key", Label: "API key for " + to, Kind: cards.FieldSecret, Help: "Leave it empty to save the address without a key."}},
+		Submit: "Save",
+		Done: func(_ *cards.Form, values map[string]string) tea.Cmd {
+			key := strings.TrimSpace(values["key"])
+			if key != "" {
+				return tea.Batch(p.hub.Close(form), p.readdress(l, entry, address, &key))
+			}
+			l.Confirm(cards.Question{Text: "Save without a key? The key for " + from + " is removed.", Verb: "Save", Deletes: true},
+				func() tea.Cmd {
+					blank := ""
+					return p.readdress(l, entry, address, &blank)
+				})
+			return p.hub.Close(form)
+		},
+	})
+	return p.hub.Push(form)
 }
 
 // pickUsed picks how the provider chooses among its accounts: each account in order, rotation, or one account. The picker and the page's
@@ -799,18 +913,24 @@ func (p *providers) pickUsed(entry *providerv1.Provider) tea.Cmd {
 		choices = append(choices, tui.Choice{ID: account.GetName(), Title: account.GetTitle(), Detail: account.GetState()})
 	}
 	title := cmp.Or(p.settingOf(entry, optionUsed).GetTitle(), "Account")
+	// A provider that borrows the default profile's accounts takes that profile's choice among them, which the server changes
+	said := title
+	if from := lender(entry); from != "" {
+		said += " of the profile " + from
+	}
 	return p.kit.PickFrom(p.hub, title, nil, "choose", choices, current, func(choice tui.Choice) tea.Cmd {
 		p.hub.Busy("Saving...")
 		return tui.Call(p.hub, func() (*providerv1.UseAccountResponse, error) {
 			return p.service.UseAccount(p.kit.Env.Ctx, &providerv1.UseAccountRequest{Profile: p.profile, Provider: entry.GetName(), Account: choice.ID})
 		}, func(*providerv1.UseAccountResponse) tea.Cmd {
-			return tea.Batch(p.hub.Done(title+" is now "+choice.Title+"."), p.load(entry.GetName()), p.options.Load(nil))
+			return tea.Batch(p.hub.Done(said+" is now "+choice.Title+"."), p.load(entry.GetName()), p.optionsOf(entry, optionUsed).Load(nil))
 		})
 	})
 }
 
-// pickChoice picks a value for a provider choice setting and saves it through the server
-func (p *providers) pickChoice(entry *providerv1.Provider, setting *configv1.Setting) tea.Cmd {
+// pickChoice picks a value for the setting of a provider page option and saves it through the server, in the profile that keeps it
+func (p *providers) pickChoice(entry *providerv1.Provider, option string) tea.Cmd {
+	setting := p.settingOf(entry, option)
 	if setting == nil {
 		return nil
 	}
@@ -820,7 +940,7 @@ func (p *providers) pickChoice(entry *providerv1.Provider, setting *configv1.Set
 	}
 	current := strings.Trim(setting.GetValue(), `"'`)
 	return p.kit.PickFrom(p.hub, setting.GetTitle(), []string{setting.GetDescription()}, "choose", choices, current, func(choice tui.Choice) tea.Cmd {
-		return p.save(entry, setting.GetKey(), strconv.Quote(choice.ID))
+		return p.saveOption(entry, option, setting.GetKey(), strconv.Quote(choice.ID))
 	})
 }
 

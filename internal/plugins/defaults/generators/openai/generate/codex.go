@@ -247,13 +247,20 @@ func postCodex(ctx context.Context, env httpx.Env, route provider.Route, body ma
 	if err != nil {
 		return nil, "", 0, err
 	}
-	for name, value := range openaimodels.Headers(route.APIKey, base) {
+	identity := openaimodels.Headers(route.APIKey, base)
+	for name, value := range identity {
 		request.Header.Set(name, value)
 	}
 	for name, value := range route.Headers {
 		request.Header.Set(name, value)
 	}
-	request.Header.Set("Authorization", "Bearer "+route.APIKey)
+	route.KeyForm().Set(request.Header, route.APIKey)
+	// The official Codex service takes requests only with icebath's own identity, so it goes over any header that replaced it
+	if provider.OfficialCodex(base) {
+		for name, value := range identity {
+			request.Header.Set(name, value)
+		}
+	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("x-codex-image-turn-id", uuid.NewString())
 	transport := httpx.Transport(env).Clone()

@@ -42,11 +42,17 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 		return []status.Section{{Name: status.Models, Rows: []status.Row{brief(listed.GetProviders())}}}
 	}
 	instances := map[string]provider.Instance{}
-	for _, instance := range r.providers.Instances(cfg) {
+	for _, instance := range r.providers.Every(cfg) {
 		instances[instance.ID] = instance
 	}
 	look := r.credentials.Look()
 	row := status.Row{Label: "Providers", Value: strs.Count(len(listed.GetProviders()), "provider")}
+	if off := turnedOff(listed.GetProviders()); off > 0 {
+		row.Value += fmt.Sprintf(", %d off", off)
+		if off == len(listed.GetProviders()) {
+			row.Mark, row.Notes = status.Bad, []string{"Every provider is turned off, so no model can answer. Turn one on in /providers."}
+		}
+	}
 	if len(listed.GetProviders()) == 0 {
 		row.Value, row.Mark = "None yet", status.Warn
 		row.Notes = []string{"Add a provider in /providers, or put a provider API key in the profile's .env."}
@@ -57,33 +63,55 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	return []status.Section{{Name: status.Models, Rows: []status.Row{row}}}
 }
 
-// brief returns the brief report's row: the ready providers, and the count of providers that are not ready.
+// brief returns the brief report's row: the ready providers, the count of providers that are not ready and the count of those turned off.
 func brief(providers []*providerv1.Provider) status.Row {
 	var ready []string
 	for _, message := range providers {
-		if message.GetReady() {
+		if message.GetReady() && !message.GetDisabled() {
 			ready = append(ready, message.GetDisplayName())
 		}
 	}
+	off := turnedOff(providers)
 	row := status.Row{Label: "Providers", Value: strs.And(ready) + " ready", Mark: status.Good}
 	switch {
 	case len(providers) == 0:
 		row.Value, row.Mark = "None yet, add a provider in /providers", status.Warn
+	case off == len(providers):
+		row.Value, row.Mark = "All off, turn one on in /providers", status.Bad
 	case len(ready) == 0:
 		row.Value, row.Mark = "None ready", status.Bad
 	}
-	if rest := len(providers) - len(ready); rest > 0 && len(ready) > 0 {
+	if rest := len(providers) - len(ready) - off; rest > 0 && len(ready) > 0 {
 		row.Value += ", " + strs.Agreeing(rest, "other", "is not", "are not")
+	}
+	if off > 0 && off < len(providers) {
+		row.Value += fmt.Sprintf(", %d off", off)
 	}
 	return row
 }
 
+// Count of the providers turned off
+func turnedOff(providers []*providerv1.Provider) int {
+	off := 0
+	for _, message := range providers {
+		if message.GetDisabled() {
+			off++
+		}
+	}
+	return off
+}
+
 // Row of one provider: how it stands as every screen says it, its address and default model, each account with its key, the credential found
-// outside its accounts, and what it signs in with. At the deep depth whether it lists its models and who its sign-in is
+// outside its accounts, and what it signs in with. At the deep depth whether it lists its models and who its sign-in is. One turned off is
+// Off with what it keeps, and nothing asks it anything
 func (r report) provider(ctx context.Context, ask status.Ask, message *providerv1.Provider, instance provider.Instance,
 	look *credentials.Look) status.Row {
 	row := status.Row{Label: message.GetDisplayName(), Value: message.GetState(), Mark: standing(message)}
+	off := message.GetDisabled()
 	switch {
+	case off:
+		row.Value = "Off"
+		row.Notes = append(row.Notes, "No request goes to it and nothing asks it for models until it is turned on in /providers.")
 	case message.GetReady():
 		row.Notes = append(row.Notes, strs.Full(message.GetStanding()))
 	case message.GetWhy() != "":
@@ -122,8 +150,10 @@ func (r report) provider(ctx context.Context, ask status.Ask, message *providerv
 	if message.GetHidden() {
 		row.Rows = append(row.Rows, status.Row{Label: "Model list", Value: "Hidden", Mark: status.Off})
 	}
-	checked, err := r.service.Status(r.asking(ctx, ask), &providerv1.StatusRequest{Provider: message.GetName(), Profile: ask.Config.Profile(),
-		Check: ask.Depth == status.Deep})
+	// One turned off is only looked at, never asked who its sign-in is or what it lists
+	deep := ask.Depth == status.Deep && !off
+	checked, err := r.service.Status(asking(ctx, deep), &providerv1.StatusRequest{Provider: message.GetName(), Profile: ask.Config.Profile(),
+		Check: deep})
 	if err == nil {
 		for _, detail := range checked.GetDetails() {
 			if detail.GetName() != "Address" && detail.GetName() != "Account" && detail.GetName() != "Source" {
@@ -131,7 +161,7 @@ func (r report) provider(ctx context.Context, ask status.Ask, message *providerv
 			}
 		}
 	}
-	if ask.Depth == status.Deep && message.GetReady() {
+	if deep && message.GetReady() {
 		row.Rows = append(row.Rows, r.answers(ctx, ask, instance))
 	}
 	return row
@@ -139,9 +169,9 @@ func (r report) provider(ctx context.Context, ask status.Ask, message *providerv
 
 // speeds returns the speed tiers that a source lists for the provider's default model beside the normal one, each with what a million
 // tokens in and out cost at that tier, as a request the tier served is billed. A tier the provider refused for the model is left out. It
-// returns false when no tier is listed.
+// returns false when no tier is listed, and for a provider turned off.
 func (r report) speeds(ctx context.Context, cfg *config.Config, instance provider.Instance) (status.Row, bool) {
-	if !instance.Known {
+	if !instance.Known || instance.Disabled {
 		return status.Row{}, false
 	}
 	model := r.models.DefaultModel(cfg, instance)
@@ -150,7 +180,7 @@ func (r report) speeds(ctx context.Context, cfg *config.Config, instance provide
 	}
 	spec := instance.Spec
 	route := provider.Route{Provider: instance.ID, Spec: spec.Name, Model: model, BaseURL: spec.BaseURL, Address: instance.Address, Mode: spec.Mode,
-		Auth: spec.Auth, Local: spec.Local, Resolved: &spec}
+		Auth: spec.Auth, KeyHeader: spec.KeyHeader, Local: spec.Local, Resolved: &spec}
 	facts := r.models.Facts(ctx, cfg, route)
 	var said []string
 	mark := status.Good
@@ -188,16 +218,18 @@ func kept(cfg *config.Config, variable string) (string, []string) {
 }
 
 // Context of a look at a provider's sign-in, which the deep report lets ask the provider who the sign-in is
-func (r report) asking(ctx context.Context, ask status.Ask) context.Context {
-	if ask.Depth == status.Deep {
+func asking(ctx context.Context, deep bool) context.Context {
+	if deep {
 		return credentials.Checking(ctx)
 	}
 	return ctx
 }
 
-// Mark of a provider by how it stands: ready, held back by a limit, set up and not ready, or not usable at all
+// Mark of a provider by how it stands: turned off, ready, held back by a limit, set up and not ready, or not usable at all
 func standing(message *providerv1.Provider) status.Mark {
 	switch state := message.GetState(); {
+	case message.GetDisabled():
+		return status.Off
 	case message.GetReady():
 		return status.Good
 	case strings.HasPrefix(state, "Limit reached"):
@@ -212,7 +244,7 @@ func standing(message *providerv1.Provider) status.Mark {
 func accountRow(cfg *config.Config, account *providerv1.Account, instance provider.Instance, look *credentials.Look) status.Row {
 	row := status.Row{Label: account.GetTitle(), Value: account.GetState(), Mark: status.Good}
 	switch account.GetStatus() {
-	case credentials.Limited:
+	case credentials.AtLimit:
 		row.Mark = status.Warn
 	case credentials.Unavailable, credentials.NeedsSignIn, credentials.Gone:
 		row.Mark = status.Bad
@@ -241,11 +273,17 @@ func accountRow(cfg *config.Config, account *providerv1.Account, instance provid
 	return row
 }
 
-// Row saying whether the provider lists its models when asked now, and how many
+// Row saying whether the provider lists its models when asked now, and how many. A kind whose listing refuses even a working key has a key
+// when it holds one, and its listing is not asked
 func (r report) answers(ctx context.Context, ask status.Ask, instance provider.Instance) status.Row {
 	viewed, err := r.credentials.View(instance, "", "", nil)
 	if err != nil {
 		return status.Row{Label: "Connectivity", Value: "No", Mark: status.Bad, Notes: []string{strs.Full(err.Error())}}
+	}
+	// A kind whose listing refuses even a working key is never asked, since its listing says nothing of the key
+	if listingRefuses(instance, viewed.Route) {
+		return status.Row{Label: "Connectivity", Value: "Has a key", Mark: status.Good,
+			Notes: []string{"Its listing of models refuses even a working key, so it is not asked."}}
 	}
 	catalog := r.models.Catalog(ctx, ask.Config, viewed.Route, true)
 	switch unlisted := catalog.Unlisted; {
@@ -258,4 +296,10 @@ func (r report) answers(ctx context.Context, ask status.Ask, instance provider.I
 		return status.Row{Label: "Connectivity", Value: "Unreachable", Mark: status.Bad, Notes: []string{strs.Full(unlisted.Err.Error())}}
 	}
 	return status.Row{Label: "Connectivity", Value: "No model list available", Mark: status.Plain}
+}
+
+// Whether a route holds a key for a kind whose listing refuses even a working key, so a listing asked of it says nothing of the key
+func listingRefuses(instance provider.Instance, route provider.Route) bool {
+	keyed := strings.TrimSpace(route.APIKey) != "" || route.Token != nil || route.Sign != nil
+	return instance.Spec.ListingRefusesKey && keyed
 }

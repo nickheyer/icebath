@@ -164,19 +164,6 @@ func (s *store) Update(ctx context.Context, id string, change sessions.Change) e
 				return err
 			}
 		}
-		// An activity in the change follows the rules of Touch and ClearActivity: a text is stamped at the current time with the unknown
-		// provenance, and an empty text clears the activity and keeps its time
-		if change.Activity != nil {
-			var err error
-			if *change.Activity == "" {
-				_, err = clearActivity(ctx, tx, id)
-			} else {
-				_, err = touchActivity(ctx, tx, id, now(), *change.Activity, sessions.ProvenanceUnknown)
-			}
-			if err != nil {
-				return err
-			}
-		}
 		if len(change.ModelConfig) == 0 {
 			return nil
 		}

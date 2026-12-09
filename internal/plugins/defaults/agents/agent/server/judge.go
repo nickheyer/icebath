@@ -356,6 +356,10 @@ func (a *Agent) judge(ctx context.Context, r *run, g *goalState, response string
 		if _, none := errors.AsType[*auxiliary.NoProvider](err); none {
 			return judgement{verdict: verdictContinue, reason: "No model is set up for Goal checks", transportFailed: true}
 		}
+		// The provider set for Goal checks is there and can't take the call now
+		if unavailable, ok := errors.AsType[*auxiliary.Unavailable](err); ok {
+			return judgement{verdict: verdictContinue, reason: unavailable.Reason(), transportFailed: true}
+		}
 		return judgement{verdict: verdictContinue, reason: "The judge could not be reached", transportFailed: true}
 	}
 	judged := parseVerdict(raw)

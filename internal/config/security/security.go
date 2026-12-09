@@ -3,6 +3,7 @@ package security
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"path/filepath"
@@ -15,11 +16,13 @@ import (
 	"github.com/spf13/cast"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/nickheyer/icebath/v2/internal/config/credential"
 	"github.com/nickheyer/icebath/v2/internal/profile"
 	"github.com/nickheyer/icebath/v2/internal/profile/home"
 	"github.com/nickheyer/icebath/v2/internal/security"
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 type checks struct{}
@@ -90,7 +93,7 @@ func folder(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 		out = append(out, security.Finding{Key: "open", Severity: security.Medium, Title: "Others can " + reach.Said() + " the icebath folder, " +
 			"as " + home.ModeVariable + " asks",
 			About: fmt.Sprintf("%s is %s, so %s may %s %s and its subfolders, which contain every profile's settings, keys, sessions and memory. "+
-				"profile. The files that hold keys stay yours alone.", home.ModeVariable, home.Octal(settled.Mode), strings.ToLower(reach.Subject()),
+				"The files that hold keys stay yours alone.", home.ModeVariable, home.Octal(settled.Mode), strings.ToLower(reach.Subject()),
 				reach.Said(), dir),
 			Fix: "Unset " + home.ModeVariable + ", or set it to 0700, or to 0711 to let a web server through without listing what is there."})
 	case reach.Open():
@@ -178,152 +181,296 @@ func files(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	return out, nil
 }
 
-// A key written in a setting that is no secret: the setting, the names inside its value that lead to it, and the text that holds it
+// A key the settings file holds as it is: the setting it is in, the names inside the setting's value that lead to it (an item of a list by
+// its number from 0) and how a person reads them, its key as the settings keep it, its text (a number as its digits), and whether a
+// setting or field declares a secret there
 type written struct {
-	section config.Section
-	setting config.Setting
-	path    []string
-	text    string
+	section  config.Section
+	setting  config.Setting
+	path     []string
+	words    []string
+	key      string
+	text     string
+	declared bool
 }
 
 // Names of entries whose values are credentials, such as headers that carry a key
 var credentialName = regexp.MustCompile(`(?i)^(?:authorization|proxy-authorization|x-api-key|api-key|apikey|x-auth-token|x-access-token|` +
 	`.*(?:token|secret|password|passwd|api[_-]?key))$`)
 
-// Settings that are no secret yet hold a key as it is, rather than a reference to a variable: shown on screens and in exports, and read by
-// the agent's tools. Each one icebath moves into the .env of the profile, or of every profile for one they share, and references
+// Keys the settings files hold as they are rather than as a reference to a variable. A key in a setting or field that declares a secret is
+// still copied into backups and profile copies; a key anywhere else is also shown on screens and in exports, and read by the agent's
+// tools. Each one icebath moves into the .env through Hold and references, and a copy a variable of the setting stands over is taken out
 func keys(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
-	var found []written
+	scopes := map[bool]map[string]any{false: cfg.Held(false), true: cfg.Held(true)}
+	var out []security.Finding
 	for _, section := range cfg.Sections() {
 		for _, setting := range section.Settings {
-			if config.Secretive(setting) {
+			held := config.Dig(scopes[cfg.Global(setting.Key)], setting.Key)
+			if held == nil {
 				continue
 			}
-			if source, _ := cfg.Source(setting); source != config.FromFile {
-				continue
-			}
-			walk(cfg.Written(setting.Key), nil, "", func(path []string, text string) {
-				found = append(found, written{section: section, setting: setting, path: slices.Clone(path), text: text})
+			source, decides := cfg.Source(setting)
+			leaves(held, nil, nil, "", func(path, words []string, name string, value any) {
+				if w, ok := standing(setting, path, name, value); ok {
+					w.section, w.words = section, slices.Clone(words)
+					out = append(out, report(cfg, w, source, decides))
+				}
 			})
 		}
-	}
-	var out []security.Finding
-	for _, w := range found {
-		where := w.setting.Title + " of " + w.section.Title
-		if len(w.path) > 0 {
-			where = strings.Join(w.path, " ") + " in " + where
-		}
-		name := variable(w.setting, w.path)
-		finding := security.Finding{Key: strings.Join(append([]string{w.setting.Key}, w.path...), "."), Severity: security.Medium,
-			Title: "A key is stored in " + where + ", which is not a secret setting",
-			About: "Non-secret settings are shown on screens and in /settings, included in exports and backups, and readable by the agent's tools. " +
-				"read them, so a key written there is seen by more than you.",
-			Fix:     "Move the key to the profile's .env as " + name + ", and put ${" + name + "} in the setting instead.",
-			Repairs: "Moves the key into the .env as " + name + " and makes the setting reference it."}
-		global := cfg.Global(w.setting.Key)
-		if global {
-			finding.Repairs = "Moves the key into every profile's .env as " + name + " and makes the setting reference it."
-		}
-		finding.Repair = func(context.Context) (string, error) {
-			return move(cfg, w, name, global)
-		}
-		out = append(out, finding)
 	}
 	return out, nil
 }
 
-// Calls the visit for every text in the value that holds a key standing on its own, with the names inside the value that lead to it: the
-// text of an entry whose name says it carries a credential counts whole. A reference to a variable holds none
-func walk(value any, path []string, name string, visit func(path []string, text string)) {
+// The key the value at the path inside the setting is, false for a value that holds none: no text or number, blank, a reference to a
+// variable, a masked copy of a key, a secret icebath keeps itself such as a sign-in token, or a value no declaration marks a secret that
+// neither looks like a key nor stands under a name of one
+func standing(setting config.Setting, path []string, name string, value any) (written, bool) {
+	text, ok := literal(value)
+	trimmed := strings.TrimSpace(text)
+	if !ok || trimmed == "" || config.Referencing(trimmed) {
+		return written{}, false
+	}
+	key := setting.Key
+	for _, part := range path {
+		key += "." + config.Escape(part)
+	}
+	declared, secret := declaration(setting, path)
+	_, isText := value.(string)
+	switch {
+	case credential.Masked(trimmed, !credential.Password(key)):
+		return written{}, false
+	case secret && (setting.Internal || declared.Internal):
+		return written{}, false
+	case !secret && !(isText && (redact.Holds(trimmed) || name != "" && credentialName.MatchString(name) && len(trimmed) >= 8)):
+		return written{}, false
+	}
+	return written{setting: setting, path: slices.Clone(path), key: key, text: text, declared: secret}, true
+}
+
+// The setting or field that declares a secret at the part the path inside the setting names or above it, false when none does
+func declaration(setting config.Setting, path []string) (config.Setting, bool) {
+	if setting.Secret {
+		return setting, true
+	}
+	inside := ""
+	for i, part := range path {
+		if i > 0 {
+			inside += "."
+		}
+		inside += config.Escape(part)
+		if declared, ok := setting.Part(inside); ok && declared.Secret {
+			return declared, true
+		}
+	}
+	return config.Setting{}, false
+}
+
+// Text a key is written as in the settings: text as it is, a number as its digits. false for any other value
+func literal(value any) (string, bool) {
+	switch value.(type) {
+	case string, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64:
+		return cast.ToString(value), true
+	}
+	return "", false
+}
+
+// The finding of a key the audit found, with what puts it right: the key moved into the .env through the settings of a profile that reads
+// the copy in the file, or the copy taken out when no profile reads it, as a variable of the setting stands over it
+func report(cfg *config.Config, w written, source config.Source, decides string) security.Finding {
+	where := w.setting.Title + " of " + w.section.Title
+	if len(w.words) > 0 {
+		where = strings.Join(w.words, " ") + " in " + where
+	}
+	place, carried := "config.yaml", "config.yaml is copied into backups and profile copies"
+	if destination, err := cfg.Destination(w.key); err == nil && filepath.Base(destination) != "config.yaml" {
+		place = "the " + destination
+		carried = strs.Capital(place) + " reach every computer that uses them"
+	}
+	out := security.Finding{Key: w.key, Severity: security.Medium,
+		Title: "A key is stored in " + where + ", which is not a secret setting",
+		About: "Non-secret settings are shown on screens and in /settings, included in exports and backups, and readable by the agent's " +
+			"tools, so a key written there is seen by more than you."}
+	if w.declared {
+		out.Severity = security.Low
+		out.Title = "The key of " + where + " is kept in " + place
+		out.About = carried + ", and the keys file is where keys belong."
+	}
+	via := cfg
+	if source == config.FromEnvironment {
+		out.About += " " + decides + " sets " + w.setting.Title + " for this profile, so it never reads the copy in " + place + "."
+		readers := reading(cfg, w.setting)
+		if len(readers) == 0 {
+			out.Fix = "Take the key out of " + place + "."
+			if locked := cfg.Lock(w.key); locked != nil {
+				out.Fix += " " + locked.Reason()
+				return out
+			}
+			out.Repairs = "Takes the key out of " + place + ", where " + decides + " stands over it."
+			out.Repair = func(context.Context) (string, error) {
+				return drop(cfg, w, place, decides)
+			}
+			return out
+		}
+		if len(readers) == 1 {
+			out.About += " The profile " + readers[0] + " reads it there."
+		} else {
+			out.About += " The profiles " + strs.And(readers) + " read it there."
+		}
+		via = cfg.In(readers[0])
+	}
+	// The variable Hold keeps the key in: the first one of a whole setting that names any, else the one credential.Variable derives
+	reads := len(w.path) == 0 && len(w.setting.Env) > 0 && config.EnvName(w.setting.Env[0])
+	name := credential.Variable(via.Key(w.key))
+	if reads {
+		name = w.setting.Env[0]
+	}
+	into := "the profile's .env"
+	switch global := via.Global(w.key); {
+	case global && reads:
+		into = "the .env of every profile that reads it from " + place
+	case global:
+		into = "every profile's .env"
+	}
+	if reads {
+		out.Fix = "Move the key to " + into + " as " + name + ", which sets " + w.setting.Title + ", and take it out of " + place + "."
+		out.Repairs = "Moves the key into " + into + " as " + name + " and takes it out of " + place + "."
+	} else {
+		out.Fix = "Move the key to " + into + " as " + name + ", and put ${" + name + "} in its place."
+		out.Repairs = "Moves the key into " + into + " as " + name + " and makes the setting reference it."
+	}
+	if locked := via.Lock(w.key); locked != nil {
+		out.Fix += " " + locked.Reason()
+		out.Repairs = ""
+		return out
+	}
+	out.Repair = func(context.Context) (string, error) {
+		return move(via, w, place)
+	}
+	return out
+}
+
+// Profiles other than the one of the settings that read the setting from the file every profile shares, as no variable of the setting is
+// set for them. None for a setting each profile keeps its own of
+func reading(cfg *config.Config, setting config.Setting) []string {
+	if !cfg.Global(setting.Key) {
+		return nil
+	}
+	var out []string
+	for _, name := range cfg.Profiles() {
+		if name == cfg.Profile() {
+			continue
+		}
+		if source, _ := cfg.In(name).Source(setting); source != config.FromEnvironment {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// Calls the visit for every value inside the value that is no list or table, with the names inside the value that lead to it (an item of a
+// list by its number from 0), the same names as a person reads them (an item of a list as item and its place from 1), and the last name
+// among them that is no item of a list
+func leaves(value any, path, words []string, name string, visit func(path, words []string, name string, value any)) {
 	switch v := value.(type) {
-	case string:
-		text := strings.TrimSpace(v)
-		if text == "" || config.Referencing(text) {
-			return
-		}
-		if redact.Holds(text) || name != "" && credentialName.MatchString(name) && len(text) >= 8 {
-			visit(path, v)
-		}
 	case map[string]any:
 		for _, key := range slices.Sorted(maps.Keys(v)) {
-			walk(v[key], append(path, key), key, visit)
+			leaves(v[key], append(slices.Clip(path), key), append(slices.Clip(words), key), key, visit)
 		}
 	case []any:
 		for i, item := range v {
-			walk(item, append(path, strconv.Itoa(i+1)), name, visit)
+			leaves(item, append(slices.Clip(path), strconv.Itoa(i)), append(slices.Clip(words), "item "+strconv.Itoa(i+1)), name, visit)
 		}
 	case []string:
 		for i, item := range v {
-			walk(item, append(path, strconv.Itoa(i+1)), name, visit)
+			leaves(item, append(slices.Clip(path), strconv.Itoa(i)), append(slices.Clip(words), "item "+strconv.Itoa(i+1)), name, visit)
 		}
+	default:
+		visit(path, words, name, v)
 	}
 }
 
-// Name of the variable a key written in the setting moves to: the first variable that sets the setting for a key that is its whole value,
-// else ICEBATH and the key of the setting and the names leading to it, in capitals
-func variable(setting config.Setting, path []string) string {
-	if len(path) == 0 && len(setting.Env) > 0 && config.EnvName(setting.Env[0]) {
-		return setting.Env[0]
-	}
-	words := strings.FieldsFunc(strings.ToUpper(strings.Join(append([]string{setting.Key}, path...), "_")), func(r rune) bool {
-		return !(r >= 'A' && r <= 'Z' || r >= '0' && r <= '9')
-	})
-	return "ICEBATH_" + strings.Join(words, "_")
-}
-
-// Moves the key into the .env of the profile, or of every profile for a setting they share, then has the setting name the variable in its
-// place: a key that is the whole value of a setting a variable sets is left to that variable and taken out of the file
-func move(cfg *config.Config, w written, name string, global bool) (string, error) {
-	targets := []*config.Config{cfg}
-	if global {
-		names, err := profile.Names(cfg)
-		if err != nil {
-			return "", err
-		}
-		targets = nil
-		for _, profile := range names {
-			targets = append(targets, cfg.In(profile))
-		}
-	}
-	for _, target := range targets {
-		if err := target.SaveEnv(name, w.text); err != nil {
-			return "", err
-		}
-	}
-	if len(w.path) == 0 && len(w.setting.Env) > 0 && name == w.setting.Env[0] {
-		if err := cfg.Set(w.setting.Key, nil); err != nil {
-			return "", err
-		}
-		return fmt.Sprintf("The key is in the .env as %s now, which sets %s.", name, w.setting.Title), nil
-	}
-	if err := cfg.Set(w.setting.Key, replaced(cfg.Written(w.setting.Key), w.path, "${"+name+"}")); err != nil {
+// Moves the key into the .env through Hold, with the settings of a profile that reads the copy in the file, then writes what the setting
+// keeps in its place, as long as the file still holds the key the audit found. Every .env Hold wrote is put back when that write fails
+func move(via *config.Config, w written, place string) (string, error) {
+	before := dotenvs(via, w.key)
+	held, err := via.Hold(w.key, w.text)
+	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("The key is now in the .env as %s, and %s references it.", name, w.setting.Title), nil
+	if err := replace(via, w, held.Kept); err != nil {
+		return "", errors.Join(err, restore(via, held, before))
+	}
+	said := fmt.Sprintf("The key is in %s as %s, and %s reads it as ${%s}.", envs(via, held.Profiles), held.Variable, w.key, held.Variable)
+	if held.Kept == nil {
+		said = fmt.Sprintf("The key is in %s as %s, which sets %s, and %s no longer holds it.", envs(via, held.Profiles), held.Variable,
+			w.setting.Title, place)
+	}
+	// What the .env could not keep of the key is said with it, as the key saved is not quite the one the file held
+	if warning := strings.TrimSpace(held.Warning); warning != "" {
+		said += "\n" + warning
+	}
+	return said, nil
 }
 
-// The value with the text at the names given replaced, everything else as it was
-func replaced(value any, path []string, with string) any {
-	if len(path) == 0 {
-		return with
+// Takes the copy of the key out of the file, which no profile reads as a variable of the setting stands over it
+func drop(cfg *config.Config, w written, place, decides string) (string, error) {
+	if err := replace(cfg, w, nil); err != nil {
+		return "", err
 	}
-	switch v := value.(type) {
-	case map[string]any:
-		out := maps.Clone(v)
-		out[path[0]] = replaced(v[path[0]], path[1:], with)
-		return out
-	case []any:
-		if i, err := strconv.Atoi(path[0]); err == nil && i >= 1 && i <= len(v) {
-			out := slices.Clone(v)
-			out[i-1] = replaced(v[i-1], path[1:], with)
-			return out
+	return "The key is out of " + place + ", and " + decides + " still sets " + w.setting.Title + ".", nil
+}
+
+// Writes the value in place of the key the audit found, nil taking it out, in one write of the file that holds it: refused, with nothing
+// written, when the file holds anything else there now
+func replace(cfg *config.Config, w written, with any) error {
+	return cfg.Edit(w.key, func(held any) (any, error) {
+		if text, ok := literal(held); !ok || text != w.text {
+			return nil, fmt.Errorf("%s changed after the audit looked at it, so it was left as it is. Run the audit again.", w.key)
 		}
-	case []string:
-		if i, err := strconv.Atoi(path[0]); err == nil && i >= 1 && i <= len(v) {
-			out := slices.Clone(v)
-			out[i-1] = with
-			return out
-		}
+		return with, nil
+	})
+}
+
+// What the .env of each profile a Hold of the key may write to holds before it, by profile
+func dotenvs(cfg *config.Config, key string) map[string]map[string]string {
+	names := []string{cfg.Profile()}
+	if cfg.Global(key) {
+		names = cfg.Profiles()
 	}
-	return value
+	out := make(map[string]map[string]string, len(names))
+	for _, name := range names {
+		out[name] = maps.Clone(of(cfg, name).Dotenv())
+	}
+	return out
+}
+
+// Puts the variable Hold wrote back as the .env of each profile held it before, the last one written first: taken out of a .env that did
+// not hold it
+func restore(cfg *config.Config, held config.Held, before map[string]map[string]string) error {
+	if held.Variable == "" {
+		return nil
+	}
+	var errs []error
+	for _, name := range slices.Backward(held.Profiles) {
+		was, had := before[name][held.Variable]
+		errs = append(errs, of(cfg, name).RestoreEnv(held.Variable, was, had))
+	}
+	return errors.Join(errs...)
+}
+
+// The .env a key is kept in, as a person reads it: the path of the one profile's, or the .env of each profile named
+func envs(cfg *config.Config, profiles []string) string {
+	if len(profiles) == 1 {
+		return filepath.Clean(of(cfg, profiles[0]).EnvPath())
+	}
+	return "the .env of the profiles " + strs.And(profiles)
+}
+
+// Settings of the profile with the name: these themselves for their own profile, so what a session laid over them counts as Hold counts it
+func of(cfg *config.Config, name string) *config.Config {
+	if name == cfg.Profile() {
+		return cfg
+	}
+	return cfg.In(name)
 }

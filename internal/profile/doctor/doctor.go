@@ -222,7 +222,7 @@ func homeFindings(ctx context.Context, cfg *config.Config) []doctor.Finding {
 			Key: "variable:" + variable + ":" + strconv.Itoa(i), Fix: fix})
 	}
 	repair := func(context.Context) (string, error) {
-		changed, problems := profile.Settle(cfg)
+		changed, problems := profile.Settle(cfg, nil)
 		if len(problems) > 0 {
 			return "", errors.New(strings.Join(problems, " "))
 		}

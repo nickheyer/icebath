@@ -232,14 +232,16 @@ func (c *compressor) Bind(env *contexts.Env) {
 	if changed {
 		c.lastPrompt, c.lastCompletion = 0, 0
 		c.resetUsagePairing()
-		c.ineffective, c.prellmSkips = 0, 0
+		ctx := context.Background()
+		c.setIneffective(0)
+		c.prellmSkips = 0
 		c.fallbackStreak = 0
+		c.persistFallback(ctx)
 		c.clearCooldown()
-		c.overloadAborts = 0
+		c.resetOverload(ctx)
 		c.verify, c.madeProgress = false, false
 		c.pruneRearm, c.pendingRearm, c.reclaimed = 0, 0, ""
-		c.persist(context.Background())
-		c.setModelConfig(context.Background(), pruneRearmKey, nil)
+		c.setModelConfig(ctx, pruneRearmKey, nil)
 	}
 	c.bound = true
 	if sessionChanged {
@@ -465,7 +467,7 @@ func (c *compressor) Pruned(stored, kept bool) {
 		return
 	}
 	c.pruneRearm, c.reclaimed = rearm, ""
-	// A prune stored through the full rewrite stored no settings with its messages
+	// A prune stored without its settings in the same write
 	if !kept {
 		c.setModelConfig(context.Background(), pruneRearmKey, c.pruneRearm)
 	}
@@ -558,6 +560,8 @@ type kept struct {
 func (c *compressor) Snapshot() func() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	// The stored cooldown is read exactly as it is, so the rollback puts it back as it was
+	durable, known := c.storedCooldown(context.Background())
 	saved := kept{previous: c.previous, hasUser: c.hasUser, compressions: c.compressions, savings: c.savings, ineffective: c.ineffective,
 		fallbackStreak: c.fallbackStreak, recoveryDeadline: c.recoveryDeadline, cooldownUntil: c.cooldownUntil, verify: c.verify,
 		madeProgress: c.madeProgress, persistFailed: c.persistFailed, lastError: c.lastError, timeoutFailures: c.timeoutFailures,
@@ -576,7 +580,7 @@ func (c *compressor) Snapshot() func() {
 		c.auxFailedModel, c.auxFailure, c.lastAuxModel, c.fallenBack = saved.auxFailedModel, saved.auxFailure, saved.lastAuxModel, saved.fallenBack
 		c.pruneRearm, c.micro = saved.pruneRearm, saved.micro
 		c.setModelConfig(context.Background(), pruneRearmKey, c.pruneRearm)
-		c.persistCooldown(context.Background())
+		c.restoreCooldown(context.Background(), durable, known)
 		c.persist(context.Background())
 	}
 }

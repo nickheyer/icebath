@@ -18,6 +18,8 @@ const (
 	Asks = Key + ".asks"
 	// Which of the session's tools the thread is offered
 	Tools = Key + ".tools"
+	// Which program runs the profile's MCP servers for the thread
+	Servers = Key + ".servers"
 	// When Codex compacts a long thread
 	Compaction = Key + ".compaction"
 	// How much of its reasoning Codex streams
@@ -55,6 +57,13 @@ const (
 	Beside = "beside"
 	All    = "all"
 	None   = "none"
+)
+
+// Which program runs the profile's MCP servers for the thread: Codex runs those it can, icebath runs them all, or the thread gets none
+const (
+	ServersCodex   = "codex"
+	ServersIcebath = "icebath"
+	ServersOff     = "off"
 )
 
 // When Codex compacts a long thread

@@ -168,11 +168,12 @@ func (d delegates) schema(env *tools.Env) map[string]any {
 	if !joined {
 		properties["action"] = param("string", "Default 'spawn'. Live control of running children: 'list' = ids/goals/status/transcripts. 'steer' = "+
 			"queue course-correction text into one child (subagent_id + message) without stopping it. 'stop' = end one child early (subagent_id, "+
-			"partial result still returns). Control actions return immediately, and goal/tasks are ignored unless spawning.",
-			map[string]any{"enum": []string{"spawn", "list", "steer", "stop"}})
-		properties["subagent_id"] = param("string", "Target for action='steer'/'stop' (ids from the spawn response or action='list').", nil)
+			"partial result still returns). 'continue' = give a FINISHED child a follow-up (subagent_id + message): it resumes its own conversation "+
+			"and returns like a spawn. Control actions return immediately, and goal/tasks are ignored unless spawning.",
+			map[string]any{"enum": []string{"spawn", "list", "steer", "stop", "continue"}})
+		properties["subagent_id"] = param("string", "Target for action='steer'/'stop'/'continue' (ids from the spawn response or action='list').", nil)
 		properties["message"] = param("string", "For action='steer': the course correction, which the child reads at its next step mid-run. Be "+
-			"directive and specific.", nil)
+			"directive and specific. For action='continue': the child's next instruction.", nil)
 	}
 	restrictions := "- Children cannot call delegate_task, clarify, memory, or cronjob.\n"
 	if depth := limit.depth; depth >= 2 {
@@ -234,6 +235,8 @@ type batch struct {
 	// The call goes to the background, where its subagents outlive the turn that made them. Each of them is then an execution of its own,
 	// which the end of that turn leaves running, rather than one the turn reserves and ends with it
 	detached bool
+	// The route of the call was given by its caller rather than placed from its tasks, so a continue can't place its subagents again
+	routed bool
 }
 
 // Runs a delegate_task call: a control action on running children, or the subagents of its tasks spawned, in the call or in the background
@@ -263,9 +266,11 @@ func (a *Agent) delegateWith(ctx context.Context, parent *run, call *tools.Call,
 	switch action := strings.ToLower(strings.TrimSpace(raw)); action {
 	case "list", "steer", "stop":
 		return a.control(ctx, call, action)
+	case "continue":
+		return a.continueSubagent(ctx, parent, call, how)
 	case "", "spawn":
 	default:
-		return errorResult(fmt.Sprintf("Unknown action '%s'. Use spawn (default), list, steer, or stop.", raw))
+		return errorResult(fmt.Sprintf("Unknown action '%s'. Use spawn (default), list, steer, stop, or continue.", raw))
 	}
 	b, refusal := a.prepared(ctx, parent, call, how)
 	if b == nil {
@@ -331,7 +336,7 @@ func (a *Agent) prepared(ctx context.Context, parent *run, call *tools.Call, how
 	}
 	b := &batch{a: a, parent: parent, call: call, cfg: cfg, tasks: tasks, children: make([]*child, len(tasks)), started: time.Now(),
 		context: argText(args, "context"), role: topRole, by: how.by, quiet: how.quiet, limit: limit,
-		detached: parent.child == nil && (how.background || !joins(call.Env))}
+		detached: parent.child == nil && (how.background || !joins(call.Env)), routed: route != nil}
 	var reasons []string
 	for i, p := range places {
 		if p.refusal == "" {
@@ -452,7 +457,7 @@ func (a *Agent) execute(ctx context.Context, b *batch, honour bool) *combined {
 	}
 	results := make([]*entry, 0, len(running))
 	if len(running) == 1 {
-		e := running[0].execute(ctx)
+		e := b.runChild(ctx, running[0])
 		results = append(results, e)
 		a.async.recordChild(b, e, honour)
 	} else {
@@ -513,7 +518,7 @@ func (a *Agent) parallel(ctx context.Context, b *batch, running []*child, honour
 					done <- finished{c, failedEntry(c.index, "error", fmt.Sprint(p), 0)}
 				}
 			}()
-			done <- finished{c, c.execute(ctx)}
+			done <- finished{c, b.runChild(ctx, c)}
 		}()
 	}
 	pending := map[*child]bool{}

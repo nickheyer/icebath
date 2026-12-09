@@ -18,6 +18,8 @@ const (
 	HardTimeout = Key + ".hard_timeout"
 	// How long the model's answers are: low, medium or high. Empty for the model's own
 	TextVerbosity = Key + ".text_verbosity"
+	// Request bodies sent to ChatGPT's own Codex service go zstd compressed, as its official client sends them
+	Compress = Key + ".compress_codex"
 )
 
 // Variables that set them

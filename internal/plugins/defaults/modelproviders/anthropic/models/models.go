@@ -2,6 +2,9 @@ package models
 
 import (
 	"context"
+	"errors"
+	"maps"
+	"net/http"
 	"net/url"
 	"slices"
 	"strings"
@@ -17,6 +20,13 @@ import (
 // Limit on the Models API pages one listing reads
 const maxPages = 20
 
+// Betas the listing asks for with a sign-in token, which Anthropic wants of every request a subscription signs
+var signedBetas = []string{"interleaved-thinking-2025-05-14", "fine-grained-tool-streaming-2025-05-14", "claude-code-20250219",
+	"oauth-2025-04-20"}
+
+// Start of the name of every beta that asks for the 1M-token window, which Anthropic refuses to an account it has not opened that window to
+const longContext = "context-1m-"
+
 // catalog lists an Anthropic account's models from the Models API.
 type catalog struct{}
 
@@ -24,43 +34,99 @@ func Register(registry *models.Registry) {
 	registry.Register(catalog{})
 }
 
+func (catalog) Kinds() []string { return []string{anthropicconfig.Name} }
+
 // List reads every Models API page with the route's credential, an API key or a sign-in token, and returns each model with every
 // fact the reply states: its name, the moment it was made, its window and output limit, and the abilities its capabilities object lists.
+// Every page carries the betas of the listing's own and then those of the route's anthropic-beta header, each once. A page Anthropic
+// refuses with a 400 because the account has no 1M-token window is asked once more without the betas that ask for it, and the pages after
+// it go without them too. A model a later page lists again is kept once, where it was first listed.
 func (catalog) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
 	route := env.Route
-	if route.Spec != anthropicconfig.Name || strings.TrimSpace(route.APIKey) == "" {
+	if strings.TrimSpace(route.APIKey) == "" {
 		return nil, false
 	}
 	headers := map[string]string{"anthropic-version": "2023-06-01", "Accept": "application/json", "User-Agent": provider.UserAgent("icebath-cli")}
+	var own []string
 	if route.Auth == provider.AuthOAuth {
-		headers["Authorization"] = "Bearer " + route.APIKey
-		headers["anthropic-beta"] = "interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14,claude-code-20250219,oauth-2025-04-20"
-	} else {
-		headers["x-api-key"] = route.APIKey
+		own = signedBetas
+	}
+	maps.Copy(headers, route.ModelsKeyForm().Headers(route.APIKey))
+	betas := joined(own, route.Headers)
+	if len(betas) > 0 {
+		headers[provider.Betas] = strings.Join(betas, ",")
+	}
+	retried := false
+	page := func(cursor string) (any, error) {
+		address := target(route.BaseURL, cursor)
+		data, err := models.GetJSON(ctx, env.Config, address, 8*time.Second, headers)
+		if err == nil || retried || !longContextRefused(err) {
+			return data, err
+		}
+		kept := slices.DeleteFunc(slices.Clone(betas), func(beta string) bool { return strings.HasPrefix(beta, longContext) })
+		if len(kept) == len(betas) {
+			return data, err
+		}
+		retried, betas = true, kept
+		// The header stays, empty when no beta is left, so the route's own anthropic-beta header does not bring the refused beta back
+		headers[provider.Betas] = strings.Join(betas, ",")
+		log.Debug().Msg("Anthropic refused the 1M-token window to the account, so its models are listed without asking for it")
+		return models.GetJSON(ctx, env.Config, address, 8*time.Second, headers)
 	}
 	var rows []provider.Facts
-	seen, cursor := map[string]bool{}, ""
+	listed, seen, cursor := map[string]bool{}, map[string]bool{}, ""
 	for range maxPages {
-		data, err := models.GetJSON(ctx, env.Config, target(route.BaseURL, cursor), 8*time.Second, headers)
+		data, err := page(cursor)
 		if err != nil {
 			return nil, false
 		}
-		page, ok := data.(map[string]any)
+		object, ok := data.(map[string]any)
 		if !ok {
 			log.Debug().Msg("Anthropic's Models API answered with something other than an object, so no model was read")
 			return nil, false
 		}
-		items, ok := page["data"].([]any)
+		items, ok := object["data"].([]any)
 		if !ok {
 			log.Debug().Msg("Anthropic's Models API answered without a data list, so no model was read")
 			return nil, false
 		}
-		rows = append(rows, Read(items)...)
-		if cursor = next(page, seen); cursor == "" {
+		for _, row := range Read(items) {
+			if !listed[row.ID] {
+				listed[row.ID] = true
+				rows = append(rows, row)
+			}
+		}
+		if cursor = next(object, seen); cursor == "" {
 			break
 		}
 	}
 	return rows, true
+}
+
+// joined returns the betas given, then each beta of the route's anthropic-beta header that is not among them, in the order written.
+func joined(own []string, routed map[string]string) []string {
+	betas := slices.Clone(own)
+	for _, name := range slices.Sorted(maps.Keys(routed)) {
+		if !strings.EqualFold(strings.TrimSpace(name), provider.Betas) {
+			continue
+		}
+		for _, beta := range strings.Split(routed[name], ",") {
+			if beta = strings.TrimSpace(beta); beta != "" && !slices.Contains(betas, beta) {
+				betas = append(betas, beta)
+			}
+		}
+	}
+	return betas
+}
+
+// longContextRefused reports whether the failure is Anthropic's 400 that says the account has no 1M-token window.
+func longContextRefused(err error) bool {
+	failure, ok := errors.AsType[*models.StatusError](err)
+	if !ok || failure.Status != http.StatusBadRequest {
+		return false
+	}
+	said := strings.ToLower(string(failure.Body))
+	return strings.Contains(said, "long context beta") && strings.Contains(said, "yet available")
 }
 
 // target returns the base URL's address for one Models API page, starting after the given model id when one is given.

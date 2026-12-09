@@ -102,8 +102,8 @@ func (r *Reader) FoldHomes(command string) string {
 // Where a command may start for the quick re-read: separators, grouping, substitution openers, quotes (so sh -c "mkfs ..." shows its
 // payload) and the compound command keywords. The quote free form keeps ${ whole, so rm -rf ${HOME} holds
 var (
-	fallbackStarts   = regexp2.MustCompile(`\$\(|[;&|(){}`+"`"+`'"\n]|(?<![\w./-])(?:if|then|else|elif|do|while|until|!)(?=\s)`, regexp2.None)
-	fallbackUnquoted = regexp2.MustCompile(`\$\(|[;&|()`+"`"+`\n]|(?<!\$)\{|\}|(?<![\w./-])(?:if|then|else|elif|do|while|until|!)(?=\s)`, regexp2.None)
+	fallbackStarts   = regexp2.MustCompile(dialect(`\$\(|[;&|(){}`+"`"+`'"\n]|(?<![\w./-])(?:if|then|else|elif|do|while|until|!)(?=\s)`), regexp2.None)
+	fallbackUnquoted = regexp2.MustCompile(dialect(`\$\(|[;&|()`+"`"+`\n]|(?<!\$)\{|\}|(?<![\w./-])(?:if|then|else|elif|do|while|until|!)(?=\s)`), regexp2.None)
 	unquote          = strings.NewReplacer("'", "", `"`, "")
 	scratchName      = regexp.MustCompile(`\Aicebath-(?:verify|ad-hoc)-[A-Za-z0-9_.-]+\z`)
 )
@@ -210,12 +210,12 @@ func (r *Reader) hardline(l shell.Lexer, command string) string {
 	}
 	// The -WhatIf exemption holds only when every guarded statement previews on its own, judged on the raw command
 	table := hardline
-	if strings.Contains(strings.ToLower(command), "whatif") && !whatIfPreviewIsReal(command) {
+	if strings.Contains(pythonLowerName(command), "whatif") && !whatIfPreviewIsReal(command) {
 		table = hardlineNoWhatIf
 	}
 	var capped []string
 	for variant := range l.HardlineVariants(command, floors{r}, &capped) {
-		lower := strings.ToLower(variant)
+		lower := pythonLowerName(variant)
 		masked, done := "", false
 		for _, c := range table {
 			target := lower
@@ -224,7 +224,7 @@ func (r *Reader) hardline(l shell.Lexer, command string) string {
 				if !done {
 					masked, done = lower, true
 					if !hasCarrier(l, variant) {
-						masked = strings.ToLower(l.MaskProse(variant))
+						masked = pythonLowerName(l.MaskProse(variant))
 					}
 				}
 				target = masked
@@ -248,7 +248,7 @@ func (r *Reader) hardline(l shell.Lexer, command string) string {
 // as code, which can refuse more than the full scan; no rule here is slower than linear
 func (r *Reader) fallback(command string) string {
 	for _, text := range []string{command, shell.ExpandANSIC(command), r.normalize(shell.Lexer{}, command)} {
-		lowered := strings.ToLower(text)
+		lowered := pythonLowerName(text)
 		unquoted := unquote.Replace(lowered)
 		for _, variant := range []string{lowered, breakStarts(fallbackStarts, lowered), unquoted, breakStarts(fallbackUnquoted, unquoted)} {
 			for _, c := range hardline {
@@ -309,7 +309,7 @@ func (r *Reader) walkDangerous(l shell.Lexer, command string, only map[string]bo
 				// A quoted | ri -r is prose, unless a launcher at command position runs the quoted text as a script
 				hit = fires(l, c, masked) || c.description == psPipeAlias && fires(l, c, lower) && quotedTextExecuted(l, variant, c.re)
 			case c.description == credentialUpload:
-				hit = uploadOwned(c, lower)
+				hit = uploadOwned(l, c, lower)
 			default:
 				hit = fires(l, c, lower)
 			}
@@ -328,7 +328,7 @@ func (r *Reader) walkDangerous(l shell.Lexer, command string, only map[string]bo
 		}
 		return
 	}
-	for _, f := range execFindings(l, r.normalize(l, command)) {
+	for f := range execFindings(l, r.normalize(l, command)) {
 		if !each(f.description) {
 			return
 		}
@@ -343,12 +343,12 @@ func (r *Reader) walkDangerous(l shell.Lexer, command string, only map[string]bo
 }
 
 // Whether one upload flag the credential rule matches belongs to curl or wget, not to awk -F, cut -d or sort -t
-func uploadOwned(c compiled, lower string) bool {
+func uploadOwned(l shell.Lexer, c compiled, lower string) bool {
 	found, err := c.re.FindAllStringIndex(lower, -1)
 	if err != nil || len(found) == 0 {
 		return false
 	}
-	starts, ends := uploadOwners(lower)
+	starts, ends := uploadOwners(l, lower)
 	return slices.ContainsFunc(found, func(at []int) bool { return ownedUpload(starts, ends, at[0]) })
 }
 

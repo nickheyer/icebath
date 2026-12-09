@@ -698,8 +698,7 @@ func (c *compressor) succeeded(summary string) {
 	c.clearCooldown()
 	c.fallenBack, c.lastError = false, ""
 	c.terminal = nil
-	c.overloadAborts = 0
-	c.persist(context.Background())
+	c.resetOverload(context.Background())
 }
 
 // Date of today where the session's dates are told
@@ -798,6 +797,13 @@ func (c *compressor) failed(ctx context.Context, env *contexts.Env, err error, t
 		c.recordCooldown(failureCooldown, "No helper model can make summaries. Set a summary model in /settings under Helper models › Summaries.")
 		log.Warn().Msgf("Context compression: no provider available for summary. Middle turns will be dropped without summary for "+
 			"%.0f seconds.", failureCooldown.Seconds())
+		return "", nil
+	}
+	// The provider set for summaries is there and can't take the call now
+	if unavailable, ok := errors.AsType[*auxiliary.Unavailable](err); ok {
+		c.recordCooldown(failureCooldown, unavailable.Error())
+		log.Warn().Msgf("Context compression: the summary provider can't take the call (%s). Middle turns will be dropped without summary "+
+			"for %.0f seconds.", unavailable.Reason(), failureCooldown.Seconds())
 		return "", nil
 	}
 	kind := classify(err)

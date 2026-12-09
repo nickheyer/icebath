@@ -103,7 +103,8 @@ func (l *Lock) token() chan struct{} {
 	return l.slot
 }
 
-// state is the record that every memlock keeps. The tracks mutex guards every field except name and reentrant, which never change
+// state is the record that every memlock keeps. The tracks mutex guards every field except name and reentrant, which never change once a
+// goroutine took the lock
 type state struct {
 	// name begins each section that the lock records
 	name string
@@ -126,6 +127,12 @@ func New(name string) *Lock {
 // stays held until each Lock, LockContext and TryLock call has a matching Unlock
 func Reentrant(name string) *Lock {
 	return &Lock{state: state{name: name, reentrant: true}}
+}
+
+// Named gives a Lock that is a struct field, which New does not make, the name that begins each section it records. It is called where
+// the struct is made, before any goroutine takes the lock
+func (l *Lock) Named(name string) {
+	l.name = name
 }
 
 // Lock takes the lock and records the calling goroutine and the code that called Lock. It waits while another goroutine holds the

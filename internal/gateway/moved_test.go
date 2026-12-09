@@ -11,6 +11,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/memlock"
 )
 
 // A chat whose session moved to another profile is forgotten and told so, a late save of it writes nothing back into the profile the
@@ -78,7 +79,7 @@ func TestMovedForgetsOnlyTheChatsOfTheProfileLeft(t *testing.T) {
 	g, link, _, conn, _ := routed(t)
 	made := func(profile, chat, session string) *route {
 		return &route{Key: profile + "|" + chat, Profile: profile, Platform: link.Platform.Name, Chat: Chat{ID: chat, Kind: Direct},
-			User: Person{ID: chat}, Session: session}
+			User: Person{ID: chat}, Session: session, mu: memlock.New("route")}
 	}
 	left, stayed, arrived := made("default", "c1", "s1"), made("default", "c2", "s2"), made("other", "c3", "s3")
 	var cancelled []string

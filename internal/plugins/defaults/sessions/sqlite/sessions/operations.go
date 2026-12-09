@@ -738,7 +738,7 @@ func (s *store) workerAppend(ctx context.Context, tx *sql.Tx, session string, pa
 		}
 	}
 	var done []rowOutcome
-	count, err := s.appendTx(ctx, tx, session, messages, appendRules{holder: holder, done: &done})
+	count, err := s.appendTx(ctx, tx, session, messages, appendRules{holder: holder, reasoned: true, done: &done})
 	if err != nil {
 		return nil, err
 	}

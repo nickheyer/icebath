@@ -38,6 +38,7 @@ func (specs) Specs() []provider.Spec {
 		ModelsURL:          provider.ModelsURL(base),
 		Mode:               provider.ModeChatCompletions,
 		Auth:               provider.AuthAPIKey,
+		KeyHeader:          provider.KeyAPIKey,
 		KeyEnv:             []string{azurefoundryconfig.APIKeyEnv},
 		Aliases:            []string{"azure", "azure-ai-foundry", "azure-ai"},
 		VisionToolMessages: true,

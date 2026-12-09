@@ -239,12 +239,14 @@ func carryEntries(v held, setting config.Setting, change Change, done map[string
 		if _, ok := table[name].(map[string]any); !ok {
 			continue
 		}
+		// A name with dots in it, as a model's has, is one part of the key
+		entry := setting.Key + "." + config.Escape(name)
 		hit, drop := false, false
 		for _, field := range setting.Entry.Fields {
 			if field.Picks == "" || field.Key == "" {
 				continue
 			}
-			key := setting.Key + "." + name + "." + field.Key
+			key := entry + "." + field.Key
 			before := v.get(key)
 			moved, err := carry(v, field, key, change, done)
 			if err != nil {
@@ -253,8 +255,8 @@ func carryEntries(v held, setting config.Setting, change Change, done map[string
 			hit = hit || moved
 			drop = drop || moved && field.Need && before != nil && v.get(key) == nil
 		}
-		if drop && !v.locked(setting.Key+"."+name) {
-			if err := v.set(setting.Key+"."+name, nil); err != nil {
+		if drop && !v.locked(entry) {
+			if err := v.set(entry, nil); err != nil {
 				return changed, err
 			}
 		}
@@ -283,12 +285,19 @@ type held interface {
 	locked(key string) bool
 }
 
-// What the files of a profile keep, the administrator's pins left as they are
+// What the files of a profile keep, the administrator's pins left as they are. A key a change clears is kept with no value where Remote
+// Config would still give it from a level above the profile's
 type file struct{ cfg *config.Config }
 
-func (f file) get(key string) any              { return f.cfg.Stored(key) }
-func (f file) set(key string, value any) error { return f.cfg.Set(key, value) }
-func (f file) locked(key string) bool          { return f.cfg.Lock(key) != nil }
+func (f file) get(key string) any     { return f.cfg.Stored(key) }
+func (f file) locked(key string) bool { return f.cfg.Lock(key) != nil }
+
+func (f file) set(key string, value any) error {
+	if err := f.cfg.Set(key, value); err != nil || value != nil {
+		return err
+	}
+	return inherited(f.cfg, key)
+}
 
 // Renames each entry in place, as the settings file keeps a rename: its place among the others, its comments and every reference in it
 // stay as the user wrote them. An entry the table held under the new name already gives way to the one renamed, as the rename carries
@@ -304,6 +313,9 @@ func (f file) rename(key string, table map[string]any, names map[string]string) 
 			if err := f.cfg.SetNamed(key, nil, name); err != nil {
 				return err
 			}
+			if err := inherited(f.cfg, key+"."+config.Escape(name)); err != nil {
+				return err
+			}
 			continue
 		case strings.Contains(name, ".") || strings.Contains(to, "."):
 			dotted = append(dotted, name)
@@ -315,6 +327,9 @@ func (f file) rename(key string, table map[string]any, names map[string]string) 
 			}
 		}
 		if err := f.cfg.Move(key+"."+name, to); err != nil {
+			return err
+		}
+		if err := inherited(f.cfg, key+"."+config.Escape(name)); err != nil {
 			return err
 		}
 	}
@@ -334,7 +349,16 @@ func (f file) rename(key string, table map[string]any, names map[string]string) 
 			whole[names[name]] = entry
 		}
 	}
-	return f.cfg.Set(key, whole)
+	var gone []string
+	for _, name := range dotted {
+		if _, held := whole[name]; !held {
+			gone = append(gone, key+"."+config.Escape(name))
+		}
+	}
+	if err := f.cfg.Set(key, whole); err != nil {
+		return err
+	}
+	return inherited(f.cfg, gone...)
 }
 
 // What a session keeps over the files of its profile, by key, read through to the files for a key it keeps nothing under

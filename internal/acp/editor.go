@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -18,8 +19,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 	"github.com/nickheyer/icebath/v2/pkg/acp"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/lang"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -194,7 +197,17 @@ func (e *editor) drop(f *following) {
 	if loan != nil {
 		if servers, lends := capability[Servers](&e.host.Registry); lends {
 			ctx, cancel := context.WithTimeout(context.WithoutCancel(e.ctx), keepWait)
-			if err := e.host.Keep(ctx, f.session(), servers.Settings(e.cfg, "", nil)); err != nil {
+			id := f.session()
+			_, err := sessions.Resend(ctx, nil, func(ctx context.Context) (*sessionsv1.Session, error) {
+				store, err := e.store()
+				if err != nil {
+					return nil, err
+				}
+				return store.Get(ctx, id)
+			}, func(ctx context.Context, _ *sessionsv1.Session) (struct{}, error) {
+				return struct{}{}, e.host.Keep(ctx, id, servers.Settings(e.cfg, "", nil))
+			})
+			if err != nil {
 				log.Warn().Str("session", f.session()).Err(err).
 					Msg("The editor's MCP server list stays in the session's settings")
 			}
@@ -242,6 +255,48 @@ func (e *editor) named(id string) (*following, error) {
 
 func (e *editor) store() (sessions.Store, error) {
 	return e.host.store(e.cfg)
+}
+
+// reread returns the read that sessions.Resend takes for a session of the store
+func reread(store sessions.Store, id string) func(ctx context.Context) (*sessionsv1.Session, error) {
+	return func(ctx context.Context) (*sessionsv1.Session, error) { return store.Get(ctx, id) }
+}
+
+// changed sends a change of the session the way every sender of one does (sessions.Resend): the session is read again from the store
+// and the change sent once more when it moved on since it was read. A failure comes back as refused tells it
+func changed(ctx context.Context, store sessions.Store, session *sessionsv1.Session, change func(ctx context.Context) error) error {
+	_, err := sessions.Resend(ctx, session, reread(store, session.GetId()), func(ctx context.Context, _ *sessionsv1.Session) (struct{}, error) {
+		return struct{}{}, change(ctx)
+	})
+	return refused(ctx, err)
+}
+
+// refused returns the failure of a change of a session as the editor is told it: a refusal in the words sessions.Told gives it, any other
+// failure as it came
+func refused(ctx context.Context, err error) error {
+	if _, ok := fault.Refused(err); ok {
+		return acp.InternalError(strs.Full(sessions.Told(lang.Of(ctx), err, nil)))
+	}
+	return err
+}
+
+// resent returns the option with its Set sent the way every change of a session is sent (sessions.Resend), the session read again from
+// the store and the value set once more when it moved on, and a refusal said in the words sessions.Told gives it
+func resent(store sessions.Store, id string, option Option) Option {
+	set := option.Set
+	if set == nil {
+		return option
+	}
+	option.Set = func(ctx context.Context, value string) (string, error) {
+		note, err := sessions.Resend(ctx, nil, reread(store, id), func(ctx context.Context, _ *sessionsv1.Session) (string, error) {
+			return set(ctx, value)
+		})
+		if _, ok := fault.Refused(err); ok {
+			return "", errors.New(sessions.Told(lang.Of(ctx), err, nil))
+		}
+		return note, err
+	}
+	return option
 }
 
 // The folder an editor names for a session, refused when it is no whole path
@@ -356,7 +411,7 @@ func (e *editor) follow(ctx context.Context, id string, session *sessionsv1.Sess
 			if option.Starts == "" || option.Starts == option.Value {
 				continue
 			}
-			if _, err := take(ctx, option, option.Starts); err != nil {
+			if _, err := take(ctx, resent(store, session.GetId(), option), option.Starts); err != nil {
 				return nil, nil, err
 			}
 		}
@@ -377,7 +432,9 @@ func (e *editor) follow(ctx context.Context, id string, session *sessionsv1.Sess
 	var loan Loan
 	if servers, lends := capability[Servers](&e.host.Registry); lends {
 		loan = servers.Lend(e.cfg, cwd, handed)
-		if err := agent.Keep(ctx, session.GetId(), servers.Settings(e.cfg, cwd, handed)); err != nil {
+		if err := changed(ctx, store, session, func(ctx context.Context) error {
+			return agent.Keep(ctx, session.GetId(), servers.Settings(e.cfg, cwd, handed))
+		}); err != nil {
 			if loan != nil {
 				loan.Release()
 			}
@@ -510,7 +567,7 @@ func (e *editor) create(ctx context.Context, request acp.SessionRequest) (any, e
 	}
 	session, err := store.Create(ctx, &sessionsv1.Session{Profile: e.cfg.Profile(), Source: Source, Directory: cwd})
 	if err != nil {
-		return nil, err
+		return nil, refused(ctx, err)
 	}
 	out, after, err := e.follow(ctx, session.GetId(), session, cwd, request.MCPServers, true, false)
 	if err != nil {
@@ -564,7 +621,7 @@ func (e *editor) open(ctx context.Context, request acp.SessionRequest, replayed 
 		}
 	}
 	if sessions.Surface(session) != Source || change.Directory != nil {
-		if err := store.Update(ctx, session.GetId(), change); err != nil {
+		if err := changed(ctx, store, session, func(ctx context.Context) error { return store.Update(ctx, session.GetId(), change) }); err != nil {
 			return nil, err
 		}
 	}
@@ -633,9 +690,12 @@ func (e *editor) fork(ctx context.Context, request acp.SessionRequest) (any, err
 	if err != nil {
 		return nil, err
 	}
-	forked, err := store.Branch(ctx, &sessionsv1.BranchRequest{Id: source.GetId(), Profile: e.cfg.Profile(), Source: Source})
+	forked, err := sessions.Resend(ctx, source, reread(store, source.GetId()),
+		func(ctx context.Context, _ *sessionsv1.Session) (*sessionsv1.Session, error) {
+			return store.Branch(ctx, &sessionsv1.BranchRequest{Id: source.GetId(), Profile: e.cfg.Profile(), Source: Source})
+		})
 	if err != nil {
-		return nil, err
+		return nil, refused(ctx, err)
 	}
 	cwd := forked.GetDirectory()
 	if strings.TrimSpace(request.Cwd) != "" {
@@ -648,7 +708,7 @@ func (e *editor) fork(ctx context.Context, request acp.SessionRequest) (any, err
 	if cwd != forked.GetDirectory() {
 		change.Directory = &cwd
 	}
-	if err := store.Update(ctx, forked.GetId(), change); err != nil {
+	if err := changed(ctx, store, forked, func(ctx context.Context) error { return store.Update(ctx, forked.GetId(), change) }); err != nil {
 		return nil, err
 	}
 	out, after, err := e.follow(ctx, forked.GetId(), forked, cwd, handed, true, false)
@@ -759,7 +819,11 @@ func (e *editor) set(ctx context.Context, id, value string, pick func(options []
 	if !ok {
 		return acp.InvalidParams("The session has no " + what + ".")
 	}
-	note, err := take(ctx, option, value)
+	store, err := e.store()
+	if err != nil {
+		return err
+	}
+	note, err := take(ctx, resent(store, f.session(), option), value)
 	if err != nil {
 		return err
 	}
@@ -873,7 +937,12 @@ func (e *editor) prompt(ctx context.Context, request acp.PromptRequest) (any, er
 		before = session.GetUsage()
 	}
 	e.troubles(f)
-	if err := window.Send(ctx, Said{ID: id, Text: text, Media: media}); err != nil {
+	if _, err := sessions.Resend(ctx, nil, reread(store, began), func(ctx context.Context, _ *sessionsv1.Session) (struct{}, error) {
+		return struct{}{}, window.Send(ctx, Said{ID: id, Text: text, Media: media})
+	}); err != nil {
+		if _, ok := fault.Refused(err); ok {
+			return nil, refused(ctx, err)
+		}
 		return nil, acp.InvalidParams(strs.Full(err.Error()))
 	}
 	out := &acp.PromptResponse{StopReason: acp.StopEndTurn, UserMessageID: id}

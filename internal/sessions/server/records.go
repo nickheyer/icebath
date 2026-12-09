@@ -244,13 +244,23 @@ func (s *service) List(ctx context.Context, request *sessionsv1.ListRequest) (*s
 	if err != nil {
 		return nil, err
 	}
+	// The stamp is read before the rows, so a change between the two reads shows as a newer stamp and the client reads again
+	response := &sessionsv1.ListResponse{}
+	if revision, cookie, kept, err := store.ListRevision(ctx, sessions.ListWait); err == nil && kept {
+		response.Revision, response.Cookie = revision, cookie
+	} else if err == nil {
+		if _, digest, err := store.ListDigest(ctx, sessions.ListWait); err == nil {
+			response.Digest = digest
+		}
+	}
 	list, more, err := store.List(ctx, filter)
 	if err != nil {
 		return nil, failure(err)
 	}
 	// A session whose conversation a turn of any live process holds now is marked as running one, as upstream's session tree marks it
 	MarkRunning(ctx, store, filter.GetProfile(), list...)
-	return &sessionsv1.ListResponse{Sessions: list, More: more}, nil
+	response.Sessions, response.More = list, more
+	return response, nil
 }
 
 // MarkRunning marks each of the sessions in whose conversation a turn of a live process, this one or another, runs now, as upstream's

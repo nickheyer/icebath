@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -15,7 +14,6 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/git"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // Longest one git step of a subagent's tree may take
@@ -94,59 +92,11 @@ func (l *Leftover) unproven(reason, unmeasured string) Leftover {
 // Inspects a finished subagent's tree: an empty clean one is removed with its branch, one holding work archived and removed with its
 // branch kept, as the profile's settings allow
 func (w *Worktrees) FinishSubagent(cfg *config.Config, tree Tree) Leftover {
-	l := Leftover{Path: tree.Path, Branch: tree.Branch}
-	if tree.Path == "" || !fsx.IsDir(tree.Path) {
-		l.Pruned = true
+	l, proven := inspectSubagent(tree)
+	if !proven {
 		return l
 	}
-	if tree.Base == "" {
-		return l.unproven("no base commit recorded, so the commits can't be counted", "commits")
-	}
 	ctx := context.Background()
-	env := repoEnv(ctx, tree.Path)
-	if env == nil {
-		return l.unproven("filter discovery failed", "dirty")
-	}
-	var failed, unmeasured []string
-	for _, probe := range []struct {
-		field, label string
-		args         []string
-	}{
-		{"commits", "rev-list", []string{"rev-list", "--count", tree.Base + "..HEAD"}},
-		{"dirty", "status", []string{"status", "--porcelain", "--untracked-files=normal"}},
-	} {
-		result, err := run(ctx, tree.Path, env, subagentGit, probe.args...)
-		if err != nil {
-			return l.unproven(fmt.Sprintf("git %s could not run: %v", probe.label, err), "commits/dirty")
-		}
-		if result.Code != 0 {
-			failed = append(failed, fmt.Sprintf("%s exit %d: %s", probe.label, result.Code, strings.TrimSpace(result.Stderr)))
-			unmeasured = append(unmeasured, probe.field)
-			continue
-		}
-		out := strings.TrimSpace(result.Stdout)
-		if probe.field == "dirty" {
-			l.Dirty = out != ""
-			continue
-		}
-		if out != "" {
-			n, err := strconv.Atoi(out)
-			if err != nil {
-				return l.unproven(fmt.Sprintf("git rev-list printed %s instead of a commit count", out), "commits/dirty")
-			}
-			l.Commits = n
-		}
-	}
-	if len(failed) > 0 {
-		return l.unproven(strings.Join(failed, ", "), strings.Join(unmeasured, "/"))
-	}
-	if !l.Dirty {
-		edits, err := hiddenEdits(ctx, tree.Path, nil)
-		if err != nil {
-			return l.unproven(fmt.Sprintf("index flag probe failed: %v", err), "dirty")
-		}
-		l.Dirty = len(edits) > 0
-	}
 	if l.Commits != 0 || l.Dirty {
 		return w.archiveSubagent(cfg, tree, l)
 	}

@@ -80,7 +80,8 @@ func TestDeactivateCountsTheActiveRows(t *testing.T) {
 	if messages, calls := rowsCounts(t, st, id); messages != 3 || calls != 0 {
 		t.Errorf("after the append the session counts %d messages and %d tool calls, want 3 and 0", messages, calls)
 	}
-	if err := st.Compact(ctx, id, 0, revisionOf(t, st, id), []*sessionsv1.Message{plainMessage(sessionsv1.Role_ROLE_ASSISTANT, "summary")}); err != nil {
+	if err := st.Compact(ctx, id, 0, revisionOf(t, st, id), []*sessionsv1.Message{plainMessage(sessionsv1.Role_ROLE_ASSISTANT, "summary")}, nil,
+		nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := rowsTexts(messagesContractModel(t, st, id)); !slices.Equal(got, []string{"summary", "u0", "u2", "u3"}) {

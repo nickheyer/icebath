@@ -603,12 +603,12 @@ func describeAutoLoaded(content string) (string, bool) {
 }
 
 // The prompt /learn sends: learn a skill from what the user names, the workflow just done when they name nothing
-func Learn(request string) string {
+func Learn(request string, width int) string {
 	request = strings.TrimSpace(request)
 	if request == "" {
 		request = learnDefault
 	}
-	return "[/learn] The user wants you to learn a reusable skill from the request below, and save it.\n\nTHE REQUEST:\n" + request + "\n\n" + learnBody
+	return "[/learn] The user wants you to learn a reusable skill from the request below, and save it.\n\nTHE REQUEST:\n" + request + "\n\n" + learnBody(width)
 }
 
 // Slash commands of the skills and the bundles of the scope by key, a skill's winning over a bundle's of the same key

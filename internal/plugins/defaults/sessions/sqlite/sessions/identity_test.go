@@ -581,7 +581,7 @@ func TestCallUIDsSurviveEveryCopy(t *testing.T) {
 		copied.Id, copied.ModelOnly = 0, true
 		compacted = append(compacted, copied)
 	}
-	if err := st.Compact(ctx, id, model[len(model)-1].GetId(), revisionOf(t, st, id), compacted); err != nil {
+	if err := st.Compact(ctx, id, model[len(model)-1].GetId(), revisionOf(t, st, id), compacted, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if model, err = st.Messages(ctx, id, sessions.Model); err != nil {

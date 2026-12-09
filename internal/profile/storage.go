@@ -194,6 +194,36 @@ func (p *Profiles) ensure(dir string, h home.Home) error {
 	return nil
 }
 
+// Gives a folder icebath made in a home a package manager keeps the group-shared mode the home makes folders with, and the set-group bit of
+// the folder above it, as the umask of the user who made it is not the install's. Nothing for a home whose modes icebath decides or that a
+// container, ICEBATH_SKIP_CHMOD or Windows keeps, nothing through a link and nothing for what is no folder
+func shareMade(h home.Home, dir string) error {
+	if !strings.HasPrefix(h.Kept, managedKeptPrefix) || runtime.GOOS == "windows" {
+		return nil
+	}
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() {
+		return err
+	}
+	mode := h.Made
+	if mode == 0 {
+		mode = 0o770
+	}
+	if parent, err := os.Stat(filepath.Dir(dir)); err == nil && parent.Mode()&fs.ModeSetgid != 0 {
+		mode |= fs.ModeSetgid
+	}
+	kept := fs.ModePerm | fs.ModeSetgid
+	if info.Mode()&kept == mode&kept {
+		return nil
+	}
+	if err := os.Chmod(dir, mode); err != nil {
+		if mode&fs.ModeSetgid == 0 || os.Chmod(dir, mode&^fs.ModeSetgid) != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func ensureManaged(root, dir, manager string, mode fs.FileMode, found []string) error {
 	if mode == 0 {
 		mode = 0o770

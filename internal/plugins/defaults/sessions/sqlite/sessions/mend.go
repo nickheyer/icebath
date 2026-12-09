@@ -33,7 +33,7 @@ const (
 	lentRow
 	// The stored text alone: a message without a version named a reply that another writer had filled
 	lentText
-	// The display kind and the refusal notice that the row holds and the message lacked
+	// The display kind, the refusal notice and the data use that the row holds and the message lacked
 	lentDisplay
 )
 
@@ -52,8 +52,8 @@ type rowOutcome struct {
 //   - With a version that the row no longer has, another writer changed the row after the message was read: nothing is written and the
 //     row as stored is lent whole (BatchAdopted).
 //   - With the row's version, the message is the newer state of the row: the columns the message owns are written over the row when one of
-//     them differs, a token count of 0 keeping the stored one, and the display kind and refusal notice the message lacks are lent from the
-//     row (BatchRepaired).
+//     them differs, a token count of 0 keeping the stored one, and the display kind, refusal notice and data use the message lacks are lent
+//     from the row (BatchRepaired).
 //   - Without a version, a reply whose stored text is blank takes the message's text, compared with the text it holds in the same
 //     statement, so a stream cut off before its text was stored is filled in (BatchRepaired). A reply with stored text was filled by
 //     another writer, and its text alone is lent (BatchAdopted). A row of another role is left as it is (BatchRepaired).
@@ -108,9 +108,9 @@ func mendRow(ctx context.Context, q querier, id string, m *sessionsv1.Message) (
 
 // addressedRow returns the stored row a message names by its id: the row with that id in the session while it is active, else the one
 // active copy of it that a compaction made, with the uid, the role, every column the message owns and the text sent, display kind,
-// platform id, refusal notice, admission and once key of the row alike, else the row itself. A time is no identity here, since a copy takes
-// the time it was stored at, and of the display metadata a copy keeps only the refusal notice, so the notice is the part compared. It
-// returns nil for an id the session does not hold and for a row of another role
+// platform id, refusal notice, data use, admission and once key of the row alike, else the row itself. A time is no identity here, since a
+// copy takes the time it was stored at, and of the display metadata a copy keeps only the refusal notice and the data use, so those are the
+// parts compared. It returns nil for an id the session does not hold and for a row of another role
 func addressedRow(ctx context.Context, q querier, id string, message int64, r sessionsv1.Role) (*sessionsv1.Message, error) {
 	var active int
 	err := q.QueryRowContext(ctx, `SELECT active FROM messages WHERE id = ? AND session_id = ? AND role = ?`, message, id, roles[r]).Scan(&active)
@@ -132,6 +132,8 @@ func addressedRow(ctx context.Context, q querier, id string, message int64, r se
 			AND c.platform_message_id IS o.platform_message_id AND c.observed IS o.observed AND c.admission IS o.admission
 			AND c.once_key IS o.once_key AND json_extract(CASE WHEN json_valid(c.display_metadata) THEN c.display_metadata ELSE '{}' END, '$.content_refused.notice')
 				IS json_extract(CASE WHEN json_valid(o.display_metadata) THEN o.display_metadata ELSE '{}' END, '$.content_refused.notice')
+			AND json_extract(CASE WHEN json_valid(c.display_metadata) THEN c.display_metadata ELSE '{}' END, '$.data_use')
+				IS json_extract(CASE WHEN json_valid(o.display_metadata) THEN o.display_metadata ELSE '{}' END, '$.data_use')
 			ORDER BY c.id DESC LIMIT 2`, message)
 		if err != nil {
 			return nil, err
@@ -269,8 +271,8 @@ func fillBlank(ctx context.Context, q querier, id string, row, m *sessionsv1.Mes
 	return one(ctx, q, row.GetId())
 }
 
-// displayLent returns the display kind and refusal notice of the stored row that the message lacks, for the caller to take, and nil when the
-// message lacks neither or the row holds neither
+// displayLent returns the display kind, refusal notice and data use of the stored row that the message lacks, for the caller to take, and
+// nil when the row holds none of those the message lacks
 func displayLent(m, row *sessionsv1.Message) *sessionsv1.Message {
 	lent := &sessionsv1.Message{}
 	if m.GetDisplay() == "" {
@@ -279,7 +281,10 @@ func displayLent(m, row *sessionsv1.Message) *sessionsv1.Message {
 	if m.GetRefused() == "" {
 		lent.Refused = row.GetRefused()
 	}
-	if lent.Display == "" && lent.Refused == "" {
+	if len(m.GetDataUse()) == 0 {
+		lent.DataUse = row.GetDataUse()
+	}
+	if lent.Display == "" && lent.Refused == "" && len(lent.DataUse) == 0 {
 		return nil
 	}
 	return lent
@@ -310,7 +315,7 @@ func lendRows(notes []workers.Annotation, done []rowOutcome) error {
 
 // lentObject returns the part of the stored row an append lent as the JSON object the worker wire carries, nil when it lent none: a whole
 // row as the protojson object of the message with the proto field names, the stored text as {"text", "_content_only": true}, and the
-// display kind and refusal notice as the keys "display" and "refused" that the row holds beside "_metadata_only": true
+// display kind, refusal notice and data use as the keys "display", "refused" and "data_use" that the row holds beside "_metadata_only": true
 func lentObject(o rowOutcome) (json.RawMessage, error) {
 	switch o.part {
 	case lentRow:
@@ -324,6 +329,9 @@ func lentObject(o rowOutcome) (json.RawMessage, error) {
 		}
 		if notice := o.Canonical.GetRefused(); notice != "" {
 			lent["refused"] = notice
+		}
+		if use := o.Canonical.GetDataUse(); len(use) > 0 {
+			lent["data_use"] = use
 		}
 		return json.Marshal(lent)
 	}

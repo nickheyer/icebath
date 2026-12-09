@@ -94,7 +94,7 @@ func hostedDocuments(request, text, root string) []*jsonx.Object {
 		if runtime.GOOS == "windows" {
 			same = strings.EqualFold(within, root)
 		}
-		name := filepath.Base(value)
+		name := ledgerName(value)
 		if same && ledgerDigestName.MatchString(filepath.Base(folder)) && !ledgerAPIImage.MatchString(name) {
 			out = append(out, jsonx.NewObject("path", value, "sha256", filepath.Base(folder)))
 		}
@@ -110,6 +110,18 @@ func ledgerUp(path string) bool {
 		}
 	}
 	return false
+}
+
+// ledgerName returns the last name of the path as pathlib reads it: the names between the separators of the system past the volume, with
+// the empty ones and "." left out, and empty text for a path that has none
+func ledgerName(path string) string {
+	parts := strings.FieldsFunc(path[len(filepath.VolumeName(path)):], func(r rune) bool { return r == '/' || r == filepath.Separator })
+	for i := len(parts) - 1; i >= 0; i-- {
+		if parts[i] != "." {
+			return parts[i]
+		}
+	}
+	return ""
 }
 
 // ledgerLossy returns the bytes as text the way Python decodes UTF-8 with errors="replace": each character that is valid UTF-8 as it
@@ -226,7 +238,7 @@ func mentionsIn(ctx context.Context, q querier, references []*jsonx.Object, afte
 			return nil, ledgerCorrupt("digest")
 		}
 		for _, separator := range []string{"/", `\`} {
-			tail := digest + separator + filepath.Base(path)
+			tail := digest + separator + ledgerName(path)
 			needles[tail] = path
 			if escaped, err := jsonx.Dumps(tail, jsonx.Style{}); err == nil && len(escaped) >= 2 {
 				needles[string(escaped[1:len(escaped)-1])] = path

@@ -400,11 +400,16 @@ func addDelete(parent *cobra.Command, at func(*cobra.Command) *run) {
 			} else if session.GetPinned() {
 				r.printf("⚠ Deleting the pinned session %s.", named(session))
 			}
-			if _, err := r.service.Delete(r.ctx(), &sessionsv1.DeleteRequest{Id: id, Profile: session.GetProfile()}); err != nil {
+			if _, err := sessions.Resend(r.ctx(), session, sessions.Reread(r.service, id, session.GetProfile()),
+				func(ctx context.Context, read *sessionsv1.Session) (*sessionsv1.DeleteResponse, error) {
+					revision, generation := sessions.Fences(read)
+					return r.service.Delete(ctx, &sessionsv1.DeleteRequest{Id: id, Profile: session.GetProfile(), ExpectedRevision: revision,
+						ExpectedGeneration: generation})
+				}); err != nil {
 				if connect.CodeOf(err) == connect.CodeNotFound {
 					return notFound(args[0])
 				}
-				return reason(r.ctx(), err)
+				return told(r.ctx(), err, clearing(session))
 			}
 			r.printf("✓ Deleted the session %s.", named(session))
 			return nil
@@ -430,7 +435,13 @@ func addRename(parent *cobra.Command, at func(*cobra.Command) *run) {
 			case strings.ContainsAny(title, "\r\n"):
 				return errors.New("A title must fit on one line.")
 			}
-			if _, err := r.service.Rename(r.ctx(), &sessionsv1.RenameRequest{Id: session.GetId(), Title: title, Profile: session.GetProfile()}); err != nil {
+			// A title is no turn's work, so the rename carries the revision it read and no generation
+			if _, err := sessions.Resend(r.ctx(), session, sessions.Reread(r.service, session.GetId(), session.GetProfile()),
+				func(ctx context.Context, read *sessionsv1.Session) (*sessionsv1.RenameResponse, error) {
+					revision, _ := sessions.Fences(read)
+					return r.service.Rename(ctx, &sessionsv1.RenameRequest{Id: session.GetId(), Title: title, Profile: session.GetProfile(),
+						ExpectedRevision: revision})
+				}); err != nil {
 				if connect.CodeOf(err) == connect.CodeNotFound {
 					return notFound(args[0])
 				}
@@ -503,7 +514,12 @@ func addPins(parent *cobra.Command, at func(*cobra.Command) *run) {
 			for _, raw := range args {
 				session, err := r.resolve(raw)
 				if err == nil {
-					_, err = r.service.Mark(r.ctx(), &sessionsv1.MarkRequest{Id: session.GetId(), Pinned: &on, Profile: session.GetProfile()})
+					_, err = sessions.Resend(r.ctx(), session, sessions.Reread(r.service, session.GetId(), session.GetProfile()),
+						func(ctx context.Context, read *sessionsv1.Session) (*sessionsv1.MarkResponse, error) {
+							revision, generation := sessions.Fences(read)
+							return r.service.Mark(ctx, &sessionsv1.MarkRequest{Id: session.GetId(), Pinned: &on, Profile: session.GetProfile(),
+								ExpectedRevision: revision, ExpectedGeneration: generation})
+						})
 					if connect.CodeOf(err) == connect.CodeNotFound {
 						err = notFound(raw)
 					}

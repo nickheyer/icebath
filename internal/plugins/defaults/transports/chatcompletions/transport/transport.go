@@ -84,8 +84,11 @@ func (c *client) Stream(ctx context.Context, request *provider.Request, fn provi
 	var slower transport.Slower
 	known := transport.Know(ctx, c.r.models, cmp.Or(request.Config, c.r.config), c.route, request.Model)
 	for asked := request; ; {
+		var sent map[string]any
 		response, err := transport.Resend(ctx, known, fn, func(fn provider.StreamFunc) (*provider.Response, map[string]any, error) {
-			return c.tier(ctx, asked, known, fn)
+			response, body, err := c.tier(ctx, asked, known, slower.Refused(), fn)
+			sent = body
+			return response, body, err
 		})
 		if err == nil && response != nil && slower.Refused() {
 			response.Refused = "flex"
@@ -93,22 +96,29 @@ func (c *client) Stream(ctx context.Context, request *provider.Request, fn provi
 		if err == nil || ctx.Err() != nil {
 			return response, err
 		}
-		again, stopped := slower.Again(ctx, err, asked, cmp.Or(c.route.Provider, "The provider"), known, fn)
+		// The tier is read from the body sent, which holds the fields that the provider's settings and extra_body add as well
+		view := *asked
+		view.Extra = sent
+		again, stopped := slower.Again(ctx, err, &view, cmp.Or(c.route.Provider, "The provider"), known, fn)
 		if stopped != nil {
 			return nil, stopped
 		}
 		if again == nil {
 			return nil, err
 		}
-		asked = again
+		if slower.Refused() {
+			usual := *asked
+			usual.Extra = known.Facts.WithoutTier(asked.Extra)
+			asked = &usual
+		}
 	}
 }
 
 // One request at the tier it asks, built from what is known of its model and sent again where a refusal of how it is streamed can be
-// fixed. With the body it last sent
-func (c *client) tier(ctx context.Context, request *provider.Request, known *transport.Model, fn provider.StreamFunc) (*provider.Response,
-	map[string]any, error) {
-	p, err := c.prepare(ctx, request, known)
+// fixed, every tier field left out when it goes at the usual tier. With the body it last sent
+func (c *client) tier(ctx context.Context, request *provider.Request, known *transport.Model, usual bool, fn provider.StreamFunc) (
+	*provider.Response, map[string]any, error) {
+	p, err := c.build(ctx, request, known, usual)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -180,7 +190,7 @@ func (c *client) unmask(ctx context.Context, p *prepared, fn provider.StreamFunc
 		return nil, false, cause
 	}
 	c.r.unmasked.Store(key, time.Now())
-	response, err := c.complete(ctx, p, nil)
+	response, err := c.complete(ctx, p, openings(fn))
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, true, err
@@ -274,6 +284,7 @@ func (c *client) stream(ctx context.Context, p *prepared, fn provider.StreamFunc
 		return nil, false, p.refused.Transport(ctx, sent(watch.Failed(ctx, err)))
 	}
 	defer response.Body.Close()
+	opened(fn, response)
 	if attempt.Err() != nil {
 		return nil, false, p.refused.Transport(ctx, sent(watch.Failed(ctx, attempt.Err())))
 	}
@@ -342,6 +353,40 @@ func (c *client) final(ctx context.Context, p *prepared, fn provider.StreamFunc,
 	return reply, false, transport.Replay(reply, fn)
 }
 
+// opened tells the consumer of a request that the provider's answer arrived, with its headers, before its status is judged, so the rate
+// limits a refusal states are kept as well
+func opened(fn provider.StreamFunc, response *http.Response) {
+	if fn != nil {
+		_ = fn(provider.StreamEvent{Kind: provider.EventOpened, Header: response.Header})
+	}
+}
+
+// serial passes the events on one at a time, for a request whose answer opens on another goroutine than the one telling its wait
+func serial(fn provider.StreamFunc) provider.StreamFunc {
+	if fn == nil {
+		return nil
+	}
+	var mu sync.Mutex
+	return func(event provider.StreamEvent) error {
+		mu.Lock()
+		defer mu.Unlock()
+		return fn(event)
+	}
+}
+
+// openings passes on only the opened answers of a request whose other events the user is not shown
+func openings(fn provider.StreamFunc) provider.StreamFunc {
+	if fn == nil {
+		return nil
+	}
+	return func(event provider.StreamEvent) error {
+		if event.Kind != provider.EventOpened {
+			return nil
+		}
+		return fn(event)
+	}
+}
+
 // Body of an answer, inflated when the server sent it gzipped on its own
 func decoded(response *http.Response) (io.Reader, error) {
 	if strings.EqualFold(response.Header.Get("Content-Encoding"), "gzip") {
@@ -352,6 +397,7 @@ func decoded(response *http.Response) (io.Reader, error) {
 
 // One request that isn't streamed, waited on for its answer under the silent request limit
 func (c *client) complete(ctx context.Context, p *prepared, fn provider.StreamFunc) (*provider.Response, error) {
+	fn = serial(fn)
 	body := maps.Clone(p.body)
 	delete(body, "stream")
 	delete(body, "stream_options")
@@ -365,7 +411,7 @@ func (c *client) complete(ctx context.Context, p *prepared, fn provider.StreamFu
 	}
 	watch := &transport.Watch{Timeouts: quiet, Model: p.request.Model, Tokens: p.tokens, Emit: fn, Known: p.known}
 	response, err := transport.Await(ctx, watch, func(ctx context.Context) (*provider.Response, error) {
-		return c.once(ctx, p, payload, timeouts)
+		return c.once(ctx, p, payload, timeouts, fn)
 	})
 	if err != nil {
 		return nil, err
@@ -373,8 +419,9 @@ func (c *client) complete(ctx context.Context, p *prepared, fn provider.StreamFu
 	return response, transport.Replay(response, fn)
 }
 
-// The request sent once and its whole answer read, within its time limit
-func (c *client) once(ctx context.Context, p *prepared, payload []byte, timeouts transport.Timeouts) (*provider.Response, error) {
+// The request sent once and its whole answer read, within its time limit, its answer told to fn as it opens
+func (c *client) once(ctx context.Context, p *prepared, payload []byte, timeouts transport.Timeouts, fn provider.StreamFunc) (*provider.Response,
+	error) {
 	limit := timeouts.Request
 	connect := 30 * time.Second
 	if timeouts.Configured {
@@ -397,6 +444,7 @@ func (c *client) once(ctx context.Context, p *prepared, payload []byte, timeouts
 		return nil, p.refused.Transport(ctx, transport.Timed(timedOut(err), transport.PhaseConnect))
 	}
 	defer response.Body.Close()
+	opened(fn, response)
 	reader, err := decoded(response)
 	if err != nil {
 		return nil, p.refused.Transport(ctx, err)

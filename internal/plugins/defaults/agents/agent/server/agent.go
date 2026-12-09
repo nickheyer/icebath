@@ -53,7 +53,9 @@ import (
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/lang"
+	"github.com/nickheyer/icebath/v2/pkg/memlock"
 	"github.com/nickheyer/icebath/v2/pkg/rpcerr"
+	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 type Agent struct {
@@ -135,9 +137,13 @@ type Agent struct {
 	// Wakes the look at who owns the sessions this process runs (recheckOwners)
 	rechecks chan struct{}
 
-	mu      sync.Mutex
+	mu      memlock.Lock
 	runs    map[string]*run
 	working sync.WaitGroup
+	// Work that writes to the store, asked while icebath closes, which Close waits for before it gives the sessions up (outside). And
+	// whether Close waits for no more of it, a.mu held
+	closing sync.WaitGroup
+	drained bool
 	// Notes for the agent that go along with each session's next reply without starting a reply, such as reactions people put on replies
 	// (reacted.go)
 	nextNotes map[string][]string
@@ -147,7 +153,7 @@ type run struct {
 	// Session id the run serves. A compression that continues the conversation in a new session moves the run to the new id
 	session atomic.Pointer[string]
 
-	mu sync.Mutex
+	mu memlock.Lock
 	// watchers maps each watcher's channel to its backlog. A window's watch has a backlog. Any other watcher has nil and is dropped once it
 	// falls behind
 	watchers map[chan *agentv1.WatchResponse]*backlog
@@ -296,6 +302,8 @@ type run struct {
 	background int
 	// The call count when the running turn began, which separates the calls made by this turn
 	turnCalls int
+	// Output tokens its own model calls had written when the turn began
+	turnOutput int64
 	// How its context is kept within the model's window
 	cx compaction
 	// Guidance for the running reply, read at the agent's next step. For the session's own agent it comes from the user. For a subagent it
@@ -317,8 +325,13 @@ type run struct {
 	doing   string
 	touched time.Time
 	wait    string
+	// when an activity stamp of the run last reached the store, under mu
+	stamped time.Time
 	// The progress of the run's turns, which the liveness watchdog of a root turn reads (liveness.go)
 	progress progress
+	// The row of the background result that work stored before the running turn began (land), which the turn's own message takes in place
+	// of a second copy (adopt). nil while there is none. r.mu held
+	landed *sessionsv1.Message
 	// Newest line on the profile's Bot Desktop since the last message, told with the next one
 	screen string
 	// Route and effort for the turn the user spoke, nil outside such a turn. And whether the session already warned that the voice mode
@@ -352,6 +365,8 @@ type run struct {
 	// The one-time pick for the user's next reply that the running reply took up, with the fallback state saved while it lasts (once.go).
 	// nil when there is none
 	once *onceTaken
+	// Whether the provider's answer to the call in flight was told as it opened, so its headers are not read twice
+	opened bool
 }
 
 // Records what the session's model request is doing now, which a subagent's liveness counts as progress
@@ -462,6 +477,8 @@ func noProvider(profile, name string) error {
 }
 
 func (a *Agent) Close() error {
+	// The running subagents of this process read as stopped by the shutdown, which a later process resumes, however their runs end
+	a.markShutdown(a.ctx)
 	a.mu.Lock()
 	a.cancel()
 	a.mu.Unlock()
@@ -473,6 +490,11 @@ func (a *Agent) Close() error {
 	}
 	a.waits.mu.Unlock()
 	a.working.Wait()
+	// The writes the sessions asked while icebath closed land before the sessions are given up
+	a.mu.Lock()
+	a.drained = true
+	a.mu.Unlock()
+	a.closing.Wait()
 	a.shutdown()
 	return nil
 }
@@ -633,6 +655,8 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 		consent := &tools.Env{Cwd: session.GetDirectory(), Config: settings, Platform: platformOf(session)}
 		a.approvals.Bind(consent, approvals.Context{Session: id, Config: settings, Source: surfaceOf(session), Finite: r.finite.Load()})
 		ctx = packages.WithConsent(ctx, tools.ConsentOf(consent))
+		ctx = context.WithValue(ctx, sentByKey{}, sentBy{asker: message.asker, platform: message.platform, window: !message.picks &&
+			message.surface != ""})
 		note, err := command.Run(ctx, &slash.Call{SessionID: id, Argument: argument, Cwd: session.GetDirectory(), Platform: platformOf(session),
 			Config: settings, Commands: message.commands, Answered: message.answered, Picks: message.picks})
 		if err != nil {
@@ -662,6 +686,10 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 	if message.surface == "tui" {
 		if why := a.modelless(r, settings); why != "" {
 			return connect.NewError(connect.CodeFailedPrecondition, why).WithDetail(&connect.ErrorDetail{Type: agentconfig.NeedsModel})
+		}
+		// A message to a session whose provider is not set up, signed out, out of credit or waiting out a limit goes back unsent with why
+		if refusal := a.unready(ctx, r, settings); refusal != nil {
+			return refusal
 		}
 	}
 	// A turn cut short when icebath stopped holds the session until it is picked up or dropped. The store is read before the run's lock
@@ -700,7 +728,7 @@ func (a *Agent) wrote(ctx context.Context, id string, message writing) error {
 	}
 	if mode == agentconfig.BusySteer && len(message.media) == 0 {
 		r.mu.Unlock()
-		if a.steerAll(ctx, r, text, message.voice, message.platform) {
+		if a.steerAll(ctx, r, text, message.voice, message.platform, message.asker.ID) {
 			r.mu.Lock()
 			defer r.mu.Unlock()
 			a.notify(r, steeredNote(text))
@@ -1037,7 +1065,17 @@ func (a *Agent) atWork(r *run) []*agentv1.WatchResponse {
 func (a *Agent) replayed(ctx context.Context, r *run, store sessions.Store, id func() string, take func(messages []*sessionsv1.Message)) error {
 	r.writing.Lock()
 	defer r.writing.Unlock()
-	messages, err := store.Messages(ctx, id(), sessions.Display)
+	// The window is shown what a window that views the session from the store is shown (view): the messages of its earlier segments too
+	// while its lineage is within the reopen limit (lineageWhole), each once with its reactions
+	lineage, err := store.ResumeLineage(ctx, id())
+	if err != nil {
+		return err
+	}
+	whole, err := a.lineageWhole(ctx, store, id(), lineage)
+	if err != nil {
+		return err
+	}
+	messages, err := store.Conversation(ctx, id(), sessions.Display, whole)
 	if err != nil {
 		return err
 	}
@@ -1180,6 +1218,30 @@ func (a *Agent) aside(work func()) bool {
 	return true
 }
 
+// outside runs work that writes to the store away from every in-memory lock: in the background where Close waits for it (aside). While
+// icebath closes it runs at once in a caller that holds no memlock, and otherwise in the background where Close waits for it before it
+// gives the sessions up. It returns false without running the work once Close waits for none and the caller holds a memlock
+func (a *Agent) outside(work func()) bool {
+	if a.aside(work) {
+		return true
+	}
+	if len(memlock.Held()) == 0 {
+		work()
+		return true
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.drained {
+		return false
+	}
+	a.closing.Add(1)
+	go func() {
+		defer a.closing.Done()
+		work()
+	}()
+	return true
+}
+
 // Sessions this process runs now
 func (a *Agent) held() []*run {
 	a.mu.Lock()
@@ -1225,6 +1287,8 @@ func (a *Agent) work(r *run) {
 	ran := false
 	for {
 		r.mu.Lock()
+		// A background result stored before the last turn and never taken by it stays where it is, and no later message takes its row
+		r.landed = nil
 		if r.child == nil && ran {
 			a.unsteered(r)
 		}
@@ -1282,7 +1346,7 @@ func (a *Agent) work(r *run) {
 			ctx = text.scope(ctx)
 		}
 		// usedUp and turnCalls describe one turn, so each turn resets them
-		r.stop, r.usedUp, r.turnCalls = stop, false, r.spent.calls
+		r.stop, r.usedUp, r.turnCalls, r.turnOutput = stop, false, r.spent.calls, r.spent.Output
 		r.halt, r.severed = "", hooks.Turn{}
 		r.started, r.asker, r.viewer = text.started, text.asker, text.viewer
 		if text.ticket != nil {
@@ -1293,6 +1357,12 @@ func (a *Agent) work(r *run) {
 		// queued
 		if text.goal && !a.goalGoes(ctx, r) {
 			a.settleAdmission(r, admission)
+			stop()
+			continue
+		}
+		// A background result lands in the session once, before its turn takes the conversation. One that the session has and answered
+		// starts no turn
+		if text.owed != "" && !a.land(ctx, r, text) {
 			stop()
 			continue
 		}
@@ -1372,9 +1442,13 @@ func (a *Agent) work(r *run) {
 		case stopped:
 			a.notify(r, agentlaunch.Stopped)
 		case err != nil:
-			told = errors.New(agentlaunch.Failed + maskedFailure(r.profile, strings.TrimPrefix(err.Error(), agentlaunch.Failed)))
+			words, signIn := a.ledFailure(r, err)
+			told = errors.New(agentlaunch.Failed + words)
 			a.notify(r, told.Error())
 			failed = true
+			if signIn != nil {
+				r.publish(&agentv1.WatchResponse{Event: &agentv1.WatchResponse_SignIn{SignIn: signIn}})
+			}
 		}
 		if was := r.failed; was != failed {
 			r.failed = failed
@@ -1473,7 +1547,7 @@ func (a *Agent) state(r *run) *agentv1.WatchResponse {
 	// The context engine counts this run's compressions and the store counts every compression in the conversation, so the count never
 	// starts over when the session runs again, here or in another process
 	if store != nil {
-		if kept, err := store.CompressionCooldown(a.ctx, r.sessionID()); err == nil {
+		if kept, err := store.Counters(a.ctx, r.sessionID()); err == nil {
 			compressions = max(compressions, kept.Compressions)
 		}
 	}
@@ -1526,6 +1600,7 @@ func (a *Agent) state(r *run) *agentv1.WatchResponse {
 		ParentId:         session.GetParentId(),
 		ConversationId:   session.GetConversationId(),
 		RouteFrom:        routeFrom,
+		ReplyOutput:      max(r.spent.Output-r.turnOutput, 0),
 	}}}
 }
 
@@ -1663,8 +1738,14 @@ func (a *Agent) append(store sessions.Store, r *run, message *sessionsv1.Message
 	defer r.writing.Unlock()
 	r.mu.Lock()
 	r.charged(message)
+	landed := r.landed
 	r.mu.Unlock()
-	if err := store.Append(a.ctx, r.sessionID(), message); err != nil {
+	if landed != nil && message.GetRole() == sessionsv1.Role_ROLE_USER {
+		if adopted, err := a.adopt(store, r, landed, message); adopted || err != nil {
+			return err
+		}
+	}
+	if err := a.persist(store, r, message); err != nil {
 		if err := a.divert(r, err, message); err != nil {
 			return err
 		}
@@ -1678,6 +1759,126 @@ func (a *Agent) append(store sessions.Store, r *run, message *sessionsv1.Message
 	r.shown = max(r.shown, message.GetId())
 	r.publish(messageEvent(a.showMessage(cfg, message)))
 	return nil
+}
+
+// land stores the background result the message tells in the run's session once, as work takes the message up and before its turn takes
+// the conversation, since the store refuses a detached row while any turn of the session runs (upstream detached_results.py). The row is
+// keyed by sessions.DeliveryKey over the compression lineage, so a result that a turn stored before its process ended, or before the ledger
+// heard of it, is found again and never stored twice. A row stored now is shown to the windows at once, and the turn then takes it as its
+// own message (adopt). A row found again that is the newest of the session was never answered, and the turn answers it the same way. It
+// reports whether the turn runs: a result the session has and answered is recorded as received, and one the store refused waits in the
+// queue again (holdBack), where it is never lost
+func (a *Agent) land(ctx context.Context, r *run, q queued) bool {
+	store, err := a.store()
+	if err != nil {
+		a.holdBack(r, q)
+		return false
+	}
+	key, err := sessions.DeliveryKey(q.owed, "")
+	if err != nil {
+		log.Warn().Str("session", r.sessionID()).Err(err).Msg("A background result without its delegation id was held back")
+		a.holdBack(r, q)
+		return false
+	}
+	id := r.sessionID()
+	message := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: cmp.Or(q.display, q.text)}
+	r.writing.Lock()
+	row, stored, err := store.AppendOnce(ctx, id, key, message)
+	if err == nil && stored {
+		cfg := a.settings(r)
+		r.mu.Lock()
+		r.landed = message
+		r.shown = max(r.shown, message.GetId())
+		r.publish(messageEvent(a.showMessage(cfg, message)))
+		r.mu.Unlock()
+	}
+	r.writing.Unlock()
+	switch {
+	case err != nil:
+		log.Info().Str("session", id).Str("delegation", q.owed).Err(err).Msg("A background result could not land in its session, so it waits in the queue")
+		a.holdBack(r, q)
+		return false
+	case stored:
+		return true
+	}
+	// The result reached the conversation before. It still opens a turn when nothing came after it, and is recorded as received otherwise
+	found, err := a.unanswered(ctx, store, id, row)
+	if err != nil {
+		log.Info().Str("session", id).Str("delegation", q.owed).Err(err).Msg("A background result could not be looked up, so it waits in the queue")
+		a.holdBack(r, q)
+		return false
+	}
+	if found == nil {
+		a.async.told(q.owed)
+		return false
+	}
+	r.mu.Lock()
+	r.landed = found
+	r.shown = max(r.shown, found.GetId())
+	r.mu.Unlock()
+	return true
+}
+
+// unanswered returns the stored message of the row when it is the newest active row of the session, which nothing answered yet, and nil
+// when the row is in an earlier segment of the conversation or a later row follows it
+func (a *Agent) unanswered(ctx context.Context, store sessions.Store, id string, row int64) (*sessionsv1.Message, error) {
+	newest, err := store.Watermark(ctx, id)
+	if err != nil || newest != row {
+		return nil, err
+	}
+	messages, err := store.Messages(ctx, id, sessions.Model)
+	if err != nil {
+		return nil, err
+	}
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i].GetId() == row {
+			return messages[i], nil
+		}
+	}
+	return nil, nil
+}
+
+// adopt takes the background result row that land stored or found as the turn's own message, so the result is stored once: the message
+// takes the row's id, uid, time and version, and the notes the turn sends with it become the text the model receives for the row. The
+// prompt a refusing hook keeps in its place is stored instead, with the row marked rewound, so the model never reads a result its turn
+// refused. It reports whether the message took the row; another user message of the run leaves the row for the turn's own message
+func (a *Agent) adopt(store sessions.Store, r *run, landed, message *sessionsv1.Message) (bool, error) {
+	id := r.sessionID()
+	if message.GetText() == withheldPrompt {
+		r.mu.Lock()
+		r.landed = nil
+		r.mu.Unlock()
+		if _, err := store.Deactivate(a.ctx, id, landed.GetId()); err != nil {
+			return false, err
+		}
+		return false, nil
+	}
+	if strings.ToValidUTF8(message.GetText(), "�") != landed.GetText() {
+		return false, nil
+	}
+	if sent := message.GetSent(); sent != "" && sent != landed.GetSent() {
+		// While the run writes through a receipt stream, the text the model receives for the row is a write of that stream
+		var err error
+		if stream := r.writesThrough(); stream != nil {
+			_, _, err = receipted(a.ctx, store, stream, func() (int, error) {
+				return workers.SetMessageAPIContent(a.ctx, stream, landed.GetId(), landed.GetText(), sent)
+			})
+		} else {
+			_, err = store.SetSent(a.ctx, id, landed.GetId(), landed.GetText(), sent)
+		}
+		if err != nil {
+			return false, err
+		}
+	}
+	message.Id, message.Uid, message.Time, message.Version, message.Once = landed.GetId(), landed.GetUid(), landed.GetTime(), landed.GetVersion(),
+		landed.GetOnce()
+	r.mu.Lock()
+	r.landed = nil
+	r.text.Reset()
+	r.reasoning.Reset()
+	r.shown = max(r.shown, message.GetId())
+	r.mu.Unlock()
+	return true, nil
 }
 
 // Sheds the checkpoints of the provider's own compaction that the older replies of the session keep, once the reply stored keeps a newer
@@ -1756,7 +1957,7 @@ func (a *Agent) notify(r *run, text string) {
 			if err := store.Note(ctx, id, after, text); err != nil {
 				log.Debug().Str("session", id).Err(err).Msg("A session's notice could not be stored")
 			}
-		}, false)
+		})
 	}
 	r.publish(noticeEvent(text))
 }
@@ -1829,6 +2030,11 @@ func busyEvent(busy bool) *agentv1.WatchResponse {
 // Adds a message the session gets from outside a turn, such as a message a background process sends when it ends. The user sees its
 // title, and the agent answers it in a separate turn after the running one
 func (a *Agent) deliver(r *run, notice tools.Notice) error {
+	if !a.holds(r) {
+		if noted, err := a.noteClosed(r, notice); noted || err != nil {
+			return err
+		}
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if notice.Title != "" {
@@ -1839,6 +2045,42 @@ func (a *Agent) deliver(r *run, notice tools.Notice) error {
 	}
 	r.push(queued{text: notice.Text, notice: true, started: approvals.StartedProcess})
 	return a.kick(r)
+}
+
+// noteClosed writes a notice for a session whose chat ended, such as one the user closed with /new, /clear or an exit, into its
+// transcript as a note that its next turn reads, since no turn of the ended chat takes the notice up (upstream session_completion_notes).
+// The model reads the note and the user sees its title at its place. The note is keyed by sessions.CompletionKey with an id minted for
+// the notice, so a write the store tries again stores it once. It reports false, with nothing written, for a session that did not end or
+// that a summary continued, whose next run takes the notice up as a turn, and for a session another live process runs, which keeps the
+// notice for this process's next run of it
+func (a *Agent) noteClosed(r *run, notice tools.Notice) (bool, error) {
+	if notice.Text == "" {
+		return false, nil
+	}
+	store, err := a.store()
+	if err != nil {
+		return false, nil
+	}
+	id := r.sessionID()
+	session, err := store.Get(a.ctx, id)
+	if err != nil || session.GetEnded() == nil || session.GetEndReason() == sessions.EndCompression {
+		return false, nil
+	}
+	key, err := sessions.CompletionKey(strs.Random(16))
+	if err != nil {
+		return false, err
+	}
+	row, _, err := store.AppendOnce(a.ctx, id, key, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: notice.Text, Display: "hidden"})
+	if err != nil {
+		log.Debug().Str("session", id).Err(err).Msg("A notice for an ended session could not be kept as a note, so it waits for the session's next run")
+		return false, nil
+	}
+	if notice.Title != "" {
+		if err := store.Note(a.ctx, id, row, notice.Title); err != nil {
+			log.Debug().Str("session", id).Err(err).Msg("The title of a note kept for an ended session could not be stored")
+		}
+	}
+	return true, nil
 }
 
 // deliverOwed adds the claimed result of a background delegation to the session's queue. The result is refused when this process no

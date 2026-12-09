@@ -225,6 +225,7 @@ func (a *Agent) take(store sessions.Store, session *sessionsv1.Session) (*run, b
 			delegated: session.GetRelation() == sessions.RelationSubagent,
 			client:    storedClient(session), overrides: sessions.OverridesOf(session), skills: storedSkills(session), shown: shown, stir: a.stir,
 			surface: surfaceOf(session), title: session.GetTitle(), notices: notices, known: session}
+		r.mu.Named("run")
 		// A session whose pick was stored as a chosen route or a client's model lock, and whose own settings name no model, resumes on
 		// that pick, so the model that a fallback served last never becomes its model
 		if model, route, ok := storedPick(session); ok {

@@ -1,69 +1,99 @@
 package provider
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/models"
+	openrouterconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openrouter/config"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
 // Credit balance of the account, the quota of the route's key and what the key spent
 func accountUsage(ctx context.Context, cfg *config.Config, route provider.Route) (*provider.AccountUsage, error) {
-	token, base := strings.TrimSpace(route.APIKey), strings.TrimRight(route.BaseURL, "/")
-	if token == "" {
-		return nil, nil
-	}
-	headers := map[string]string{"Authorization": "Bearer " + token, "Accept": "application/json"}
-	data := func(path string) (map[string]any, error) {
-		body, err := models.Request(ctx, cfg, "GET", base+"/"+path, headers, nil, 10*time.Second)
-		if err != nil {
-			return nil, err
-		}
-		inner, _ := body["data"].(map[string]any)
-		return inner, nil
-	}
-	credits, err := data("credits")
+	token, err := route.Key(ctx)
 	if err != nil {
 		return nil, err
 	}
-	key, err := data("key")
-	if err != nil {
-		key = nil
+	if token == "" {
+		return nil, nil
 	}
-	total, _ := credits["total_credits"].(float64)
-	spent, _ := credits["total_usage"].(float64)
+	base := cmp.Or(strings.TrimRight(strings.TrimSpace(route.BaseURL), "/"), openrouterconfig.BaseURL)
+	headers := route.ModelsKeyForm().Headers(token)
+	headers["Accept"] = "application/json"
+	read := func(path string) (map[string]any, error) {
+		return models.Request(ctx, cfg, "GET", base+"/"+path, headers, nil, 10*time.Second)
+	}
+	credits, err := read("credits")
+	if err != nil {
+		return nil, err
+	}
+	raw := map[string]any{"credits": credits}
+	key, err := read("key")
+	if err == nil {
+		raw["key"] = key
+	}
+	balance, _ := credits["data"].(map[string]any)
+	quota, _ := key["data"].(map[string]any)
+	total, _ := number(balance["total_credits"])
+	spent, _ := number(balance["total_usage"])
 	details := []string{"Credit left: " + money(max(total-spent, 0))}
 	var windows []provider.UsageWindow
-	limit, hasLimit := key["limit"].(float64)
-	left, hasLeft := key["limit_remaining"].(float64)
+	limit, hasLimit := number(quota["limit"])
+	left, hasLeft := number(quota["limit_remaining"])
 	if hasLimit && hasLeft && limit > 0 && 0 <= left && left <= limit {
 		parts := []string{money(left) + " of " + money(limit) + " left"}
-		if reset, _ := key["limit_reset"].(string); strings.TrimSpace(reset) != "" {
+		if reset, _ := quota["limit_reset"].(string); strings.TrimSpace(reset) != "" {
 			parts = append(parts, "resets "+strings.TrimSpace(reset))
 		}
 		used := (limit - left) / limit * 100
 		windows = append(windows, provider.AccountWindow("API key limit", &used, nil, strings.Join(parts, " · ")))
 	}
-	if usage, ok := key["usage"].(float64); ok {
+	if usage, ok := number(quota["usage"]); ok {
 		parts := []string{"Spent with this API key: " + money(usage) + " in all"}
 		for _, period := range [][2]string{{"usage_daily", "today"}, {"usage_weekly", "this week"}, {"usage_monthly", "this month"}} {
-			if v, ok := key[period[0]].(float64); ok && v > 0 {
+			if v, ok := number(quota[period[0]]); ok && v > 0 {
 				parts = append(parts, money(v)+" "+period[1])
 			}
 		}
 		details = append(details, strings.Join(parts, " · "))
 	}
-	return provider.NewAccountUsage(route.Provider, "credits_api", windows, details), nil
+	reading := provider.NewAccountUsage(route.Provider, "credits_api", windows, details)
+	reading.Raw = raw
+	return reading, nil
+}
+
+// A JSON number, or a text that holds one, as a finite number
+func number(value any) (float64, bool) {
+	var n float64
+	switch v := value.(type) {
+	case float64:
+		n = v
+	case string:
+		parsed, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+		if err != nil {
+			return 0, false
+		}
+		n = parsed
+	default:
+		return 0, false
+	}
+	return n, !math.IsNaN(n) && !math.IsInf(n, 0)
 }
 
 // Dollars with two decimals and digits grouped in thousands
 func money(amount float64) string {
-	cents := int64(math.Round(amount * 100))
-	return fmt.Sprintf("$%s.%02d", strs.Thousands(cents/100), cents%100)
+	cents := int64(math.Round(math.Abs(amount) * 100))
+	sign := ""
+	if amount < 0 && cents > 0 {
+		sign = "-"
+	}
+	return fmt.Sprintf("%s$%s.%02d", sign, strs.Thousands(cents/100), cents%100)
 }

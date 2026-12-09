@@ -147,7 +147,7 @@ func samePath(a, b string) bool {
 
 // Program a command word names: its last path element in lower case, without .exe
 func repoProgram(value string) string {
-	return strings.ToLower(strings.TrimSuffix(filepath.Base(strings.ReplaceAll(value, `\`, "/")), ".exe"))
+	return pythonLowerName(strings.TrimSuffix(filepath.Base(strings.ReplaceAll(value, `\`, "/")), ".exe"))
 }
 
 // Plain words of the simple command at start, up to a newline, a redirection or a comment. The fd number of 2>/dev/null or 2>&1 belongs to
@@ -631,8 +631,8 @@ func gitTarget(args []string, dir string, env map[string]string) (string, string
 		case strings.HasPrefix(option, "--work-tree") && has:
 			workTree = value
 		case option == "-c" && has:
-			if key, alias, ok := strings.Cut(value, "="); ok && strings.HasPrefix(strings.ToLower(key), "alias.") {
-				aliases[strings.ToLower(key[6:])] = alias
+			if key, alias, ok := strings.Cut(value, "="); ok && strings.HasPrefix(pythonLowerName(key), "alias.") {
+				aliases[pythonLowerName(key[6:])] = alias
 			}
 		}
 	}
@@ -640,7 +640,7 @@ func gitTarget(args []string, dir string, env map[string]string) (string, string
 		target = repoResolve(explicit, target)
 	}
 	if i < len(args) {
-		return target, strings.ToLower(args[i]), args[i+1:], aliases
+		return target, pythonLowerName(args[i]), args[i+1:], aliases
 	}
 	return target, "", nil, aliases
 }
@@ -676,7 +676,7 @@ func gitWorktree(args []string, cwd, root string) string {
 	at := skipOptions(args, 0, noOptions)
 	action := ""
 	if at < len(args) {
-		action = strings.ToLower(args[at])
+		action = pythonLowerName(args[at])
 	}
 	target := skipOptions(args, at+1, noOptions)
 	if worktreeTargets[action] && target < len(args) && samePath(repoResolve(args[target], cwd), root) {

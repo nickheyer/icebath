@@ -27,6 +27,9 @@ const SeedRecord = "seeded.json"
 // Longest a start waits for another process of the container putting the defaults in
 const seedWait = 30 * time.Second
 
+// Phase of the startup watchdog's progress lease that the seed takes
+const seedPhase = "image_defaults"
+
 // Variable whose settings, YAML or JSON of the providers of a profile with their accounts and sign-ins, go into the profile as the container
 // starts, so it starts signed in without a sign-in typed into it
 const SigninVariable = "ICEBATH_SIGNIN_BOOTSTRAP"
@@ -65,6 +68,8 @@ func (c *Config) Seed(defaults, profile string) {
 		log.Warn().Err(err).Msg("The image defaults could not be copied into the settings folder")
 		return
 	}
+	// The startup watchdog waits out another process's seed and the copy of the defaults
+	c.lease(seedWait+time.Minute, seedPhase)
 	unlock, err := fsx.Lock(context.Background(), filepath.Join(c.dir, SeedRecord+".lock"), seedWait)
 	if err != nil {
 		log.Warn().Err(err).Msg("The image defaults could not be copied into the settings folder because another process held the lock")
@@ -119,6 +124,8 @@ func (c *Config) seedFiles(defaults string, record *seeded) {
 		if _, done := record.Files[name]; done {
 			return nil
 		}
+		// Each file copied renews the startup watchdog's lease, so a large set of defaults that copies on keeps it
+		c.lease(time.Minute, seedPhase)
 		digest, err := place(source, filepath.Join(c.dir, rel), private(name))
 		switch {
 		case errors.Is(err, fs.ErrExist):

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"net/url"
 	"strings"
 	"sync"
@@ -160,7 +161,8 @@ func quotaBack(ctx context.Context, env httpx.Env, token, base string) bool {
 	if strings.Contains(normalized, "/backend-api") {
 		address = normalized + "/wham/usage"
 	}
-	header := map[string]string{"Authorization": "Bearer " + token, "Accept": "application/json", "User-Agent": "codex-cli"}
+	header := map[string]string{"Accept": "application/json", "User-Agent": "codex-cli"}
+	maps.Copy(header, provider.Route{Auth: provider.AuthOAuth}.ModelsKeyForm().Headers(token))
 	for name, value := range openaimodels.AccountHeaders(token) {
 		header[name] = value
 	}

@@ -11,6 +11,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -157,13 +158,32 @@ func (s *Scope) approve(ctx context.Context, gist string, ops []Op) Result {
 	if err == nil {
 		return nil
 	}
-	if refusal, ok := errors.AsType[*tools.Refusal](err); ok && (refusal.Outcome == "blocked" || refusal.Outcome == "timeout") {
-		if refusal.Outcome == "blocked" {
-			return s.stage(ctx, ops, gist, "Nobody was there to approve it.", true)
-		}
-		return s.stage(ctx, ops, gist, "Nobody answered in time.", alone)
+	if reason, held := unapproved(err); held {
+		return s.stage(ctx, ops, gist, reason, alone || reason == nobodyThere)
 	}
 	return failure("Skill write not approved: "+strs.Sentence(err.Error())+" Not saved.", nil)
+}
+
+// Why a write the user was asked about waits for them, as the held write records it, for a question nobody was there to answer
+const nobodyThere = "Nobody was there to approve it."
+
+// What became of a question about a write that did not let it through: why the write waits for the user, true, for every end but the
+// user's denial, which refuses it. The gate only delays a write, and only the user refuses one
+func unapproved(err error) (string, bool) {
+	refusal, isRefusal := errors.AsType[*tools.Refusal](err)
+	switch {
+	case !isRefusal:
+		return "The question could not be asked: " + strings.TrimSuffix(err.Error(), ".") + ".", true
+	case refusal.Outcome == "denied":
+		return "", false
+	case refusal.Outcome == "blocked":
+		return nobodyThere, true
+	case refusal.Outcome == "timeout":
+		return "Nobody answered in time.", true
+	case refusal.Outcome == "cancelled":
+		return "The question was withdrawn before anyone answered.", true
+	}
+	return "The question came to no answer (" + refusal.Outcome + ").", true
 }
 
 // Drops the writes held longer than the settings keep them, saying so in the log
@@ -308,7 +328,10 @@ func (s *Scope) fold(ops []Op) []step {
 			}
 			edit, err := fuzzy.Replace(strs.Deref(st.before), strs.Deref(op.OldString), strs.Deref(op.NewString), op.ReplaceAll)
 			if err != nil {
-				st.said = "The patch would not apply now: " + err.Error()
+				st.said = "The patch would not apply now: " + strs.Sentence(err.Error())
+				if strs.Deref(st.before) == "" {
+					st.said += " It would replace " + strconv.Quote(strs.Deref(op.OldString)) + " with " + strconv.Quote(strs.Deref(op.NewString)) + "."
+				}
 				break
 			}
 			st.after = &edit.Content

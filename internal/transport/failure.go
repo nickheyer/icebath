@@ -7,10 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -249,11 +251,7 @@ func (r Refused) HTTP(status int, body []byte, header http.Header) *provider.API
 	} else if strings.TrimSpace(text) == "" {
 		raw = fmt.Sprintf("HTTP %d: %s", status, http.StatusText(status))
 	}
-	failure := r.classify(status, text, header, errors.New(raw), raw)
-	if failure.RetryAfter == 0 {
-		failure.RetryAfter = RetryAfter(header)
-	}
-	return failure
+	return r.classify(status, text, header, errors.New(raw), raw)
 }
 
 // Stream returns the error for a provider error inside a stream
@@ -262,9 +260,6 @@ func (r Refused) Stream(err *StreamError) *provider.APIError {
 	failure := r.classify(err.Status, string(encoded), err.Header, err, err.Error())
 	if failure.Message == "" {
 		failure.Message = err.Error()
-	}
-	if failure.RetryAfter == 0 {
-		failure.RetryAfter = RetryAfter(err.Header)
 	}
 	return failure
 }
@@ -285,10 +280,18 @@ func (r Refused) Transport(ctx context.Context, err error) error {
 // Empty returns the error for a reply that came back empty, with the given message
 func (r Refused) Empty(message string, err error) *provider.APIError {
 	failure := &provider.APIError{Provider: r.Route.Provider, Model: r.Model, Kind: provider.ErrEmptyResponse, Message: message, Err: err, Own: true}
+	r.classified(failure)
+	return failure
+}
+
+// classified hands a failure to the kind's own reading of a refusal, then to the request's, each able to change what the wire does about it
+func (r Refused) classified(failure *provider.APIError) {
+	if r.Spec.Classify != nil {
+		r.Spec.Classify(failure)
+	}
 	if r.Classify != nil {
 		r.Classify(failure)
 	}
-	return failure
 }
 
 func (r Refused) classify(status int, body string, header http.Header, err error, raw string) *provider.APIError {
@@ -312,18 +315,11 @@ func (r Refused) classify(status int, body string, header http.Header, err error
 			message += "\n" + strings.Join(hint, "\n")
 		}
 	}
+	now := time.Now()
 	failure := &provider.APIError{Provider: r.Route.Provider, Model: r.Model, StatusCode: status, Message: message, Kind: kind, Err: err,
-		Body: payload, Type: fmt.Sprintf("%T", err), Code: errorCode(payload), Own: own}
-	if after, ok := retryAfterValue(errorObject(payload)["retry_after"]); ok && after > 0 {
-		failure.RetryAfter = after
-	} else if after, ok := retryAfterValue(payload["retry_after"]); ok && after > 0 {
-		failure.RetryAfter = after
-	} else if kind == provider.ErrRateLimit {
-		failure.RetryAfter = c.reset()
-	}
-	if r.Classify != nil {
-		r.Classify(failure)
-	}
+		Body: payload, Type: fmt.Sprintf("%T", err), Code: errorCode(payload), Own: own, RetryAfter: c.reset(now),
+		WindowOpen: provider.UnifiedOf(header, now).Open}
+	r.classified(failure)
 	return failure
 }
 
@@ -356,17 +352,18 @@ func (r Refused) owns() bool {
 	return r.Spec.BaseURL == ""
 }
 
-// RetryAfter returns the wait that a refusal's headers request. It reads every vendor's headers the same way: the requested wait, otherwise
-// the time until the stated rate limit windows refill
-func RetryAfter(header http.Header) time.Duration {
-	return provider.RetryWait(header, time.Now())
-}
-
 // retryAfterValue returns the wait in a body's retry_after field: seconds as a number or as text, or a date
 func retryAfterValue(v any) (time.Duration, bool) {
 	switch n := v.(type) {
 	case float64:
-		return time.Duration(n * float64(time.Second)), n >= 0
+		if !(n >= 0) {
+			return 0, false
+		}
+		// A wait longer than a duration holds is the longest one, never a wrapped count
+		if n*float64(time.Second) >= math.MaxInt64 {
+			return time.Duration(math.MaxInt64), true
+		}
+		return time.Duration(n * float64(time.Second)), true
 	case string:
 		return httpx.RetryAfter(n)
 	}
@@ -835,27 +832,112 @@ func (c *classing) transient() bool {
 	return asked
 }
 
-// Wait until a rate limit lifts: the body's reset fields, the headers, then the message
-func (c *classing) reset() time.Duration {
-	for _, payload := range []map[string]any{c.body, errorObject(c.body)} {
-		for _, field := range resetFields {
-			value, ok := payload[field]
-			if !ok || value == nil || value == "" {
-				continue
-			}
-			if at, number := value.(float64); number && strings.HasSuffix(field, "_at") {
-				return max(time.Until(time.Unix(0, int64(at*float64(time.Second)))), 0)
-			}
-			if after, ok := retryAfterValue(value); ok {
-				return after
+// Headers of Anthropic's plan windows on a refused answer: the status that says one refuses the account, the window that refuses it, and
+// when that window resets
+const (
+	unifiedStatus = "anthropic-ratelimit-unified-status"
+	unifiedClaim  = "anthropic-ratelimit-unified-representative-claim"
+	unifiedReset  = "anthropic-ratelimit-unified-reset"
+)
+
+// Plan windows that hold the whole account rather than one family of models, so a refusal in one lifts only when that window resets
+var accountWindows = []string{"five_hour", "seven_day"}
+
+// Header OpenRouter puts the reset of its limiter in on the refusal of a limit hit
+const rateLimitReset = "x-ratelimit-reset"
+
+// Wait until the refused request may go again, from the first source that states a reset ahead: what the refusal itself states (stated),
+// then the plan window refusing the account, which for an account-wide window replaces anything stated before it, then the windows the
+// headers state, then the account-wide windows when they block, then a wait the message names. 0 when nothing says
+func (c *classing) reset(now time.Time) time.Duration {
+	wait, found := c.stated(now)
+	if plan, whole, ok := planWindow(c.header, now); ok && (!found || whole) {
+		wait, found = plan, true
+	}
+	if !found {
+		wait, found = provider.Refill(c.header, now)
+	}
+	if unified := provider.UnifiedOf(c.header, now); !found && unified.Blocked && unified.Reset > 0 {
+		wait, found = unified.Reset, true
+	}
+	if !found {
+		wait, found = credentials.Delay(c.message)
+	}
+	// A reset stated as at once still lifts the limit then, so it is never read as a wait nothing stated
+	if found && wait == 0 {
+		return liftsNow
+	}
+	return wait
+}
+
+// Wait a refusal is given whose limit lifts at once: the least wait, as a wait of 0 says nothing stated when the limit lifts
+const liftsNow = time.Millisecond
+
+// Wait a refusal states, from the first source that states one, a moment already past counting as none: the body's reset moment
+// (resets_at, then reset_at), its relative reset (resets_in_seconds), the X-RateLimit-Reset an aggregator copied into the body, the wait
+// the headers ask for (retry-after-ms, then Retry-After), the body's retry_after, then the X-RateLimit-Reset header. Each body field is
+// read from the error object first, then from the top of the body
+func (c *classing) stated(now time.Time) (time.Duration, bool) {
+	payloads := []map[string]any{errorObject(c.body), c.body}
+	for _, payload := range payloads {
+		for _, field := range []string{"resets_at", "reset_at"} {
+			if at, ok := instant(payload[field]); ok && at.After(now) {
+				return at.Sub(now), true
 			}
 		}
 	}
-	if after := RetryAfter(c.header); after > 0 {
-		return after
+	for _, payload := range payloads {
+		if wait, ok := retryAfterValue(payload["resets_in_seconds"]); ok {
+			return wait, true
+		}
 	}
-	after, _ := credentials.Delay(c.message)
-	return after
+	if wait, ok := provider.MetadataReset(c.body, now); ok && wait > 0 {
+		return wait, true
+	}
+	asked := c.header.Clone()
+	asked.Del(rateLimitReset)
+	if wait, ok := provider.Wait(asked, now); ok {
+		return wait, true
+	}
+	for _, payload := range payloads {
+		if wait, ok := retryAfterValue(payload["retry_after"]); ok {
+			return wait, true
+		}
+	}
+	if wait, ok := provider.ResetIn(c.header.Get(rateLimitReset), now); ok && wait > 0 {
+		return wait, true
+	}
+	return 0, false
+}
+
+// Wait until the plan window that refused the account resets, as Anthropic's unified headers name it, and whether that window holds the
+// whole account. false when the headers name no refusing window with a reset ahead
+func planWindow(header http.Header, now time.Time) (time.Duration, bool, bool) {
+	if strings.ToLower(strings.TrimSpace(header.Get(unifiedStatus))) != "rejected" {
+		return 0, false, false
+	}
+	at, ok := provider.Instant(header.Get(unifiedReset))
+	if !ok || !at.After(now) {
+		return 0, false, false
+	}
+	return at.Sub(now), slices.Contains(accountWindows, strings.ToLower(strings.TrimSpace(header.Get(unifiedClaim)))), true
+}
+
+// Moment a body's reset field names: epoch seconds, epoch milliseconds past 1e12 or an ISO 8601 time as provider.Instant reads them, or an
+// HTTP date
+func instant(value any) (time.Time, bool) {
+	switch v := value.(type) {
+	case float64:
+		return provider.Instant(strconv.FormatFloat(v, 'f', -1, 64))
+	case string:
+		if at, ok := provider.Instant(v); ok {
+			return at, true
+		}
+		if at, err := http.ParseTime(strings.TrimSpace(v)); err == nil {
+			return at, true
+		}
+	}
+	return time.Time{}, false
 }
 
 func (c *classing) byCode() (provider.ErrorKind, bool) {

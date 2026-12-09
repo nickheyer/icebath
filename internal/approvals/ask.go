@@ -126,6 +126,8 @@ type prompt struct {
 	denyOnly bool
 	// Background child whose prompt it is, nil for the session's own
 	owner *Lease
+	// Session whose queue holds it, the one its child's lease went on to when a compression moved it; a.mu guards it
+	at string
 	// Run once when its wait ends by any path, told why: the hook a surface set, then those observing it; a.mu guards them
 	settle    func(reason string)
 	observers []func(reason string)
@@ -205,17 +207,24 @@ func (a *Approvals) Release(_ context.Context, session string) {
 }
 
 // Hands what the approvals keep of a session to the one its conversation goes on in, such as after a compression continued it in a new
-// session: what was allowed for the rest of the conversation, whether it skips asking and the smart denials in a row go with it, the
-// leases of the session it left are let go of and its prompts still waiting withdrawn with the cause given, and nothing is kept of that
-// session after
+// session: what was allowed for the rest of the conversation, whether it skips asking, the smart denials in a row, and the leases its
+// background children hold with their prompts still waiting go with it, its other prompts still waiting are withdrawn with the cause
+// given, and nothing is kept of that session after
 func (a *Approvals) Continue(previous, next, cause string) {
 	if previous == next {
 		return
 	}
 	a.mu.Lock()
-	a.revoke(previous)
+	moved := a.carry(previous, next)
+	var notify func()
+	if s := a.sessions[next]; s != nil {
+		notify = s.notify
+	}
 	a.mu.Unlock()
 	a.Unwatch(previous, cause)
+	if len(moved) > 0 {
+		a.tell(next, notify)
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if left := a.sessions[previous]; left != nil {
@@ -500,6 +509,8 @@ type outcome struct {
 	cancelled string
 	// A background child's prompt that nothing could show
 	undelivered bool
+	// The answer came through the transport beside the session, not from a window or chat of the session
+	transported bool
 }
 
 // Whether the session has a window to show prompts in
@@ -522,19 +533,27 @@ func (a *Approvals) await(ctx context.Context, c Context, p Prompt) outcome {
 func (a *Approvals) awaitQueued(ctx context.Context, c Context, p Prompt, queued func(id string)) outcome {
 	limit := timeout(c.Config)
 	authority := c.Authority()
+	// Session whose queue the prompt waits in: the one a background child's lease holds now, else the context's own
+	home := c.Session
 	for {
 		a.mu.Lock()
 		if l := c.Lease; l != nil {
-			switch {
-			case !l.active:
+			if !l.active || !l.deliverableLocked() {
+				ended := !l.active
 				a.mu.Unlock()
-				return outcome{cancelled: "background task ended"}
-			case !l.deliverableLocked():
-				a.mu.Unlock()
+				if ended {
+					// The human input and approval hooks hear of a prompt of a child whose lease was let go of, which could not be sent
+					human, asked := humanInput(ctx, c, p), approval(ctx, c, p, c.surface())
+					a.heard(p).Fire(ctx, c.Config, human)
+					a.heard(p).Fire(ctx, c.Config, asked)
+					a.heard(p).Fire(context.WithoutCancel(ctx), c.Config, hooks.HumanAnswered{HumanInput: human, Outcome: SettledUndelivered})
+					a.heard(p).Fire(context.WithoutCancel(ctx), c.Config, hooks.Approved{Approval: asked, Choice: SettledUndelivered})
+				}
 				return outcome{cancelled: undeliveredCause, undelivered: true}
 			}
+			home = l.session
 		}
-		s := a.session(c.Session)
+		s := a.session(home)
 		var leader *prompt
 		for _, waiting := range s.queue {
 			if waiting.owner == c.Lease && waiting.identity == p.identity && waiting.Command == p.Command && slices.Equal(waiting.Keys, p.Keys) &&
@@ -561,8 +580,8 @@ func (a *Approvals) awaitQueued(ctx context.Context, c Context, p Prompt, queued
 	}
 	// A prompt also put through a transport keeps the id its answer through the transport names it by
 	p.ID, p.Created, p.Deadline = cmp.Or(p.ID, strs.Random(16)), time.Now(), time.Now().Add(limit)
-	entry := &prompt{Prompt: p, done: make(chan struct{}), authority: authority, denyOnly: true, owner: c.Lease}
-	s := a.session(c.Session)
+	entry := &prompt{Prompt: p, done: make(chan struct{}), authority: authority, denyOnly: true, owner: c.Lease, at: home}
+	s := a.session(home)
 	s.queue = append(s.queue, entry)
 	notify := s.notify
 	a.mu.Unlock()
@@ -570,7 +589,7 @@ func (a *Approvals) awaitQueued(ctx context.Context, c Context, p Prompt, queued
 	human, asked := humanInput(ctx, c, p), approval(ctx, c, p, c.surface())
 	a.heard(p).Fire(ctx, c.Config, human)
 	a.heard(p).Fire(ctx, c.Config, asked)
-	a.tell(c.Session, notify)
+	a.tell(home, notify)
 	if queued != nil {
 		queued(p.ID)
 	}
@@ -611,7 +630,9 @@ func (a *Approvals) put(ctx context.Context, c Context, entry *prompt, limit tim
 	a.mu.Lock()
 	removed := false
 	var notify func()
-	if s := a.sessions[c.Session]; s != nil {
+	// The queue that holds it now, which a compression may have moved it to with its child's lease
+	at := entry.at
+	if s := a.sessions[at]; s != nil {
 		before := len(s.queue)
 		s.queue = slices.DeleteFunc(s.queue, func(q *prompt) bool { return q == entry })
 		removed = len(s.queue) != before
@@ -634,7 +655,7 @@ func (a *Approvals) put(ctx context.Context, c Context, entry *prompt, limit tim
 	a.mu.Unlock()
 	entry.finish()
 	if removed {
-		a.tell(c.Session, notify)
+		a.tell(at, notify)
 	}
 	// The settle hooks run once, here, whatever ended the wait: an answer, the deadline, the turn stopping or a withdrawal
 	for _, settle := range hooked {
@@ -827,7 +848,7 @@ func (a *Approvals) picked(c Context, kind string) (bool, *Transport, string, bo
 		return false, nil, "", false
 	}
 	written := strings.TrimSpace(cast.ToString(c.Config.Written(approvalsconfig.Transport)))
-	fallback := c.Config.GetString(approvalsconfig.TransportFallback) == approvalsconfig.Builtin
+	fallback := strings.ToLower(strings.TrimSpace(c.Config.GetString(approvalsconfig.TransportFallback))) == approvalsconfig.Builtin
 	transports := a.Of(c.Config)
 	i := slices.IndexFunc(transports, func(t Transport) bool { return t.Name == name })
 	if i < 0 {
@@ -968,6 +989,7 @@ func (a *Approvals) both(ctx context.Context, c Context, p Prompt, transport Tra
 		return out
 	}
 	if <-took {
+		out.transported = true
 		return out
 	}
 	settlement := Settlement{How: SettledElsewhere, Choice: out.choice, Where: cmp.Or(out.by, "the session")}

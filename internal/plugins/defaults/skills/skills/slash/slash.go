@@ -228,5 +228,10 @@ func (c *commands) bundles(ctx context.Context, call *slash.Call) (string, error
 }
 
 func (c *commands) learn(ctx context.Context, call *slash.Call) (string, error) {
-	return "", c.skills.Submit(ctx, call.SessionID, skills.Learn(call.Argument), strings.TrimSpace("/learn "+call.Argument))
+	scope, err := c.scope(ctx, call)
+	if err != nil {
+		return "", err
+	}
+	request := skills.Learn(call.Argument, skills.IndexWidth(scope.Config))
+	return "", c.skills.Submit(ctx, call.SessionID, request, strings.TrimSpace("/learn "+call.Argument))
 }

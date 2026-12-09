@@ -279,7 +279,7 @@ func TestCacheMarkersFollowTheFacts(t *testing.T) {
 			t.Errorf("%s: caching %+v", c.name, got)
 		}
 	}
-	if !LongCache(cfg, request) {
+	if !LongCache(cfg, request, chat) {
 		t.Error("the longer cache the setting asks was not asked")
 	}
 	if got := r.Caching(cfg, request, provider.Route{Mode: provider.ModeCodexResponses}, provider.Facts{Caching: provider.Yes}); got.On {

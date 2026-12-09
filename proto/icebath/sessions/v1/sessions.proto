@@ -313,6 +313,9 @@ message Message {
   // On a compaction handoff row of a stored read: how many messages the handoff summarized, as its recovery footer names them, 0 when it
   // names none. It is never stored
   int32 compacted_messages = 43;
+  // What a model that receives the message must guarantee for the data it holds, such as the requirements of a connector's tool result. It
+  // is never sent to a model. A write keeps it in the display metadata of the stored message, and a read gives it back
+  repeated string data_use = 44;
 }
 
 // Text that looks like instructions slipped in by someone else, found by the scanner in what the agent read
@@ -489,6 +492,12 @@ message ListResponse {
   repeated Session sessions = 1;
   // More match than the limit let through
   bool more = 2;
+  // The digest of the listed columns over every session, for a store that keeps no list revision
+  bytes digest = 3;
+  // The store's list revision, which moves with every change to a listed column, 0 when the store keeps none
+  int64 revision = 4;
+  // The schema cookie of the store's file, read with the revision. A list is current while both are unchanged
+  int64 cookie = 5;
 }
 
 message GetRequest {
@@ -1070,6 +1079,47 @@ message PruneRequest {
   // tool call, model call, token or activity, and is neither pinned nor archived. A filter that sets anything besides its profile, and a
   // count that is negative or not a number, are refused
   optional double never_active_days = 4;
+  // Answers, with the counts, the estimate of what the prune would delete and free, and deletes nothing
+  bool estimate = 5;
+  // With estimate, counts every session of each conversation the prune takes, as the prune deletes them, in place of the newest
+  // session of each alone
+  bool whole = 6;
+}
+
+message PruneEstimate {
+  // Sessions the prune would delete
+  int64 prunable = 1;
+  // Sessions in the store, of every profile
+  int64 total = 2;
+  // Stored bytes of the messages of the prunable sessions
+  int64 prunable_bytes = 3;
+  // Stored bytes of every message in the store, unset when the prune would delete nothing
+  optional int64 total_bytes = 4;
+}
+
+message PruneCounts {
+  // Conversations the prune takes, by their newest session
+  int64 matches = 1;
+  // Matching conversations the prune leaves because a live process runs them, 0 when the filter takes those
+  int64 open = 2;
+  // Matching conversations that a pin on one of their sessions keeps from the prune, counted also when the filter takes pinned ones
+  int64 pinned = 3;
+}
+
+message SweepRequest {
+  // The profile to sweep, every profile when empty
+  string profile = 1;
+  bool dry_run = 2;
+}
+
+message SweepResponse {
+  // Terminal app sessions that ended with no title and no message, deleted or on a dry run to delete
+  repeated string ghosts = 1;
+  // Open sessions with no title and no message that a schedule, a board, a subagent run, a tool or a rescue left a day or more
+  // ago, deleted or on a dry run to delete
+  repeated string stale_open = 2;
+  // Another writer kept the store busy after some deletes committed, so it stopped there and its next run deletes the rest
+  bool stopped_early = 3;
 }
 
 message PruneResponse {
@@ -1086,6 +1136,14 @@ message PruneResponse {
   repeated string skipped = 7;
   // For a prune of sessions that never ran a turn, the chat routes that named the deleted sessions and went with them
   int32 routes = 8;
+  // Set when the request asked for the estimate
+  PruneEstimate estimate = 9;
+  // What the filter matched before anything was deleted, unset for a prune of the sessions that never ran a turn
+  PruneCounts counts = 10;
+  // The ids of every session deleted, each session of every deleted conversation
+  repeated string deleted_ids = 11;
+  // Another writer kept the store busy after some deletes committed, so it stopped there and its next run deletes the rest
+  bool stopped_early = 12;
 }
 
 message ArchiveRequest {
@@ -1234,8 +1292,7 @@ enum Task {
   TASK_OPTIMIZE = 1;
   // Rebuilds the search index in its compact layout
   TASK_OPTIMIZE_STORAGE = 2;
-  // Clears tool call markers left as reply text
-  TASK_CLEAN_MARKERS = 3;
+  reserved 3;
   // Checks and repairs the store's schema and search index
   TASK_REPAIR = 4;
   // Rebuilds a damaged store into a new file
@@ -1250,6 +1307,11 @@ enum Task {
   // Deletes the sessions that ended with no message, leaving archived sessions and pinned conversations alone, or only counts them on a dry
   // run
   TASK_DELETE_EMPTY = 9;
+  // Deletes the terminal app sessions that ended with no message and the open sessions with no message that schedules, boards,
+  // subagents, tools or rescues left, a day after they were last active, or only lists them on a dry run
+  TASK_SWEEP_EMPTY = 10;
+  // Clears the text of replies that call tools and whose text is only a tool call marker
+  TASK_BARE_MARKERS = 11;
 }
 
 message MaintainRequest {
@@ -1453,6 +1515,10 @@ message WatchRequest {}
 message WatchResponse {
   // Sessions made, changed or deleted, every session when empty
   repeated string ids = 1;
+  // The store's list revision as the change left it, 0 when the store keeps none or the read failed
+  int64 list_revision = 2;
+  // The schema cookie read with the revision
+  int64 list_cookie = 3;
 }
 
 message NoticesRequest {

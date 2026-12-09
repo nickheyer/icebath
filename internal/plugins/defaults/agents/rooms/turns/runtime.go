@@ -560,6 +560,9 @@ func (r *Runtime) route(ctx context.Context, found room.Room, shot room.Snapshot
 		return
 	}
 	source := shot.Events[at]
+	if policy.Scheduled(source.Actor) != "" {
+		return
+	}
 	key := found.ID + "\x00" + asked.Discussion
 	r.mu.Lock()
 	base := r.ctx

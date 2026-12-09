@@ -113,7 +113,7 @@ func (e Editors) Options(cfg *config.Config, session *sessionsv1.Session) []acp.
 		}}
 	for _, instance := range a.providers.Instances(cfg) {
 		// A provider with no account able to take a request now is left out. Accounts are read from storage without renewing anything
-		route, err := a.looking()(instance, "")
+		route, err := a.looking().Route(instance, "")
 		if err != nil {
 			continue
 		}

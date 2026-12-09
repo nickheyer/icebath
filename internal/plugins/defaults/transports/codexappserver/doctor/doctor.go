@@ -38,9 +38,89 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 		{Name: "codexapp.signin", Title: "Sign-in of Codex", Area: doctor.AreaModels, Order: 70, Reach: doctor.Online, Limit: time.Minute,
 			Run: c.signIn},
 		{Name: "codexapp.folder", Title: "Folder of Codex", Area: doctor.AreaSettings, Order: 70, Run: c.folder},
+		{Name: "codexapp.servers", Title: "MCP servers and plugins of Codex", Area: doctor.AreaSettings, Order: 71, Reach: doctor.Online,
+			Limit: time.Minute, Run: c.servers},
 		{Name: "codexapp.threads", Title: "Codex threads of deleted sessions", Area: doctor.AreaStorage, Order: 70, Limit: time.Minute,
 			Run: c.threads},
 	}
+}
+
+// What a Codex thread of the profile is handed for the providers set to the Codex app: the MCP servers Codex runs itself, those icebath
+// keeps running and why, the names Codex's own settings take from the profile's servers, and the plugins Codex says can't be used
+func (c checks) servers(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
+	if len(c.codex.Providers(cfg)) == 0 {
+		return nil, nil
+	}
+	handover, err := c.codex.Handover(ctx, cfg, "", "")
+	if err != nil {
+		handover.Problem = strings.TrimSpace(strs.Full(handover.Problem) + " " + strs.Full(err.Error()))
+	}
+	offered := cfg.GetString(codexappconfig.Tools) != codexappconfig.None
+	settings := filepath.Join(c.codex.Folder(cfg), "config.toml")
+	var findings []doctor.Finding
+	switch cfg.GetString(codexappconfig.Servers) {
+	case codexappconfig.ServersIcebath:
+		finding := doctor.Finding{Status: doctor.Note, Text: "icebath runs the profile's MCP servers for Codex", Key: "icebath",
+			Detail: "as MCP servers in Codex app settings in /providers says"}
+		if !offered {
+			finding.Status, finding.Text = doctor.Warn, "Codex is offered none of the tools of the profile's MCP servers"
+			finding.Fix = "Set Available tools in Codex app settings in /providers to Extras only or All, or MCP servers there to Codex."
+		}
+		findings = append(findings, finding)
+	case codexappconfig.ServersOff:
+		findings = append(findings, doctor.Finding{Status: doctor.Note, Text: "Codex is handed none of the profile's MCP servers", Key: "off",
+			Detail: "as MCP servers in Codex app settings in /providers says"})
+	default:
+		if len(handover.Handed) > 0 {
+			names := make([]string, len(handover.Handed))
+			for i, handed := range handover.Handed {
+				names[i] = handed.Name
+				if handed.Codex != "" && handed.Codex != handed.Name {
+					names[i] += " as " + handed.Codex
+				}
+			}
+			findings = append(findings, doctor.Finding{Status: doctor.Good, Text: "Codex runs " + strs.Count(len(names), "MCP server") +
+				" of the profile itself", Detail: strings.Join(names, ", ")})
+		}
+		for _, handed := range handover.Handed {
+			if len(handed.Dropped) > 0 {
+				findings = append(findings, doctor.Finding{Status: doctor.Note, Text: "Codex runs " + handed.Name + " without some of its settings",
+					Detail: "left out: " + strings.Join(handed.Dropped, ", "), Key: "dropped/" + handed.Name})
+			}
+		}
+		for _, kept := range handover.Kept {
+			finding := doctor.Finding{Status: doctor.Note, Text: "icebath keeps running " + kept.Name + " for Codex", Detail: kept.Reason,
+				Key: "kept/" + kept.Name}
+			if !offered {
+				finding.Status, finding.Text = doctor.Warn, "Codex is offered none of the tools of "+kept.Name+", which icebath keeps running"
+				finding.Detail = kept.Reason
+				finding.Fix = "Set Available tools in Codex app settings in /providers to Extras only or All, so Codex is offered its tools."
+			}
+			findings = append(findings, finding)
+		}
+		for _, name := range handover.Owned {
+			findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "Codex runs its own MCP server " + name + " in place of the profile's",
+				Detail: settings, Key: "owned/" + name,
+				Fix: "Rename the profile's server " + name + " in /mcp, or remove " + name + " from the MCP servers of " + settings +
+					", so Codex runs the one this profile sets up."})
+		}
+		if len(handover.Handed)+len(handover.Kept)+len(handover.Owned) == 0 {
+			findings = append(findings, doctor.Finding{Status: doctor.Good, Text: "The profile sets up no MCP servers for Codex to run"})
+		}
+	}
+	for _, plugin := range handover.Off {
+		id := plugin.Name
+		if plugin.Marketplace != "" {
+			id += "@" + plugin.Marketplace
+		}
+		findings = append(findings, doctor.Finding{Status: doctor.Note, Text: "Codex leaves its plugin " + id + " off, as it says the plugin can't be used",
+			Detail: plugin.Available, Key: "plugin/" + id})
+	}
+	if handover.Problem != "" {
+		findings = append(findings, doctor.Finding{Status: doctor.Warn, Text: "Codex's plugins or settings could not all be read", Key: "unread",
+			Detail: handover.Problem, Fix: "See that Codex runs and that " + settings + " reads, as the checks of Codex and of its folder say."})
+	}
+	return findings, nil
 }
 
 // Whether Codex's folder still holds threads of sessions deleted since, which hold what was said in them: they go on repair

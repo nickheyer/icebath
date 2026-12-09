@@ -14,7 +14,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/credentials"
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
-	"github.com/nickheyer/icebath/v2/internal/server"
 	providerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -43,12 +42,12 @@ func (s *service) account(instance provider.Instance, name, using string, look *
 		Missing:          look.Missing(account),
 		Status:           state,
 		Reason:           strings.TrimPrefix(reason, ": "),
-		Identity:         found.Identity,
+		Identity:         shownIdentity(found),
 		Fingerprint:      credentials.Fingerprint(found.APIKey),
 		Rotate:           account.Fields.GetBool(providerconfig.InRotation),
 		Priority:         int32(account.Fields.GetInt(providerconfig.Priority)),
 		KeyEnv:           account.Fields.WrittenString(providerconfig.KeyEnv),
-		Renewable:        !found.Expires.IsZero(),
+		Renewable:        !found.Expires.IsZero() || found.Origin == credentials.Command,
 		Program:          strings.TrimSpace(account.Fields.WrittenString(providerconfig.Program)),
 	}
 	if !resets.IsZero() {
@@ -61,6 +60,15 @@ func (s *service) account(instance provider.Instance, name, using string, look *
 	return message
 }
 
+// Who a credential signs in as, as a listing shows it. Never for a key a command prints, whose identity is the command itself, which may
+// carry a secret
+func shownIdentity(found credentials.Credential) string {
+	if found.Origin == credentials.Command {
+		return ""
+	}
+	return found.Identity
+}
+
 // The credential as a listing names where it came from: the variable an account's settings name for its key named as they write it, every
 // ${NAME} kept
 func sourced(account credentials.Account, found credentials.Credential) credentials.Credential {
@@ -70,25 +78,29 @@ func sourced(account credentials.Account, found credentials.Credential) credenti
 	return found
 }
 
-// Account of the provider by name. For none, the one that requests go out with now, otherwise the one its choice names
+// Account of the provider by name, of the default profile's provider for one that borrows that profile's accounts. For none, the one that
+// requests go out with now, otherwise the one its choice names
 func (s *service) named(ctx context.Context, profile, name, account string) (provider.Instance, credentials.Account, error) {
-	instance, err := s.instance(ctx, profile, name)
+	asked, owner, _, err := s.holder(ctx, profile, name)
 	if err != nil {
-		return instance, credentials.Account{}, err
+		return asked, credentials.Account{}, err
 	}
-	if account != "" && !slices.Contains(instance.Accounts, account) {
-		return instance, credentials.Account{}, connect.NewError(connect.CodeNotFound, instance.Label()+" has no account named "+account+".")
+	if account != "" && !slices.Contains(owner.Accounts, account) {
+		return asked, credentials.Account{}, connect.NewError(connect.CodeNotFound, asked.Label()+" has no account named "+account+".")
 	}
 	if account == "" {
-		if viewed, err := s.credentials.View(instance, "", "", s.transports.Factories()); err == nil {
-			return instance, viewed.Account, nil
+		if viewed, err := s.credentials.View(asked, "", "", s.transports.Factories()); err == nil {
+			return asked, viewed.Account, nil
 		}
+		return asked, credentials.Of(asked, ""), nil
 	}
-	return instance, credentials.Of(instance, account), nil
+	return asked, credentials.Of(owner, account), nil
 }
 
+// Renews the sign-in of an account now, of the default profile's provider for one this provider borrows, and forgets what its old token ran
+// into
 func (s *service) Renew(ctx context.Context, request *providerv1.RenewRequest) (*providerv1.RenewResponse, error) {
-	instance, account, err := s.named(ctx, request.GetProfile(), request.GetProvider(), request.GetAccount())
+	asked, account, err := s.named(ctx, request.GetProfile(), request.GetProvider(), request.GetAccount())
 	if err != nil {
 		return nil, err
 	}
@@ -104,32 +116,35 @@ func (s *service) Renew(ctx context.Context, request *providerv1.RenewRequest) (
 	if _, err := s.credentials.Reset(account); err != nil {
 		return nil, err
 	}
-	instance, err = s.instance(ctx, request.GetProfile(), request.GetProvider())
-	if err != nil {
-		return nil, err
-	}
 	if account.Name == "" {
 		return &providerv1.RenewResponse{}, nil
 	}
-	look := s.credentials.Look()
-	return &providerv1.RenewResponse{Account: s.account(instance, account.Name, s.inUse(instance, look), look)}, nil
+	owner, ok := s.providers.Instance(account.Provider.Settings.Config(), account.Provider.ID)
+	if !ok {
+		return nil, connect.NewError(connect.CodeNotFound, asked.Label()+" has no account named "+account.Name+".")
+	}
+	if lentFrom(asked, owner) == "" {
+		asked = owner
+	}
+	return &providerv1.RenewResponse{Account: s.shown(asked, owner, account.Name, s.credentials.Look())}, nil
 }
 
+// Forgets the limits accounts of the provider ran into, of the default profile's provider for those this provider borrows
 func (s *service) Reset(ctx context.Context, request *providerv1.ResetRequest) (*providerv1.ResetResponse, error) {
-	instance, err := s.instance(ctx, request.GetProfile(), request.GetProvider())
+	asked, owner, _, err := s.holder(ctx, request.GetProfile(), request.GetProvider())
 	if err != nil {
 		return nil, err
 	}
-	names := instance.Accounts
+	names := owner.Accounts
 	if name := request.GetAccount(); name != "" {
 		if !slices.Contains(names, name) {
-			return nil, connect.NewError(connect.CodeNotFound, instance.Label()+" has no account named "+name+".")
+			return nil, connect.NewError(connect.CodeNotFound, asked.Label()+" has no account named "+name+".")
 		}
 		names = []string{name}
 	}
 	response := &providerv1.ResetResponse{}
 	for _, name := range names {
-		cleared, err := s.credentials.Reset(credentials.Of(instance, name))
+		cleared, err := s.credentials.Reset(credentials.Of(owner, name))
 		if err != nil {
 			return nil, err
 		}
@@ -141,11 +156,11 @@ func (s *service) Reset(ctx context.Context, request *providerv1.ResetRequest) (
 }
 
 func (s *service) MoveAccount(ctx context.Context, request *providerv1.MoveAccountRequest) (*providerv1.MoveAccountResponse, error) {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	_, owner, cfg, err := s.holder(ctx, request.GetProfile(), request.GetProvider())
 	if err != nil {
 		return nil, err
 	}
-	place, err := s.providers.MoveAccount(cfg, request.GetProvider(), request.GetAccount(), int(request.GetPriority()))
+	place, err := s.providers.MoveAccount(cfg, owner.ID, request.GetAccount(), int(request.GetPriority()))
 	if err != nil {
 		return nil, connect.NewError(connect.CodeNotFound, err.Error())
 	}
@@ -153,27 +168,27 @@ func (s *service) MoveAccount(ctx context.Context, request *providerv1.MoveAccou
 }
 
 func (s *service) RenameAccount(ctx context.Context, request *providerv1.RenameAccountRequest) (*providerv1.RenameAccountResponse, error) {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
+	asked, owner, cfg, err := s.holder(ctx, request.GetProfile(), request.GetProvider())
 	if err != nil {
 		return nil, err
 	}
-	instance, err := s.instance(ctx, request.GetProfile(), request.GetProvider())
-	if err != nil {
-		return nil, err
-	}
-	name, err := s.providers.RenameAccount(ctx, cfg, instance.ID, request.GetAccount(), request.GetName())
+	name, err := s.providers.RenameAccount(ctx, cfg, owner.ID, request.GetAccount(), request.GetName())
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
 	}
-	if instance, err = s.instance(ctx, request.GetProfile(), instance.ID); err != nil {
-		return nil, err
+	renamed, ok := s.providers.Instance(cfg, owner.ID)
+	if !ok {
+		return nil, connect.NewError(connect.CodeNotFound, "The profile "+cfg.Profile()+" has no provider named "+owner.ID+".")
 	}
-	look := s.credentials.Look()
-	return &providerv1.RenameAccountResponse{Account: s.account(instance, name, s.inUse(instance, look), look)}, nil
+	if lentFrom(asked, renamed) == "" {
+		asked = renamed
+	}
+	return &providerv1.RenameAccountResponse{Account: s.shown(asked, renamed, name, s.credentials.Look())}, nil
 }
 
 // Whether the provider is ready, by the one test every screen and the agent use, and with what: how it signs in, the account and where its
-// credential comes from, as whom, until when, and what its kind adds. Why not when it is not
+// credential comes from, as whom, until when, the header its key goes in, and what its kind adds. Why not when it is not. A key a command
+// prints counts without the command being run, and a provider turned off is never asked who its sign-in is
 func (s *service) Status(ctx context.Context, request *providerv1.StatusRequest) (*providerv1.StatusResponse, error) {
 	instance, err := s.instance(ctx, request.GetProfile(), request.GetProvider())
 	if err != nil {
@@ -195,25 +210,45 @@ func (s *service) Status(ctx context.Context, request *providerv1.StatusRequest)
 	// Every credential the status reads is read once for it, as it is kept: looking at a provider never renews its sign-in
 	look := s.credentials.Look()
 	viewed, err := look.View(instance, "", "", s.transports.Factories())
-	if err != nil {
+	unready, worded := errors.AsType[*credentials.Unready](err)
+	switch {
+	case worded && (unready.Stop == credentials.StopWaiting || unready.Stop == credentials.StopBilling):
+		// Accounts that wait out a limit or are out of credit are still signed in: the limit stops them, and no new sign-in lifts it
+		response.LoggedIn = true
+		detail("Signs in with", authWords[cmp.Or(instance.Spec.Auth, provider.AuthNone)])
+		detail("Limit", unready.Error())
+		if !unready.Frees.IsZero() {
+			detail("Frees up", credentials.Resets(unready.Frees))
+		}
+		// The route of a refused view is the provider's own before any credential, which still says where requests go and in what header
+		detail("Address", viewed.Route.Shown())
+		if auth := instance.Spec.Auth; auth != provider.AuthAWSSigV4 && auth != provider.AuthNone {
+			detail("Key header", keyHeaderWords(viewed.Route.KeyForm()))
+		}
+	case err != nil:
 		response.Error = err.Error()
-	} else {
+	default:
 		route, found := viewed.Route, sourced(viewed.Account, viewed.Credential)
 		account = viewed.Account
 		response.LoggedIn = true
 		detail("Signs in with", authWords[cmp.Or(signsIn(instance, found), provider.AuthNone)])
 		if account.Name != "" {
-			detail("Account", instance.AccountTitle(account.Name))
+			detail("Account", account.Provider.AccountTitle(account.Name)+lentOf(instance, account.Provider))
 		}
 		detail("Source", found.Source)
-		detail("Identity", found.Identity)
+		detail("Identity", shownIdentity(found))
 		if !found.Expires.IsZero() {
 			detail("Expires", found.Expires.Local().Format("2006-01-02 15:04"))
 		}
 		detail("Address", route.Shown())
+		// The key of a view is the one kept, or the command that mints one before each request, which a look never runs
+		keyed := strings.TrimSpace(route.APIKey) != "" || route.Token != nil
+		if keyed && route.Sign == nil {
+			detail("Key header", keyHeaderWords(route.KeyForm()))
+		}
 		// What the provider adds to every request: its kind's variables and its own headers and query, what of them is left out, and the
 		// variables of its kind's own hosts its address is not one of
-		keyed := strings.TrimSpace(route.APIKey) != "" || route.Sign != nil
+		keyed = keyed || route.Sign != nil
 		if additions, failed := instance.Spec.Additional(instance.Settings, route.BaseURL, keyed, route.Sign != nil); failed != nil {
 			detail("Headers", failed.Error())
 		} else {
@@ -229,7 +264,7 @@ func (s *service) Status(ctx context.Context, request *providerv1.StatusRequest)
 	}
 	reportCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	if request.GetCheck() {
+	if request.GetCheck() && !instance.Disabled {
 		reportCtx = credentials.Checking(reportCtx)
 	}
 	if extra, ok := look.Report(reportCtx, account); ok {
@@ -240,12 +275,19 @@ func (s *service) Status(ctx context.Context, request *providerv1.StatusRequest)
 	return response, nil
 }
 
-func (s *service) KeepKey(ctx context.Context, request *providerv1.KeepKeyRequest) (*providerv1.KeepKeyResponse, error) {
-	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
-	if err != nil {
-		return nil, err
+// Header a key goes in as the provider's Key header setting names it
+func keyHeaderWords(form provider.KeyHeader) string {
+	for _, option := range providerconfig.KeyHeaders() {
+		if option.Value == string(form) {
+			return option.Title
+		}
 	}
-	instance, account, err := s.named(ctx, request.GetProfile(), request.GetProvider(), request.GetAccount())
+	return string(form)
+}
+
+// Moves the key an account reads from a variable into the account itself, the default profile's account for one this provider borrows
+func (s *service) KeepKey(ctx context.Context, request *providerv1.KeepKeyRequest) (*providerv1.KeepKeyResponse, error) {
+	asked, account, err := s.named(ctx, request.GetProfile(), request.GetProvider(), request.GetAccount())
 	if err != nil {
 		return nil, err
 	}
@@ -257,21 +299,25 @@ func (s *service) KeepKey(ctx context.Context, request *providerv1.KeepKeyReques
 	if !ok || strings.TrimSpace(found.APIKey) == "" {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, variable+" is empty, so there is nothing to keep.")
 	}
-	if err := s.providers.KeepKey(cfg, instance.ID, account.Name, strings.TrimSpace(found.APIKey)); err != nil {
+	cfg := account.Provider.Settings.Config()
+	if err := s.providers.KeepKey(cfg, account.Provider.ID, account.Name, strings.TrimSpace(found.APIKey)); err != nil {
 		return nil, err
 	}
-	if instance, err = s.instance(ctx, request.GetProfile(), instance.ID); err != nil {
-		return nil, err
+	owner, ok := s.providers.Instance(cfg, account.Provider.ID)
+	if !ok {
+		return nil, connect.NewError(connect.CodeNotFound, "The profile "+cfg.Profile()+" has no provider named "+account.Provider.ID+".")
 	}
-	look := s.credentials.Look()
-	return &providerv1.KeepKeyResponse{Account: s.account(instance, account.Name, s.inUse(instance, look), look)}, nil
+	if lentFrom(asked, owner) == "" {
+		asked = owner
+	}
+	return &providerv1.KeepKeyResponse{Account: s.shown(asked, owner, account.Name, s.credentials.Look())}, nil
 }
 
 // How a credential of the provider signs in: as it says, otherwise as the provider's kind does, a key on a kind that needs none being an
 // API key. Empty for no credential
 func signsIn(instance provider.Instance, found credentials.Credential) provider.AuthKind {
 	switch {
-	case found.APIKey == "" && found.Sign == nil:
+	case !holds(found):
 		return ""
 	case found.Origin == credentials.Unneeded:
 		return provider.AuthNone

@@ -55,7 +55,7 @@ func authorized(route provider.Route) map[string]string {
 	if route.APIKey == "" {
 		return nil
 	}
-	return map[string]string{"Authorization": "Bearer " + route.APIKey}
+	return route.ModelsKeyForm().Headers(route.APIKey)
 }
 
 // readImages reads OpenRouter's Image API listing and its model listing. An Image API model is drawn there, and any other model through

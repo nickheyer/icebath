@@ -46,7 +46,7 @@ func (m *Models) WindowSet(cfg *config.Config, route provider.Route) (int, bool)
 // window can give. The window found is used for five minutes, or until a window is learned or forgotten.
 func (m *Models) ContextLength(ctx context.Context, cfg *config.Config, route provider.Route) int {
 	s := m.of(cfg)
-	key := windowKey{route.Provider, route.Spec, route.Model, strings.TrimRight(route.BaseURL, "/"), fingerprint(route.APIKey)}
+	key := windowKey{route.Provider, route.Spec, route.Model, strings.TrimRight(route.BaseURL, "/"), m.identity(cfg, route)}
 	s.mu.Lock()
 	hit, ok := s.windows[key]
 	s.mu.Unlock()

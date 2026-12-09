@@ -20,7 +20,10 @@ func RetryAfter(value string) (time.Duration, bool) {
 	if value == "" {
 		return 0, false
 	}
-	if seconds, err := strconv.ParseFloat(value, 64); err == nil {
+	if seconds, err := strconv.ParseFloat(value, 64); err == nil && !math.IsNaN(seconds) {
+		if seconds*float64(time.Second) >= math.MaxInt64 {
+			return time.Duration(math.MaxInt64), true
+		}
 		return time.Duration(max(seconds, 0) * float64(time.Second)), true
 	}
 	if at, err := http.ParseTime(value); err == nil {

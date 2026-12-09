@@ -34,12 +34,16 @@ const (
 	ProviderServiceGuardProcedure = "/icebath.provider.v1.ProviderService/Guard"
 	// ProviderServiceAllowProcedure is the procedure name of the ProviderService's Allow RPC.
 	ProviderServiceAllowProcedure = "/icebath.provider.v1.ProviderService/Allow"
+	// ProviderServiceSetPrimaryProcedure is the procedure name of the ProviderService's SetPrimary RPC.
+	ProviderServiceSetPrimaryProcedure = "/icebath.provider.v1.ProviderService/SetPrimary"
 	// ProviderServiceAddProcedure is the procedure name of the ProviderService's Add RPC.
 	ProviderServiceAddProcedure = "/icebath.provider.v1.ProviderService/Add"
 	// ProviderServiceRemoveProcedure is the procedure name of the ProviderService's Remove RPC.
 	ProviderServiceRemoveProcedure = "/icebath.provider.v1.ProviderService/Remove"
 	// ProviderServiceRenameProcedure is the procedure name of the ProviderService's Rename RPC.
 	ProviderServiceRenameProcedure = "/icebath.provider.v1.ProviderService/Rename"
+	// ProviderServiceSetAddressProcedure is the procedure name of the ProviderService's SetAddress RPC.
+	ProviderServiceSetAddressProcedure = "/icebath.provider.v1.ProviderService/SetAddress"
 	// ProviderServiceConnectProcedure is the procedure name of the ProviderService's Connect RPC.
 	ProviderServiceConnectProcedure = "/icebath.provider.v1.ProviderService/Connect"
 	// ProviderServiceRemoveAccountProcedure is the procedure name of the ProviderService's
@@ -53,6 +57,8 @@ const (
 	ProviderServiceSetOutsideProcedure = "/icebath.provider.v1.ProviderService/SetOutside"
 	// ProviderServiceSetOfferedProcedure is the procedure name of the ProviderService's SetOffered RPC.
 	ProviderServiceSetOfferedProcedure = "/icebath.provider.v1.ProviderService/SetOffered"
+	// ProviderServiceSetEnabledProcedure is the procedure name of the ProviderService's SetEnabled RPC.
+	ProviderServiceSetEnabledProcedure = "/icebath.provider.v1.ProviderService/SetEnabled"
 	// ProviderServiceLimitsProcedure is the procedure name of the ProviderService's Limits RPC.
 	ProviderServiceLimitsProcedure = "/icebath.provider.v1.ProviderService/Limits"
 	// ProviderServiceSetLimitProcedure is the procedure name of the ProviderService's SetLimit RPC.
@@ -76,6 +82,8 @@ const (
 	ProviderServiceStatusProcedure = "/icebath.provider.v1.ProviderService/Status"
 	// ProviderServiceKeepKeyProcedure is the procedure name of the ProviderService's KeepKey RPC.
 	ProviderServiceKeepKeyProcedure = "/icebath.provider.v1.ProviderService/KeepKey"
+	// ProviderServiceSignOutProcedure is the procedure name of the ProviderService's SignOut RPC.
+	ProviderServiceSignOutProcedure = "/icebath.provider.v1.ProviderService/SignOut"
 )
 
 var (
@@ -114,6 +122,13 @@ var (
 			Procedure:  ProviderServiceAllowProcedure,
 		}
 	})
+	providerServiceSetPrimarySpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("SetPrimary"),
+			Procedure:  ProviderServiceSetPrimaryProcedure,
+		}
+	})
 	providerServiceAddSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
@@ -133,6 +148,13 @@ var (
 			StreamType: connect.StreamTypeUnary,
 			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("Rename"),
 			Procedure:  ProviderServiceRenameProcedure,
+		}
+	})
+	providerServiceSetAddressSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("SetAddress"),
+			Procedure:  ProviderServiceSetAddressProcedure,
 		}
 	})
 	providerServiceConnectSpec = sync.OnceValue(func() connect.Spec {
@@ -175,6 +197,13 @@ var (
 			StreamType: connect.StreamTypeUnary,
 			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("SetOffered"),
 			Procedure:  ProviderServiceSetOfferedProcedure,
+		}
+	})
+	providerServiceSetEnabledSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("SetEnabled"),
+			Procedure:  ProviderServiceSetEnabledProcedure,
 		}
 	})
 	providerServiceLimitsSpec = sync.OnceValue(func() connect.Spec {
@@ -247,6 +276,13 @@ var (
 			Procedure:  ProviderServiceKeepKeyProcedure,
 		}
 	})
+	providerServiceSignOutSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_icebath_provider_v1_provider_proto.Services().ByName("ProviderService").Methods().ByName("SignOut"),
+			Procedure:  ProviderServiceSignOutProcedure,
+		}
+	})
 )
 
 // ProviderServiceClient is a client for the icebath.provider.v1.ProviderService service.
@@ -260,11 +296,15 @@ type ProviderServiceClient interface {
 	Guard(context.Context, *v1.GuardRequest) (*v1.GuardResponse, error)
 	// Has the guards stop asking about a model, which Models not asked about keeps
 	Allow(context.Context, *v1.AllowRequest) (*v1.AllowResponse, error)
+	// Saves a model of a provider as the model new sessions of the profile start on, once the guards allow it
+	SetPrimary(context.Context, *v1.SetPrimaryRequest) (*v1.SetPrimaryResponse, error)
 	Add(context.Context, *v1.AddRequest) (*v1.AddResponse, error)
 	// Removes a provider with its accounts, then clears every setting and session that named it
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
 	// Gives a provider the name a user typed: the name shown changes and the key it is kept under follows it
 	Rename(context.Context, *v1.RenameRequest) (*v1.RenameResponse, error)
+	// Gives a provider the address of its server. A move to another origin drops the old origin's credentials and asks for a key first
+	SetAddress(context.Context, *v1.SetAddressRequest) (*v1.SetAddressResponse, error)
 	// Keeps a credential in an account, which is made with it when the provider has none of the name: written whole at once, so that no
 	// account stands without the credential that makes it one
 	Connect(context.Context, *v1.ConnectRequest) (*v1.ConnectResponse, error)
@@ -277,6 +317,8 @@ type ProviderServiceClient interface {
 	SetOutside(context.Context, *v1.SetOutsideRequest) (*v1.SetOutsideResponse, error)
 	// Offers a provider's models in the model list, or leaves them out
 	SetOffered(context.Context, *v1.SetOfferedRequest) (*v1.SetOfferedResponse, error)
+	// Turns a provider on or off: one turned off takes no requests and is never asked for its models
+	SetEnabled(context.Context, *v1.SetEnabledRequest) (*v1.SetEnabledResponse, error)
 	// Limits and abilities set for models, by provider and model
 	Limits(context.Context, *v1.LimitsRequest) (*v1.LimitsResponse, error)
 	SetLimit(context.Context, *v1.SetLimitRequest) (*v1.SetLimitResponse, error)
@@ -294,6 +336,9 @@ type ProviderServiceClient interface {
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
 	// Moves the key an account reads from an environment variable into the account itself
 	KeepKey(context.Context, *v1.KeepKeyRequest) (*v1.KeepKeyResponse, error)
+	// Signs a provider out: removes its account in use or every account, leaves out the credentials found outside them, and clears every
+	// setting that picks it for new sessions
+	SignOut(context.Context, *v1.SignOutRequest) (*v1.SignOutResponse, error)
 }
 
 // NewProviderServiceClient constructs a client for the icebath.provider.v1.ProviderService service.
@@ -313,11 +358,15 @@ type ProviderServiceHandler interface {
 	Guard(context.Context, *v1.GuardRequest) (*v1.GuardResponse, error)
 	// Has the guards stop asking about a model, which Models not asked about keeps
 	Allow(context.Context, *v1.AllowRequest) (*v1.AllowResponse, error)
+	// Saves a model of a provider as the model new sessions of the profile start on, once the guards allow it
+	SetPrimary(context.Context, *v1.SetPrimaryRequest) (*v1.SetPrimaryResponse, error)
 	Add(context.Context, *v1.AddRequest) (*v1.AddResponse, error)
 	// Removes a provider with its accounts, then clears every setting and session that named it
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
 	// Gives a provider the name a user typed: the name shown changes and the key it is kept under follows it
 	Rename(context.Context, *v1.RenameRequest) (*v1.RenameResponse, error)
+	// Gives a provider the address of its server. A move to another origin drops the old origin's credentials and asks for a key first
+	SetAddress(context.Context, *v1.SetAddressRequest) (*v1.SetAddressResponse, error)
 	// Keeps a credential in an account, which is made with it when the provider has none of the name: written whole at once, so that no
 	// account stands without the credential that makes it one
 	Connect(context.Context, *v1.ConnectRequest) (*v1.ConnectResponse, error)
@@ -330,6 +379,8 @@ type ProviderServiceHandler interface {
 	SetOutside(context.Context, *v1.SetOutsideRequest) (*v1.SetOutsideResponse, error)
 	// Offers a provider's models in the model list, or leaves them out
 	SetOffered(context.Context, *v1.SetOfferedRequest) (*v1.SetOfferedResponse, error)
+	// Turns a provider on or off: one turned off takes no requests and is never asked for its models
+	SetEnabled(context.Context, *v1.SetEnabledRequest) (*v1.SetEnabledResponse, error)
 	// Limits and abilities set for models, by provider and model
 	Limits(context.Context, *v1.LimitsRequest) (*v1.LimitsResponse, error)
 	SetLimit(context.Context, *v1.SetLimitRequest) (*v1.SetLimitResponse, error)
@@ -347,6 +398,9 @@ type ProviderServiceHandler interface {
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
 	// Moves the key an account reads from an environment variable into the account itself
 	KeepKey(context.Context, *v1.KeepKeyRequest) (*v1.KeepKeyResponse, error)
+	// Signs a provider out: removes its account in use or every account, leaves out the credentials found outside them, and clears every
+	// setting that picks it for new sessions
+	SignOut(context.Context, *v1.SignOutRequest) (*v1.SignOutResponse, error)
 }
 
 // RegisterProviderServiceHandler registers svc as the icebath.provider.v1.ProviderService
@@ -359,15 +413,18 @@ func RegisterProviderServiceHandler(server *connect.Server, svc ProviderServiceH
 		connect.Method{Spec: providerServiceModelsSpec(), Handler: adapter.models},
 		connect.Method{Spec: providerServiceGuardSpec(), Handler: adapter.guard},
 		connect.Method{Spec: providerServiceAllowSpec(), Handler: adapter.allow},
+		connect.Method{Spec: providerServiceSetPrimarySpec(), Handler: adapter.setPrimary},
 		connect.Method{Spec: providerServiceAddSpec(), Handler: adapter.add},
 		connect.Method{Spec: providerServiceRemoveSpec(), Handler: adapter.remove},
 		connect.Method{Spec: providerServiceRenameSpec(), Handler: adapter.rename},
+		connect.Method{Spec: providerServiceSetAddressSpec(), Handler: adapter.setAddress},
 		connect.Method{Spec: providerServiceConnectSpec(), Handler: adapter.connect},
 		connect.Method{Spec: providerServiceRemoveAccountSpec(), Handler: adapter.removeAccount},
 		connect.Method{Spec: providerServiceUseAccountSpec(), Handler: adapter.useAccount},
 		connect.Method{Spec: providerServiceSetTurnsSpec(), Handler: adapter.setTurns},
 		connect.Method{Spec: providerServiceSetOutsideSpec(), Handler: adapter.setOutside},
 		connect.Method{Spec: providerServiceSetOfferedSpec(), Handler: adapter.setOffered},
+		connect.Method{Spec: providerServiceSetEnabledSpec(), Handler: adapter.setEnabled},
 		connect.Method{Spec: providerServiceLimitsSpec(), Handler: adapter.limits},
 		connect.Method{Spec: providerServiceSetLimitSpec(), Handler: adapter.setLimit},
 		connect.Method{Spec: providerServiceRemoveLimitSpec(), Handler: adapter.removeLimit},
@@ -378,6 +435,7 @@ func RegisterProviderServiceHandler(server *connect.Server, svc ProviderServiceH
 		connect.Method{Spec: providerServiceRenameAccountSpec(), Handler: adapter.renameAccount},
 		connect.Method{Spec: providerServiceStatusSpec(), Handler: adapter.status},
 		connect.Method{Spec: providerServiceKeepKeySpec(), Handler: adapter.keepKey},
+		connect.Method{Spec: providerServiceSignOutSpec(), Handler: adapter.signOut},
 	)
 }
 
@@ -404,6 +462,10 @@ func (UnimplementedProviderServiceHandler) Allow(context.Context, *v1.AllowReque
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.provider.v1.ProviderService.Allow is not implemented")
 }
 
+func (UnimplementedProviderServiceHandler) SetPrimary(context.Context, *v1.SetPrimaryRequest) (*v1.SetPrimaryResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.provider.v1.ProviderService.SetPrimary is not implemented")
+}
+
 func (UnimplementedProviderServiceHandler) Add(context.Context, *v1.AddRequest) (*v1.AddResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.provider.v1.ProviderService.Add is not implemented")
 }
@@ -414,6 +476,10 @@ func (UnimplementedProviderServiceHandler) Remove(context.Context, *v1.RemoveReq
 
 func (UnimplementedProviderServiceHandler) Rename(context.Context, *v1.RenameRequest) (*v1.RenameResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.provider.v1.ProviderService.Rename is not implemented")
+}
+
+func (UnimplementedProviderServiceHandler) SetAddress(context.Context, *v1.SetAddressRequest) (*v1.SetAddressResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.provider.v1.ProviderService.SetAddress is not implemented")
 }
 
 func (UnimplementedProviderServiceHandler) Connect(context.Context, *v1.ConnectRequest) (*v1.ConnectResponse, error) {
@@ -438,6 +504,10 @@ func (UnimplementedProviderServiceHandler) SetOutside(context.Context, *v1.SetOu
 
 func (UnimplementedProviderServiceHandler) SetOffered(context.Context, *v1.SetOfferedRequest) (*v1.SetOfferedResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.provider.v1.ProviderService.SetOffered is not implemented")
+}
+
+func (UnimplementedProviderServiceHandler) SetEnabled(context.Context, *v1.SetEnabledRequest) (*v1.SetEnabledResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.provider.v1.ProviderService.SetEnabled is not implemented")
 }
 
 func (UnimplementedProviderServiceHandler) Limits(context.Context, *v1.LimitsRequest) (*v1.LimitsResponse, error) {
@@ -478,6 +548,10 @@ func (UnimplementedProviderServiceHandler) Status(context.Context, *v1.StatusReq
 
 func (UnimplementedProviderServiceHandler) KeepKey(context.Context, *v1.KeepKeyRequest) (*v1.KeepKeyResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.provider.v1.ProviderService.KeepKey is not implemented")
+}
+
+func (UnimplementedProviderServiceHandler) SignOut(context.Context, *v1.SignOutRequest) (*v1.SignOutResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "icebath.provider.v1.ProviderService.SignOut is not implemented")
 }
 
 type providerServiceClient struct {
@@ -524,6 +598,14 @@ func (c *providerServiceClient) Allow(ctx context.Context, req *v1.AllowRequest)
 	return &res, nil
 }
 
+func (c *providerServiceClient) SetPrimary(ctx context.Context, req *v1.SetPrimaryRequest) (*v1.SetPrimaryResponse, error) {
+	var res v1.SetPrimaryResponse
+	if err := c.client.CallUnary(ctx, providerServiceSetPrimarySpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
 func (c *providerServiceClient) Add(ctx context.Context, req *v1.AddRequest) (*v1.AddResponse, error) {
 	var res v1.AddResponse
 	if err := c.client.CallUnary(ctx, providerServiceAddSpec(), req, &res); err != nil {
@@ -543,6 +625,14 @@ func (c *providerServiceClient) Remove(ctx context.Context, req *v1.RemoveReques
 func (c *providerServiceClient) Rename(ctx context.Context, req *v1.RenameRequest) (*v1.RenameResponse, error) {
 	var res v1.RenameResponse
 	if err := c.client.CallUnary(ctx, providerServiceRenameSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *providerServiceClient) SetAddress(ctx context.Context, req *v1.SetAddressRequest) (*v1.SetAddressResponse, error) {
+	var res v1.SetAddressResponse
+	if err := c.client.CallUnary(ctx, providerServiceSetAddressSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -591,6 +681,14 @@ func (c *providerServiceClient) SetOutside(ctx context.Context, req *v1.SetOutsi
 func (c *providerServiceClient) SetOffered(ctx context.Context, req *v1.SetOfferedRequest) (*v1.SetOfferedResponse, error) {
 	var res v1.SetOfferedResponse
 	if err := c.client.CallUnary(ctx, providerServiceSetOfferedSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *providerServiceClient) SetEnabled(ctx context.Context, req *v1.SetEnabledRequest) (*v1.SetEnabledResponse, error) {
+	var res v1.SetEnabledResponse
+	if err := c.client.CallUnary(ctx, providerServiceSetEnabledSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -676,6 +774,14 @@ func (c *providerServiceClient) KeepKey(ctx context.Context, req *v1.KeepKeyRequ
 	return &res, nil
 }
 
+func (c *providerServiceClient) SignOut(ctx context.Context, req *v1.SignOutRequest) (*v1.SignOutResponse, error) {
+	var res v1.SignOutResponse
+	if err := c.client.CallUnary(ctx, providerServiceSignOutSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
 type providerServiceHandler struct{ svc ProviderServiceHandler }
 
 func (h providerServiceHandler) list(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
@@ -738,6 +844,18 @@ func (h providerServiceHandler) allow(ctx context.Context, _ connect.Spec, strea
 	return stream.Send(res)
 }
 
+func (h providerServiceHandler) setPrimary(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SetPrimaryRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SetPrimary(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
 func (h providerServiceHandler) add(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
 	var req v1.AddRequest
 	if err := stream.Receive(&req); err != nil {
@@ -768,6 +886,18 @@ func (h providerServiceHandler) rename(ctx context.Context, _ connect.Spec, stre
 		return err
 	}
 	res, err := h.svc.Rename(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h providerServiceHandler) setAddress(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SetAddressRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SetAddress(ctx, &req)
 	if err != nil {
 		return err
 	}
@@ -840,6 +970,18 @@ func (h providerServiceHandler) setOffered(ctx context.Context, _ connect.Spec, 
 		return err
 	}
 	res, err := h.svc.SetOffered(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h providerServiceHandler) setEnabled(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SetEnabledRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SetEnabled(ctx, &req)
 	if err != nil {
 		return err
 	}
@@ -960,6 +1102,18 @@ func (h providerServiceHandler) keepKey(ctx context.Context, _ connect.Spec, str
 		return err
 	}
 	res, err := h.svc.KeepKey(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h providerServiceHandler) signOut(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SignOutRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SignOut(ctx, &req)
 	if err != nil {
 		return err
 	}

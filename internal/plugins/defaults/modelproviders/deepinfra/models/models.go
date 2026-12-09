@@ -22,18 +22,17 @@ func Register(registry *models.Registry) {
 	registry.Register(catalog{})
 }
 
+func (catalog) Kinds() []string { return []string{deepinfraconfig.Name} }
+
 // List reads both listings and merges them by id. A fact in the OpenAI compatible listing wins, and a model that only DeepInfra's own
 // listing has goes after the others. The route's key is sent when the route has a key, though both listings answer without one.
 func (catalog) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
 	route := env.Route
-	if route.Spec != deepinfraconfig.Name {
-		return nil, false
-	}
 	base := strings.TrimRight(route.BaseURL, "/")
 	if base == "" {
 		base = deepinfraconfig.BaseURL
 	}
-	items, ok := models.Fetch(ctx, env.Config, route, base+"/models?filter=true&sort_by=icebath")
+	items, ok := models.Fetch(ctx, env.Config, route, base+"/models?filter=true")
 	if !ok {
 		return nil, false
 	}
@@ -42,11 +41,15 @@ func (catalog) List(ctx context.Context, env *models.Env) ([]provider.Facts, boo
 }
 
 // Read takes the facts that only the OpenAI compatible listing's metadata states for a model: its title, window and output limit, the
-// surface its tags name, and whether it sees images. The host reads the id and the prices. Metadata in an unknown shape is logged and
-// read as stating nothing.
+// surface its tags name, and whether it sees images. The host reads the id and the prices. A model whose metadata is null is listed but
+// not served, so it is hidden. Metadata in an unknown shape is logged and read as stating nothing.
 func Read(item map[string]any, facts *provider.Facts) {
 	raw, stated := item["metadata"]
-	if !stated || raw == nil {
+	if !stated {
+		return
+	}
+	if raw == nil {
+		facts.Hidden = true
 		return
 	}
 	metadata, ok := raw.(map[string]any)
@@ -83,8 +86,12 @@ func Read(item map[string]any, facts *provider.Facts) {
 var surfaces = map[string]string{"chat": "chat", "embed": "embedding", "image-gen": "image", "tts": "speech", "stt": "transcription",
 	"video-gen": "video"}
 
-// surface returns the model kind that the first surface tag stands for, empty when no tag stands for a kind.
+// surface returns the model kind that the first surface tag stands for, chat when the chat tag is among several, empty when no tag stands
+// for a kind.
 func surface(tags []string) string {
+	if slices.Contains(tags, "chat") {
+		return surfaces["chat"]
+	}
 	for _, tag := range tags {
 		if kind, ok := surfaces[tag]; ok {
 			return kind
@@ -113,8 +120,8 @@ func native(ctx context.Context, env *models.Env, route provider.Route, base str
 		return nil
 	}
 	headers := map[string]string{"Accept": "application/json", "User-Agent": provider.UserAgent("icebath-cli")}
-	if route.APIKey != "" {
-		headers["Authorization"] = "Bearer " + route.APIKey
+	for name, value := range route.ModelsKeyForm().Headers(route.APIKey) {
+		headers[name] = value
 	}
 	target := address.Scheme + "://" + address.Host + "/models/list"
 	data, err := models.GetJSON(ctx, env.Config, target, 8*time.Second, headers)

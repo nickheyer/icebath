@@ -32,7 +32,7 @@ const (
 var billingWords = regexp.MustCompile(`(?i)credits|insufficient funds|insufficient_quota|billing|quota exceeded|payment required|can only afford`)
 
 // How the account of a route is read: for a request about to go out, or for a view that changes nothing
-type routing func(instance provider.Instance, model string) (provider.Route, error)
+type routing = providertarget.Read
 
 // The one resolver of where the agent's work runs: the main model, a mixture, a model shortcut, a helper model and a subagent alike
 func (a *Agent) resolver() providertarget.Resolver {
@@ -163,6 +163,15 @@ type failover struct {
 	until time.Time
 	// Rate limits in a row, which double the wait
 	backoff int
+	// Why the main model's provider wants a new sign-in, kept while the fallback the session moved to for it is active, so a turn that
+	// fallback fails leads with it (primary.go). nil for any other move
+	signIn *signInFailure
+	// The main route could not be had as it was resolved, before any request went out: the next turn has it again as a request would and
+	// stays on the fallback without a word while it still can't be had
+	resolving bool
+	// The provider of the active route shows the usage of a subscription plan, read as the route is taken so the words of a failed turn
+	// are made under the run's lock without asking the provider registry
+	plan bool
 }
 
 // Fallback state a turn that runs on another route starts from: the entries tried and the waits as they stand, no fallback active
@@ -187,7 +196,7 @@ func (a *Agent) chain(settings *config.Config) []providertarget.Target {
 }
 
 func routeKey(route provider.Route) string {
-	return strings.ToLower(route.Provider) + "\x00" + route.Model + "\x00" + strings.TrimRight(route.BaseURL, "/")
+	return strings.ToLower(route.Provider) + "\x00" + route.Model + "\x00" + provider.RouteAddress(route.BaseURL)
 }
 
 // Route the session's next model call takes, for a request about to go out: the active fallback, otherwise the acting model of the mixture
@@ -307,10 +316,19 @@ func fallbackReason(err error, exhausted bool) string {
 const limitedReason = "the provider is limiting requests"
 
 // Moves the session onto the next entry of its fallback chain it has not tried since its main model failed, telling its windows; false
-// when the chain is spent. Each entry is routed only as the session moves to it, so no provider of the chain is asked before it is needed.
-// A rate limited main model waits out its reset, or a doubling wait, before it is tried again
+// when the chain is spent. Each entry is routed only as the session moves to it, so no provider of the chain is asked before it is needed,
+// and one that would repeat the failure along the part of the backend it struck is skipped with the backend it repeats named. A rate
+// limited main model waits out its reset, or a doubling wait, before it is tried again. A move off the main model for a sign-in a new one
+// fixes keeps that failure with the fallback it moved to
 func (a *Agent) failover(ctx context.Context, r *run, settings *config.Config, failed provider.Route, err error, reason string) bool {
 	chain := a.chain(settings)
+	var signIn *signInFailure
+	failedOn, listed := a.provider(settings, failed.Provider)
+	if listed {
+		signIn = signInOf(err, failedOn)
+	}
+	scope, named := a.scopeOf(failed, failedOn, listed, err), a.routeWords(settings, failed)
+	backend := backendOf(failed, failedOn, listed)
 	r.mu.Lock()
 	f := r.failover
 	if f == nil {
@@ -320,12 +338,13 @@ func (a *Agent) failover(ctx context.Context, r *run, settings *config.Config, f
 	if f.tried == nil {
 		f.tried = map[string]bool{}
 	}
-	limited := reason == limitedReason
-	if f.active.Model == "" {
+	limited := reason == limitedReason || credentials.Limited(err)
+	fromMain := f.active.Model == ""
+	if fromMain {
 		f.primary = failed
 	}
 	cooled := ""
-	if limited && f.active.Model == "" {
+	if limited && fromMain {
 		reset, known := resetDelay(err)
 		if stay := settings.GetDuration(agentconfig.FallbackStayPut); known && reset < stay {
 			log.Info().Msgf("Rate limit resets in %.0f s (< %s=%.0f): staying on the primary", reset.Seconds(), agentconfig.FallbackStayPut,
@@ -354,7 +373,18 @@ func (a *Agent) failover(ctx context.Context, r *run, settings *config.Config, f
 		// Routed under the turn's context, so a renewal it needs ends with the turn
 		instance, route, err := a.resolver().Resolve(settings, next, providertarget.Read(a.requesting(ctx, r)))
 		if err != nil {
+			// A credential that can't be had is the entry's to fix, any other failure a setting of the chain that names something wrong
+			if reroutes(err) {
+				log.Debug().Str("session", r.sessionID()).Err(err).Msgf("Fallback entry %s/%s failed", next.Provider, next.Model)
+			} else {
+				log.Warn().Str("session", r.sessionID()).Err(err).Msgf("Fallback entry %s/%s is misconfigured and was skipped", next.Provider,
+					next.Model)
+			}
 			a.tell(r, "⚠ Skipped the fallback model "+next.Model+" on "+a.providerTitle(settings, next.Provider)+": "+strs.Full(err.Error()))
+			continue
+		}
+		if provider.Skip(backendOf(route, instance, true), backend, scope) {
+			a.tell(r, "⚠ Skipped the fallback model "+route.Model+" on "+instance.Label()+": "+repeats(scope, named)+".")
 			continue
 		}
 		said := a.fallbackGuard(r, settings, route, failed)
@@ -362,10 +392,14 @@ func (a *Agent) failover(ctx context.Context, r *run, settings *config.Config, f
 			a.tell(r, said.note)
 			continue
 		}
+		plan := a.providers.Billing(route).Plan != ""
 		r.mu.Lock()
-		f.active, f.instance = route, instance
-		a.notify(r, fmt.Sprintf("⚠ Using the fallback model %s on %s, because %s can't be used on %s: %s.%s%s", route.Model, instance.Label(),
-			failed.Model, a.providerTitle(settings, failed.Provider), reason, said.note, cooled))
+		f.active, f.instance, f.plan = route, instance, plan
+		if fromMain {
+			f.signIn = signIn
+		}
+		a.notify(r, fmt.Sprintf("⚠ Using the fallback model %s on %s, because %s can't be used: %s.%s%s", route.Model, instance.Label(), named,
+			reason, said.note, cooled))
 		r.mu.Unlock()
 		a.changed(r)
 		return true
@@ -378,11 +412,18 @@ func (a *Agent) failover(ctx context.Context, r *run, settings *config.Config, f
 	return false
 }
 
-// When the provider says the rate limit that refused the request ends: the wait it gave with the failure, otherwise the one its message
+// When the provider says the rate limit that refused the request ends: the wait it gave with the failure, the wait a sign-in the provider
+// limited asked for, or when the first account of a provider whose every account waits out a limit frees up, otherwise the wait its message
 // names
 func resetDelay(err error) (time.Duration, bool) {
 	if failure, ok := errors.AsType[*provider.APIError](err); ok && failure.RetryAfter > 0 {
 		return failure.RetryAfter, true
+	}
+	if failure, ok := errors.AsType[*credentials.AuthError](err); ok && failure.RetryAfter > 0 {
+		return failure.RetryAfter, true
+	}
+	if unready, ok := errors.AsType[*credentials.Unready](err); ok && !unready.Frees.IsZero() {
+		return max(time.Until(unready.Frees), 0), true
 	}
 	if delay, ok := credentials.Delay(err.Error()); ok && delay > 0 {
 		return delay, true
@@ -390,21 +431,100 @@ func resetDelay(err error) (time.Duration, bool) {
 	return 0, false
 }
 
-// Puts the session back on its main model as a turn starts, once a fallback ran and any wait for the main one's rate limit is over
-func (a *Agent) restore(r *run) {
+// Part of the failed backend a failure is evidence against: what the provider's refusal says, one model's for a limit that kept its route
+// from being had, and the credential's for any other route that could not be had before a request went out. The address of the provider
+// is the user's own as its kind reads before the provider's address is applied
+func (a *Agent) scopeOf(failed provider.Route, instance provider.Instance, known bool, err error) provider.Scope {
+	if failure, ok := errors.AsType[*provider.APIError](err); ok {
+		own := instance.Own
+		if !known {
+			spec, found := a.providers.RouteSpec(failed)
+			own = found && spec.Own()
+		}
+		return provider.ScopeOf(failure, own)
+	}
+	if credentials.Limited(err) {
+		return provider.ScopeModel
+	}
+	return provider.ScopeCredential
+}
+
+// The backend a route of the provider reaches. Its kind counts as a vendor's only where the provider's kind leaves no address to the user,
+// as the kind reads before the provider's own address is applied, so two servers of the user's own on one host are never two vendors
+func backendOf(route provider.Route, instance provider.Instance, known bool) provider.Identity {
+	identity := provider.IdentityOf(route)
+	if known {
+		identity.Vendor = !instance.Own
+	}
+	return identity
+}
+
+// A route in the words of a notice: its model on its provider, or as much of them as is known
+func (a *Agent) routeWords(settings *config.Config, route provider.Route) string {
+	switch {
+	case route.Provider == "":
+		return "your main model"
+	case route.Model == "":
+		return "your main model on " + a.providerTitle(settings, route.Provider)
+	}
+	return route.Model + " on " + a.providerTitle(settings, route.Provider)
+}
+
+// Why a fallback entry is skipped as the backend that failed, along the part of it the failure struck, to follow its model
+func repeats(scope provider.Scope, named string) string {
+	switch scope {
+	case provider.ScopeCredential:
+		return "it uses the same sign-in as " + named + ", which just failed"
+	case provider.ScopeEndpoint:
+		return "it is on the same server as " + named + ", which could not be reached"
+	}
+	return "it is the same model on the same server as " + named + ", which just failed"
+}
+
+// Puts the session back on its main model as a turn starts, once a fallback ran and any wait for the main one's rate limit is over. A main
+// route that could not be had before any request went out is had again first, as a request has it: while it still can't be had the session
+// stays on its fallback without a word, with what the main route fails with now. That routing runs under the context given, the turn's, so
+// a renewal it needs ends with the turn
+func (a *Agent) restore(ctx context.Context, r *run) {
 	r.mu.Lock()
 	f := r.failover
 	if f == nil || time.Now().Before(f.until) {
 		r.mu.Unlock()
 		return
 	}
-	r.failover = nil
+	resolving := f.resolving && f.active.Model != ""
+	if !resolving {
+		r.failover = nil
+	}
 	r.mu.Unlock()
 	if f.active.Model == "" {
 		return
 	}
-	instance, primary, err := a.currentBy(r, a.viewing(r))
-	if err != nil {
+	var (
+		instance provider.Instance
+		primary  provider.Route
+		err      error
+	)
+	if resolving {
+		instance, primary, err = a.routeBy(r, a.settings(r), a.requesting(ctx, r))
+		var signIn *signInFailure
+		if err != nil {
+			signIn = signInOf(err, instance)
+		}
+		r.mu.Lock()
+		current := r.failover == f
+		switch {
+		case !current:
+		case err != nil && reroutes(err):
+			f.signIn = signIn
+		default:
+			r.failover = nil
+		}
+		r.mu.Unlock()
+		if !current || err != nil {
+			return
+		}
+	} else if instance, primary, err = a.currentBy(r, a.viewing(r)); err != nil {
 		return
 	}
 	r.mu.Lock()

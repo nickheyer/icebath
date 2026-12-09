@@ -42,6 +42,14 @@ func Register(cfg *config.Config) {
 					config.Option{Value: All, Title: "All", About: "Expose all session tools, including shell and files"},
 					config.Option{Value: None, Title: "None", About: "Use only Codex built-in tools"},
 				)},
+			{Key: Servers, Title: "MCP servers", About: "Which program runs the profile's MCP servers for Codex.", Default: ServersCodex,
+				Help: "Codex runs each server it can run as set up here. Servers that need icebath, such as those signed in through icebath, " +
+					"stay with icebath.",
+				Apply: config.NextMessage, Options: config.Options(
+					config.Option{Value: ServersCodex, Title: "Codex", About: "Codex runs them, icebath keeps those only it can run"},
+					config.Option{Value: ServersIcebath, Title: "icebath", About: "icebath runs them and offers their tools with the rest"},
+					config.Option{Value: ServersOff, Title: "Off", About: "Codex gets none of the profile's MCP servers"},
+				)},
 			{Key: Compaction, Title: "Compaction", About: "When Codex compacts long sessions.", Default: ByItself,
 				Help: "Use /compress to compact immediately, regardless of this setting.", Apply: config.NextMessage, Options: config.Options(
 					config.Option{Value: ByItself, Title: "Auto", About: "Compact when the context window is nearly full"},

@@ -50,9 +50,13 @@ func Register(registry *models.Registry) {
 	registry.Register(listing{})
 }
 
+func (listing) Kinds() []string {
+	return []string{ollamacloudconfig.Name}
+}
+
 // ProbeServer detects whether an unclaimed local endpoint speaks Ollama's API.
-func (listing) ProbeServer(ctx context.Context, cfg *config.Config, base, key string) (string, bool, bool) {
-	status, body, _, err := models.ProbeGet(ctx, cfg, models.ServerRoot(base)+"/api/tags", models.Bearer(key), 2*time.Second, false)
+func (listing) ProbeServer(ctx context.Context, cfg *config.Config, base string, headers map[string]string) (string, bool, bool) {
+	status, body, _, err := models.ProbeGet(ctx, cfg, models.ServerRoot(base)+"/api/tags", headers, 2*time.Second, false)
 	if err != nil {
 		return "", false, models.ConnectTimeout(err)
 	}
@@ -78,9 +82,6 @@ func (listing) ProbeModel(ctx context.Context, env *models.Env, serverKind strin
 // List returns every model Ollama Cloud lists, in its order, with every fact that its listings and each model's show reply state.
 func (listing) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
 	route := env.Route
-	if route.Spec != ollamacloudconfig.Name {
-		return nil, false
-	}
 	base := strings.TrimRight(strings.TrimSpace(route.BaseURL), "/")
 	if base == "" {
 		base = ollamacloudconfig.BaseURL
@@ -151,9 +152,7 @@ func Tag(item map[string]any, facts *provider.Facts) {
 func openAI(ctx context.Context, env *models.Env, root string) (described, data []provider.Facts, ok bool) {
 	route := env.Route
 	headers := map[string]string{"Accept": "application/json", "User-Agent": provider.UserAgent("icebath-cli")}
-	if key := strings.TrimSpace(route.APIKey); key != "" {
-		headers["Authorization"] = "Bearer " + key
-	}
+	maps.Copy(headers, route.ModelsKeyForm().Headers(route.APIKey))
 	maps.Copy(headers, route.Headers)
 	reply, err := models.GetJSON(models.Routed(ctx, env.Config, route), env.Config, root+"/v1/models", timeout, headers)
 	if err != nil {

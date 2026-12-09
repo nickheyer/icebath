@@ -128,6 +128,8 @@ type following struct {
 	thought string
 	// Answers to what the turn asked, handed over with the next ask
 	answers []*protocolv1.DelegationAnswer
+	// Steps stored as they began, by their ids
+	begun map[string]bool
 }
 
 // Follows the turn until it ended, answering the response it came to
@@ -207,16 +209,26 @@ func (f *following) event(event *protocolv1.DelegationEvent) error {
 	return nil
 }
 
-// Stores a step of the turn: as it began, a message of the subagent calling the tool with what it wrote and thought since the last step;
-// as it ended, what came of it
+// Stores a step of the turn: as it began, a message of the subagent calling the tool with what it wrote and thought since the last step,
+// a call of the subagent's own that counts where the session's calls count; as it ended, what came of it. A step told only as it ended is
+// stored as it began first, so its result always follows its call
 func (f *following) step(step *protocolv1.DelegationStep) error {
 	id := cmp.Or(step.GetId(), "extension_step_"+strs.Random(12))
 	tool := cmp.Or(strings.TrimSpace(step.GetTool()), "extension_step")
-	if !step.GetEnded() {
+	if !f.begun[id] {
+		if f.begun == nil {
+			f.begun = map[string]bool{}
+		}
+		f.begun[id] = true
 		message := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: f.held, Reasoning: strings.TrimSpace(f.thought),
 			ToolCalls: []*sessionsv1.ToolCall{{Id: id, Name: tool, Arguments: cmp.Or(step.GetArguments(), "{}")}}}
 		f.held, f.thought = "", ""
-		return f.emit(provider.StreamEvent{Kind: provider.EventStep, Message: message})
+		if err := f.emit(provider.StreamEvent{Kind: provider.EventStep, Message: message, Ran: true}); err != nil {
+			return err
+		}
+	}
+	if !step.GetEnded() {
+		return nil
 	}
 	return f.emit(provider.StreamEvent{Kind: provider.EventStep, Message: &sessionsv1.Message{Role: sessionsv1.Role_ROLE_TOOL, ToolCallId: id,
 		ToolName: tool, Text: step.GetResult(), Failed: step.GetFailed()}})

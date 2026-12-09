@@ -93,7 +93,14 @@ func (r *registrant) Tools() []tools.Def {
 			Group:   "Skills",
 			Icon:    tools.IconEdit,
 			Risks:   []string{skills.RiskWrite},
-			Schema:  manageSchema(),
+			Schema:  manageSchema(skills.IndexWidthDefault),
+			// A profile at the default width keeps the schema above byte for byte
+			Dynamic: func(env *tools.Env) map[string]any {
+				if width := skills.IndexWidth(env.Config); width != skills.IndexWidthDefault {
+					return manageSchema(width)
+				}
+				return nil
+			},
 			Handler: r.manage,
 			Effect:  tools.Mutates,
 			Search:  tools.Listed,
@@ -318,7 +325,7 @@ func parseOp(raw json.RawMessage, i int) (skills.Op, error) {
 }
 
 // Schema of skill_manage: only the operations list, each action its own shape
-func manageSchema() map[string]any {
+func manageSchema(width int) map[string]any {
 	text := func(description string) map[string]any { return tools.Property("string", description) }
 	op := func(action string, properties map[string]any, required ...string) map[string]any {
 		props := map[string]any{"name": map[string]any{"type": "string"}, "action": map[string]any{"type": "string", "enum": []string{action}}}
@@ -344,7 +351,7 @@ func manageSchema() map[string]any {
 		op("delete", map[string]any{"absorbed_into": text("Curator consolidation only: umbrella skill that absorbed this one (must exist).")}),
 	}}
 	description := "Create, update or delete skills: your procedural memory for recurring tasks. The call is an operations array (a single edit is a list of one); it applies atomically, so any failure rolls every touched skill back. Ops: create (full SKILL.md; lands in the profile's skills directory or configured skills.create_dir; must precede that skill's other ops), patch (targeted old_string/new_string fix, preferred; content alone REPLACES the whole file, read it via skill_view() first), write_file/remove_file (supporting files), delete (sole op only). Existing skills are modified wherever they live. " +
-		fmt.Sprintf("Description: max %d chars, 'Use when <trigger>. <behavior>.', never the category name (the index shows it). Write lessons, not logs: imperative rule + why, no PR numbers/dates/incident narration, one rule per lesson, references/ named by topic (extend before adding). skill_view() shows format conventions.", skills.IndexDescription)
+		fmt.Sprintf("Description: max %d chars, 'Use when <trigger>. <behavior>.', never the category name (the index shows it). Write lessons, not logs: imperative rule + why, no PR numbers/dates/incident narration, one rule per lesson, references/ named by topic (extend before adding). skill_view() shows format conventions.", width)
 	return tools.Schema(description, []string{"operations"}, map[string]any{
 		"operations": map[string]any{
 			"type":        "array",

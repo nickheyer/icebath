@@ -21,14 +21,11 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/cli"
 	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/credentials"
 	"github.com/nickheyer/icebath/v2/internal/launch"
 	launchconfig "github.com/nickheyer/icebath/v2/internal/launch/config"
-	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 	agentlaunch "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/launch"
 	agentprompt "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/prompt"
 	agentusage "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/usage"
-	providercli "github.com/nickheyer/icebath/v2/internal/provider/cli"
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 	"github.com/nickheyer/icebath/v2/internal/tools"
@@ -41,6 +38,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1/sessionsv1connect"
 	toolsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1"
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1/toolsv1connect"
+	"github.com/nickheyer/icebath/v2/pkg/lang"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
@@ -80,17 +78,9 @@ type commands struct {
 	asked *agentlaunch.Asked
 }
 
-func Register(registry *cli.Registry, launches *launch.Registry, signins *providercli.Registry, asked *agentlaunch.Asked) {
+func Register(registry *cli.Registry, launches *launch.Registry, asked *agentlaunch.Asked) {
 	registry.Register(commands{launch: launches, asked: asked})
-	signins.Register(chooser{})
 }
-
-// The profile's provider for new sessions, which signing out clears along with the provider's last account
-type chooser struct{}
-
-func (chooser) SignIns() []credentials.SignIn { return nil }
-
-func (chooser) Choice() string { return agentconfig.Provider }
 
 func (c commands) Commands(conn *connect.Client) []*cobra.Command {
 	return []*cobra.Command{c.chat(conn)}
@@ -268,14 +258,14 @@ func run(ctx context.Context, conn *connect.Client, cmd *cobra.Command, o option
 	if err != nil {
 		return err
 	}
-	sessions := sessionsv1connect.NewSessionServiceClient(conn)
+	service := sessionsv1connect.NewSessionServiceClient(conn)
 	agents := agentv1connect.NewAgentServiceClient(conn)
-	session, err := o.session(ctx, sessions, dir)
+	session, err := o.session(ctx, service, dir)
 	if err != nil {
 		return err
 	}
 	asked.Hold(session.GetId(), session.GetProfile())
-	r := &runner{o: o, agents: agents, sessions: sessions, id: session.GetId(), out: cmd.OutOrStdout(), errs: cmd.ErrOrStderr(), started: time.Now(),
+	r := &runner{o: o, agents: agents, sessions: service, id: session.GetId(), out: cmd.OutOrStdout(), errs: cmd.ErrOrStderr(), started: time.Now(),
 		launch: o.launch(cmd, given), asked: asked}
 	// The replies print as the profile's settings of command line sessions say
 	r.print = printing(ctx, conn, session.GetProfile(), r.out, r.errs)
@@ -395,13 +385,13 @@ func (o *options) surface() string {
 }
 
 // session returns the run's session: a resumed session, or a new session in the folder
-func (o *options) session(ctx context.Context, sessions sessionsv1connect.SessionServiceClient, dir string) (*sessionsv1.Session, error) {
+func (o *options) session(ctx context.Context, service sessionsv1connect.SessionServiceClient, dir string) (*sessionsv1.Session, error) {
 	source := o.surface()
 	ref := o.resume
 	title := strings.TrimSpace(o.continued)
 	switch {
 	case ref == "latest" || o.continued != "" && title == "":
-		listed, err := sessions.List(ctx, &sessionsv1.ListRequest{Filter: &sessionsv1.Filter{Limit: 1, Workspace: dir}})
+		listed, err := service.List(ctx, &sessionsv1.ListRequest{Filter: &sessionsv1.Filter{Limit: 1, Workspace: dir}})
 		if err != nil {
 			return nil, err
 		}
@@ -413,7 +403,7 @@ func (o *options) session(ctx context.Context, sessions sessionsv1connect.Sessio
 		ref = title
 	}
 	if ref != "" {
-		found, err := sessions.Resolve(ctx, &sessionsv1.ResolveRequest{Ref: ref, Tip: true})
+		found, err := service.Resolve(ctx, &sessionsv1.ResolveRequest{Ref: ref, Tip: true})
 		if err == nil {
 			return found.GetSession(), nil
 		}
@@ -421,9 +411,9 @@ func (o *options) session(ctx context.Context, sessions sessionsv1connect.Sessio
 			return nil, err
 		}
 	}
-	made, err := sessions.Create(ctx, &sessionsv1.CreateRequest{Directory: dir, Source: source, Title: title})
+	made, err := service.Create(ctx, &sessionsv1.CreateRequest{Directory: dir, Source: source, Title: title})
 	if err != nil {
-		return nil, err
+		return nil, sessions.Tell(lang.Of(ctx), err, nil)
 	}
 	return made.GetSession(), nil
 }
@@ -546,9 +536,12 @@ func (r *runner) ask(parent, ctx context.Context, conn *connect.Client, query st
 		r.cut.Store(true)
 		return parent.Err()
 	}
-	if _, err := r.agents.Send(ctx, &agentv1.SendRequest{SessionId: r.id, Text: query, ClientEnv: env, ClientHost: host,
-		Yolo: r.o.yolo || r.o.oneshot != "", Launch: r.launch, Finite: true, Profile: r.on(), Surface: r.o.surface()}); err != nil {
-		return err
+	if _, err := sessions.Resend(ctx, nil, sessions.Reread(r.sessions, r.id, r.on()),
+		func(ctx context.Context, _ *sessionsv1.Session) (*agentv1.SendResponse, error) {
+			return r.agents.Send(ctx, &agentv1.SendRequest{SessionId: r.id, Text: query, ClientEnv: env, ClientHost: host,
+				Yolo: r.o.yolo || r.o.oneshot != "", Launch: r.launch, Finite: true, Profile: r.on(), Surface: r.o.surface()})
+		}); err != nil {
+		return sessions.Tell(lang.Of(ctx), err, nil)
 	}
 	return r.follow(stream)
 }
@@ -585,17 +578,22 @@ func graceOf(ctx context.Context, settings configv1connect.ConfigServiceClient, 
 // hold sets the model, provider and reasoning effort that the launch asks for on the session, through the same functions as the rows in
 // This session
 func (r *runner) hold(ctx context.Context) error {
+	read := sessions.Reread(r.sessions, r.id, r.on())
 	if r.o.model != "" || r.o.provider != "" {
 		// Nobody can answer the run's questions before its query goes, so a model with a guard warning is refused, since nobody watches
 		// the run
-		if _, err := r.agents.SetModel(ctx, &agentv1.SetModelRequest{SessionId: r.id, Provider: r.o.provider, Model: r.o.model, Profile: r.on(),
-			Unattended: true}); err != nil {
-			return err
+		if _, err := sessions.Resend(ctx, nil, read, func(ctx context.Context, _ *sessionsv1.Session) (*agentv1.SetModelResponse, error) {
+			return r.agents.SetModel(ctx, &agentv1.SetModelRequest{SessionId: r.id, Provider: r.o.provider, Model: r.o.model, Profile: r.on(),
+				Unattended: true})
+		}); err != nil {
+			return sessions.Tell(lang.Of(ctx), err, nil)
 		}
 	}
 	if r.o.reasoning != "" {
-		if _, err := r.agents.SetEffort(ctx, &agentv1.SetEffortRequest{SessionId: r.id, Effort: r.o.reasoning, Profile: r.on()}); err != nil {
-			return err
+		if _, err := sessions.Resend(ctx, nil, read, func(ctx context.Context, _ *sessionsv1.Session) (*agentv1.SetEffortResponse, error) {
+			return r.agents.SetEffort(ctx, &agentv1.SetEffortRequest{SessionId: r.id, Effort: r.o.reasoning, Profile: r.on()})
+		}); err != nil {
+			return sessions.Tell(lang.Of(ctx), err, nil)
 		}
 	}
 	return nil

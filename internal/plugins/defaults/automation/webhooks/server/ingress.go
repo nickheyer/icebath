@@ -256,7 +256,7 @@ func (s *Service) fire(ctx context.Context, event *arrival) answered {
 	scheduler, err := s.host.Scheduler()
 	if err == nil {
 		text := fmt.Sprintf("The webhook %s started this run with a %s event, not the schedule.\n\n%s", event.hook.Name, event.event, event.prompt)
-		err = scheduler.Fire(ctx, event.cfg, event.hook.CronJob, text)
+		err = scheduler.Event(ctx, event.cfg, event.hook.CronJob, text)
 	}
 	if err != nil {
 		return answered{code: http.StatusConflict, status: statusFailed, reason: strs.Full(err.Error())}

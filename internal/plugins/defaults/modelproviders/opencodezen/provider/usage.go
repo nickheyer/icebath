@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,12 +16,16 @@ const goUsageURL = "https://opencode.ai/zen/go/v1/usage"
 
 // Windows of an OpenCode Go subscription: its rolling window, its week and its month
 func goUsage(ctx context.Context, cfg *config.Config, route provider.Route) (*provider.AccountUsage, error) {
-	token := strings.TrimSpace(route.APIKey)
-	if token == "" {
+	token, err := route.Key(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if token = strings.TrimSpace(token); token == "" {
 		return nil, nil
 	}
-	payload, err := models.Request(ctx, cfg, "GET", goUsageURL, map[string]string{"Authorization": "Bearer " + token, "Accept": "application/json"}, nil,
-		10*time.Second)
+	headers := route.ModelsKeyForm().Headers(token)
+	headers["Accept"] = "application/json"
+	payload, err := models.Request(ctx, cfg, "GET", goUsageURL, headers, nil, 10*time.Second)
 	if err != nil {
 		return nil, err
 	}
@@ -28,20 +33,31 @@ func goUsage(ctx context.Context, cfg *config.Config, route provider.Route) (*pr
 	var windows []provider.UsageWindow
 	for _, window := range [][2]string{{"rolling", "Rolling window"}, {"weekly", "Weekly"}, {"monthly", "Monthly"}} {
 		entry, _ := usage[window[0]].(map[string]any)
-		used, ok := entry["percent"].(float64)
+		used, ok := percent(entry["percent"])
 		if !ok {
 			continue
 		}
 		var resets *time.Time
-		if raw, _ := entry["resetsAt"].(string); raw != "" {
-			if at, err := time.Parse(time.RFC3339Nano, raw); err == nil {
-				resets = &at
-			}
+		if at, ok := provider.UsageTime(entry["resetsAt"]); ok {
+			resets = &at
 		}
 		windows = append(windows, provider.AccountWindow(window[1], &used, resets, ""))
 	}
 	reading := provider.NewAccountUsage(route.Provider, "go_usage_api", windows, nil)
+	reading.Raw = payload
 	// The subscription is sold by these windows, shown as bars
 	reading.Bars = true
 	return reading, nil
+}
+
+// percent returns a window's used share, given as a JSON number or as numeric text
+func percent(value any) (float64, bool) {
+	switch v := value.(type) {
+	case float64:
+		return v, true
+	case string:
+		used, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+		return used, err == nil
+	}
+	return 0, false
 }

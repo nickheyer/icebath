@@ -71,8 +71,9 @@ func (g *Gateway) reacted(ctx context.Context, link *Link, message Message) {
 	if !ok {
 		return
 	}
+	key := g.key(link, message.Chat, message.From)
 	g.mu.Lock()
-	r := g.routes[g.key(link, message.Chat, message.From)]
+	r := g.routes[key]
 	g.mu.Unlock()
 	if r == nil {
 		return

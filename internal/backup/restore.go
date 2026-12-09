@@ -116,6 +116,13 @@ type writing struct {
 // its digest before anything changes, a snapshot taken of what it writes over, the profiles held from every rename and delete while
 // nothing runs in them, and every icebath of this computer told to take the files up again
 func (b *Backup) Restore(ctx context.Context, path string, r Restoring, progress Progress) (Outcome, error) {
+	what := "Restore"
+	if fsx.IsDir(path) {
+		what = "Snapshot restore"
+	}
+	if err := b.config.FileTooling(what); err != nil {
+		return Outcome{}, err
+	}
 	if progress == nil {
 		progress = quiet
 	}

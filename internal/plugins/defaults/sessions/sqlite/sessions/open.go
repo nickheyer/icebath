@@ -28,6 +28,7 @@ import (
 	"github.com/spf13/cast"
 	"modernc.org/sqlite"
 
+	"github.com/nickheyer/icebath/v2/internal/launch"
 	sqliteconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/sessions/sqlite/config"
 	profilehome "github.com/nickheyer/icebath/v2/internal/profile/home"
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
@@ -53,6 +54,9 @@ const movingAsideText = "The session database at %s is empty or damaged, and ano
 
 // lostKind names, in the name of the file moved aside, a database that lost the tables that hold its history
 const lostKind = "lost-history"
+
+// schemaLease is the progress lease the open takes from the startup watchdog, since its schema work on a large file waits on the disk
+const schemaLease = 10 * time.Minute
 
 // Sentences for a database that has the store's tables without those that hold its history: the notice once the file is moved aside, and
 // the refusal while it can't be moved, with why it was not moved at its end
@@ -176,7 +180,38 @@ func (s *store) shut() error {
 	s.db, s.application = nil, 0
 	leave(s.path)
 	s.opened++
+	releaseProbes(s.path)
 	return errors.Join(failed...)
+}
+
+// releaseProbes closes the descriptors that the header probes keep on the database file at path, and on the files that a file put in its
+// place left behind, once no store of this process has the path open, as upstream's _release_header_probes_under does for the stores it
+// closed. A probe stays while another descriptor of this process holds its file, since closing it would drop every lock the process holds
+// on that file. The first-open lock keeps a store from opening the file meanwhile and the repair count keeps a repair connection from
+// opening it, so nothing that locks the file opens between the scan and the close; either one held leaves the probes for a later release
+func releaseProbes(path string) {
+	if path == "" {
+		return
+	}
+	key := fsx.Resolved(path)
+	budgets.Lock()
+	b, kept := budgets.all[key]
+	open := kept && b.stores > 0
+	budgets.Unlock()
+	if open {
+		return
+	}
+	_ = sqlitex.FirstOpen(path, 0, func(locked bool) error {
+		if !locked {
+			return nil
+		}
+		repairOpen.Lock()
+		defer repairOpen.Unlock()
+		if repairOpen.paths[key] == 0 {
+			probes.CloseUnder(path)
+		}
+		return nil
+	})
 }
 
 // open returns the store's writer connection and opens the database on the first call: the writer connection, which every write of this
@@ -187,6 +222,10 @@ func (s *store) open(ctx context.Context) (*sql.DB, error) {
 	defer s.mu.Unlock()
 	if s.db != nil {
 		return s.db, nil
+	}
+	// A caller whose context ended opens nothing: the open makes the folder, the first-open lock and the file before its first statement
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	path, err := s.file()
 	if err != nil {
@@ -214,6 +253,7 @@ func (s *store) open(ctx context.Context) (*sql.DB, error) {
 		return nil, fmt.Errorf("The session database could not be set up: %w.", err)
 	}
 	var db *sql.DB
+	launch.StartupOf(ctx).Lease(schemaLease, "sessions_schema")
 	// One process at a time opens a file for the first time, and moves a damaged file or a file with another layout aside
 	err = sqlitex.FirstOpen(path, 5*time.Second, func(locked bool) error {
 		// The file and its logs are checked under the lock, since a check outside it can list the file just before another opener
@@ -224,7 +264,7 @@ func (s *store) open(ctx context.Context) (*sql.DB, error) {
 		if !locked {
 			// Another opener holds the lock and may be moving a damaged file aside right now. A damaged file is refused without being
 			// opened, so the process latches nothing for the path, and the next open finds the fresh file the other opener left
-			kind, _, err := sqlitex.Damaged(path)
+			kind, _, err := damagedFile(path)
 			if err != nil {
 				return err
 			}
@@ -233,7 +273,7 @@ func (s *store) open(ctx context.Context) (*sql.DB, error) {
 			}
 			log.Warn().Str("path", path).Msg("The session database's first-open lock was not taken within 5s. The store opens the file without " +
 				"it and leaves a file with another layout in place")
-		} else if err := s.quarantine(path); err != nil {
+		} else if err := s.quarantine(ctx, path); err != nil {
 			return err
 		}
 		var err error
@@ -293,9 +333,7 @@ func (s *store) open(ctx context.Context) (*sql.DB, error) {
 	s.guard = guard
 	// A file opened while the server runs, such as one a restore put in place, may hold detached indexes or an unfinished backfill, which
 	// the background mending then takes up. It finds nothing to do and ends when the file has neither
-	if s.background != nil {
-		go s.mend(s.background)
-	}
+	s.spawn(s.mend)
 	return db, nil
 }
 
@@ -592,6 +630,7 @@ func (s *store) inUse(path string) bool {
 // log of the file that the path no longer names, before SQLite can start a second log beside it. The file is made owner-only before
 // SQLite first opens it
 func (s *store) connect(ctx context.Context, path string) (*sql.DB, error) {
+	launch.StartupOf(ctx).Lease(schemaLease, "sessions_schema")
 	if err := refuseHeldLog(path); err != nil {
 		return nil, err
 	}
@@ -619,6 +658,7 @@ func (s *store) connect(ctx context.Context, path string) (*sql.DB, error) {
 
 // replace moves a file with another layout aside, tells the user where it went, and starts a new database at the same path
 func (s *store) replace(ctx context.Context, path string, cause error) (*sql.DB, error) {
+	launch.StartupOf(ctx).Lease(repairLease, "sessions_repair")
 	backup, err := sqlitex.Aside(path, sqlitex.OtherVersion)
 	if err != nil {
 		return nil, fmt.Errorf("The session database at %s was made by another version of icebath, and it could not be moved aside: %s Move it "+
@@ -637,6 +677,7 @@ func (s *store) replace(ctx context.Context, path string, cause error) (*sql.DB,
 // would go on writing the moved file while the new database starts at the path, so the move first takes the file alone, waiting for
 // nobody, and a connection found holding it leaves the file in place with a refusal
 func (s *store) lostAside(ctx context.Context, path string, lost *historyLost) (*sql.DB, error) {
+	launch.StartupOf(ctx).Lease(repairLease, "sessions_repair")
 	_, release, err := exclusiveRepair(ctx, path)
 	if err != nil {
 		return nil, lost.kept(path, "Another connection has it open, so it was not moved aside. Quit the other icebath terminals and "+
@@ -1098,11 +1139,12 @@ func stamp(ctx context.Context, db *sql.DB) error {
 }
 
 // quarantine moves an empty or damaged file aside, so icebath starts on a fresh database instead of failing every open, and tells the user
-func (s *store) quarantine(path string) error {
-	kind, size, err := sqlitex.Damaged(path)
+func (s *store) quarantine(ctx context.Context, path string) error {
+	kind, size, err := damagedFile(path)
 	if err != nil || kind == "" {
 		return err
 	}
+	launch.StartupOf(ctx).Lease(repairLease, "sessions_repair")
 	backup, err := sqlitex.Aside(path, kind)
 	if err != nil {
 		return fmt.Errorf("The session database at %s is empty or damaged, and it could not be moved aside: %s Use Rescue in "+
@@ -1114,6 +1156,52 @@ func (s *store) quarantine(path string) error {
 	unlatch(path)
 	s.registry.Tell(fmt.Sprintf(damagedText, backup))
 	return nil
+}
+
+// damagedFile tells how the database file at path is damaged as sqlitex.Damaged does, but reads it through the header probes, so the read
+// never closes a descriptor on a file that a connection of this process holds: that close would drop every lock the process holds on the
+// file, which upstream's _preopen_header guards against. Anything at the path other than a regular file, and a file the probe can't read,
+// is left to SQLite, which reports it in its own words when it opens the path
+func damagedFile(path string) (string, int64, error) {
+	const magic, chunk = "SQLite format 3\x00", 64 << 10
+	info, err := os.Stat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", 0, nil
+	}
+	if err != nil {
+		return "", 0, err
+	}
+	if !info.Mode().IsRegular() {
+		return "", 0, nil
+	}
+	header, ok := probes.Read(path, 0, len(magic))
+	switch {
+	case !ok, string(header) == magic:
+		return "", info.Size(), nil
+	case info.Size() == 0 && !journalLeft(path):
+		// SQLite starts a new database in an empty file that no journal belongs to
+		return "", 0, nil
+	}
+	for at := int64(0); ; {
+		read, ok := probes.Read(path, at, chunk)
+		switch {
+		case !ok, strings.Trim(string(read), "\x00") != "":
+			return sqlitex.NotADatabase, info.Size(), nil
+		case len(read) < chunk:
+			return sqlitex.Zeroed, info.Size(), nil
+		}
+		at += int64(len(read))
+	}
+}
+
+// journalLeft reports whether a write-ahead log or a rollback journal with content is left beside the database file at path
+func journalLeft(path string) bool {
+	for _, journal := range []string{"-wal", "-journal"} {
+		if info, err := os.Stat(path + journal); err == nil && info.Size() > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // secure makes the database files owner-only regardless of the umask. With create set, it creates the main file that way before SQLite

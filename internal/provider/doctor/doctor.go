@@ -94,7 +94,7 @@ func (c checks) speeds(ctx context.Context, cfg *config.Config) ([]doctor.Findin
 		return nil, nil
 	}
 	instance, ok := c.providers.Instance(cfg, strings.TrimSpace(cfg.GetString(providerKey)))
-	if !ok {
+	if !ok || instance.Disabled {
 		return nil, nil
 	}
 	model := cmp.Or(strings.TrimSpace(cfg.GetString(modelKey)), c.models.DefaultModel(cfg, instance))
@@ -103,7 +103,7 @@ func (c checks) speeds(ctx context.Context, cfg *config.Config) ([]doctor.Findin
 	}
 	spec := instance.Spec
 	route := provider.Route{Provider: instance.ID, Spec: spec.Name, Model: model, BaseURL: spec.BaseURL, Address: instance.Address, Mode: spec.Mode,
-		Auth: spec.Auth, Local: spec.Local, Resolved: &spec}
+		Auth: spec.Auth, KeyHeader: spec.KeyHeader, Local: spec.Local, Resolved: &spec}
 	facts := c.models.Facts(ctx, cfg, route)
 	var out []doctor.Finding
 	var priced []string
@@ -126,8 +126,9 @@ func (c checks) speeds(ctx context.Context, cfg *config.Config) ([]doctor.Findin
 	return out, nil
 }
 
-// How each provider of the profile stands, by the words every screen uses: one that can't take requests and why, an account that must
-// sign in again, which is renewed on repair when it can be, and a sign-in that ends soon
+// How each provider of the profile stands, by the words every screen uses: one turned off, one that can't take requests and why, an
+// account that must sign in again, which is renewed on repair when it can be, and a sign-in that ends soon. A provider turned off is
+// listed as off and nothing of it is checked further
 func (c checks) standing(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	listed, err := c.service.List(ctx, &providerv1.ListRequest{Profile: cfg.Profile()})
 	if err != nil {
@@ -138,9 +139,15 @@ func (c checks) standing(ctx context.Context, cfg *config.Config) ([]doctor.Find
 			Fix: "Add a provider in /providers, or put a provider API key in the profile's .env."}}, nil
 	}
 	var out []doctor.Finding
-	ready := 0
+	ready, off := 0, 0
 	for _, message := range listed.GetProviders() {
 		name := message.GetDisplayName()
+		if message.GetDisabled() {
+			off++
+			out = append(out, doctor.Finding{Status: doctor.Note, Text: name + " is turned off", Key: "off:" + message.GetName(),
+				Detail: "no request goes to it and nothing asks it for models until it is turned on in /providers"})
+			continue
+		}
 		switch state := message.GetState(); {
 		case message.GetReady():
 			ready++
@@ -154,8 +161,12 @@ func (c checks) standing(ctx context.Context, cfg *config.Config) ([]doctor.Find
 			out = append(out, c.account(cfg, message, account)...)
 		}
 	}
-	if ready > 0 {
+	switch {
+	case ready > 0:
 		out = append(out, doctor.Finding{Status: doctor.Good, Text: strs.Agreeing(ready, "provider", "is", "are") + " ready"})
+	case off == len(listed.GetProviders()):
+		out = append(out, doctor.Finding{Status: doctor.Fail, Text: "Every provider is turned off, so no model can answer", Key: "all-off",
+			Fix: "Turn a provider on in /providers."})
 	}
 	return out, nil
 }
@@ -198,10 +209,11 @@ func (c checks) account(cfg *config.Config, message *providerv1.Provider, accoun
 }
 
 // Whether the provider answers with its key, as a listing of its models asked now finds: refused, out of credit, held back, unreachable,
-// or answering with its list
+// or answering with its list. A kind whose listing refuses even a working key has a key when it holds one, and its listing is not asked. A
+// provider turned off is never asked
 func (c checks) answers(ctx context.Context, cfg *config.Config, id string) ([]doctor.Finding, error) {
 	instance, ok := c.providers.Instance(cfg, id)
-	if !ok {
+	if !ok || instance.Disabled {
 		return nil, nil
 	}
 	viewed, err := c.credentials.View(instance, "", "", nil)
@@ -209,6 +221,11 @@ func (c checks) answers(ctx context.Context, cfg *config.Config, id string) ([]d
 		return nil, nil
 	}
 	route, name := viewed.Route, instance.Label()
+	// A kind whose listing refuses even a working key is never asked, since its listing says nothing of the key
+	if listingRefuses(instance, route) {
+		return []doctor.Finding{{Status: doctor.Good, Text: name + " has a key",
+			Detail: "its listing of models refuses even a working key, so it is not asked"}}, nil
+	}
 	catalog := c.models.Catalog(ctx, cfg, route, true)
 	unlisted := catalog.Unlisted
 	switch {
@@ -233,4 +250,10 @@ func (c checks) answers(ctx context.Context, cfg *config.Config, id string) ([]d
 			Fix: "Check this computer's network and the " + name + " address: " + route.Shown() + "."}}, nil
 	}
 	return nil, nil
+}
+
+// Whether a route holds a key for a kind whose listing refuses even a working key, so a listing asked of it says nothing of the key
+func listingRefuses(instance provider.Instance, route provider.Route) bool {
+	keyed := strings.TrimSpace(route.APIKey) != "" || route.Token != nil || route.Sign != nil
+	return instance.Spec.ListingRefusesKey && keyed
 }

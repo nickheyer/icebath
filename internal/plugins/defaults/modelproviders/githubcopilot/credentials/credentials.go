@@ -226,6 +226,10 @@ func (s *source) Credential(account credentials.Account) (credentials.Credential
 	}
 	rawToken := found.APIKey
 	found.Auth, found.Headers = authKind(rawToken), Headers()
+	// A token of a variable had no sign-in that named its GitHub user, so the token is its own principal
+	if found.Identity == "" && account.Name == "" {
+		found.Identity = credentials.Fingerprint(rawToken)
+	}
 	if !chosen(account) {
 		return found, true
 	}

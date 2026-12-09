@@ -8,17 +8,14 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"net/url"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
-	"time"
+
+	"github.com/rs/zerolog/log"
 
 	"github.com/nickheyer/icebath/v2/internal/provider"
 	"github.com/nickheyer/icebath/v2/internal/transport"
-	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
 // Text that stands in for a block the API refuses empty
@@ -207,7 +204,7 @@ func unsupportedImage(u string) string {
 	return media
 }
 
-// PNG data URL of an SVG data URL, rendered by rsvg-convert or Inkscape. Empty when neither is there or both fail
+// PNG data URL of an SVG data URL, drawn by transport.Rasterize. Empty when the SVG doesn't decode or no converter drew it
 func rasterize(u string) string {
 	header, payload, found := strings.Cut(u, ",")
 	if !found {
@@ -227,30 +224,12 @@ func rasterize(u string) string {
 		}
 		raw = []byte(unescaped)
 	}
-	dir, err := os.MkdirTemp("", "icebath-svg-")
+	drawn, err := transport.Rasterize(context.Background(), raw)
 	if err != nil {
+		log.Debug().Err(err).Msg("An SVG image of the request is sent as a note, since it could not be drawn as a PNG")
 		return ""
 	}
-	defer os.RemoveAll(dir)
-	svg, png := filepath.Join(dir, "inline.svg"), filepath.Join(dir, "inline.png")
-	if os.WriteFile(svg, raw, 0o600) != nil {
-		return ""
-	}
-	for _, command := range [][]string{{"rsvg-convert", "-o", png, svg}, {"inkscape", svg, "--export-type=png", "--export-filename=" + png}} {
-		if _, err := exec.LookPath(command[0]); err != nil {
-			continue
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		err := proc.Helper(ctx, nil, command...).Run()
-		cancel()
-		if err != nil {
-			continue
-		}
-		if data, err := os.ReadFile(png); err == nil && len(data) > 0 {
-			return "data:image/png;base64," + base64.StdEncoding.EncodeToString(data)
-		}
-	}
-	return ""
+	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(drawn)
 }
 
 // Image block of an image URL: a remote one by its URL, an inline one by its data, an SVG rendered first. A note for a format the API

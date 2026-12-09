@@ -29,6 +29,8 @@ type Held struct {
 	Kept any
 	// Profiles whose .env holds it: the profile of the settings, or every profile for a key they share
 	Profiles []string
+	// What was taken out of the key as the .env keeps a credential, empty when nothing was
+	Warning string
 }
 
 // Hold keeps a key written for the setting or the part under the key out of config.yaml: it saves the key, spaces around it dropped, in
@@ -57,6 +59,31 @@ func (c *Config) Hold(key, value string) (Held, error) {
 	}
 	_, setting, whole := c.Setting(key)
 	reads := whole && len(setting.Env) > 0 && EnvName(setting.Env[0])
+	// The key is the credential of the part, whatever the variable it goes to is named: a masked copy of the key kept there, or in the
+	// variable the setting reads, is refused, and it is cleaned as the .env keeps a credential
+	var stored []string
+	if reads {
+		stored = append(stored, c.Getenv(setting.Env[0]))
+	}
+	if text, ok := c.Stored(own).(string); ok {
+		stored = append(stored, text)
+		if Reference(text) {
+			if name := referenced(text[2 : len(text)-1]); name != "" {
+				stored = append(stored, c.Getenv(name))
+			}
+		}
+	}
+	if err := credential.EnvRefusal(own, value, true, stored...); err != nil {
+		return Held{}, err
+	}
+	value, warning := credential.EnvValue(own, value, true)
+	if strings.TrimFunc(value, strs.Space) == "" {
+		return Held{}, fmt.Errorf("There is no key in the value for %s once the characters a key can't have are taken out, so nothing was "+
+			"saved.", own)
+	}
+	if warning != "" {
+		log.Warn().Msg(strings.TrimSpace(warning))
+	}
 	// The write the caller makes next is refused before any .env is written, so a refused key leaves no variable behind
 	var probe any
 	if !reads {
@@ -82,9 +109,11 @@ func (c *Config) Hold(key, value string) (Held, error) {
 			targets[i] = c
 		}
 	}
-	held := Held{Profiles: profiles}
+	held := Held{Profiles: profiles, Warning: warning}
 	if reads {
 		held.Variable = setting.Env[0]
+		// Another profile that a variable of the setting decides for never reads the copy in the file, so its own variable is not written over
+		targets, held.Profiles = fileReaders(c, targets, profiles, setting)
 	} else {
 		held.Variable = c.variableFor(targets, own, value)
 		held.Kept = "${" + held.Variable + "}"
@@ -105,6 +134,32 @@ func (c *Config) Hold(key, value string) (Held, error) {
 	return held, nil
 }
 
+// The targets, with their profiles, that read the setting from the file: the settings the write is made through, and every other profile
+// for which no variable of the setting is set, or whose .env holds the copy of the key an earlier Hold wrote there, the value the .env of
+// the settings the write is made through holds, so a new key reaches every profile the old one did
+func fileReaders(c *Config, targets []*Config, profiles []string, setting Setting) ([]*Config, []string) {
+	name := setting.Env[0]
+	shared, sharing := c.Dotenv()[name]
+	var kept []*Config
+	var names []string
+	for i, target := range targets {
+		if target != c {
+			source, variable := target.Source(setting)
+			if source == FromEnvironment && !(sharing && variable == name && heldAlike(target, name, shared)) {
+				continue
+			}
+		}
+		kept, names = append(kept, target), append(names, profiles[i])
+	}
+	return kept, names
+}
+
+// Whether the profile's .env holds the value given under the variable, and no store and no administrator sets the variable over it
+func heldAlike(target *Config, name, value string) bool {
+	held, ok := target.Dotenv()[name]
+	return ok && held == value && target.EnvOrigin(name) == ""
+}
+
 // One profile's .env that Hold wrote a variable to, and what it held under that variable before
 type saving struct {
 	target *Config
@@ -117,13 +172,7 @@ type saving struct {
 func putBack(err error, name string, saved []saving) error {
 	var undone []error
 	for _, s := range slices.Backward(saved) {
-		if s.had {
-			if failed := s.target.SaveEnv(name, s.was); failed != nil {
-				undone = append(undone, failed)
-			}
-			continue
-		}
-		if _, failed := s.target.RemoveEnv(name); failed != nil {
+		if failed := s.target.RestoreEnv(name, s.was, s.had); failed != nil {
 			undone = append(undone, failed)
 		}
 	}

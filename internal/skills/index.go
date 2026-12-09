@@ -55,6 +55,7 @@ func indexCategory(rel string) string {
 // Entries of the index: every skill of every root resolved as a lookup resolves it, visible when it can be offered here, its
 // conditions let it show, it is not disabled by its folder's name and it is not kept for slash commands alone
 func (s *Scope) indexEntries(disabled map[string]bool) []Entry {
+	width := IndexWidth(s.Config)
 	var scanned []Entry
 	for _, r := range s.roots(true) {
 		if !fsx.Exists(r.dir) {
@@ -75,7 +76,7 @@ func (s *Scope) indexEntries(disabled map[string]bool) []Entry {
 			compatible := true
 			if file, ok := readSkill(skillMD); ok && file.strict {
 				fm = file.fm
-				description = clip(fm.Description())
+				description = clip(fm.Description(), width)
 				compatible = s.compatible(fm)
 			}
 			folder := filepath.Base(filepath.Dir(skillMD))
@@ -101,12 +102,13 @@ func (s *Scope) indexEntries(disabled map[string]bool) []Entry {
 
 // Namespaced skills the index lists: enabled, offerable here, their conditions letting them show, not kept for slash commands alone
 func (s *Scope) pluginRows(disabled map[string]bool) []row {
+	width := IndexWidth(s.Config)
 	var out []row
 	for _, p := range s.Plugins() {
 		if disabled[p.Qualified()] || !s.compatible(p.Frontmatter) || !s.shows(p.Frontmatter.conditions()) || p.Frontmatter.Manual() {
 			continue
 		}
-		description := clip(strings.TrimSpace(p.Description))
+		description := clip(strings.TrimSpace(p.Description), width)
 		out = append(out, row{p.Qualified(), description})
 	}
 	return out

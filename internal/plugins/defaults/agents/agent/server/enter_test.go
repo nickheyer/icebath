@@ -583,7 +583,7 @@ func TestEveryRootTurnRunsAsAnExecution(t *testing.T) {
 		t.Fatalf("the admitted turn runs on %v with %s", admitted, described(rig.rows(t)))
 	}
 	if at := admitted.At(); at.Execution != workers.AdmissionExecution(row.ID) || at.Session != rig.id || at.Generation != 1 ||
-		row.Generation != 1 || at.Sequence != 1 {
+		row.Generation != 1 || at.Sequence < 2 {
 		t.Fatalf("the admitted turn writes at %+v for its row at the generation %d", at, row.Generation)
 	}
 	if live, err := rig.store.Workers().LiveWorker(ctx); err != nil || !live {

@@ -34,8 +34,8 @@ func native(base string) string {
 // headers returns the request headers for reading DeepInfra's own API, with the key when the route has a key.
 func headers(route provider.Route) map[string]string {
 	out := map[string]string{"Accept": "application/json"}
-	if route.APIKey != "" {
-		out["Authorization"] = "Bearer " + route.APIKey
+	for name, value := range route.ModelsKeyForm().Headers(route.APIKey) {
+		out[name] = value
 	}
 	return out
 }

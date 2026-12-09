@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -40,6 +41,12 @@ type registrant struct {
 	pool      transport.Pool
 	// Sessions that stopped replaying encrypted reasoning after it was refused, models warned of as taking no reasoning off
 	replayOff, warned sync.Map
+	// Blobs of encrypted reasoning a session's endpoint and model refused, by replayKey and digest, which its requests replay no more; and
+	// the sessions whose endpoint and model refused even their own blobs once, whom the next refusal stops replaying
+	refused, rejected sync.Map
+	// The warning about reasoning sealed to another endpoint or model was logged, which it is once
+	crossWarned atomic.Bool
+	rasters     rasters
 }
 
 func Register(registry *transport.Registry, cfg *config.Config, providers *provider.Registry, m *models.Models) {
@@ -57,10 +64,60 @@ func (r *registrant) Factories() map[provider.APIMode]provider.Factory {
 	}
 }
 
-// off reports whether the session no longer replays encrypted reasoning to the model.
-func (r *registrant) off(session, model string) bool {
-	_, ok := r.replayOff.Load(session + "\x00" + model)
+// Key of a session's verdicts on replayed encrypted reasoning, which hold for the endpoint and model that made them
+func replayKey(session, issuer, model string) string {
+	return session + "\x00" + issuer + "\x00" + model
+}
+
+// off reports whether the session no longer replays encrypted reasoning to the endpoint and model.
+func (r *registrant) off(key string) bool {
+	_, ok := r.replayOff.Load(key)
 	return ok
+}
+
+// Whether the session's endpoint and model refused the blob of the digest
+func (r *registrant) refusedBlob(key, digest string) bool {
+	_, ok := r.refused.Load(key + "\x00" + digest)
+	return ok
+}
+
+// SVG pictures turned into PNG by the digest of the SVG, the newest few kept, so a picture the history holds is converted once and goes
+// out as the same bytes on every request
+type rasters struct {
+	mu    sync.Mutex
+	kept  map[string][]byte
+	order []string
+}
+
+// Most SVG pictures whose PNG is kept
+const rastersKept = 32
+
+func (r *registrant) raster(ctx context.Context, svg []byte) ([]byte, error) {
+	key := digest(string(svg))
+	r.rasters.mu.Lock()
+	png, ok := r.rasters.kept[key]
+	r.rasters.mu.Unlock()
+	if ok {
+		return png, nil
+	}
+	png, err := transport.Rasterize(ctx, svg)
+	if err != nil {
+		return nil, err
+	}
+	r.rasters.mu.Lock()
+	defer r.rasters.mu.Unlock()
+	if r.rasters.kept == nil {
+		r.rasters.kept = map[string][]byte{}
+	}
+	if _, ok := r.rasters.kept[key]; !ok {
+		r.rasters.kept[key] = png
+		r.rasters.order = append(r.rasters.order, key)
+		if len(r.rasters.order) > rastersKept {
+			delete(r.rasters.kept, r.rasters.order[0])
+			r.rasters.order = r.rasters.order[1:]
+		}
+	}
+	return png, nil
 }
 
 type client struct {
@@ -143,16 +200,52 @@ func (c *client) Stream(ctx context.Context, request *provider.Request, fn provi
 		}
 		text := strings.ToLower(failure.Message + " " + fmt.Sprint(failure.Err))
 		switch {
-		case !recovered["replay"] && !c.r.off(request.SessionID, p.model) && encryptedRefusal(text):
-			recovered["replay"] = true
-			c.r.replayOff.Store(request.SessionID+"\x00"+p.model, true)
-			log.Warn().Str("model", p.model).Msg("A session's replayed encrypted reasoning was refused, so the session no longer sends it")
+		case encryptedRefusal(text) && c.recoverReplay(fn, asked, p, recovered):
 		case !delivered && known.Taught(err, p.body, allTurns):
 			transport.Say(fn, provider.EventStatus, "The provider turned down part of the request, so it is sent again with that part changed.")
 		default:
 			return nil, err
 		}
 	}
+}
+
+// The ladder a refusal of replayed encrypted reasoning climbs, one rung for each refusal, the request then sent again: first the blobs it
+// replayed with no exact stamp of this endpoint and model are dropped; when there were none, every blob it replayed is, replay kept on for
+// the blobs made from then on; a refusal after that stops replay for the session's endpoint and model. False when no rung applies
+func (c *client) recoverReplay(fn provider.StreamFunc, request *provider.Request, p *prepared, recovered map[string]bool) bool {
+	key := replayKey(request.SessionID, p.issuer, p.model)
+	if c.r.off(key) {
+		return false
+	}
+	dropped := 0
+	for sum := range stripUnverified(request.Messages, p.issuer, p.model) {
+		if p.replayed[sum] {
+			c.r.refused.Store(key+"\x00"+sum, true)
+			dropped++
+		}
+	}
+	_, rejected := c.r.rejected.Load(key)
+	switch {
+	case dropped > 0:
+		log.Warn().Str("model", p.model).Int("items", dropped).Msg("The provider refused replayed encrypted reasoning, so the items not " +
+			"stamped by this endpoint and model are dropped and the request is sent again")
+	case len(p.replayed) > 0 && !rejected:
+		for sum := range p.replayed {
+			c.r.refused.Store(key+"\x00"+sum, true)
+		}
+		c.r.rejected.Store(key, true)
+		recovered["replay_strip"] = true
+		log.Warn().Str("model", p.model).Int("items", len(p.replayed)).Msg("The provider refused the session's own encrypted reasoning, so " +
+			"every item replayed is dropped and the request is sent again with replay kept on")
+	case len(p.replayed) > 0 || recovered["replay_strip"]:
+		c.r.replayOff.Store(key, true)
+		log.Warn().Str("model", p.model).Int("items", len(p.replayed)).Msg("The provider refused encrypted reasoning again after the " +
+			"session's items were dropped, so the session no longer replays it")
+	default:
+		return false
+	}
+	transport.Say(fn, provider.EventStatus, "The provider refused the saved reasoning, so the request is sent again without it.")
+	return true
 }
 
 // allTurns reads a refusal of every turn's reasoning, which the request then goes without.
@@ -453,17 +546,29 @@ func emit(fn provider.StreamFunc, kind provider.EventKind, text string) error {
 	return nil
 }
 
-// Request of one attempt, its body compressed for the official Codex backend and signed when the route signs
-func (c *client) request(ctx context.Context, p *prepared) (*http.Request, []byte, error) {
+// Tells the consumer that an answer of the provider arrived, with its headers, before its status is judged
+func opens(fn provider.StreamFunc, header http.Header) error {
+	if fn == nil {
+		return nil
+	}
+	if err := fn(provider.StreamEvent{Kind: provider.EventOpened, Header: header}); err != nil {
+		return &stopped{err}
+	}
+	return nil
+}
+
+// Request of one attempt, signed when the route signs, with the body as it goes on the wire and as plain JSON. The wire body is compressed
+// for the official Codex backend, unless plain asks for the JSON as it is
+func (c *client) request(ctx context.Context, p *prepared, plain bool) (*http.Request, []byte, []byte, error) {
 	streamed := maps.Clone(p.body)
 	streamed["stream"] = true
 	payload, err := json.Marshal(streamed)
 	if err != nil {
-		return nil, nil, fmt.Errorf("The request to the provider could not be built: %w", err)
+		return nil, nil, nil, fmt.Errorf("The request to the provider could not be built: %w", err)
 	}
 	body := payload
 	header := p.header.Clone()
-	if p.compress && header.Get("Content-Encoding") == "" {
+	if !plain && p.compress && header.Get("Content-Encoding") == "" {
 		if encoder, err := zstd.NewWriter(nil); err == nil {
 			body = encoder.EncodeAll(payload, make([]byte, 0, len(payload)))
 			encoder.Close()
@@ -472,15 +577,50 @@ func (c *client) request(ctx context.Context, p *prepared) (*http.Request, []byt
 	}
 	call, err := http.NewRequestWithContext(ctx, http.MethodPost, p.url, bytes.NewReader(body))
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	call.Header = header
 	if c.route.Sign != nil {
 		if err := c.route.Sign(call, body); err != nil {
-			return nil, nil, fmt.Errorf("The request to %s could not be signed: %w", c.route.Provider, err)
+			return nil, nil, nil, fmt.Errorf("The request to %s could not be signed: %w", c.route.Provider, err)
 		}
 	}
-	return call, payload, nil
+	return call, body, payload, nil
+}
+
+// Whether an answer's body is exactly {"detail": "Bad Request"}, which the Codex backend gives a compressed body it could not read
+func bareBadRequest(data []byte) bool {
+	var answer map[string]any
+	if json.Unmarshal(data, &answer) != nil || len(answer) != 1 {
+		return false
+	}
+	detail, ok := answer["detail"].(string)
+	return ok && detail == "Bad Request"
+}
+
+// Sends an attempt's request, as the wire body. A compressed body the Codex backend answers with a bare 400 goes once more as plain JSON,
+// the headers of that first answer handed back for the opened event they make
+func (c *client) send(ctx context.Context, p *prepared, via *http.Client, call *http.Request, wire, plain []byte) (*http.Response,
+	http.Header, error) {
+	response, err := transport.Send(via, call, wire, true)
+	if err != nil || response.StatusCode != http.StatusBadRequest || bytes.Equal(wire, plain) {
+		return response, nil, err
+	}
+	data, err := io.ReadAll(io.LimitReader(response.Body, transport.ErrorBodyLimit))
+	response.Body.Close()
+	if err != nil {
+		return nil, response.Header, err
+	}
+	if !bareBadRequest(data) {
+		return transport.Replaced(response, data), nil, nil
+	}
+	log.Warn().Int("bytes", len(plain)).Msg("Codex answered a compressed request body with a bare 400, so it is sent once more as plain JSON")
+	again, resent, _, err := c.request(ctx, p, true)
+	if err != nil {
+		return nil, response.Header, err
+	}
+	answer, err := transport.Send(via, again, resent, true)
+	return answer, response.Header, err
 }
 
 type frame struct {
@@ -508,19 +648,34 @@ func (c *client) once(ctx context.Context, p *prepared, w watchdogs, attempt int
 		log.Info().Msgf("Codex physical stream retry at %.3f (attempt=%d/%d, model=%s)", float64(start.UnixNano())/1e9, attempt+1,
 			physicalRetries+1, p.model)
 	}
-	call, payload, err := c.request(attemptCtx, p)
+	call, wire, plain, err := c.request(attemptCtx, p, false)
 	if err != nil {
 		return nil, 0, err
 	}
+	// Only the send holds the plain JSON, so a long stream keeps no second copy of the body once the answer arrived
+	size := len(plain)
 	_ = emit(fn, provider.EventActivity, "waiting for the provider to answer")
 	type opened struct {
 		response *http.Response
-		err      error
+		// Headers of an answer the request was sent again after, which an opened event tells first
+		first http.Header
+		err   error
 	}
 	result := make(chan opened, 1)
 	go func() {
-		response, err := transport.Send(c.r.pool.Client(p.settings, timeouts.Connect, false), call, payload, true)
-		result <- opened{response, err}
+		response, first, err := c.send(attemptCtx, p, c.r.pool.Client(p.settings, timeouts.Connect, false), call, wire, plain)
+		result <- opened{response, first, err}
+	}()
+	// An answer that arrives after the attempt ended has its body closed once it does
+	taken := false
+	defer func() {
+		if !taken {
+			go func() {
+				if o := <-result; o.response != nil {
+					o.response.Body.Close()
+				}
+			}()
+		}
 	}()
 	frames := make(chan frame, 32)
 	var response *http.Response
@@ -560,11 +715,23 @@ func (c *client) once(ctx context.Context, p *prepared, w watchdogs, attempt int
 			}
 			return nil, events, attemptCtx.Err()
 		case o := <-result:
+			taken = true
+			if o.first != nil {
+				if err := opens(fn, o.first); err != nil {
+					if o.response != nil {
+						o.response.Body.Close()
+					}
+					return nil, 0, err
+				}
+			}
 			if o.err != nil {
-				return nil, 0, &transport.SentError{URL: p.url, Bytes: len(payload), Err: transport.Timed(o.err, transport.PhaseConnect)}
+				return nil, 0, &transport.SentError{URL: p.url, Bytes: size, Err: transport.Timed(o.err, transport.PhaseConnect)}
 			}
 			response = o.response
 			defer response.Body.Close()
+			if err := opens(fn, response.Header); err != nil {
+				return nil, 0, err
+			}
 			if response.StatusCode < 200 || response.StatusCode >= 300 {
 				data, _ := io.ReadAll(io.LimitReader(response.Body, transport.ErrorBodyLimit))
 				return nil, 0, p.refused.HTTP(response.StatusCode, data, response.Header)
@@ -802,7 +969,7 @@ func (n *waiting) poll(now time.Time, clocks *clocks, w watchdogs, p *prepared, 
 
 // Reply of a Responses object, its tool calls sent on as they end when nothing streamed them
 func (c *client) finish(p *prepared, response map[string]any, header http.Header) (*provider.Response, error) {
-	r, err := normalize(p, response, p.issuer, p.model)
+	r, err := normalize(p, response, p.issuer, p.model, p.recovering)
 	if err != nil {
 		return nil, p.refused.Empty(err.Error(), err)
 	}

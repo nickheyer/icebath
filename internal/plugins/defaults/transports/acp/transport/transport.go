@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -25,6 +24,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 	"github.com/nickheyer/icebath/v2/internal/transport"
 	"github.com/nickheyer/icebath/v2/pkg/acp"
+	"github.com/nickheyer/icebath/v2/pkg/fsx"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
@@ -131,9 +131,10 @@ type sightings struct {
 	held map[sought]sighting
 }
 
-// What a lookup was made for: the program as the provider names it, on this process's search path with its extensions of programs
+// What a lookup was made for: the program as the provider names it and with the profile's variables read into it, the profile's home
+// folder, and this process's search path with its extensions of programs
 type sought struct {
-	command, path, extensions string
+	command, named, home, path, extensions string
 }
 
 // What one lookup found, the program's path and whether there is one, and when it was made
@@ -143,10 +144,15 @@ type sighting struct {
 	ok    bool
 }
 
-// Program of the name on this process's search path as exec.LookPath finds it, false when there is none. A lookup of the same name made
-// less than seenFor ago on the same search path answers again
-func (r *registrant) look(command string) (string, bool) {
-	k := sought{command: command, path: os.Getenv("PATH"), extensions: os.Getenv("PATHEXT")}
+// Program of the name as a launch finds it, provider.Locate with the profile's environment, false when there is none. A lookup of the
+// same name made less than seenFor ago for the same environment and search path answers again
+func (r *registrant) look(command string, lookup func(name string) (string, bool)) (string, bool) {
+	env := func(name string) string {
+		value, _ := lookup(name)
+		return value
+	}
+	k := sought{command: command, named: os.Expand(command, env), home: fsx.ExpandFrom("~", env), path: os.Getenv("PATH"),
+		extensions: os.Getenv("PATHEXT")}
 	now := time.Now()
 	r.seen.mu.Lock()
 	if hit, ok := r.seen.held[k]; ok && now.Sub(hit.at) < seenFor {
@@ -154,7 +160,7 @@ func (r *registrant) look(command string) (string, bool) {
 		return hit.found, hit.ok
 	}
 	r.seen.mu.Unlock()
-	found, err := exec.LookPath(command)
+	found, located := provider.Locate(command, lookup)
 	r.seen.mu.Lock()
 	defer r.seen.mu.Unlock()
 	for other, hit := range r.seen.held {
@@ -166,9 +172,9 @@ func (r *registrant) look(command string) (string, bool) {
 		r.seen.held = map[sought]sighting{}
 	}
 	if len(r.seen.held) < seenMost {
-		r.seen.held[k] = sighting{at: now, found: found, ok: err == nil}
+		r.seen.held[k] = sighting{at: now, found: found, ok: located}
 	}
-	return found, err == nil
+	return found, located
 }
 
 // Registers the transport, with what tells whether a provider of the kind is ready and which models its program offers, and with the
@@ -223,7 +229,7 @@ func (r *registrant) Credential(account credentials.Account) (credentials.Creden
 	if err != nil || command == "" {
 		return credentials.Credential{}, false
 	}
-	found, ok := r.look(command)
+	found, ok := r.look(command, account.Provider.Settings.LookupEnv)
 	if !ok {
 		return credentials.Credential{}, false
 	}
@@ -243,11 +249,14 @@ func (r *registrant) Why(account credentials.Account) (string, bool) {
 	case command == "":
 		return "It names no program to run. Set Command in the settings of the provider in /providers.", true
 	}
-	if _, ok := r.look(command); ok {
+	if _, ok := r.look(command, account.Provider.Settings.LookupEnv); ok {
 		return "", false
 	}
 	return "There is no program named " + command + " on this computer. " + missing(account.Provider), true
 }
+
+// No kind of its own: the catalog asks it of every route, and List answers each one that runs a program over the protocol
+func (r *registrant) Kinds() []string { return nil }
 
 // List returns the models the program of the route's provider offers the account it is signed in with, asked of a session made for the
 // question: each with the name the program shows, the program's own order and the one a session starts with as the default.

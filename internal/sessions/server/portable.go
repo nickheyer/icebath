@@ -53,8 +53,8 @@ func (s *service) Export(ctx context.Context, request *sessionsv1.ExportRequest)
 			return nil, failure(err)
 		}
 		for _, session := range listed {
-			if session.GetMessages() > limit {
-				return nil, sessions.TooLarge(session.GetId(), session.GetMessages(), limit)
+			if _, err := store.ExportSafe(ctx, session.GetId(), limit); err != nil {
+				return nil, failure(err)
 			}
 		}
 	}

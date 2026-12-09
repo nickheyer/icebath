@@ -509,7 +509,7 @@ func unpack(data []byte, dest string) (map[string]bool, error) {
 // manager, its config.yaml and .env kept to their owner. The archive is unpacked beside the profiles and published with one rename, while
 // every other act on profiles of every process waits
 func (p *Profiles) Import(data []byte, name string) (string, error) {
-	if err := fsx.MakeUserDir(p.root(), 0o700); err != nil {
+	if err := p.ensure(p.root(), Settled(p.config)); err != nil {
 		return "", err
 	}
 	staging, err := os.MkdirTemp(p.root(), ".import-")

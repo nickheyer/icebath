@@ -111,7 +111,13 @@ func sudoInVariant(l shell.Lexer, variant string) bool {
 // Name of the program a command word runs: the word as the shell reads it, after its last slash or backslash, in lower case
 func programWord(l shell.Lexer, word string) string {
 	plain := l.Deobfuscate(word)
-	return strings.ToLower(plain[strings.LastIndexAny(plain, `\/`)+1:])
+	return pythonLowerName(plain[strings.LastIndexAny(plain, `\/`)+1:])
+}
+
+// Name in lower case as Python's str.lower writes it where that decides whether it spells an ASCII name: the dotted capital I lowers to an
+// i and a combining dot above, never to the bare i Go's mapping gives
+func pythonLowerName(text string) string {
+	return strings.ToLower(strings.ReplaceAll(text, string(rune(0x130)), "i"+string(rune(0x307))))
 }
 
 // Whether the simple command, which starts at a sudo or sudoedit word, sets -S or --stdin before the command it runs. sudo's getopt

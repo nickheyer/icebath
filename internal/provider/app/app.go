@@ -207,6 +207,8 @@ type providers struct {
 	limits decodedLimits
 	// options draws and changes setting rows like the Settings screen
 	options *configapp.Rows
+	// lent draws and changes the settings of the default profile, whose choice among its accounts a provider that borrows them takes
+	lent *configapp.Rows
 	// Lists over the first one, refreshed whenever the providers are read
 	views  cards.Watched
 	loaded bool
@@ -218,12 +220,31 @@ type providers struct {
 	// getenv returns a profile environment variable on this computer, using the window profile when profile is empty. Sign-ins run by
 	// the page on this computer read these variables
 	getenv func(profile, name string) string
+	// primary and primaryModel are the provider and model new sessions of the profile start on, as the last listing read them
+	primary, primaryModel string
 }
 
 // env returns an environment variable from the page profile on this computer. Sign-ins that the page runs here read these variables,
 // for example to find a proxy
 func (p *providers) env(name string) string {
 	return p.getenv(p.profile, name)
+}
+
+// lender returns the profile whose accounts the provider borrows, having none of its own, empty for a provider that borrows none
+func lender(entry *providerv1.Provider) string {
+	if accounts := entry.GetAccounts(); len(accounts) > 0 {
+		return accounts[0].GetFromProfile()
+	}
+	return ""
+}
+
+// optionsOf returns the rows that draw and change the setting of a provider page option: the default profile's for how a provider that
+// borrows that profile's accounts chooses among them, which its requests and its account verbs take, otherwise the page's own
+func (p *providers) optionsOf(entry *providerv1.Provider, option string) *configapp.Rows {
+	if p.lent != nil && lender(entry) != "" && (option == optionUsed || option == optionExhausted) {
+		return p.lent
+	}
+	return p.options
 }
 
 // root is a first view row: a profile provider, or the add row when provider is nil.
@@ -273,11 +294,14 @@ func (p *providers) open(search string) tea.Cmd {
 				shown = p.roots()
 				cells = make([][]string, len(shown))
 				for i, row := range shown {
-					if row.provider == nil {
+					switch {
+					case row.provider == nil:
 						cells[i] = []string{"Add a provider", render.Dim(look.Glyphs.Forward, look), ""}
-						continue
+					case row.provider.GetDisabled():
+						cells[i] = []string{render.Dim(row.provider.GetDisplayName(), look), "", p.stateWords(row.provider)}
+					default:
+						cells[i] = []string{row.provider.GetDisplayName(), "", p.stateWords(row.provider)}
 					}
-					cells[i] = []string{row.provider.GetDisplayName(), "", p.stateWords(row.provider)}
 				}
 				made, madeOK = key, true
 			}
@@ -339,6 +363,7 @@ func (p *providers) open(search string) tea.Cmd {
 	hub, cmd := p.kit.Show(Screen, p.list)
 	p.hub = hub
 	p.options = configapp.NewRows(p.kit, hub, p.settings, p.profile)
+	p.lent = configapp.NewRows(p.kit, hub, p.settings, profile.Default)
 	if search != "" {
 		p.list.Filter(search)
 	}
@@ -399,6 +424,7 @@ func (p *providers) reload(selected string, then func() tea.Cmd) tea.Cmd {
 				p.err, p.loaded = err, true
 				if err == nil {
 					p.rows, p.byName, p.listed = rows, byName, read
+					p.primary, p.primaryModel = response.GetPrimaryProvider(), response.GetPrimaryModel()
 				}
 				p.gen++
 			}
@@ -449,6 +475,11 @@ func (p *providers) reload(selected string, then func() tea.Cmd) tea.Cmd {
 			if err == nil {
 				opened = tea.Batch(opened, p.rereadSigned())
 			}
+			// The settings of the default profile are read again with the providers while a provider borrows its accounts, as they hold how
+			// that provider chooses among them
+			if err == nil && p.lent != nil && slices.ContainsFunc(p.rows, func(entry *providerv1.Provider) bool { return lender(entry) != "" }) {
+				opened = tea.Batch(opened, p.lent.Load(nil))
+			}
 			if then != nil && err == nil {
 				return tea.Batch(opened, then())
 			}
@@ -493,9 +524,11 @@ func Ready(entry *providerv1.Provider) bool {
 	return entry.GetReady()
 }
 
-// Place of a provider in the list: ready to use, then not connected, then those that can't be used
+// Place of a provider in the list: ready to use, then not connected, then those that can't be used, then those turned off
 func rank(entry *providerv1.Provider) int {
 	switch {
+	case entry.GetDisabled():
+		return 3
 	case Ready(entry):
 		return 0
 	case !entry.GetUsable():
@@ -511,16 +544,33 @@ func heading(rank int) string {
 		return "Ready to use"
 	case 2:
 		return "Can't be used yet"
+	case 3:
+		return "Turned off"
 	}
 	return "Not connected"
 }
 
-// stateWords returns the provider state that the server reports, in a warm color while the provider is not ready
-func (p *providers) stateWords(entry *providerv1.Provider) string {
-	if Ready(entry) {
-		return render.Good(entry.GetState(), p.kit.Env.Theme)
+// offWord is the state of a provider turned off, which takes no requests and lists no models until it is turned on
+const offWord = "Off"
+
+// stateOf returns the provider state in words: Off for a provider turned off, otherwise the state that the server reports
+func stateOf(entry *providerv1.Provider) string {
+	if entry.GetDisabled() {
+		return offWord
 	}
-	return render.Warm(entry.GetState(), p.kit.Env.Theme)
+	return entry.GetState()
+}
+
+// stateWords returns the provider state in words, dim for a provider turned off and in a warm color while the provider is not ready
+func (p *providers) stateWords(entry *providerv1.Provider) string {
+	switch t := p.kit.Env.Theme; {
+	case entry.GetDisabled():
+		return render.Dim(offWord, t)
+	case Ready(entry):
+		return render.Good(entry.GetState(), t)
+	default:
+		return render.Warm(entry.GetState(), t)
+	}
 }
 
 // describe returns the detail lines for a provider, separated into distinct blocks.
@@ -534,6 +584,9 @@ func (p *providers) describe(entry *providerv1.Provider) []string {
 	}
 	if entry.GetHidden() {
 		blocks = append(blocks, []string{render.Dim("Hidden from model list.", p.kit.Env.Theme)})
+	}
+	if entry.GetDisabled() {
+		blocks = append(blocks, []string{render.Dim("Turned off. It takes no requests and lists no models until it is turned on.", p.kit.Env.Theme)})
 	}
 	return render.Blocks(blocks...)
 }

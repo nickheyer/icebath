@@ -152,7 +152,7 @@ func programName(l shell.Lexer, word string) string {
 	whole := l.Deobfuscate(word)
 	whole = whole[strings.LastIndex(whole, "/")+1:]
 	clean := func(name string) string {
-		return strings.TrimSuffix(strings.ToLower(strings.Trim(name, `"'`)), ".exe")
+		return strings.TrimSuffix(pythonLowerName(strings.Trim(name, `"'`)), ".exe")
 	}
 	a, b := clean(l.Deobfuscate(last)), clean(whole)
 	if b < a {
@@ -362,7 +362,7 @@ walk:
 			} else if strings.HasPrefix(token, "-l") {
 				language = token[2:]
 			}
-			jxa = jxa || language != "" && strings.ToLower(language) != "applescript"
+			jxa = jxa || language != "" && pythonLowerName(language) != "applescript"
 			if len(token) > 2 {
 				i++
 			} else {

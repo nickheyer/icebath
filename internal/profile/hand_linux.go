@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/nickheyer/icebath/v2/internal/launch"
 )
 
 // What a hand-over of a folder and of everything below it to the account does and leaves: each entry judged and changed through a
@@ -27,6 +29,10 @@ type handing struct {
 	// How many entries changed hands, and what was left with why, each a line a user reads
 	changed int
 	left    []string
+	// Startup watchdog whose progress lease of the phase the walk renews, nil for none, and how many entries it visited
+	lease   *launch.Startup
+	phase   string
+	visited int
 }
 
 // Opens the folder at the path from the root of the system, one component at a time and never through a link: a component that is a link is
@@ -146,8 +152,8 @@ func trusted(fd int, path string, owner int) error {
 
 // Hands the folder at the path and everything below it to the ids: opened as openPath opens it, a folder above it of the user of those ids
 // trusted too, the folder of a link or one others can swap refused, then walked depth first through descriptors, never entering a link,
-// another file system or a mount point
-func hand(path string, uid, gid, beforeUID, beforeGID int, made uint32) (*handing, error) {
+// another file system or a mount point. The walk holds a progress lease of the phase on the startup watchdog given, nil for none
+func hand(path string, uid, gid, beforeUID, beforeGID int, made uint32, phase string, lease *launch.Startup) (*handing, error) {
 	fd, err := openTrusting(path, made, false, uid)
 	if err != nil {
 		return nil, err
@@ -157,10 +163,20 @@ func hand(path string, uid, gid, beforeUID, beforeGID int, made uint32) (*handin
 	if err := unix.Fstat(fd, &st); err != nil {
 		return nil, err
 	}
-	h := &handing{uid: uid, gid: gid, beforeUID: beforeUID, beforeGID: beforeGID, dev: st.Dev, mounts: mounted(filepath.Clean(path))}
+	h := &handing{uid: uid, gid: gid, beforeUID: beforeUID, beforeGID: beforeGID, dev: st.Dev, mounts: mounted(filepath.Clean(path)),
+		lease: lease, phase: phase}
+	lease.Lease(handLease, phase)
 	h.change(fd, &st, path)
 	h.folder(fd, filepath.Clean(path))
 	return h, nil
+}
+
+// Counts an entry the walk visited, renewing its progress lease every handRenew entries
+func (h *handing) visit() {
+	h.visited++
+	if h.visited%handRenew == 0 {
+		h.lease.Lease(handLease, h.phase)
+	}
 }
 
 // Mount points below the path as this process sees them in /proc/self/mountinfo, its own escapes of spaces and the like undone
@@ -212,6 +228,7 @@ func (h *handing) folder(fd int, path string) {
 		h.leave(path, err)
 	}
 	for _, name := range names {
+		h.visit()
 		at := filepath.Join(path, name)
 		entry, st, err := look(fd, name)
 		if err != nil {

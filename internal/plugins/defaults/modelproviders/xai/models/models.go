@@ -32,13 +32,14 @@ func Register(registry *models.Registry) {
 	registry.Register(lister{})
 }
 
+func (lister) Kinds() []string {
+	return []string{xaiconfig.Name}
+}
+
 // List returns the models xAI lists for the route's key: its models listing's ids, merged by id and alias with each model's facts from its
 // language models listing, when the key can read it.
 func (lister) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
 	route := env.Route
-	if route.Spec != xaiconfig.Name {
-		return nil, false
-	}
 	var rows []provider.Facts
 	items, listed := models.Fetch(ctx, env.Config, route, "")
 	if listed {

@@ -61,12 +61,17 @@ type store struct {
 	lost atomic.Bool
 	// The usage deltas queued for the store's usage writer, and the state of that writer
 	usage usageQueue
-	// The running server's context, which ends the store's background work. It is nil until the server starts
+	// The running server's context, which ends the store's background work. It is nil until the server starts and after Close
 	background context.Context
-	writes     atomic.Int64
-	feedMu     sync.Mutex
-	watchers   map[chan []string]struct{}
-	polling    bool
+	// ending ends background, and errands counts the goroutines that run under it, which Close waits for
+	ending   context.CancelFunc
+	errands  sync.WaitGroup
+	writes   atomic.Int64
+	feedMu   sync.Mutex
+	watchers map[chan []string]struct{}
+	// pollEnd ends the running poll and pollDone closes once it returned, both nil while no poll runs
+	pollEnd  context.CancelFunc
+	pollDone chan struct{}
 	// Signal that wakes the poll when the last watcher leaves, so the poll ends
 	feedGone chan struct{}
 }
@@ -95,6 +100,16 @@ func (s *store) Title() string { return "SQLite" }
 func (s *store) About() string { return "A database file on this computer" }
 
 func (s *store) Close() error {
+	// The server's background work and the poll end first, so none of them opens the file again once it closed
+	s.mu.Lock()
+	ending := s.ending
+	s.background, s.ending = nil, nil
+	s.mu.Unlock()
+	if ending != nil {
+		ending()
+	}
+	s.errands.Wait()
+	s.stopPoll()
 	// The queued usage lands before the file closes, and every delta after the close applies at once
 	s.stopUsage(true)
 	s.gate.Lock()

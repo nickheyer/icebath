@@ -286,7 +286,9 @@ func (p *providers) finishAdd(j *job, a *adding, account *providerv1.Account) te
 			p.returnAfterAdd = false
 			return tea.Batch(j.End(), p.hub.Done(done), p.kit.Set(providerconfig.Key, "added:"+made.GetName()), p.hub.Leave())
 		}
-		return tea.Batch(j.End(), p.hub.Done(done), p.kit.Set(providerconfig.Key, "added:"+made.GetName()), p.load(made.GetName()), p.options.Load(nil))
+		name := made.GetName()
+		return tea.Batch(j.End(), p.hub.Done(done), p.kit.Set(providerconfig.Key, "added:"+name),
+			p.reload(name, func() tea.Cmd { return p.offer(name) }), p.options.Load(nil))
 	})
 }
 
@@ -301,9 +303,50 @@ func (p *providers) addAccount(entry *providerv1.Provider) tea.Cmd {
 	target := Target{Profile: p.profile, Provider: entry, Hub: p.hub, Next: j.Show, Getenv: p.env}
 	target.Done = func(account *providerv1.Account) tea.Cmd {
 		return tea.Batch(j.End(), p.hub.Done("Added the account "+account.GetTitle()+" to "+entry.GetDisplayName()+"."),
-			p.reload(entry.GetName(), func() tea.Cmd { return p.inHand(entry.GetName(), account.GetName()) }))
+			p.reload(entry.GetName(), func() tea.Cmd {
+				return tea.Batch(p.inHand(entry.GetName(), account.GetName()), p.offer(entry.GetName()))
+			}))
 	}
 	return p.wayStep(j, "How do you want to connect the account?", ways, target)
+}
+
+// offer opens the models of a provider just connected to pick the model new sessions start on, and leaving the list keeps the current one
+func (p *providers) offer(name string) tea.Cmd {
+	entry := p.find(name)
+	if entry == nil || entry.GetDisabled() || !Ready(entry) {
+		return nil
+	}
+	intro := "Pick the model new sessions start on, or leave the list to pick one later."
+	if p.primaryModel != "" {
+		now := p.primaryModel
+		if p.primary != "" {
+			shown, _ := p.names.of(p.profile, p.primary)
+			now += " on " + shown
+		}
+		intro = "Pick the model new sessions start on, or leave the list to keep " + now + "."
+	}
+	ask := tui.Ask{Title: "Default model", Intro: []string{intro}, Profile: p.profile,
+		Values: map[string]string{providerconfig.AskProvider: quoted(p.primary), providerconfig.AskModel: quoted(p.primaryModel)}}
+	ask.Done = p.setPrimary
+	return (&picker{kit: p.kit, service: p.service, ask: ask, hub: p.hub, names: p.names, alone: name}).open()
+}
+
+// setPrimary saves the picked model as the one new sessions start on, with the token of the guards' confirmation when they asked
+func (p *providers) setPrimary(values map[string]string) tea.Cmd {
+	provider, model := decode(values[providerconfig.AskProvider]), decode(values[providerconfig.AskModel])
+	token := decode(values[providerconfig.AskConfirmed])
+	if provider == "" || model == "" {
+		return nil
+	}
+	p.hub.Busy("Saving...")
+	return tui.Call(p.hub, func() (*providerv1.SetPrimaryResponse, error) {
+		return p.service.SetPrimary(p.kit.Env.Ctx, &providerv1.SetPrimaryRequest{Profile: p.profile, Provider: provider, Model: model, Token: token})
+	}, func(set *providerv1.SetPrimaryResponse) tea.Cmd {
+		p.primary, p.primaryModel = provider, model
+		shown, _ := p.names.of(p.profile, provider)
+		said := cmp.Or(set.GetSaid(), "New sessions start on "+model+" on "+shown+".")
+		return tea.Batch(p.hub.Done(said), p.kit.Set(providerconfig.Key, "primary:"+providerconfig.Pair(provider, model)), p.options.Load(nil))
+	})
 }
 
 // wayStep asks for the connection method, and skips the question when there is only one method. When another provider account already

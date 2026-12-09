@@ -15,11 +15,15 @@ service ProviderService {
   rpc Guard(GuardRequest) returns (GuardResponse);
   // Has the guards stop asking about a model, which Models not asked about keeps
   rpc Allow(AllowRequest) returns (AllowResponse);
+  // Saves a model of a provider as the model new sessions of the profile start on, once the guards allow it
+  rpc SetPrimary(SetPrimaryRequest) returns (SetPrimaryResponse);
   rpc Add(AddRequest) returns (AddResponse);
   // Removes a provider with its accounts, then clears every setting and session that named it
   rpc Remove(RemoveRequest) returns (RemoveResponse);
   // Gives a provider the name a user typed: the name shown changes and the key it is kept under follows it
   rpc Rename(RenameRequest) returns (RenameResponse);
+  // Gives a provider the address of its server. A move to another origin drops the old origin's credentials and asks for a key first
+  rpc SetAddress(SetAddressRequest) returns (SetAddressResponse);
   // Keeps a credential in an account, which is made with it when the provider has none of the name: written whole at once, so that no
   // account stands without the credential that makes it one
   rpc Connect(ConnectRequest) returns (ConnectResponse);
@@ -32,6 +36,8 @@ service ProviderService {
   rpc SetOutside(SetOutsideRequest) returns (SetOutsideResponse);
   // Offers a provider's models in the model list, or leaves them out
   rpc SetOffered(SetOfferedRequest) returns (SetOfferedResponse);
+  // Turns a provider on or off: one turned off takes no requests and is never asked for its models
+  rpc SetEnabled(SetEnabledRequest) returns (SetEnabledResponse);
   // Limits and abilities set for models, by provider and model
   rpc Limits(LimitsRequest) returns (LimitsResponse);
   rpc SetLimit(SetLimitRequest) returns (SetLimitResponse);
@@ -49,6 +55,9 @@ service ProviderService {
   rpc Status(StatusRequest) returns (StatusResponse);
   // Moves the key an account reads from an environment variable into the account itself
   rpc KeepKey(KeepKeyRequest) returns (KeepKeyResponse);
+  // Signs a provider out: removes its account in use or every account, leaves out the credentials found outside them, and clears every
+  // setting that picks it for new sessions
+  rpc SignOut(SignOutRequest) returns (SignOutResponse);
 }
 
 enum Origin {
@@ -100,6 +109,8 @@ message Account {
   string standing = 21;
   // Program whose sign-in on this computer it uses, empty for none
   string program = 22;
+  // Profile that keeps the account, whose sign-in this profile reads through. Empty for an account of its own
+  string from_profile = 23;
 }
 
 message Provider {
@@ -174,6 +185,8 @@ message Provider {
   // option's setting by its name below the provider. Empty for none
   string instead = 40;
   string instead_of = 41;
+  // Turned off: no request goes to it and nothing asks it for models or usage until it is turned on
+  bool disabled = 42;
 }
 
 message Spec {
@@ -211,6 +224,10 @@ message ListRequest {
 
 message ListResponse {
   repeated Provider providers = 1;
+  // Provider and model new sessions of the profile start on: the settings that pick them, the model the provider's default when the
+  // setting names none. Empty when no provider is picked
+  string primary_provider = 2;
+  string primary_model = 3;
 }
 
 message SpecsRequest {
@@ -228,6 +245,9 @@ message ModelsRequest {
   string profile = 2;
   // Read the catalogs again rather than what is kept
   bool refresh = 3;
+  // Answer at once from the listing kept for the provider, never waiting on it, and read the listing again in the background when it is
+  // old or missing. fallback is set on the answer when no listing of the provider's own was kept
+  bool cached = 4;
 }
 
 message ModelsResponse {
@@ -309,6 +329,21 @@ message AllowResponse {
   string said = 1;
 }
 
+message SetPrimaryRequest {
+  // Provider of the profile, by its name there, and the model of it picked
+  string provider = 1;
+  string model = 2;
+  // Token of the confirmation Guard made for this very pick, empty when the guards asked nothing
+  string token = 3;
+  // Profile to act on, the one in use when empty
+  string profile = 4;
+}
+
+message SetPrimaryResponse {
+  // What the user is told
+  string said = 1;
+}
+
 message UsageRequest {
   // Provider of the profile. When empty, the first connected one whose kind can say
   string provider = 1;
@@ -335,6 +370,8 @@ message AccountUsage {
   string unavailable = 8;
   // Windows shown as bars under the plan's name
   bool bars = 9;
+  // What the provider answered that the reading was made from, as JSON. Empty when there is none
+  string raw_json = 10;
 }
 
 message UsageWindow {
@@ -388,6 +425,27 @@ message RenameRequest {
 
 message RenameResponse {
   Provider provider = 1;
+}
+
+message SetAddressRequest {
+  string provider = 1;
+  // Address of its server, the kind's own when empty
+  string address = 2;
+  // Key for the new address: unset keeps every credential and is answered with needs_key on a move, empty keeps no key
+  optional string key = 3;
+  // Profile to act on, the one in use when empty
+  string profile = 4;
+}
+
+message SetAddressResponse {
+  Provider provider = 1;
+  // What the change did, one or two sentences a user reads
+  string said = 2;
+  // Nothing was written: the key kept is for another origin, so the key for the new address is asked first
+  bool needs_key = 3;
+  // Address the key kept is for, and the address asked for, set with needs_key
+  string from = 4;
+  string to = 5;
 }
 
 message ConnectRequest {
@@ -464,6 +522,18 @@ message SetOfferedResponse {
   string said = 1;
 }
 
+message SetEnabledRequest {
+  string provider = 1;
+  bool on = 2;
+  // Profile to act on, the one in use when empty
+  string profile = 3;
+}
+
+message SetEnabledResponse {
+  // What changed, one sentence a user reads
+  string said = 1;
+}
+
 // Limits and abilities set for one model of a provider, or for every model of it
 message Limit {
   string provider = 1;
@@ -479,6 +549,11 @@ message Limit {
   reserved "family";
   // Name the provider is shown by
   string provider_title = 8;
+  // Whether its requests mark the prompt for caching, an answer it gives only in its reasoning counts as its answer, and its
+  // instructions go as a developer message. Unset for what icebath finds
+  optional bool prompt_caching = 9;
+  optional bool answer_in_reasoning = 10;
+  optional bool developer_instructions = 11;
 }
 
 message LimitsRequest {
@@ -602,4 +677,22 @@ message KeepKeyRequest {
 
 message KeepKeyResponse {
   Account account = 1;
+}
+
+message SignOutRequest {
+  // Profile to act on, the one in use when empty
+  string profile = 1;
+  // Provider signed out, the one new sessions use when empty
+  string provider = 2;
+  // Removes every account, which a provider that takes turns between its accounts needs
+  bool all = 3;
+}
+
+message SignOutResponse {
+  // What the sign-out did, sentences a user reads
+  string said = 1;
+  // Variables cleared from the profile's .env, those the removed accounts read their keys from that no other account reads
+  repeated string cleared = 2;
+  // Settings that picked the provider for new sessions, cleared
+  repeated string reset = 3;
 }

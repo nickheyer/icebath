@@ -4,6 +4,7 @@ package app
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -79,6 +80,8 @@ type page struct {
 	// asked counts the status reads requested and heard is the number for the last accepted read, so the page drops a read that answers
 	// after a later read
 	asked, heard int
+	// The report of the last switch of each provider onto the Codex app or off it, by the provider's name
+	reports map[string][]string
 }
 
 // row is a page row: the program, a provider, the Codex account or an action on that account, the app servers, the Codex extras, an
@@ -308,16 +311,87 @@ func (p *page) detail(r row) []string {
 		}
 		return render.Blocks(problems, paths)
 	case r.provider != nil:
+		head := []string{"Handled by icebath agent."}
 		if r.provider.GetOn() {
-			return []string{"Handled by Codex in this profile."}
+			head = []string{"Handled by Codex in this profile."}
 		}
-		return []string{"Handled by icebath agent."}
+		var report []string
+		for _, line := range p.reports[r.provider.GetName()] {
+			report = append(report, render.Dim(line, t))
+		}
+		return render.Blocks(head, report)
 	case r.account:
 		return p.accountLines()
+	case r.extras:
+		return p.handoverLines()
 	case r.setting != nil:
 		return p.options.Detail(r.setting)
 	}
 	return nil
+}
+
+// What a Codex thread of the profile is handed of its MCP servers and of Codex's plugins, as the last read says
+func (p *page) handoverLines() []string {
+	t := p.kit.Env.Theme
+	handover := p.status.GetHandover()
+	if handover == nil {
+		return []string{"Codex's own plugins and MCP servers, and what a thread of the profile is handed."}
+	}
+	var servers, plugins, problems []string
+	if handed := handover.GetHanded(); len(handed) > 0 {
+		names := make([]string, len(handed))
+		for i, server := range handed {
+			names[i] = server.GetName()
+			if codexName := server.GetCodexName(); codexName != "" && codexName != server.GetName() {
+				names[i] += " as " + codexName
+			}
+			if dropped := server.GetDropped(); len(dropped) > 0 {
+				names[i] += " (left out: " + strings.Join(dropped, ", ") + ")"
+			}
+		}
+		servers = append(servers, "Codex runs "+strs.Count(len(names), "MCP server")+" of the profile itself: "+strs.And(names)+".")
+	}
+	if kept := handover.GetKept(); len(kept) > 0 {
+		names := make([]string, len(kept))
+		for i, server := range kept {
+			names[i] = server.GetName() + " (" + server.GetReason() + ")"
+		}
+		servers = append(servers, "icebath keeps running "+strs.And(names)+".")
+	}
+	if owned := handover.GetOwned(); len(owned) > 0 {
+		servers = append(servers, render.Warm("Codex's own settings name "+strs.And(owned)+", so Codex runs its own servers of those names.", t))
+	}
+	if len(servers) == 0 {
+		servers = append(servers, "Codex is handed none of the profile's MCP servers.")
+	}
+	if ready := handover.GetReady(); len(ready) > 0 {
+		plugins = append(plugins, "Codex plugins ready: "+strs.And(ready)+".")
+	}
+	if off := handover.GetOff(); len(off) > 0 {
+		names := make([]string, len(off))
+		for i, plugin := range off {
+			names[i] = pluginID(plugin) + " (" + plugin.GetAvailability() + ")"
+		}
+		plugins = append(plugins, render.Dim("Left off, as Codex says they can't be used: "+strs.And(names)+".", t))
+	}
+	if problem := handover.GetProblem(); problem != "" {
+		problems = append(problems, render.Bad(strs.Full(problem), t))
+	}
+	return render.Blocks(servers, plugins, problems)
+}
+
+// A plugin of Codex by the id Codex knows it by, its name at its marketplace
+func pluginID(plugin *codexappserverv1.Plugin) string {
+	if plugin.GetMarketplace() == "" {
+		return plugin.GetName()
+	}
+	return plugin.GetName() + "@" + plugin.GetMarketplace()
+}
+
+// Whether Codex says the plugin can be used: an availability it does not give, as older releases do, counts as one
+func usable(plugin *codexappserverv1.Plugin) bool {
+	available := strings.TrimSpace(plugin.GetAvailability())
+	return available == "" || strings.EqualFold(available, "AVAILABLE")
 }
 
 // accountLines describes the Codex account: who is signed in, on what plan, and how much of each limit is used
@@ -423,6 +497,11 @@ func (p *page) turn(provider *codexappserverv1.Provider) tea.Cmd {
 	return tui.Call(p.hub, func() (*codexappserverv1.UseResponse, error) {
 		return p.service.Use(p.kit.Env.Ctx, &codexappserverv1.UseRequest{Profile: p.profile, Provider: provider.GetName(), On: on})
 	}, func(done *codexappserverv1.UseResponse) tea.Cmd {
+		// The head of the report is told at once, and the whole report stays under the provider's row
+		if p.reports == nil {
+			p.reports = map[string][]string{}
+		}
+		p.reports[provider.GetName()] = done.GetLines()
 		return p.read(func() tea.Cmd { return p.hub.Done(done.GetNote()) })
 	})
 }
@@ -519,7 +598,15 @@ func (p *page) extras() tea.Cmd {
 			if plugin.GetEnabled() {
 				state = render.Good("On", t)
 			}
-			entries = append(entries, entry{plugin.GetName(), "Plugin", state, "From the marketplace " + plugin.GetMarketplace() + "."})
+			about := "From the marketplace " + plugin.GetMarketplace() + "."
+			switch available := strings.TrimSpace(plugin.GetAvailability()); {
+			case !usable(plugin):
+				state = render.Bad("Can't be used", t)
+				about += " Codex says it is " + available + ", so sessions on the Codex app leave it off."
+			case available != "":
+				about += " Codex says it can be used."
+			}
+			entries = append(entries, entry{plugin.GetName(), "Plugin", state, about})
 		}
 		for _, server := range extras.GetServers() {
 			state := strs.Filled(server.GetState(), server.GetAuth())

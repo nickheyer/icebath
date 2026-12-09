@@ -1,8 +1,10 @@
 package models
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"maps"
 	"os"
@@ -57,15 +59,24 @@ var toolTypes = []string{ExtraApplyPatchTool, ExtraShellType, ExtraToolMode, Ext
 
 type lister struct{}
 
+// apiListing is OpenAI's API listing, read the way every OpenAI-style listing is
+type apiListing struct {
+	models.Listing
+}
+
 // Register registers both ChatGPT Codex listings (for OAuth accounts) and standard OpenAI API listings.
 func Register(registry *models.Registry) {
 	registry.Register(lister{})
-	registry.Register(models.Listing{Provider: openaiconfig.Name})
+	registry.Register(apiListing{models.Listing{Provider: openaiconfig.Name}})
+}
+
+func (lister) Kinds() []string {
+	return []string{openaiconfig.Name}
 }
 
 func (lister) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
 	route := env.Route
-	if route.Spec != openaiconfig.Name || (route.Auth != provider.AuthOAuth && !provider.OfficialCodex(route.BaseURL)) {
+	if route.Auth != provider.AuthOAuth && !provider.OfficialCodex(route.BaseURL) {
 		return nil, false
 	}
 	var getenv func(string) string
@@ -73,8 +84,13 @@ func (lister) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool
 		getenv = env.Config.Getenv
 	}
 	base := openaiconfig.CodexBase(route.BaseURL, getenv)
-	if probeable(route.APIKey, base) {
-		listed, err := entries(ctx, env.Config, route.APIKey, base)
+	token, err := route.Key(ctx)
+	if err != nil {
+		log.Debug().Err(err).Msg("The key for the Codex model listing could not be had, so the listing was not read")
+		token = ""
+	}
+	if probeable(token, base) {
+		listed, err := entries(ctx, env.Config, route.ModelsKeyForm(), token, base)
 		if err != nil {
 			log.Debug().Err(err).Msg("The Codex model listing could not be read")
 		}
@@ -84,6 +100,22 @@ func (lister) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool
 	}
 	rows := cliRows(codexHome(env.Config))
 	return rows, len(rows) > 0
+}
+
+// List reads OpenAI's API listing. At OpenAI's own host, a model the account owns itself, such as a fine-tuned one, is gated: only the
+// account's own listing offers it, so a kept listing OpenAI has not confirmed leaves it out
+func (a apiListing) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
+	rows, ok := a.Listing.List(ctx, env)
+	if !ok || !openaiconfig.IsAPIHost(env.Route.BaseURL) {
+		return rows, ok
+	}
+	for i := range rows {
+		owner := strings.ToLower(strings.TrimSpace(rows[i].Vendor))
+		if owner != "" && owner != "system" && owner != "openai" && !strings.HasPrefix(owner, "openai-") {
+			rows[i].Gated = true
+		}
+	}
+	return rows, ok
 }
 
 // Rows returns every model's facts in a Codex listing's models array, in priority order with unranked models last.
@@ -137,6 +169,10 @@ func read(item map[string]any, facts *provider.Facts) {
 	}
 	if modes := tierModes(item); len(modes) > 0 {
 		facts.Modes = modes
+	}
+	// A model the listing states is not offered through the public API is one only the plans that open it get
+	if public, stated := item[ExtraSupportedInAPI].(bool); stated && !public {
+		facts.Gated = true
 	}
 	if upgrade, ok := item[ExtraUpgrade].(map[string]any); ok {
 		replacement, _ := upgrade["model"].(string)
@@ -221,13 +257,13 @@ func probeable(token, base string) bool {
 	return !httpx.BaseHostMatches(cmp.Or(strings.TrimSpace(base), catalogEndpoint), "chatgpt.com") || len(credentials.Claims(token)) > 0
 }
 
-func entries(ctx context.Context, cfg *config.Config, token, base string) ([]any, error) {
+func entries(ctx context.Context, cfg *config.Config, form provider.KeyHeader, token, base string) ([]any, error) {
 	endpoint := catalogEndpoint
 	if base = strings.TrimRight(strings.TrimSpace(base), "/"); base != "" {
 		endpoint = base + "/models"
 	}
 	headers := AccountHeaders(token)
-	headers["Authorization"] = "Bearer " + token
+	maps.Copy(headers, form.Headers(token))
 	for _, version := range []string{"99.0.0", "0.0.0"} {
 		payload, err := models.Request(ctx, cfg, "GET", endpoint+"?client_version="+version, headers, nil, 10*time.Second)
 		if models.Status(err) != 0 {
@@ -255,6 +291,8 @@ func codexHome(cfg *config.Config) string {
 	return fsx.ExpandHome(filepath.Join("~", ".codex"))
 }
 
+// cliRows returns the Codex CLI's own cached listing, with the model its settings pin as the default. The cache was not confirmed for the
+// route's account, which may not be the CLI's, so a gated model is left out of it, pinned or not
 func cliRows(home string) []provider.Facts {
 	var rows []provider.Facts
 	if raw, err := os.ReadFile(filepath.Join(home, "models_cache.json")); err == nil {
@@ -267,7 +305,14 @@ func cliRows(home string) []provider.Facts {
 			log.Debug().Msg("The Codex CLI's cached model listing has no models array, so it was not read")
 		}
 	}
-	if pinned := pinnedModel(home); pinned != "" {
+	var gated []string
+	rows = slices.DeleteFunc(rows, func(row provider.Facts) bool {
+		if row.Gated {
+			gated = append(gated, row.ID)
+		}
+		return row.Gated
+	})
+	if pinned := pinnedModel(home); pinned != "" && !slices.Contains(gated, pinned) {
 		at := slices.IndexFunc(rows, func(row provider.Facts) bool { return row.ID == pinned })
 		if at < 0 {
 			rows = append(rows, provider.Facts{ID: pinned})
@@ -314,17 +359,47 @@ func pinnedModel(home string) string {
 	return ""
 }
 
-func account(token string) map[string]any {
-	auth, _ := credentials.Claims(token)["https://api.openai.com/auth"].(map[string]any)
-	return auth
+// authClaim is the claim of a ChatGPT token that holds the account
+const authClaim = "https://api.openai.com/auth"
+
+// AccountHeader is the header the Codex backend reads the ChatGPT account's id from
+const AccountHeader = "ChatGPT-Account-ID"
+
+// payload returns the claims of any token with two or more parts, read the way the Codex backend's own client reads them: padding added
+// where it is missing, either base64 alphabet taken, and any other character skipped. Empty when the second part holds no JSON object
+func payload(token string) map[string]any {
+	parts := strings.Split(strings.TrimSpace(token), ".")
+	if len(parts) < 2 {
+		return map[string]any{}
+	}
+	part := strings.Map(func(r rune) rune {
+		switch {
+		case r == '+':
+			return '-'
+		case r == '/':
+			return '_'
+		case r == '-' || r == '_' || 'a' <= r && r <= 'z' || 'A' <= r && r <= 'Z' || '0' <= r && r <= '9':
+			return r
+		}
+		return -1
+	}, parts[1])
+	raw, err := base64.RawURLEncoding.DecodeString(part)
+	if err != nil {
+		return map[string]any{}
+	}
+	var claims map[string]any
+	if json.Unmarshal(bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf")), &claims) != nil || claims == nil {
+		return map[string]any{}
+	}
+	return claims
 }
 
 // AccountHeaders returns the headers the Codex backend reads the account's id and residency from.
 func AccountHeaders(token string) map[string]string {
 	headers := map[string]string{}
-	auth := account(token)
+	auth, _ := payload(token)[authClaim].(map[string]any)
 	if id, _ := auth["chatgpt_account_id"].(string); id != "" {
-		headers["ChatGPT-Account-ID"] = id
+		headers[AccountHeader] = id
 	}
 	residency, _ := auth["chatgpt_data_residency"].(string)
 	if residency == "" {
@@ -346,12 +421,18 @@ func Headers(token, base string) map[string]string {
 	return h
 }
 
-// Identity returns the non-secret id for the ChatGPT account and user that a token signs in.
+// Identity returns the non-secret id for the ChatGPT account and member that a token signs in. The member is the ChatGPT user id, which
+// stays the same when the member signs in again through another identity provider, otherwise the token's subject.
 func Identity(token string) string {
-	id, _ := account(token)["chatgpt_account_id"].(string)
-	subject, _ := credentials.Claims(token)["sub"].(string)
-	if strings.TrimSpace(id) == "" || strings.TrimSpace(subject) == "" {
+	claims := credentials.Claims(token)
+	auth, _ := claims[authClaim].(map[string]any)
+	id, _ := auth["chatgpt_account_id"].(string)
+	member, _ := auth["chatgpt_user_id"].(string)
+	if strings.TrimSpace(member) == "" {
+		member, _ = claims["sub"].(string)
+	}
+	if strings.TrimSpace(id) == "" || strings.TrimSpace(member) == "" {
 		return ""
 	}
-	return "codex:" + strings.TrimSpace(id) + ":" + strings.TrimSpace(subject)
+	return "codex:" + strings.TrimSpace(id) + ":" + strings.TrimSpace(member)
 }

@@ -14,6 +14,9 @@ import (
 // ActivityMax is the most characters that a stored activity description keeps. BoundActivity cuts a longer description to fit
 const ActivityMax = 120
 
+// ActivityHeartbeat is the least time between two activity stamps of one run that are not terminal
+const ActivityHeartbeat = 60 * time.Second
+
 // activityCut ends a description that BoundActivity cut, within the ActivityMax characters
 const activityCut = "..."
 
@@ -54,13 +57,13 @@ type Activity interface {
 
 // BoundActivity returns the description that the store keeps for an activity. Bytes that are not UTF-8 become the replacement character,
 // the white space that Python's str.strip() cuts goes from both ends, and a text longer than ActivityMax characters keeps its first
-// characters, without the white space the cut leaves at their end, followed by three periods, all within ActivityMax characters.
+// characters followed by three periods, all within ActivityMax characters.
 func BoundActivity(description string) string {
 	text := jsonx.PyStrip(strings.ToValidUTF8(description, string(utf8.RuneError)))
 	if utf8.RuneCountInString(text) <= ActivityMax {
 		return text
 	}
-	return jsonx.PyStrip(strs.Head(text, ActivityMax-utf8.RuneCountInString(activityCut))) + activityCut
+	return strs.Head(text, ActivityMax-utf8.RuneCountInString(activityCut)) + activityCut
 }
 
 // NormalizeProvenance returns the provenance that the store keeps for a source. That is the source itself when, without the white space

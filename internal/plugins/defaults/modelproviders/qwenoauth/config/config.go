@@ -8,7 +8,7 @@ const (
 
 const (
 	APIKeyEnv  = "QWEN_API_KEY"
-	BaseURLEnv = "ICEBATH_QWEN_BASE_URL"
+	BaseURLEnv = "QWEN_BASE_URL"
 )
 
 // Fields of an account, below its name

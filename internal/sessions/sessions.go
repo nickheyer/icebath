@@ -17,6 +17,7 @@ import (
 
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/hooks"
+	"github.com/nickheyer/icebath/v2/internal/launch"
 	"github.com/nickheyer/icebath/v2/internal/running"
 	"github.com/nickheyer/icebath/v2/internal/server"
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
@@ -55,6 +56,7 @@ type Store interface {
 	Timelines
 	Detached
 	Probes
+	Housekeeping
 	tools.Archives
 	// Folders lists each working folder the sessions of the profile recorded, or of every profile when profile is empty, archived sessions
 	// counted only when archived is set, in the order of the folders' text: the folder as the sessions keep it, how many sessions recorded
@@ -557,6 +559,8 @@ type Sessions struct {
 	config  *config.Config
 	once    sync.Once
 	insight insighting
+	// base is the process context that store work outside a request runs under, nil until Within passes it
+	base context.Context
 }
 
 func New(cfg *config.Config, points *hooks.Hooks) *Sessions {
@@ -605,6 +609,19 @@ func (s *Sessions) Profiling(exists func(profile string) bool) {
 	s.Registry.profiled = exists
 }
 
+// Within passes the process context, which store work outside a request runs under, such as a profile act caught up as the process starts
+func (s *Sessions) Within(ctx context.Context) {
+	s.base = context.WithoutCancel(ctx)
+}
+
+// outside returns the context of store work outside a request: the process context Within passed, or context.Background() before it
+func (s *Sessions) outside() context.Context {
+	if s.base == nil {
+		return context.Background()
+	}
+	return s.base
+}
+
 // Current returns the store that keeps sessions for the host settings.
 func (s *Sessions) Current() (Store, error) {
 	return s.Of(s.config)
@@ -612,7 +629,9 @@ func (s *Sessions) Current() (Store, error) {
 
 // Start starts the long-lived server work once.
 func (s *Sessions) Start(ctx context.Context) {
-	s.once.Do(func() { s.Registry.Start(ctx) })
+	// The server work runs beside the start and never on its path, so it carries no startup watchdog whose progress leases would hide a
+	// start that stalls
+	s.once.Do(func() { s.Registry.Start(launch.WithStartup(ctx, nil)) })
 }
 
 // Delete deletes the sessions and the chat gateway records for a deleted profile, and the files that the deleted sessions left beside the
@@ -622,7 +641,7 @@ func (s *Sessions) Delete(profile string) error {
 	if err != nil {
 		return err
 	}
-	ctx := context.Background()
+	ctx := s.outside()
 	// Under the hold of an act, the store removes the files of the sessions inside that hold
 	if hold := s.Registry.frozen.Load(); hold != nil {
 		ctx = context.WithValue(ctx, frozenKey{}, hold)
@@ -637,7 +656,7 @@ func (s *Sessions) Move(old, renamed string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return nil, store.Rekey(context.Background(), old, renamed)
+	return nil, store.Rekey(s.outside(), old, renamed)
 }
 
 // Freeze holds the files beside the store still while the folders of the profiles move or go, with the hold that a move of a session to

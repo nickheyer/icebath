@@ -207,8 +207,13 @@ func (g *Gateway) shorten(ctx context.Context, link *Link, r *route, agent Agent
 	if err != nil {
 		return
 	}
-	if held, err := store.CompressionCooldown(ctx, session); err != nil || time.Until(held.Until) > 0 {
-		link.Log().Info().Str("session", session).Err(err).Dur("left", max(time.Until(held.Until), 0)).
+	// A wait that could not be read holds nothing off, so a store read that failed never keeps a long chat from its cleanup
+	until, _, err := store.ActiveCooldown(ctx, session, time.Now())
+	if err != nil {
+		link.Log().Debug().Str("session", session).Err(err).Msg("The wait after a failed summary of a long chat could not be read")
+	}
+	if !until.IsZero() {
+		link.Log().Info().Str("session", session).Dur("left", max(time.Until(until), 0)).
 			Msg("A long chat is not shortened before this reply, a summary of it having failed lately")
 		return
 	}
@@ -273,10 +278,10 @@ func (g *Gateway) shortened(ctx context.Context, link *Link, r *route, session s
 		}
 		wait := rest(link.Config.GetDuration(gatewayconfig.CleanupCooldown), streak)
 		log.Warn().Int("failures", streak).Dur("wait", wait).Str("why", why).Msg("Summarizing a long chat failed")
-		g.heldOff(ctx, link, store, session, wait, why)
+		heldOff(ctx, store, session, wait, why)
 	case tidyFruitless:
 		log.Info().Dur("wait", tidyRetry).Msg("Summarizing a long chat did not shorten it")
-		g.heldOff(ctx, link, store, session, tidyRetry, why)
+		heldOff(ctx, store, session, tidyRetry, why)
 	}
 	if told != "" {
 		g.warned(ctx, link, r, told, false)
@@ -284,24 +289,12 @@ func (g *Gateway) shortened(ctx context.Context, link *Link, r *route, session s
 }
 
 // Holds the next cleanup of the session off for the wait, kept with the session beside what its summaries keep there, why with it. A
-// longer wait kept there already stands, such as one a summary of a reply set meanwhile
-func (g *Gateway) heldOff(ctx context.Context, link *Link, store sessions.Store, session string, wait time.Duration, why string) {
+// longer wait kept there already stands, such as one a summary of a reply set meanwhile. The store logs a wait it could not keep
+func heldOff(ctx context.Context, store sessions.Store, session string, wait time.Duration, why string) {
 	if wait <= 0 {
 		return
 	}
-	ctx = context.WithoutCancel(ctx)
-	held, err := store.CompressionCooldown(ctx, session)
-	if err == nil {
-		until := time.Now().Add(wait)
-		if held.Until.After(until) {
-			return
-		}
-		held.Until, held.Error = until, why
-		err = store.SetCompressionCooldown(ctx, session, held)
-	}
-	if err != nil {
-		link.Log().Warn().Str("session", session).Err(err).Msg("The retry delay after a failed chat summary could not be saved")
-	}
+	store.RecordCooldown(context.WithoutCancel(ctx), session, time.Now().Add(wait), why)
 }
 
 // Tells the chat a warning of its cleanup, unless the profile keeps warnings out of the chats of the app. A short one, as fades says, is
@@ -355,8 +348,8 @@ func (g *Gateway) Untidied(ctx context.Context, cfg *config.Config) ([]Untidied,
 				continue
 			}
 			chat := Untidied{App: platform.Title, Chat: cmp.Or(kept.Chat.Title, kept.User.Name, kept.Chat.ID), Failures: streak}
-			if held, err := store.CompressionCooldown(ctx, kept.Session); err == nil && time.Until(held.Until) > 0 {
-				chat.Why, chat.Until = held.Error, held.Until
+			if until, why, err := store.ActiveCooldown(ctx, kept.Session, time.Now()); err == nil && !until.IsZero() {
+				chat.Why, chat.Until = why, until
 			}
 			out = append(out, chat)
 		}

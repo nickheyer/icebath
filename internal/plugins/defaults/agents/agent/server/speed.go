@@ -172,9 +172,9 @@ func (a *Agent) firstReply(ctx context.Context, r *run) bool {
 	return said <= 1
 }
 
-// heard is called when the user steered the reply or answered its question, so they are at the keyboard: the fast window that the reply
+// present is called when the user steered the reply or answered its question, so they are at the keyboard: the fast window that the reply
 // opened runs its full length again, and the windows are notified. It does not take the run's lock, so callers can hold that lock.
-func (a *Agent) heard(r *run) {
+func (a *Agent) present(r *run) {
 	if r.speed.window.Extend(time.Now()) {
 		a.timeFast(r)
 		go a.changed(r)

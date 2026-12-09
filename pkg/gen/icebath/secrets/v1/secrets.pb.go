@@ -517,7 +517,8 @@ func (x *PreviewRequest) GetApply() bool {
 	return false
 }
 
-// What a fetch does with one variable: export, override, skip_set, skip_token or unresolved. Exported or overrode once set
+// What a fetch does with one variable: export, override, skip_set, skip_token, skip_protected, skip_invalid or unresolved. Exported or
+// overrode once set
 type Outcome struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`

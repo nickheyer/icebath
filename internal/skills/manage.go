@@ -151,10 +151,10 @@ func descriptionOf(content string) (string, bool) {
 }
 
 // Why a description this write sets is too wide for the index. One the file already had is let be
-func budgetError(content string, before *string) string {
+func budgetError(content string, before *string, width int) string {
 	description, _ := descriptionOf(content)
 	n := utf8.RuneCountInString(description)
-	if n <= IndexDescription {
+	if n <= width {
 		return ""
 	}
 	if before != nil {
@@ -162,7 +162,7 @@ func budgetError(content string, before *string) string {
 			return ""
 		}
 	}
-	return fmt.Sprintf("Description is %d chars. A skill description must fit the %d-char skill index (one sentence, trigger first, ends with a period, without repeating the category name). The index clips anything longer. Move detail into the skill body.", n, IndexDescription)
+	return fmt.Sprintf("Description is %d chars. A skill description must fit the %d-char skill index (one sentence, trigger first, ends with a period, without repeating the category name). The index clips anything longer. Move detail into the skill body.", n, width)
 }
 
 func sizeError(content, label string) string {
@@ -390,7 +390,7 @@ func (s *Scope) guardedWrite(ctx context.Context, name, dir, target, action, lab
 			text = lineFeeds(text)
 			before = &text
 		}
-		if problem := budgetError(content, before); problem != "" {
+		if problem := budgetError(content, before, IndexWidth(s.Config)); problem != "" {
 			return failure(problem, nil), nil
 		}
 	}
@@ -483,23 +483,23 @@ func unscanned(dir string, err error) string {
 }
 
 // Adds the index's cut of the description when it will be cut
-func withPreview(result Result, content string) Result {
+func withPreview(result Result, content string, width int) Result {
 	fm, _ := Parse(content)
-	if utf8.RuneCountInString(fm.Description()) > IndexDescription {
-		result["system_prompt_preview"] = fmt.Sprintf("System prompt will show: \"%s\". Shorten the description to %d chars so the index shows all of it.", clip(fm.Description()), IndexDescription)
+	if utf8.RuneCountInString(fm.Description()) > width {
+		result["system_prompt_preview"] = fmt.Sprintf("System prompt will show: \"%s\". Shorten the description to %d chars so the index shows all of it.", clip(fm.Description(), width), width)
 	}
 	return result
 }
 
 // Adds the advisory findings of a SKILL.md, only the rules this write brought in when the text before is given
-func withLint(result Result, skillMD string, before *string) {
-	findings, err := LintFile(skillMD)
+func withLint(result Result, skillMD string, before *string, width int) {
+	findings, err := LintFile(skillMD, width)
 	if err != nil {
 		return
 	}
 	if before != nil {
 		standing := map[string]bool{}
-		for _, f := range lintText(*before, filepath.Dir(skillMD)) {
+		for _, f := range lintText(*before, filepath.Dir(skillMD), width) {
 			standing[f.Rule] = true
 		}
 		kept := findings[:0]
@@ -559,7 +559,8 @@ func (s *Scope) create(ctx context.Context, name, content string, category any) 
 	if config.Truthy(category) {
 		result["category"] = category
 	}
-	withLint(withPreview(result, content), skillMD, nil)
+	width := IndexWidth(s.Config)
+	withLint(withPreview(result, content, width), skillMD, nil, width)
 	return result, nil
 }
 
@@ -582,7 +583,7 @@ func (s *Scope) edit(ctx context.Context, name, content string) (Result, error) 
 		"message": fmt.Sprintf("Skill '%s' updated (full rewrite).", name),
 		"path":    dir,
 		"_change": map[string]any{"description": preview(content)},
-	}, content), nil
+	}, content, IndexWidth(s.Config)), nil
 }
 
 func (s *Scope) patch(ctx context.Context, op Op) (Result, error) {
@@ -645,7 +646,7 @@ func (s *Scope) patch(ctx context.Context, op Op) (Result, error) {
 		result["note"] = edit.Note
 	}
 	if file == "" {
-		withLint(result, target, &content)
+		withLint(result, target, &content, IndexWidth(s.Config))
 	}
 	return result, nil
 }
@@ -768,7 +769,7 @@ func (s *Scope) writeFile(ctx context.Context, name, file string, content *strin
 	}
 	result := Result{"success": true, "message": fmt.Sprintf("File '%s' written to skill '%s'.", file, name), "path": target}
 	if skillMD := filepath.Join(dir, "SKILL.md"); strings.HasPrefix(file, "references/") && fsx.IsFile(skillMD) {
-		withLint(result, skillMD, nil)
+		withLint(result, skillMD, nil, IndexWidth(s.Config))
 	}
 	return result, nil
 }

@@ -11,8 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/rs/zerolog/log"
-
 	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/internal/runner"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
@@ -115,17 +113,9 @@ func (s *Store) Suggest(ctx context.Context, suggestion Suggestion) (*Suggestion
 	if _, err := ParseSchedule(suggestion.Schedule, time.Now()); err != nil {
 		return nil, err
 	}
-	cleaned, removed := stripInvisible(suggestion.Prompt)
-	if len(removed) > 0 {
-		log.Warn().Str("suggestion", suggestion.ID).Strs("removed", removed).Msg("Stripped invisible unicode from scheduled job suggestion prompt")
-	}
-	if strings.TrimSpace(cleaned) == "" {
-		return nil, errors.New("A suggestion needs a title, a prompt and a schedule.")
-	}
-	if problem := Scan(cleaned); problem != "" {
+	if problem := Scan(suggestion.Prompt); problem != "" {
 		return nil, errors.New(problem)
 	}
-	suggestion.Prompt = cleaned
 	err := s.changeSuggestions(ctx, func(all []*Suggestion) ([]*Suggestion, error) {
 		for _, g := range all {
 			if g.Status == Pending && strings.EqualFold(g.Title, suggestion.Title) {

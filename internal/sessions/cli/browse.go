@@ -2,6 +2,7 @@ package cli
 
 import (
 	"cmp"
+	"context"
 	"slices"
 	"strconv"
 	"strings"
@@ -10,7 +11,9 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/nickheyer/icebath/v2/internal/cli"
+	"github.com/nickheyer/icebath/v2/internal/sessions"
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/nickheyer/icebath/v2/pkg/lang"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
@@ -77,17 +80,24 @@ func addBrowse(parent *cobra.Command, at func(*cobra.Command) *run) {
 				r.print("No sessions yet.")
 				return nil
 			}
-			// The picker records each session it deletes here. When the picker gives up, the numbered list skips those sessions
+			// The picker records each session it deletes here. When the picker gives up, the numbered list skips those sessions. A failed
+			// delete comes back in the words sessions.Told gives it, which the picker shows as the service error's own
 			var mu sync.Mutex
 			deleted := map[string]bool{}
 			remove := func(session *sessionsv1.Session) error {
-				_, err := r.service.Delete(r.ctx(), &sessionsv1.DeleteRequest{Id: session.GetId(), Profile: session.GetProfile()})
-				if err == nil {
-					mu.Lock()
-					deleted[session.GetId()] = true
-					mu.Unlock()
+				_, err := sessions.Resend(r.ctx(), session, sessions.Reread(r.service, session.GetId(), session.GetProfile()),
+					func(ctx context.Context, read *sessionsv1.Session) (*sessionsv1.DeleteResponse, error) {
+						revision, generation := sessions.Fences(read)
+						return r.service.Delete(ctx, &sessionsv1.DeleteRequest{Id: session.GetId(), Profile: session.GetProfile(),
+							ExpectedRevision: revision, ExpectedGeneration: generation})
+					})
+				if err != nil {
+					return sessions.Tell(lang.Of(r.ctx()), err, clearing(session))
 				}
-				return err
+				mu.Lock()
+				deleted[session.GetId()] = true
+				mu.Unlock()
+				return nil
 			}
 			console := cli.NewConsole(cmd)
 			chosen, shown := r.picker.Pick(console, slices.Clone(listed), remove)

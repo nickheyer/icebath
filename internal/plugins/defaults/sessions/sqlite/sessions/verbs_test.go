@@ -144,7 +144,7 @@ func TestReplaceArchiveKeepsTheRepeatedRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	summary := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "SUMMARY", Summary: true, ModelOnly: true}
-	if err := st.Compact(ctx, id, oldReply.GetId(), revisionOf(t, st, id), []*sessionsv1.Message{summary}); err != nil {
+	if err := st.Compact(ctx, id, oldReply.GetId(), revisionOf(t, st, id), []*sessionsv1.Message{summary}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	liveUser, liveReply := plainMessage(sessionsv1.Role_ROLE_USER, "live-u"), plainMessage(sessionsv1.Role_ROLE_ASSISTANT, "live-a")
@@ -510,7 +510,7 @@ func TestRowReadsAnswerFromTheActiveRows(t *testing.T) {
 	// A compaction moves the rows stored after its watermark into copies, and a held id of a moved row finds its copy until a rewind takes
 	// the copy back
 	summary := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "summary", Summary: true, ModelOnly: true}
-	if err := st.Compact(ctx, id, reply.GetId(), revisionOf(t, st, id), []*sessionsv1.Message{summary}); err != nil {
+	if err := st.Compact(ctx, id, reply.GetId(), revisionOf(t, st, id), []*sessionsv1.Message{summary}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if live, err := st.Live(ctx, id, summary.GetId()); err != nil || live != summary.GetId() {

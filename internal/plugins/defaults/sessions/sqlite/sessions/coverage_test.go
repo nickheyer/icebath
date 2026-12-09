@@ -461,7 +461,7 @@ func TestAMessageCarriedPastTheWatermarkIsStoredOnce(t *testing.T) {
 					copied.Id, copied.ModelOnly = 0, true
 					list = append(list, copied)
 				}
-				if err := st.Compact(ctx, id, watermark, compressionRevision(t, st, id), list); err != nil {
+				if err := st.Compact(ctx, id, watermark, compressionRevision(t, st, id), list, nil, nil); err != nil {
 					t.Fatal(err)
 				}
 			} else if err := coverageCompact(t, st, id, compaction{through: watermark, messages: append([]*sessionsv1.Message{summary}, held...),

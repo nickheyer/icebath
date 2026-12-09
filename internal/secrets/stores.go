@@ -300,7 +300,8 @@ func (h *Secrets) Reorder(cfg *config.Config, names []string) error {
 	return nil
 }
 
-// What a fetch of a store does with one variable: export, override, skip_set, skip_token or unresolved. Exported or overrode once set
+// What a fetch of a store does with one variable: export, override, skip_set, skip_token, skip_protected, skip_invalid or unresolved.
+// Exported or overrode once set
 type Outcome struct{ Name, Action string }
 
 // Fetches the store now, neither reading nor writing its cache, and says what the next start does with each variable it holds and why a
@@ -318,11 +319,11 @@ func (h *Secrets) Preview(ctx context.Context, cfg *config.Config, name string, 
 	if !result.OK() {
 		return nil, result.Warnings, fmt.Errorf("%s", strs.Sentence(result.Error))
 	}
-	tokenEnv, override := h.TokenEnv(cfg, spec), h.Overrides(cfg, name)
+	judge := h.Judge(plain, spec, existing)
 	var outcomes []Outcome
 	set := map[string]string{}
 	for _, variable := range slices.Sorted(maps.Keys(result.Secrets)) {
-		action := Action(variable, tokenEnv, existing, override)
+		action := judge(variable)
 		if apply && (action == "export" || action == "override") {
 			set[variable] = result.Secrets[variable]
 			action = map[string]string{"export": "exported", "override": "overrode"}[action]

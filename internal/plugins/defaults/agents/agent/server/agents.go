@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nickheyer/icebath/v2/internal/approvals"
 	"github.com/nickheyer/icebath/v2/internal/delegation"
 	delegationconfig "github.com/nickheyer/icebath/v2/internal/delegation/config"
 	"github.com/nickheyer/icebath/v2/pkg/strs"
@@ -206,8 +207,18 @@ func (d delegates) Stop(session string) int {
 	return stopped
 }
 
+// Who sent the message a command runs for, which wrote puts on the command's context: the person of a chat app and the app's id for the
+// message, zero for a window or a run, and whether a window's user typed it
+type sentBy struct {
+	asker    approvals.Asker
+	platform string
+	window   bool
+}
+
+type sentByKey struct{}
+
 // What /steer says: the text sent to the reply running, read at the next step of the agent and of every subagent running under it, or
-// sent as the next message when no reply runs. The queue shows where it is until it is read
+// sent as the next message when no reply runs, for whoever sent the command. The queue shows where it is until it is read
 func (a *Agent) SteerMessage(ctx context.Context, id, text string) (string, error) {
 	if text = strings.TrimSpace(text); text == "" {
 		return "", errors.New("Usage: /steer <message>")
@@ -219,13 +230,15 @@ func (a *Agent) SteerMessage(ctx context.Context, id, text string) (string, erro
 	if err := a.blocked(ctx, r); err != nil {
 		return "", err
 	}
-	if a.steerAll(ctx, r, text, false, "") {
+	by, _ := ctx.Value(sentByKey{}).(sentBy)
+	if a.steerAll(ctx, r, text, false, by.platform, by.asker.ID) {
 		return steeredNote(text), nil
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.release()
-	r.push(queued{text: text, admission: a.admit(r, text)})
+	r.push(queued{text: text, admission: a.admit(r, text), platform: by.platform, asker: by.asker,
+		viewer: by.window && len(r.life.clients) > 0})
 	r.publishQueue()
 	if err := a.kick(r); err != nil {
 		return "", err

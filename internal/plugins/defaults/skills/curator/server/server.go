@@ -81,7 +81,10 @@ func (s *service) State(ctx context.Context, request *curatorv1.StateRequest) (*
 		Consolidate: cfg.GetBool(curatorconfig.Consolidate), ArchiveAfter: int32(cfg.GetDuration(curatorconfig.ArchiveAfter) / day),
 		ArchiveTtl: int32(cfg.GetDuration(curatorconfig.ArchiveTTL) / day), Logged: cfg.GetBool(skillsconfig.Ledger)}
 	if !last.IsZero() {
-		response.LastRun, response.NextRun = timestamppb.New(last), timestamppb.New(last.Add(cfg.GetDuration(curatorconfig.Every)))
+		response.LastRun = timestamppb.New(last)
+	}
+	if next := s.curator.Next(cfg); !next.IsZero() {
+		response.NextRun = timestamppb.New(next)
 	}
 	for _, run := range history {
 		response.History = append(response.History, described(run))
